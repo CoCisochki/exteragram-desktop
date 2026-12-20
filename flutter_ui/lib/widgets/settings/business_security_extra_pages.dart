@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -121,7 +123,7 @@ class _FullAccountExportDialogState extends State<_FullAccountExportDialog> {
                 ExteraSectionCard(
                   palette: p,
                   margin: EdgeInsets.zero,
-                  radius: cfg.sectionRadius,
+                  radius: 20.0,
                   showDividers: false,
                   padding: const EdgeInsets.all(14),
                   children: <Widget>[
@@ -188,7 +190,7 @@ class _FullAccountExportDialogState extends State<_FullAccountExportDialog> {
                   ExteraSectionCard(
                     palette: p,
                     margin: EdgeInsets.zero,
-                    radius: cfg.sectionRadius,
+                    radius: 20.0,
                     showDividers: false,
                     padding: const EdgeInsets.all(14),
                     children: <Widget>[
@@ -247,9 +249,8 @@ class _FullAccountExportDialogState extends State<_FullAccountExportDialog> {
                           color: p.accent.withValues(alpha: 0.16),
                           alignment: Alignment.centerLeft,
                           child: FractionallySizedBox(
-                            widthFactor: prog.total > 0
-                                ? prog.progress
-                                : 0.35,
+                            widthFactor:
+                                prog.total > 0 ? prog.progress : 0.35,
                             heightFactor: 1.0,
                             child: DecoratedBox(
                               decoration: BoxDecoration(
@@ -276,7 +277,7 @@ class _FullAccountExportDialogState extends State<_FullAccountExportDialog> {
                   ExteraSectionCard(
                     palette: p,
                     margin: EdgeInsets.zero,
-                    radius: cfg.sectionRadius,
+                    radius: 20.0,
                     showDividers: false,
                     padding: const EdgeInsets.all(14),
                     children: <Widget>[
@@ -500,8 +501,8 @@ class _WebsitesPageState extends State<WebsitesPage> {
         ),
         ExteraSectionCard(
           palette: p,
-          radius: cfg.sectionRadius,
-          dividerIndent: 58,
+          radius: 20.0,
+          dividerIndent: 62,
           children: sites.isEmpty
               ? <Widget>[
                   Padding(
@@ -511,8 +512,8 @@ class _WebsitesPageState extends State<WebsitesPage> {
                     ),
                     child: Row(
                       children: <Widget>[
-                        SolarIcon('link', size: 20, color: p.textSecondary),
-                        const SizedBox(width: 12),
+                        SolarIcon('link', size: 22, color: p.iconSecondary),
+                        const SizedBox(width: 14),
                         Text(
                           'No connected websites.',
                           style: TextStyle(
@@ -536,6 +537,8 @@ class _WebsitesPageState extends State<WebsitesPage> {
                         color: p.accent,
                         palette: p,
                         style: cfg.settingsIconStyle,
+                        size: 32,
+                        iconSize: 20,
                       ),
                       title: s.domain.isNotEmpty
                           ? s.domain
@@ -567,8 +570,7 @@ class _WebsitesPageState extends State<WebsitesPage> {
                 ],
         ),
         ExteraSectionCaption(
-          text:
-              'Websites where you signed in using your Telegram account.',
+          text: 'Websites where you signed in using your Telegram account.',
           palette: p,
           fontFamily: widget.fontFamily,
         ),
@@ -646,8 +648,8 @@ class _PasskeysPageState extends State<PasskeysPage> {
         ),
         ExteraSectionCard(
           palette: p,
-          radius: cfg.sectionRadius,
-          dividerIndent: 58,
+          radius: 20.0,
+          dividerIndent: 62,
           children: <Widget>[
             if (st.loading && st.items.isEmpty)
               Padding(
@@ -667,8 +669,12 @@ class _PasskeysPageState extends State<PasskeysPage> {
                 ),
                 child: Row(
                   children: <Widget>[
-                    SolarIcon('two_step', size: 20, color: p.textSecondary),
-                    const SizedBox(width: 12),
+                    SolarIcon(
+                      'settings_privacy',
+                      size: 22,
+                      color: p.iconSecondary,
+                    ),
+                    const SizedBox(width: 14),
                     Expanded(
                       child: Text(
                         st.possible
@@ -691,10 +697,12 @@ class _PasskeysPageState extends State<PasskeysPage> {
                   palette: p,
                   fontFamily: widget.fontFamily,
                   leading: ExteraIconBadge(
-                    icon: 'two_step',
+                    icon: 'settings_privacy',
                     color: p.accent,
                     palette: p,
                     style: cfg.settingsIconStyle,
+                    size: 32,
+                    iconSize: 20,
                   ),
                   title: item.name.isNotEmpty ? item.name : 'Passkey',
                   subtitle: item.lastUsageDate > 0
@@ -706,6 +714,7 @@ class _PasskeysPageState extends State<PasskeysPage> {
                     label: 'Delete',
                     height: 30,
                     radius: 999,
+                    danger: true,
                     expanded: false,
                     onTap: () => _confirmDelete(item),
                   ),
@@ -715,7 +724,7 @@ class _PasskeysPageState extends State<PasskeysPage> {
                 palette: p,
                 fontFamily: widget.fontFamily,
                 icon: 'info',
-                iconColor: p.textSecondary,
+                iconColor: p.iconSecondary,
                 title: 'Passkey Registration Unavailable',
                 subtitle:
                     'Platform WebAuthn registration is not supported on Linux GTK. Register passkeys on mobile or desktop platforms with WebAuthn support.',
@@ -795,7 +804,7 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
       builder: (ctx) => ExteraDialogShell(
         palette: widget.palette,
         config: widget.config,
-        title: 'Work Hours',
+        title: 'Opening Hours',
         fontFamily: widget.fontFamily,
         width: 400,
         maxHeight: 310,
@@ -871,7 +880,7 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
       builder: (ctx) => ExteraDialogShell(
         palette: widget.palette,
         config: widget.config,
-        title: 'Business Location',
+        title: 'Location',
         fontFamily: widget.fontFamily,
         width: 410,
         maxHeight: 400,
@@ -975,7 +984,7 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
       builder: (ctx) => ExteraDialogShell(
         palette: widget.palette,
         config: widget.config,
-        title: 'Chat Intro',
+        title: 'Start Page',
         fontFamily: widget.fontFamily,
         width: 410,
         maxHeight: 380,
@@ -1057,7 +1066,8 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
     for (final qr in b.quickReplies) {
       final qid = (qr['id'] as num?)?.toInt() ?? 0;
       if (qid == id) {
-        final name = (qr['name'] as String?) ?? (qr['shortcut'] as String?) ?? '';
+        final name =
+            (qr['name'] as String?) ?? (qr['shortcut'] as String?) ?? '';
         return name.isNotEmpty ? '/$name' : 'Shortcut #$id';
       }
     }
@@ -1074,7 +1084,8 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
     final shortcutOptions = b.quickReplies
         .map((qr) {
           final id = (qr['id'] as num?)?.toInt() ?? 0;
-          final name = (qr['name'] as String?) ?? (qr['shortcut'] as String?) ?? '';
+          final name =
+              (qr['name'] as String?) ?? (qr['shortcut'] as String?) ?? '';
           return (value: id, label: name.isNotEmpty ? '/$name' : '#$id');
         })
         .where((e) => e.value != 0)
@@ -1087,7 +1098,7 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
         builder: (ctx, setModalState) => ExteraDialogShell(
           palette: widget.palette,
           config: widget.config,
-          title: 'Greeting Message',
+          title: 'Greeting Messages',
           fontFamily: widget.fontFamily,
           width: 420,
           maxHeight: 430,
@@ -1207,7 +1218,8 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
     final shortcutOptions = b.quickReplies
         .map((qr) {
           final id = (qr['id'] as num?)?.toInt() ?? 0;
-          final name = (qr['name'] as String?) ?? (qr['shortcut'] as String?) ?? '';
+          final name =
+              (qr['name'] as String?) ?? (qr['shortcut'] as String?) ?? '';
           return (value: id, label: name.isNotEmpty ? '/$name' : '#$id');
         })
         .where((e) => e.value != 0)
@@ -1220,7 +1232,7 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
         builder: (ctx, setModalState) => ExteraDialogShell(
           palette: widget.palette,
           config: widget.config,
-          title: 'Away Message',
+          title: 'Away Messages',
           fontFamily: widget.fontFamily,
           width: 420,
           maxHeight: 470,
@@ -1375,7 +1387,8 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
     if (id == 0) {
       return;
     }
-    final current = (qr['name'] as String?) ?? (qr['shortcut'] as String?) ?? '';
+    final current =
+        (qr['name'] as String?) ?? (qr['shortcut'] as String?) ?? '';
     final name = await showExteraTextInputDialog(
       context,
       palette: widget.palette,
@@ -1398,6 +1411,98 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
       'id': id,
       'name': shortcut,
     });
+  }
+
+  Future<void> _openQuickRepliesDialog() async {
+    final p = widget.palette;
+    final cfg = widget.config;
+    await showDialog<void>(
+      context: context,
+      barrierColor: Colors.black54,
+      builder: (ctx) => ListenableBuilder(
+        listenable: widget.store,
+        builder: (ctx, _) {
+          final b = widget.store.businessState;
+          return ExteraDialogShell(
+            palette: p,
+            config: cfg,
+            title: 'Quick Replies (${b.quickReplies.length})',
+            fontFamily: widget.fontFamily,
+            width: 430,
+            maxHeight: 500,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(14, 6, 14, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  ExteraSectionCard(
+                    palette: p,
+                    margin: EdgeInsets.zero,
+                    radius: 20.0,
+                    dividerIndent: 58,
+                    children: <Widget>[
+                      if (b.quickReplies.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 16,
+                          ),
+                          child: Text(
+                            'No quick reply shortcuts yet.',
+                            style: TextStyle(
+                              color: p.textSecondary,
+                              fontSize: 13.4,
+                              fontFamily: widget.fontFamily,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                        )
+                      else
+                        for (final qr in b.quickReplies)
+                          ExteraSettingsRow(
+                            palette: p,
+                            fontFamily: widget.fontFamily,
+                            icon: 'reply',
+                            title: '/${qr['name'] ?? qr['shortcut'] ?? ''}',
+                            subtitle:
+                                '${qr['count'] ?? qr['messageCount'] ?? 0} message(s)',
+                            onTap: () => _editQuickReply(qr),
+                            trailing: ExteraTonalButton(
+                              palette: p,
+                              fontFamily: widget.fontFamily,
+                              label: 'Remove',
+                              height: 28,
+                              radius: 999,
+                              danger: true,
+                              expanded: false,
+                              onTap: () => widget.store.businessAction(
+                                <String, dynamic>{
+                                  'action': 'remove_shortcut',
+                                  'id': qr['id'],
+                                },
+                              ),
+                            ),
+                          ),
+                      ExteraSettingsRow(
+                        palette: p,
+                        fontFamily: widget.fontFamily,
+                        icon: 'add',
+                        iconColor: p.accent,
+                        title: 'Add Quick Reply',
+                        titleColor: p.accent,
+                        onTap: _addQuickReply,
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
   }
 
   Future<void> _createChatLink() async {
@@ -1555,6 +1660,125 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
     }
   }
 
+  Future<void> _openChatLinksDialog() async {
+    final p = widget.palette;
+    final cfg = widget.config;
+    await showDialog<void>(
+      context: context,
+      barrierColor: Colors.black54,
+      builder: (ctx) => ListenableBuilder(
+        listenable: widget.store,
+        builder: (ctx, _) {
+          final b = widget.store.businessState;
+          return ExteraDialogShell(
+            palette: p,
+            config: cfg,
+            title: 'Links to Chat (${b.chatLinks.length})',
+            fontFamily: widget.fontFamily,
+            width: 450,
+            maxHeight: 520,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(14, 6, 14, 16),
+              child: ExteraSectionCard(
+                palette: p,
+                margin: EdgeInsets.zero,
+                radius: 20.0,
+                dividerIndent: 58,
+                children: <Widget>[
+                  if (b.chatLinks.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 16,
+                      ),
+                      child: Text(
+                        'No business chat links created yet.',
+                        style: TextStyle(
+                          color: p.textSecondary,
+                          fontSize: 13.4,
+                          fontFamily: widget.fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                    )
+                  else
+                    for (final lnk in b.chatLinks)
+                      Builder(
+                        builder: (context) {
+                          final url = (lnk['link'] as String?) ??
+                              (lnk['url'] as String?) ??
+                              '';
+                          final title =
+                              (lnk['title'] as String?)?.isNotEmpty == true
+                                  ? lnk['title'] as String
+                                  : url;
+                          final clicks = (lnk['clicks'] as num?)?.toInt() ?? 0;
+                          return ExteraSettingsRow(
+                            palette: p,
+                            fontFamily: widget.fontFamily,
+                            icon: 'link',
+                            title: title,
+                            subtitle: '$url · $clicks clicks',
+                            onTap: () => _editChatLink(lnk),
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                ExteraTonalButton(
+                                  palette: p,
+                                  fontFamily: widget.fontFamily,
+                                  label: 'Copy',
+                                  height: 28,
+                                  radius: 999,
+                                  expanded: false,
+                                  onTap: () {
+                                    if (url.isNotEmpty) {
+                                      Clipboard.setData(
+                                        ClipboardData(text: url),
+                                      );
+                                      widget.store
+                                          .showToast('Business link copied');
+                                    }
+                                  },
+                                ),
+                                const SizedBox(width: 6),
+                                ExteraTonalButton(
+                                  palette: p,
+                                  fontFamily: widget.fontFamily,
+                                  label: 'Delete',
+                                  height: 28,
+                                  radius: 999,
+                                  danger: true,
+                                  expanded: false,
+                                  onTap: () => widget.store.businessAction(
+                                    <String, dynamic>{
+                                      'action': 'delete_link',
+                                      'link': url,
+                                    },
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                  ExteraSettingsRow(
+                    palette: p,
+                    fontFamily: widget.fontFamily,
+                    icon: 'add',
+                    iconColor: p.accent,
+                    title: 'Create Chat Link',
+                    titleColor: p.accent,
+                    onTap: _createChatLink,
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Future<void> _connectChatbot(BusinessStateData b) async {
     final username = await showExteraTextInputDialog(
       context,
@@ -1562,7 +1786,8 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
       config: widget.config,
       fontFamily: widget.fontFamily,
       title: 'Connect Chatbot',
-      message: 'Enter the @username of the Telegram bot to manage business chats.',
+      message:
+          'Enter the @username of the Telegram bot to manage business chats.',
       hintText: '@my_business_bot',
       confirmLabel: 'Connect',
     );
@@ -1583,15 +1808,216 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
     });
   }
 
+  Future<void> _openChatbotsDialog() async {
+    final p = widget.palette;
+    final cfg = widget.config;
+    await showDialog<void>(
+      context: context,
+      barrierColor: Colors.black54,
+      builder: (ctx) => ListenableBuilder(
+        listenable: widget.store,
+        builder: (ctx, _) {
+          final b = widget.store.businessState;
+          return ExteraDialogShell(
+            palette: p,
+            config: cfg,
+            title: 'Chatbots (${b.bots.length})',
+            fontFamily: widget.fontFamily,
+            width: 430,
+            maxHeight: 460,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(14, 6, 14, 16),
+              child: ExteraSectionCard(
+                palette: p,
+                margin: EdgeInsets.zero,
+                radius: 20.0,
+                dividerIndent: 58,
+                children: <Widget>[
+                  if (b.bots.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 16,
+                      ),
+                      child: Text(
+                        'No chatbots connected.',
+                        style: TextStyle(
+                          color: p.textSecondary,
+                          fontSize: 13.4,
+                          fontFamily: widget.fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                    )
+                  else
+                    for (final bot in b.bots)
+                      ExteraSettingsRow(
+                        palette: p,
+                        fontFamily: widget.fontFamily,
+                        icon: 'bot',
+                        title: (bot['title'] as String?)?.isNotEmpty == true
+                            ? bot['title'] as String
+                            : '@${bot['username'] ?? 'bot'}',
+                        subtitle:
+                            (bot['username'] as String?)?.isNotEmpty == true
+                                ? '@${bot['username']}'
+                                : null,
+                        trailing: ExteraTonalButton(
+                          palette: p,
+                          fontFamily: widget.fontFamily,
+                          label: 'Disconnect',
+                          height: 28,
+                          radius: 999,
+                          danger: true,
+                          expanded: false,
+                          onTap: () => widget.store.businessAction(
+                            const <String, dynamic>{
+                              'action': 'save_chatbots',
+                              'botId': '0',
+                              'botUsername': '',
+                            },
+                          ),
+                        ),
+                      ),
+                  ExteraSettingsRow(
+                    palette: p,
+                    fontFamily: widget.fontFamily,
+                    icon: 'add',
+                    iconColor: p.accent,
+                    title: 'Connect Chatbot',
+                    titleColor: p.accent,
+                    onTap: () => _connectChatbot(b),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
     final cfg = widget.config;
     final b = widget.store.businessState;
 
+    final locationSub = b.locationAddress.isNotEmpty
+        ? b.locationAddress
+        : 'Display the location of your business on your account.';
+    final hoursSub = b.hoursTimezoneId.isNotEmpty
+        ? '${b.hoursTimezoneId} · ${b.hoursWeekly.length} interval(s)'
+        : 'Show to your customers when you are open for business.';
+    final quickSub = b.quickReplies.isNotEmpty
+        ? '${b.quickReplies.length} shortcut(s) configured.'
+        : 'Set up shortcuts with rich text and media to respond to messages faster.';
+    final greetingSub = b.greetingEnabled
+        ? '${_shortcutLabelById(b, b.greetingShortcutId)} · ${b.greetingNoActivityDays}d'
+        : 'Create greetings that will be automatically sent to new customers.';
+    final awaySub = b.awayEnabled
+        ? '${_shortcutLabelById(b, b.awayShortcutId)} · ${b.awayScheduleMode}'
+        : 'Define messages that are automatically sent when you are off.';
+    final linksSub = b.chatLinks.isNotEmpty
+        ? '${b.chatLinks.length} active link(s).'
+        : 'Create links that start a chat with you, suggesting the first message.';
+    final botsSub = b.bots.isNotEmpty
+        ? '${b.bots.length} connected bot(s).'
+        : 'Connect bots to automate replies and handle customer chats.';
+    final introSub = b.introTitle.isNotEmpty
+        ? b.introTitle
+        : (b.introDescription.isNotEmpty
+            ? b.introDescription
+            : 'Customize the message people see before they start a chat with you.');
+
     return ListView(
-      padding: const EdgeInsets.fromLTRB(0, 66, 0, 24),
+      padding: const EdgeInsets.fromLTRB(0, 0, 0, 24),
       children: <Widget>[
+        _BusinessHeroSection(
+          palette: p,
+          fontFamily: widget.fontFamily,
+          animate: cfg.transitionMode == TransitionMode.spring,
+          isPremium: b.isPremium,
+        ),
+        ExteraSectionCard(
+          palette: p,
+          radius: 20.0,
+          dividerIndent: 62,
+          children: <Widget>[
+            _BusinessMenuRow(
+              palette: p,
+              fontFamily: widget.fontFamily,
+              color: const Color(0xFFF59E0B),
+              icon: 'settings_business',
+              title: 'Location',
+              subtitle: locationSub,
+              onTap: () => _editLocation(b),
+            ),
+            _BusinessMenuRow(
+              palette: p,
+              fontFamily: widget.fontFamily,
+              color: const Color(0xFFF97316),
+              icon: 'autodelete',
+              title: 'Opening Hours',
+              subtitle: hoursSub,
+              onTap: () => _editHours(b),
+            ),
+            _BusinessMenuRow(
+              palette: p,
+              fontFamily: widget.fontFamily,
+              color: const Color(0xFFF43F5E),
+              icon: 'reply',
+              title: 'Quick Replies',
+              subtitle: quickSub,
+              onTap: _openQuickRepliesDialog,
+            ),
+            _BusinessMenuRow(
+              palette: p,
+              fontFamily: widget.fontFamily,
+              color: const Color(0xFFEC4899),
+              icon: 'send',
+              title: 'Greeting Messages',
+              subtitle: greetingSub,
+              onTap: () => _editGreeting(b),
+            ),
+            _BusinessMenuRow(
+              palette: p,
+              fontFamily: widget.fontFamily,
+              color: const Color(0xFFA855F7),
+              icon: 'moon',
+              title: 'Away Messages',
+              subtitle: awaySub,
+              onTap: () => _editAway(b),
+            ),
+            _BusinessMenuRow(
+              palette: p,
+              fontFamily: widget.fontFamily,
+              color: const Color(0xFF8B5CF6),
+              icon: 'link',
+              title: 'Links to Chat',
+              subtitle: linksSub,
+              onTap: _openChatLinksDialog,
+            ),
+            _BusinessMenuRow(
+              palette: p,
+              fontFamily: widget.fontFamily,
+              color: const Color(0xFF6366F1),
+              icon: 'bot',
+              title: 'Chatbots',
+              subtitle: botsSub,
+              onTap: _openChatbotsDialog,
+            ),
+            _BusinessMenuRow(
+              palette: p,
+              fontFamily: widget.fontFamily,
+              color: const Color(0xFF3B82F6),
+              icon: 'info',
+              title: 'Start Page',
+              subtitle: introSub,
+              onTap: () => _editIntro(b),
+            ),
+          ],
+        ),
         if (!b.isPremium)
           ExteraSectionCaption(
             text:
@@ -1599,250 +2025,431 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
             palette: p,
             fontFamily: widget.fontFamily,
           ),
-        ExteraSectionHeader(
-          title: 'Business Profile',
-          palette: p,
-          fontFamily: widget.fontFamily,
-        ),
-        ExteraSectionCard(
-          palette: p,
-          radius: cfg.sectionRadius,
-          dividerIndent: 58,
-          children: <Widget>[
-            ExteraSettingsRow(
-              palette: p,
-              fontFamily: widget.fontFamily,
-              icon: 'autodelete',
-              title: 'Work Hours',
-              subtitle: b.hoursTimezoneId.isNotEmpty
-                  ? '${b.hoursTimezoneId} · ${b.hoursWeekly.length} interval(s)'
-                  : 'Not configured',
-              trailingText: b.hoursWeekly.isNotEmpty
-                  ? '${b.hoursWeekly.length}'
-                  : null,
-              onTap: () => _editHours(b),
-            ),
-            ExteraSettingsRow(
-              palette: p,
-              fontFamily: widget.fontFamily,
-              icon: 'settings_business',
-              title: 'Location',
-              subtitle: b.locationAddress.isNotEmpty
-                  ? b.locationAddress
-                  : 'Not set',
-              onTap: () => _editLocation(b),
-            ),
-            ExteraSettingsRow(
-              palette: p,
-              fontFamily: widget.fontFamily,
-              icon: 'chat_bubble',
-              title: 'Chat Intro',
-              subtitle: b.introTitle.isNotEmpty
-                  ? b.introTitle
-                  : (b.introDescription.isNotEmpty
-                      ? b.introDescription
-                      : 'Not set'),
-              onTap: () => _editIntro(b),
-            ),
-          ],
-        ),
-        ExteraSectionHeader(
-          title: 'Automated Messages',
-          palette: p,
-          fontFamily: widget.fontFamily,
-        ),
-        ExteraSectionCard(
-          palette: p,
-          radius: cfg.sectionRadius,
-          dividerIndent: 58,
-          children: <Widget>[
-            ExteraSettingsRow(
-              palette: p,
-              fontFamily: widget.fontFamily,
-              icon: 'send',
-              title: 'Greeting Message',
-              subtitle: b.greetingEnabled
-                  ? '${_shortcutLabelById(b, b.greetingShortcutId)} · ${b.greetingNoActivityDays}d'
-                  : 'Auto-reply to new conversations',
-              trailingText: b.greetingEnabled ? 'On' : 'Off',
-              onTap: () => _editGreeting(b),
-            ),
-            ExteraSettingsRow(
-              palette: p,
-              fontFamily: widget.fontFamily,
-              icon: 'moon',
-              title: 'Away Message',
-              subtitle: b.awayEnabled
-                  ? '${_shortcutLabelById(b, b.awayShortcutId)} · ${b.awayScheduleMode}'
-                  : 'Auto-reply when outside working hours',
-              trailingText: b.awayEnabled ? 'On' : 'Off',
-              onTap: () => _editAway(b),
-            ),
-          ],
-        ),
-        ExteraSectionHeader(
-          title: 'Quick Replies (${b.quickReplies.length})',
-          palette: p,
-          fontFamily: widget.fontFamily,
-        ),
-        ExteraSectionCard(
-          palette: p,
-          radius: cfg.sectionRadius,
-          dividerIndent: 58,
-          children: <Widget>[
-            for (final qr in b.quickReplies)
-              ExteraSettingsRow(
-                palette: p,
-                fontFamily: widget.fontFamily,
-                icon: 'reply',
-                title: '/${qr['name'] ?? qr['shortcut'] ?? ''}',
-                subtitle: '${qr['count'] ?? qr['messageCount'] ?? 0} message(s)',
-                onTap: () => _editQuickReply(qr),
-                trailing: ExteraTonalButton(
-                  palette: p,
-                  fontFamily: widget.fontFamily,
-                  label: 'Remove',
-                  height: 28,
-                  radius: 999,
-                  expanded: false,
-                  onTap: () => widget.store.businessAction(<String, dynamic>{
-                    'action': 'remove_shortcut',
-                    'id': qr['id'],
-                  }),
-                ),
-              ),
-            ExteraSettingsRow(
-              palette: p,
-              fontFamily: widget.fontFamily,
-              icon: 'add',
-              iconColor: p.accent,
-              title: 'Add Quick Reply',
-              titleColor: p.accent,
-              onTap: _addQuickReply,
-            ),
-          ],
-        ),
-        ExteraSectionHeader(
-          title: 'Business Chat Links (${b.chatLinks.length})',
-          palette: p,
-          fontFamily: widget.fontFamily,
-        ),
-        ExteraSectionCard(
-          palette: p,
-          radius: cfg.sectionRadius,
-          dividerIndent: 58,
-          children: <Widget>[
-            for (final lnk in b.chatLinks)
-              Builder(
-                builder: (context) {
-                  final url = (lnk['link'] as String?) ??
-                      (lnk['url'] as String?) ??
-                      '';
-                  final title = (lnk['title'] as String?)?.isNotEmpty == true
-                      ? lnk['title'] as String
-                      : url;
-                  final clicks = (lnk['clicks'] as num?)?.toInt() ?? 0;
-                  return ExteraSettingsRow(
-                    palette: p,
-                    fontFamily: widget.fontFamily,
-                    icon: 'link',
-                    title: title,
-                    subtitle: '$url · $clicks clicks',
-                    onTap: () => _editChatLink(lnk),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        ExteraTonalButton(
-                          palette: p,
-                          fontFamily: widget.fontFamily,
-                          label: 'Copy',
-                          height: 28,
-                          radius: 999,
-                          expanded: false,
-                          onTap: () {
-                            if (url.isNotEmpty) {
-                              Clipboard.setData(ClipboardData(text: url));
-                              widget.store.showToast('Business link copied');
-                            }
-                          },
-                        ),
-                        const SizedBox(width: 6),
-                        ExteraTonalButton(
-                          palette: p,
-                          fontFamily: widget.fontFamily,
-                          label: 'Delete',
-                          height: 28,
-                          radius: 999,
-                          expanded: false,
-                          onTap: () =>
-                              widget.store.businessAction(<String, dynamic>{
-                            'action': 'delete_link',
-                            'link': url,
-                          }),
-                        ),
-                      ],
-                    ),
-                  );
-                },
-              ),
-            ExteraSettingsRow(
-              palette: p,
-              fontFamily: widget.fontFamily,
-              icon: 'add',
-              iconColor: p.accent,
-              title: 'Create Chat Link',
-              titleColor: p.accent,
-              onTap: _createChatLink,
-            ),
-          ],
-        ),
-        ExteraSectionHeader(
-          title: 'Connected Chatbots (${b.bots.length})',
-          palette: p,
-          fontFamily: widget.fontFamily,
-        ),
-        ExteraSectionCard(
-          palette: p,
-          radius: cfg.sectionRadius,
-          dividerIndent: 58,
-          children: <Widget>[
-            for (final bot in b.bots)
-              ExteraSettingsRow(
-                palette: p,
-                fontFamily: widget.fontFamily,
-                icon: 'bot',
-                title: (bot['title'] as String?)?.isNotEmpty == true
-                    ? bot['title'] as String
-                    : '@${bot['username'] ?? 'bot'}',
-                subtitle: (bot['username'] as String?)?.isNotEmpty == true
-                    ? '@${bot['username']}'
-                    : null,
-                trailing: ExteraTonalButton(
-                  palette: p,
-                  fontFamily: widget.fontFamily,
-                  label: 'Disconnect',
-                  height: 28,
-                  radius: 999,
-                  expanded: false,
-                  onTap: () => widget.store.businessAction(const <String, dynamic>{
-                    'action': 'save_chatbots',
-                    'botId': '0',
-                    'botUsername': '',
-                  }),
-                ),
-              ),
-            ExteraSettingsRow(
-              palette: p,
-              fontFamily: widget.fontFamily,
-              icon: 'add',
-              iconColor: p.accent,
-              title: 'Connect Chatbot',
-              titleColor: p.accent,
-              onTap: () => _connectChatbot(b),
-            ),
-          ],
-        ),
       ],
+    );
+  }
+}
+
+class _BusinessHeroSection extends StatefulWidget {
+  const _BusinessHeroSection({
+    required this.palette,
+    required this.fontFamily,
+    required this.animate,
+    required this.isPremium,
+  });
+
+  final ExteraPalette palette;
+  final String? fontFamily;
+  final bool animate;
+  final bool isPremium;
+
+  @override
+  State<_BusinessHeroSection> createState() => _BusinessHeroSectionState();
+}
+
+class _BusinessHeroSectionState extends State<_BusinessHeroSection>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _twinkleCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _twinkleCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 3600),
+    );
+    if (widget.animate) {
+      _twinkleCtrl.repeat();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _BusinessHeroSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.animate != widget.animate) {
+      if (widget.animate) {
+        _twinkleCtrl.repeat();
+      } else {
+        _twinkleCtrl.stop();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _twinkleCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final topBg = p.isDark
+        ? const Color(0xFF070713)
+        : Color.lerp(p.settingsCanvas, const Color(0xFFEDE8FF), 0.55)!;
+
+    return SizedBox(
+      height: 256,
+      child: Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                stops: const <double>[0.0, 0.72, 1.0],
+                colors: <Color>[
+                  topBg,
+                  Color.lerp(topBg, p.settingsCanvas, 0.55)!,
+                  p.settingsCanvas,
+                ],
+              ),
+            ),
+          ),
+          AnimatedBuilder(
+            animation: _twinkleCtrl,
+            builder: (context, _) {
+              return CustomPaint(
+                painter: _BusinessStarryPainter(
+                  phase: _twinkleCtrl.value,
+                  isDark: p.isDark,
+                ),
+              );
+            },
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(28, 62, 28, 12),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: <Widget>[
+                _BusinessEmblemBadge(isDark: p.isDark),
+                const SizedBox(height: 14),
+                Text(
+                  'Telegram Business',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: p.textPrimary,
+                    fontSize: 22.0,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.2,
+                    fontFamily: widget.fontFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Custom business tools, hours, location, and automated replies.',
+                  textAlign: TextAlign.center,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: p.textSecondary,
+                    fontSize: 13.5,
+                    height: 1.32,
+                    fontFamily: widget.fontFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _BusinessEmblemBadge extends StatelessWidget {
+  const _BusinessEmblemBadge({required this.isDark});
+
+  final bool isDark;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 76,
+      height: 76,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: <Color>[
+            Color(0xFFF472B6),
+            Color(0xFFC084FC),
+            Color(0xFF818CF8),
+          ],
+        ),
+        boxShadow: <BoxShadow>[
+          BoxShadow(
+            color: const Color(0xFFA855F7).withValues(alpha: isDark ? 0.48 : 0.30),
+            blurRadius: 28,
+            spreadRadius: 2,
+          ),
+        ],
+      ),
+      padding: const EdgeInsets.all(2.5),
+      child: Container(
+        decoration: const BoxDecoration(
+          shape: BoxShape.circle,
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: <Color>[
+              Color(0xFFEC4899),
+              Color(0xFFA855F7),
+              Color(0xFF6366F1),
+            ],
+          ),
+        ),
+        child: CustomPaint(
+          painter: const _BusinessBadgeSparklePainter(),
+          child: const Center(
+            child: Text(
+              '\$',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 40.0,
+                fontWeight: FontWeight.w800,
+                height: 1.0,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _BusinessBadgeSparklePainter extends CustomPainter {
+  const _BusinessBadgeSparklePainter();
+
+  void _drawStar(Canvas canvas, Offset c, double r, Paint paint) {
+    final inner = r * 0.28;
+    final path = Path()
+      ..moveTo(c.dx, c.dy - r)
+      ..lineTo(c.dx + inner, c.dy - inner)
+      ..lineTo(c.dx + r, c.dy)
+      ..lineTo(c.dx + inner, c.dy + inner)
+      ..lineTo(c.dx, c.dy + r)
+      ..lineTo(c.dx - inner, c.dy + inner)
+      ..lineTo(c.dx - r, c.dy)
+      ..lineTo(c.dx - inner, c.dy - inner)
+      ..close();
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.45)
+      ..isAntiAlias = true;
+    _drawStar(canvas, Offset(size.width * 0.24, size.height * 0.27), 4.0, paint);
+    _drawStar(canvas, Offset(size.width * 0.77, size.height * 0.28), 3.6, paint);
+    _drawStar(canvas, Offset(size.width * 0.22, size.height * 0.72), 3.4, paint);
+    _drawStar(canvas, Offset(size.width * 0.75, size.height * 0.75), 4.0, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _BusinessBadgeSparklePainter oldDelegate) =>
+      false;
+}
+
+class _BusinessStarryPainter extends CustomPainter {
+  const _BusinessStarryPainter({
+    required this.phase,
+    required this.isDark,
+  });
+
+  final double phase;
+  final bool isDark;
+
+  static const List<({double nx, double ny, double r, double speed, double offset})>
+      _stars = <({double nx, double ny, double r, double speed, double offset})>[
+    (nx: 0.08, ny: 0.18, r: 5.5, speed: 1.0, offset: 0.2),
+    (nx: 0.14, ny: 0.42, r: 4.0, speed: 1.4, offset: 1.1),
+    (nx: 0.19, ny: 0.24, r: 6.5, speed: 0.8, offset: 2.3),
+    (nx: 0.25, ny: 0.62, r: 4.8, speed: 1.2, offset: 3.4),
+    (nx: 0.30, ny: 0.15, r: 4.2, speed: 1.5, offset: 0.8),
+    (nx: 0.34, ny: 0.48, r: 3.6, speed: 1.1, offset: 4.2),
+    (nx: 0.66, ny: 0.16, r: 5.0, speed: 1.3, offset: 1.7),
+    (nx: 0.71, ny: 0.44, r: 4.4, speed: 0.9, offset: 2.9),
+    (nx: 0.76, ny: 0.25, r: 6.2, speed: 1.2, offset: 0.5),
+    (nx: 0.82, ny: 0.58, r: 4.8, speed: 1.4, offset: 3.9),
+    (nx: 0.87, ny: 0.22, r: 4.0, speed: 1.0, offset: 5.1),
+    (nx: 0.92, ny: 0.41, r: 5.5, speed: 1.3, offset: 2.0),
+    (nx: 0.12, ny: 0.74, r: 3.8, speed: 1.1, offset: 1.5),
+    (nx: 0.88, ny: 0.72, r: 4.2, speed: 1.0, offset: 4.7),
+    (nx: 0.42, ny: 0.12, r: 3.5, speed: 1.6, offset: 3.0),
+    (nx: 0.58, ny: 0.13, r: 3.8, speed: 1.2, offset: 0.9),
+  ];
+
+  void _drawFourPointStar(Canvas canvas, Offset c, double r, Paint paint) {
+    final inner = r * 0.26;
+    final path = Path()
+      ..moveTo(c.dx, c.dy - r)
+      ..lineTo(c.dx + inner, c.dy - inner)
+      ..lineTo(c.dx + r, c.dy)
+      ..lineTo(c.dx + inner, c.dy + inner)
+      ..lineTo(c.dx, c.dy + r)
+      ..lineTo(c.dx - inner, c.dy + inner)
+      ..lineTo(c.dx - r, c.dy)
+      ..lineTo(c.dx - inner, c.dy - inner)
+      ..close();
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width * 0.5, 100.0);
+    final glowRect = Rect.fromCircle(center: center, radius: 130.0);
+    final glowPaint = Paint()
+      ..shader = RadialGradient(
+        colors: <Color>[
+          const Color(0xFFEC4899).withValues(alpha: isDark ? 0.28 : 0.18),
+          const Color(0xFF8B5CF6).withValues(alpha: isDark ? 0.16 : 0.10),
+          Colors.transparent,
+        ],
+        stops: const <double>[0.0, 0.48, 1.0],
+      ).createShader(glowRect);
+    canvas.drawCircle(center, 130.0, glowPaint);
+
+    final baseColor = isDark
+        ? const Color(0xFFC4B5FD)
+        : const Color(0xFF7C3AED);
+    for (final s in _stars) {
+      final pulse =
+          0.45 + 0.55 * (0.5 + 0.5 * math.sin(phase * 2.0 * math.pi * s.speed + s.offset));
+      final alpha = (isDark ? 0.65 : 0.38) * pulse;
+      final paint = Paint()
+        ..color = baseColor.withValues(alpha: alpha)
+        ..isAntiAlias = true;
+      _drawFourPointStar(
+        canvas,
+        Offset(size.width * s.nx, size.height * s.ny),
+        s.r * (0.82 + 0.18 * pulse),
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _BusinessStarryPainter oldDelegate) {
+    return oldDelegate.phase != phase || oldDelegate.isDark != isDark;
+  }
+}
+
+class _BusinessMenuRow extends StatefulWidget {
+  const _BusinessMenuRow({
+    required this.palette,
+    required this.fontFamily,
+    required this.color,
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  final ExteraPalette palette;
+  final String? fontFamily;
+  final Color color;
+  final String icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  @override
+  State<_BusinessMenuRow> createState() => _BusinessMenuRowState();
+}
+
+class _BusinessMenuRowState extends State<_BusinessMenuRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 110),
+          color: _hovered ? p.hoverRow : Colors.transparent,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          child: Row(
+            children: <Widget>[
+              Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(9.0),
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: <Color>[
+                      Color.lerp(widget.color, Colors.white, 0.14) ??
+                          widget.color,
+                      widget.color,
+                    ],
+                  ),
+                ),
+                child: Center(
+                  child: SolarIcon(
+                    widget.icon,
+                    size: 19,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      widget.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: p.textPrimary,
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w500,
+                        height: 1.24,
+                        fontFamily: widget.fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      widget.subtitle,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: p.textSecondary,
+                        fontSize: 12.5,
+                        height: 1.28,
+                        fontFamily: widget.fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              SolarIcon(
+                'chevron_right',
+                size: 17,
+                color: p.textSecondary.withValues(alpha: 0.65),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -1907,7 +2514,7 @@ class _SpellcheckDictionariesPageState
         ),
         ExteraSectionCard(
           palette: p,
-          radius: cfg.sectionRadius,
+          radius: 20.0,
           dividerIndent: 16,
           children: <Widget>[
             ExteraSettingsRow(
@@ -1928,7 +2535,8 @@ class _SpellcheckDictionariesPageState
               palette: p,
               fontFamily: widget.fontFamily,
               title: 'Auto-Download Dictionaries',
-              subtitle: 'Download dictionaries automatically for typed languages',
+              subtitle:
+                  'Download dictionaries automatically for typed languages',
               switchValue: st.autoDownload,
               md3Controls: cfg.md3Controls,
               transitionMode: cfg.transitionMode,
@@ -1947,7 +2555,7 @@ class _SpellcheckDictionariesPageState
           fontFamily: widget.fontFamily,
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 2, 16, 10),
+          padding: const EdgeInsets.fromLTRB(14, 2, 14, 10),
           child: ExteraSearchBar(
             controller: _searchCtrl,
             palette: p,
@@ -1959,7 +2567,7 @@ class _SpellcheckDictionariesPageState
         ),
         ExteraSectionCard(
           palette: p,
-          radius: cfg.sectionRadius,
+          radius: 20.0,
           dividerIndent: 16,
           children: filtered.isEmpty
               ? <Widget>[
@@ -1982,8 +2590,7 @@ class _SpellcheckDictionariesPageState
                   ),
                 ]
               : <Widget>[
-                  for (final d in filtered)
-                    _buildDictRow(p, cfg, st, d),
+                  for (final d in filtered) _buildDictRow(p, cfg, st, d),
                 ],
         ),
       ],
@@ -2011,21 +2618,19 @@ class _SpellcheckDictionariesPageState
       trailing = Row(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          ExteraTonalButton(
+          ExteraM3Switch(
             palette: p,
-            fontFamily: widget.fontFamily,
-            label: isActive ? 'Enabled' : 'Enable',
-            height: 30,
-            radius: 999,
-            expanded: false,
-            onTap: () => widget.store.spellcheckAction(<String, dynamic>{
+            value: isActive,
+            md3: cfg.md3Controls,
+            transitionMode: cfg.transitionMode,
+            onChanged: (v) => widget.store.spellcheckAction(<String, dynamic>{
               'action': 'toggle_lang',
               'langId': d.id,
-              'enabled': !isActive,
+              'enabled': v,
             }),
           ),
           if (!d.isSystem) ...<Widget>[
-            const SizedBox(width: 6),
+            const SizedBox(width: 8),
             MouseRegion(
               cursor: SystemMouseCursors.click,
               child: GestureDetector(
@@ -2143,7 +2748,6 @@ class _HotkeysSettingsPageState extends State<HotkeysSettingsPage> {
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
-    final cfg = widget.config;
     final items = widget.store.hotkeysList;
     final q = _query.trim().toLowerCase();
     final filtered = items.where((h) {
@@ -2159,7 +2763,7 @@ class _HotkeysSettingsPageState extends State<HotkeysSettingsPage> {
       padding: const EdgeInsets.fromLTRB(0, 66, 0, 24),
       children: <Widget>[
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+          padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
           child: ExteraSearchBar(
             controller: _searchCtrl,
             palette: p,
@@ -2176,7 +2780,7 @@ class _HotkeysSettingsPageState extends State<HotkeysSettingsPage> {
         ),
         ExteraSectionCard(
           palette: p,
-          radius: cfg.sectionRadius,
+          radius: 20.0,
           dividerIndent: 16,
           children: filtered.isEmpty
               ? <Widget>[
@@ -2220,7 +2824,7 @@ class _HotkeysSettingsPageState extends State<HotkeysSettingsPage> {
                               color: h.isCustom
                                   ? p.accentSoft
                                   : p.textSecondary.withValues(alpha: 0.12),
-                              borderRadius: BorderRadius.circular(8),
+                              borderRadius: BorderRadius.circular(999),
                             ),
                             child: Text(
                               h.keysText.isNotEmpty
@@ -2276,8 +2880,8 @@ class _HotkeysSettingsPageState extends State<HotkeysSettingsPage> {
           const SizedBox(height: 8),
           ExteraSectionCard(
             palette: p,
-            radius: cfg.sectionRadius,
-            dividerIndent: 58,
+            radius: 20.0,
+            dividerIndent: 60,
             children: <Widget>[
               ExteraDestructiveRow(
                 palette: p,
@@ -2433,10 +3037,7 @@ class _HotkeyRecorderDialogState extends State<_HotkeyRecorderDialog> {
                 ),
                 decoration: BoxDecoration(
                   color: p.accentSoft,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                    color: p.accent.withValues(alpha: 0.35),
-                  ),
+                  borderRadius: BorderRadius.circular(16),
                 ),
                 child: Text(
                   _captured.isNotEmpty ? _captured : 'Waiting for key press...',

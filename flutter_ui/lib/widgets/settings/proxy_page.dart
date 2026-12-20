@@ -96,7 +96,7 @@ class _ProxyPageState extends State<ProxyPage> {
         ),
         ExteraSectionCard(
           palette: p,
-          radius: cfg.sectionRadius,
+          radius: 20.0,
           showDividers: false,
           padding: const EdgeInsets.all(12),
           children: <Widget>[
@@ -125,8 +125,8 @@ class _ProxyPageState extends State<ProxyPage> {
         ),
         ExteraSectionCard(
           palette: p,
-          radius: cfg.sectionRadius,
-          dividerIndent: 58,
+          radius: 20.0,
+          dividerIndent: 60,
           children: <Widget>[
             for (var i = 0; i < st.proxies.length; i++)
               _ProxyEntryRow(
@@ -180,7 +180,7 @@ class _ProxyPageState extends State<ProxyPage> {
         ),
         ExteraSectionCard(
           palette: p,
-          radius: cfg.sectionRadius,
+          radius: 20.0,
           dividerIndent: 16,
           children: <Widget>[
             ExteraSettingsRow(
@@ -292,10 +292,10 @@ class _ProxyEntryRow extends StatelessWidget {
         onTap: onPing,
         child: Container(
           constraints: const BoxConstraints(maxWidth: 110),
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
           decoration: BoxDecoration(
             color: fg.withValues(alpha: 0.14),
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: BorderRadius.circular(999),
           ),
           child: Text(
             label,
@@ -327,7 +327,7 @@ class _ProxyEntryRow extends StatelessWidget {
       palette: p,
       fontFamily: fontFamily,
       icon: selected ? 'check' : 'speed',
-      iconColor: selected ? p.accent : p.textSecondary,
+      iconColor: selected ? p.accent : p.iconSecondary,
       title: '${proxy.host}:${proxy.port}',
       subtitle: subtitle,
       onTap: onTap,
@@ -339,12 +339,12 @@ class _ProxyEntryRow extends StatelessWidget {
             const SizedBox(width: 6),
           ],
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
             decoration: BoxDecoration(
               color: selected
-                  ? p.accent.withValues(alpha: 0.16)
+                  ? p.accentSoft
                   : p.textSecondary.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(999),
             ),
             child: Text(
               typeLabel,

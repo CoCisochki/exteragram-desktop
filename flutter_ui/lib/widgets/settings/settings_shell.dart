@@ -627,7 +627,7 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
 
   bool _navForward = true;
   bool _searchActive = false;
-  bool _rootScrolled = false;
+  double _currentScrollOffset = 0.0;
   String _activePrivacyRuleKey = 'phone_number';
 
   SettingsPageId get _currentPage => _stack.last;
@@ -646,10 +646,11 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
     HardwareKeyboard.instance.addHandler(_handleKeyEvent);
     widget.store.activeModalBackHandler = _handleModalBack;
 
-    // Populate live root badges (Devices count, active Language, Premium/Stars) gently.
+    // Populate live root badges (Devices count, active Language, Premium/Stars, Wallet) gently.
     widget.store.loadPrivacy();
     widget.store.loadLanguages();
     widget.store.loadPremiumStars();
+    widget.store.loadWalletState();
     if (widget.initialPage != SettingsPageId.root) {
       _triggerPageLoad(widget.initialPage);
     }
@@ -673,10 +674,33 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
     if (!_rootScrollCtrl.hasClients) {
       return;
     }
-    final scrolled = _rootScrollCtrl.offset > 118.0;
-    if (scrolled != _rootScrolled) {
-      setState(() => _rootScrolled = scrolled);
+    if (_currentPage == SettingsPageId.root && !_searchActive) {
+      _updateScrollOffset(_rootScrollCtrl.offset);
     }
+  }
+
+  void _updateScrollOffset(double nextOffset) {
+    final clamped = math.max(0.0, nextOffset);
+    if ((clamped - _currentScrollOffset).abs() < 1.5) {
+      return;
+    }
+    setState(() => _currentScrollOffset = clamped);
+  }
+
+  static bool _isHeroPage(SettingsPageId page) {
+    return page == SettingsPageId.root ||
+        page == SettingsPageId.exteraMenu ||
+        page == SettingsPageId.business;
+  }
+
+  double _headerTitleOpacity(SettingsPageId page) {
+    if (!_isHeroPage(page)) {
+      return 1.0;
+    }
+    if (page == SettingsPageId.root && _searchActive) {
+      return 1.0;
+    }
+    return ((_currentScrollOffset - 72.0) / 36.0).clamp(0.0, 1.0);
   }
 
   void _triggerPageLoad(SettingsPageId page) {
@@ -835,6 +859,7 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
       _searchActive = false;
       _searchCtrl.clear();
       _navForward = true;
+      _currentScrollOffset = 0.0;
       if (_currentPage != next) {
         _stack.add(next);
       }
@@ -848,6 +873,7 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
     }
     setState(() {
       _navForward = false;
+      _currentScrollOffset = 0.0;
       _stack.removeLast();
     });
   }
@@ -855,6 +881,7 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
   void _openSearch() {
     setState(() {
       _searchActive = true;
+      _currentScrollOffset = 0.0;
     });
   }
 
@@ -862,6 +889,8 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
     setState(() {
       _searchActive = false;
       _searchCtrl.clear();
+      _currentScrollOffset =
+          _rootScrollCtrl.hasClients ? _rootScrollCtrl.offset : 0.0;
     });
   }
 
@@ -1364,54 +1393,55 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
     ExteraConfig config,
     String fontFamily,
   ) {
-    final useBlur = config.headerBlurStyle != HeaderBlurStyle.solid;
+    final useBlur = config.headerBlurStyle != HeaderBlurStyle.solid &&
+        _currentScrollOffset > 4.0;
+    final titleOpacity = _headerTitleOpacity(SettingsPageId.root);
     return SizedBox(
-      height: 62,
+      height: 72,
       child: Stack(
         fit: StackFit.expand,
         children: <Widget>[
           IgnorePointer(
-            child: ClipRect(
-              child: Stack(
-                fit: StackFit.expand,
-                children: <Widget>[
-                  if (useBlur)
-                    BackdropFilter(
-                      filter: ui.ImageFilter.blur(
-                        sigmaX: 16.0,
-                        sigmaY: 16.0,
-                        tileMode: TileMode.clamp,
-                      ),
-                      child: const SizedBox.expand(),
-                    ),
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        stops: _rootScrolled
-                            ? const <double>[0.0, 0.80, 1.0]
-                            : const <double>[0.0, 0.55, 1.0],
-                        colors: _rootScrolled
-                            ? <Color>[
-                                p.settingsCanvas,
-                                p.settingsCanvas.withValues(alpha: 0.96),
-                                p.settingsCanvas.withValues(alpha: 0.0),
-                              ]
-                            : <Color>[
-                                p.settingsCanvas.withValues(alpha: 0.94),
-                                p.settingsCanvas.withValues(alpha: 0.72),
-                                p.settingsCanvas.withValues(alpha: 0.0),
-                              ],
+            child: Stack(
+              fit: StackFit.expand,
+              children: <Widget>[
+                if (useBlur)
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    height: 40,
+                    child: ClipRect(
+                      child: BackdropFilter(
+                        filter: ui.ImageFilter.blur(
+                          sigmaX: 12.0,
+                          sigmaY: 12.0,
+                          tileMode: TileMode.clamp,
+                        ),
+                        child: const SizedBox.expand(),
                       ),
                     ),
                   ),
-                ],
-              ),
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      stops: const <double>[0.0, 0.48, 0.78, 1.0],
+                      colors: <Color>[
+                        p.settingsCanvas,
+                        p.settingsCanvas.withValues(alpha: 0.94),
+                        p.settingsCanvas.withValues(alpha: 0.52),
+                        p.settingsCanvas.withValues(alpha: 0.0),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(14, 11, 14, 9),
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
             child: _searchActive
                 ? Row(
                     children: <Widget>[
@@ -1471,7 +1501,7 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
                       const SizedBox(width: 12),
                       Expanded(
                         child: AnimatedOpacity(
-                          opacity: _rootScrolled ? 1.0 : 0.0,
+                          opacity: titleOpacity,
                           duration: const Duration(milliseconds: 160),
                           curve: Curves.easeOutCubic,
                           child: Text(
@@ -1498,7 +1528,7 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
                                 p.settingsCard)
                             : Colors.white,
                         borderRadius: BorderRadius.circular(20),
-                        height: 38,
+                        height: 40,
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: <Widget>[
@@ -1557,8 +1587,8 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
         final p = store.palette;
         final fontFamily = ExteraTypography.fontFamily(config.fontMode);
         final screen = MediaQuery.sizeOf(context);
-        final modalW = math.min(520.0, screen.width * 0.92);
-        final modalH = math.min(680.0, screen.height * 0.92);
+        final modalW = math.min(500.0, screen.width * 0.92);
+        final modalH = math.min(760.0, screen.height * 0.90);
         final page = _currentPage;
         final isRoot = page == SettingsPageId.root;
 
@@ -1598,39 +1628,48 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
                 child: Stack(
                   fit: StackFit.expand,
                   children: <Widget>[
-                    AnimatedSwitcher(
-                      duration: duration,
-                      switchInCurve: Curves.easeOutCubic,
-                      switchOutCurve: Curves.easeInCubic,
-                      layoutBuilder: (currentChild, previousChildren) {
-                        return Stack(
-                          fit: StackFit.expand,
-                          children: <Widget>[
-                            ...previousChildren,
-                            if (currentChild != null) currentChild,
-                          ],
-                        );
+                    NotificationListener<ScrollNotification>(
+                      onNotification: (notification) {
+                        if (notification.metrics.axis == Axis.vertical &&
+                            notification.depth == 0) {
+                          _updateScrollOffset(notification.metrics.pixels);
+                        }
+                        return false;
                       },
-                      transitionBuilder: (child, animation) {
-                        final isIncoming =
-                            child.key == ValueKey<SettingsPageId>(page);
-                        final beginOffset = isIncoming
-                            ? Offset(_navForward ? 0.30 : -0.30, 0.0)
-                            : Offset(_navForward ? -0.18 : 0.18, 0.0);
-                        return SlideTransition(
-                          position: Tween<Offset>(
-                            begin: beginOffset,
-                            end: Offset.zero,
-                          ).animate(animation),
-                          child: FadeTransition(
-                            opacity: animation,
-                            child: child,
-                          ),
-                        );
-                      },
-                      child: KeyedSubtree(
-                        key: ValueKey<SettingsPageId>(page),
-                        child: _buildPage(store, config, p, fontFamily, page),
+                      child: AnimatedSwitcher(
+                        duration: duration,
+                        switchInCurve: Curves.easeOutCubic,
+                        switchOutCurve: Curves.easeInCubic,
+                        layoutBuilder: (currentChild, previousChildren) {
+                          return Stack(
+                            fit: StackFit.expand,
+                            children: <Widget>[
+                              ...previousChildren,
+                              if (currentChild != null) currentChild,
+                            ],
+                          );
+                        },
+                        transitionBuilder: (child, animation) {
+                          final isIncoming =
+                              child.key == ValueKey<SettingsPageId>(page);
+                          final beginOffset = isIncoming
+                              ? Offset(_navForward ? 0.30 : -0.30, 0.0)
+                              : Offset(_navForward ? -0.18 : 0.18, 0.0);
+                          return SlideTransition(
+                            position: Tween<Offset>(
+                              begin: beginOffset,
+                              end: Offset.zero,
+                            ).animate(animation),
+                            child: FadeTransition(
+                              opacity: animation,
+                              child: child,
+                            ),
+                          );
+                        },
+                        child: KeyedSubtree(
+                          key: ValueKey<SettingsPageId>(page),
+                          child: _buildPage(store, config, p, fontFamily, page),
+                        ),
                       ),
                     ),
                     Positioned(
@@ -1648,6 +1687,8 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
                               fontFamily: fontFamily,
                               onBack: _popPage,
                               onClose: _closeModal,
+                              titleOpacity: _headerTitleOpacity(page),
+                              scrollOffset: _currentScrollOffset,
                             ),
                     ),
                   ],
@@ -1702,8 +1743,8 @@ class _CircularGlassButtonState extends State<_CircularGlassButton> {
                   p.settingsCard)
               : Colors.white,
           borderRadius: BorderRadius.circular(20),
-          width: 38,
-          height: 38,
+          width: 40,
+          height: 40,
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 110),
             color: _hovered ? p.hoverRow : Colors.transparent,
@@ -1752,8 +1793,8 @@ class _CapsuleIconSegmentState extends State<_CapsuleIconSegment> {
         onTap: widget.onTap,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 110),
-          width: 38,
-          height: 38,
+          width: 40,
+          height: 40,
           color: _hovered ? p.hoverRow : Colors.transparent,
           child: Center(
             child: SolarIcon(widget.icon, size: 18, color: p.iconPrimary),

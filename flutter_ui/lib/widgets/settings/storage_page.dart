@@ -28,8 +28,14 @@ class StoragePage extends StatefulWidget {
 }
 
 class _StoragePageState extends State<StoragePage> {
-  static const List<({String tag, String label, String icon, Color color, List<String> aliases})>
-      _kCategories = <({
+  static const List<
+      ({
+        String tag,
+        String label,
+        String icon,
+        Color color,
+        List<String> aliases,
+      })> _kCategories = <({
     String tag,
     String label,
     String icon,
@@ -62,7 +68,12 @@ class _StoragePageState extends State<StoragePage> {
       label: 'Video Messages',
       icon: 'video',
       color: Color(0xFF7D7BE6),
-      aliases: <String>['video_messages', 'round_videos', 'videomessages', 'video'],
+      aliases: <String>[
+        'video_messages',
+        'round_videos',
+        'videomessages',
+        'video',
+      ],
     ),
     (
       tag: 'animations',
@@ -282,6 +293,55 @@ class _StoragePageState extends State<StoragePage> {
     widget.store.clearAyuMediaCache();
   }
 
+  Widget _buildDistributionBar(
+    ExteraPalette p,
+    StorageStatsData detailed,
+    int ayuBytes,
+  ) {
+    final segments = <({Color color, int bytes})>[];
+    for (final cat in _kCategories) {
+      final stat = _findCategoryStat(detailed, cat.aliases);
+      final bytes = stat?.bytes ?? 0;
+      if (bytes > 0) {
+        segments.add((color: cat.color, bytes: bytes));
+      }
+    }
+    if (ayuBytes > 0) {
+      segments.add((color: const Color(0xFFEAA368), bytes: ayuBytes));
+    }
+
+    final total = segments.fold<int>(0, (acc, s) => acc + s.bytes);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(5),
+        child: SizedBox(
+          height: 8,
+          child: total <= 0
+              ? ColoredBox(
+                  color: p.isDark
+                      ? Colors.white.withValues(alpha: 0.08)
+                      : Colors.black.withValues(alpha: 0.07),
+                )
+              : Row(
+                  children: <Widget>[
+                    for (var i = 0; i < segments.length; i++) ...<Widget>[
+                      Expanded(
+                        flex: (segments[i].bytes * 1000 ~/ total).clamp(1, 1000),
+                        child: ColoredBox(
+                          color: segments[i].color,
+                          child: const SizedBox.expand(),
+                        ),
+                      ),
+                      if (i < segments.length - 1) const SizedBox(width: 2),
+                    ],
+                  ],
+                ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
@@ -295,6 +355,9 @@ class _StoragePageState extends State<StoragePage> {
         detailed.totalBytes > 0 ? detailed.totalBytes : st.totalBytes;
     final itemCount =
         detailed.filesCount > 0 ? detailed.filesCount : st.itemCount;
+    final ayuBytes = detailed.ayuCacheBytes > 0
+        ? detailed.ayuCacheBytes
+        : (ayu.mediaCacheMb * 1024 * 1024).round();
     final sizeIdx =
         _pendingSizeIdx ?? _sizeIndexFromBytes(detailed.cacheSizeLimitBytes);
     final ttlIdx =
@@ -310,9 +373,10 @@ class _StoragePageState extends State<StoragePage> {
         ),
         ExteraSectionCard(
           palette: p,
-          radius: cfg.sectionRadius,
+          radius: 20.0,
           dividerIndent: 60,
           children: <Widget>[
+            _buildDistributionBar(p, detailed, ayuBytes),
             ExteraSettingsRow(
               palette: p,
               fontFamily: widget.fontFamily,
@@ -362,7 +426,7 @@ class _StoragePageState extends State<StoragePage> {
         ),
         ExteraSectionCard(
           palette: p,
-          radius: cfg.sectionRadius,
+          radius: 20.0,
           dividerIndent: 60,
           children: <Widget>[
             for (final cat in _kCategories)
@@ -392,7 +456,8 @@ class _StoragePageState extends State<StoragePage> {
                     trailing: _ClearPill(
                       palette: p,
                       fontFamily: widget.fontFamily,
-                      enabled: bytes > 0 || count > 0 || detailed.categories.isEmpty,
+                      enabled:
+                          bytes > 0 || count > 0 || detailed.categories.isEmpty,
                       onTap: () => _clearCategory(
                         tag: effectiveTag,
                         numericTag: _numericTagForCategory(
@@ -415,7 +480,7 @@ class _StoragePageState extends State<StoragePage> {
         ),
         ExteraSectionCard(
           palette: p,
-          radius: cfg.sectionRadius,
+          radius: 20.0,
           dividerIndent: 16,
           children: <Widget>[
             ExteraSliderRow(
@@ -466,8 +531,8 @@ class _StoragePageState extends State<StoragePage> {
         ),
         ExteraSectionCard(
           palette: p,
-          radius: cfg.sectionRadius,
-          dividerIndent: 16,
+          radius: 20.0,
+          dividerIndent: 60,
           children: <Widget>[
             ExteraSettingsRow(
               palette: p,
@@ -503,9 +568,8 @@ class _ClearPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = palette;
     return ExteraTonalButton(
-      palette: p,
+      palette: palette,
       fontFamily: fontFamily,
       label: 'Clear',
       height: 30,

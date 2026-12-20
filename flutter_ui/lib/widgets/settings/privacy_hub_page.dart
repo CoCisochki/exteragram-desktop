@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../kit/extera_kit.dart';
+import '../../models/chat_models.dart';
 import '../../state/chat_store.dart';
 import '../../state/extera_config.dart';
 import '../../theme/extera_theme.dart';
@@ -32,17 +33,9 @@ class PrivacyPage extends StatefulWidget {
 }
 
 class _PrivacyPageState extends State<PrivacyPage> {
-  static const List<String> _privacyRuleKeys = <String>[
-    'phone_number',
-    'last_seen',
-    'profile_photo',
-    'forwards',
-    'calls',
-    'calls_p2p',
+  static const List<String> _extraRuleKeys = <String>[
     'invites',
-    'voices',
-    'about',
-    'birthday',
+    'calls_p2p',
     'added_by_phone',
   ];
 
@@ -76,12 +69,122 @@ class _PrivacyPageState extends State<PrivacyPage> {
       }
     }
     if (blocked.isEmpty) {
-      return 'Allow All';
+      return 'Everybody';
     }
     if (blocked.length == _giftTypes.length) {
-      return 'None Allowed';
+      return 'Nobody';
     }
     return '${blocked.length} Blocked';
+  }
+
+  String _messagesSummary(GlobalPrivacyState gp) {
+    if (gp.chargeStars > 0) {
+      return '${gp.chargeStars} Stars';
+    }
+    if (gp.requirePremium) {
+      return 'Contacts & Premium';
+    }
+    return 'Everybody';
+  }
+
+  Future<void> _openMessagesPrivacyDialog() async {
+    final p = widget.palette;
+    final cfg = widget.config;
+    final gp = widget.store.globalPrivacyState;
+    var requirePremium = gp.requirePremium;
+    var chargeStars = gp.chargeStars;
+
+    await showDialog<void>(
+      context: context,
+      barrierColor: Colors.black54,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => ExteraDialogShell(
+          palette: p,
+          config: cfg,
+          title: 'Messages',
+          fontFamily: widget.fontFamily,
+          width: 400,
+          maxHeight: 400,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 6, 14, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                ExteraSectionCard(
+                  palette: p,
+                  margin: EdgeInsets.zero,
+                  radius: 20.0,
+                  dividerIndent: 16,
+                  children: <Widget>[
+                    ExteraSettingsRow(
+                      palette: p,
+                      fontFamily: widget.fontFamily,
+                      title: 'Contacts and Premium Only',
+                      subtitle:
+                          'Only contacts and Premium users can message you first',
+                      switchValue: requirePremium,
+                      md3Controls: cfg.md3Controls,
+                      transitionMode: cfg.transitionMode,
+                      onSwitchChanged: (v) {
+                        setModalState(() => requirePremium = v);
+                        widget.store.globalPrivacyAction(<String, dynamic>{
+                          'action': 'set',
+                          'requirePremium': v,
+                        });
+                      },
+                    ),
+                    ExteraSettingsRow(
+                      palette: p,
+                      fontFamily: widget.fontFamily,
+                      title: 'Charge Stars for Messages',
+                      subtitle:
+                          'Require Telegram Stars per message from non-contacts',
+                      trailingText:
+                          chargeStars > 0 ? '$chargeStars Stars' : 'Off',
+                      onTap: () async {
+                        final res = await showExteraTextInputDialog(
+                          ctx,
+                          palette: p,
+                          config: cfg,
+                          fontFamily: widget.fontFamily,
+                          title: 'Messages Fee (Stars)',
+                          message:
+                              'Charge Telegram Stars per message from non-contacts (0 to disable).',
+                          initialValue: chargeStars > 0 ? '$chargeStars' : '',
+                          hintText: '0',
+                          confirmLabel: 'Save',
+                        );
+                        if (res == null || !mounted) {
+                          return;
+                        }
+                        final parsed = int.tryParse(res.trim());
+                        if (parsed == null || parsed < 0) {
+                          widget.store.showToast('Enter a valid Stars amount');
+                          return;
+                        }
+                        setModalState(() => chargeStars = parsed);
+                        widget.store.globalPrivacyAction(<String, dynamic>{
+                          'action': 'set',
+                          'chargeStars': parsed,
+                        });
+                      },
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                ExteraPrimaryButton(
+                  palette: p,
+                  fontFamily: widget.fontFamily,
+                  label: 'Done',
+                  onTap: () => Navigator.of(ctx).pop(),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _openDisallowedGiftsDialog() async {
@@ -110,7 +213,7 @@ class _PrivacyPageState extends State<PrivacyPage> {
                 ExteraSectionCard(
                   palette: p,
                   margin: EdgeInsets.zero,
-                  radius: cfg.sectionRadius,
+                  radius: 20.0,
                   dividerIndent: 16,
                   children: <Widget>[
                     for (final item in _giftTypes)
@@ -169,46 +272,43 @@ class _PrivacyPageState extends State<PrivacyPage> {
     );
   }
 
-  Future<void> _editMessagesFee(int currentStars) async {
-    final res = await showExteraTextInputDialog(
-      context,
-      palette: widget.palette,
-      config: widget.config,
-      fontFamily: widget.fontFamily,
-      title: 'Messages Fee (Stars)',
-      message: 'Charge Telegram Stars per message from non-contacts (0 to disable).',
-      initialValue: currentStars > 0 ? '$currentStars' : '',
-      hintText: '0',
-      confirmLabel: 'Save',
-    );
-    if (res == null || !mounted) {
-      return;
-    }
-    final parsed = int.tryParse(res.trim());
-    if (parsed == null || parsed < 0) {
-      widget.store.showToast('Enter a valid Stars amount');
-      return;
-    }
-    widget.store.globalPrivacyAction(<String, dynamic>{
-      'action': 'set',
-      'chargeStars': parsed,
-    });
-  }
-
   String _ttlLabel(int sec) {
     if (sec <= 0) {
       return 'Off';
     }
     if (sec <= 86400) {
-      return '1 Day';
+      return '1d';
     }
     if (sec <= 604800) {
-      return '1 Week';
+      return '1w';
     }
     if (sec <= 2678400) {
-      return '1 Month';
+      return '1m';
     }
-    return '1 Year';
+    return '1y';
+  }
+
+  Widget _securityIcon(String name, ExteraPalette p) {
+    return SizedBox(
+      width: 34,
+      height: 32,
+      child: Center(
+        child: SolarIcon(name, size: 22, color: p.iconSecondary),
+      ),
+    );
+  }
+
+  Widget _ruleRow({
+    required String keyId,
+    required ExteraPalette p,
+  }) {
+    return ExteraSettingsRow(
+      palette: p,
+      fontFamily: widget.fontFamily,
+      title: privacyRuleTitle(keyId),
+      trailingText: widget.store.privacyRuleFor(keyId).summaryLabel,
+      onTap: () => widget.onOpenPrivacyRule?.call(keyId),
+    );
   }
 
   @override
@@ -222,8 +322,10 @@ class _PrivacyPageState extends State<PrivacyPage> {
     final sensitive = widget.store.sensitiveContentState;
     final gp = widget.store.globalPrivacyState;
     final ttlSec = widget.store.privacyTtl.historyTtlSec;
-    final hasTwoStep = widget.store.cloudPassword.hasPassword;
+    final cloudPwd = widget.store.cloudPassword;
+    final hasTwoStep = cloudPwd.hasPassword;
     final hasPasscode = widget.store.passcodeState.hasPasscode;
+    final loginEmailPattern = cloudPwd.loginEmailPattern.trim();
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(0, 66, 0, 24),
@@ -235,13 +337,13 @@ class _PrivacyPageState extends State<PrivacyPage> {
         ),
         ExteraSectionCard(
           palette: p,
-          radius: cfg.sectionRadius,
-          dividerIndent: 58,
+          radius: 20.0,
+          dividerIndent: 64,
           children: <Widget>[
             ExteraSettingsRow(
               palette: p,
               fontFamily: widget.fontFamily,
-              icon: 'two_step',
+              leading: _securityIcon('two_step', p),
               title: 'Two-Step Verification',
               trailingText: hasTwoStep ? 'On' : 'Off',
               onTap: () =>
@@ -250,7 +352,7 @@ class _PrivacyPageState extends State<PrivacyPage> {
             ExteraSettingsRow(
               palette: p,
               fontFamily: widget.fontFamily,
-              icon: 'autodelete',
+              leading: _securityIcon('autodelete', p),
               title: 'Auto-Delete Messages',
               trailingText: _ttlLabel(ttlSec),
               onTap: () => widget.onNavigate(SettingsPageId.autoDeleteTtl),
@@ -258,7 +360,7 @@ class _PrivacyPageState extends State<PrivacyPage> {
             ExteraSettingsRow(
               palette: p,
               fontFamily: widget.fontFamily,
-              icon: 'privacy',
+              leading: _securityIcon('privacy', p),
               title: 'Passcode Lock',
               trailingText: hasPasscode ? 'On' : 'Off',
               onTap: () => widget.onNavigate(SettingsPageId.passcodeLock),
@@ -266,38 +368,61 @@ class _PrivacyPageState extends State<PrivacyPage> {
             ExteraSettingsRow(
               palette: p,
               fontFamily: widget.fontFamily,
-              icon: 'block',
+              leading: _securityIcon('settings_privacy', p),
+              title: 'Passkeys',
+              trailingText: '$passkeysCount',
+              onTap: () => widget.onNavigate(SettingsPageId.passkeys),
+            ),
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: widget.fontFamily,
+              leading: _securityIcon('settings_account', p),
+              title: 'Login Email',
+              trailing: loginEmailPattern.isNotEmpty
+                  ? Text(
+                      loginEmailPattern,
+                      style: TextStyle(
+                        color: p.accent,
+                        fontSize: 14.0,
+                        fontWeight: FontWeight.w500,
+                        fontFamily: widget.fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    )
+                  : Container(
+                      width: 18,
+                      height: 7,
+                      decoration: BoxDecoration(
+                        color: p.textSecondary.withValues(alpha: 0.28),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                    ),
+              onTap: () =>
+                  widget.onNavigate(SettingsPageId.twoStepVerification),
+            ),
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: widget.fontFamily,
+              leading: _securityIcon('stop_hand', p),
               title: 'Blocked Users',
-              trailingText: blockedCount > 0 ? '$blockedCount' : 'None',
+              trailingText: '$blockedCount',
               onTap: () => widget.onNavigate(SettingsPageId.blockedUsers),
             ),
             ExteraSettingsRow(
               palette: p,
               fontFamily: widget.fontFamily,
-              icon: 'settings_devices',
+              leading: _securityIcon('devices', p),
               title: 'Devices',
-              trailingText: sessionsCount > 0 ? '$sessionsCount' : null,
-              trailing: sessionsCount > 0
-                  ? null
-                  : SolarIcon('chevron_right',
-                      size: 17, color: p.textSecondary),
+              trailingText: '$sessionsCount',
               onTap: () => widget.onNavigate(SettingsPageId.sessions),
             ),
             ExteraSettingsRow(
               palette: p,
               fontFamily: widget.fontFamily,
-              icon: 'link',
+              leading: _securityIcon('link', p),
               title: 'Connected Websites',
-              trailingText: websitesCount > 0 ? '$websitesCount' : 'None',
+              trailingText: '$websitesCount',
               onTap: () => widget.onNavigate(SettingsPageId.websites),
-            ),
-            ExteraSettingsRow(
-              palette: p,
-              fontFamily: widget.fontFamily,
-              icon: 'two_step',
-              title: 'Passkeys',
-              trailingText: passkeysCount > 0 ? '$passkeysCount' : 'None',
-              onTap: () => widget.onNavigate(SettingsPageId.passkeys),
             ),
           ],
         ),
@@ -314,17 +439,32 @@ class _PrivacyPageState extends State<PrivacyPage> {
         ),
         ExteraSectionCard(
           palette: p,
-          radius: cfg.sectionRadius,
+          radius: 20.0,
           dividerIndent: 16,
           children: <Widget>[
-            for (final key in _privacyRuleKeys)
-              ExteraSettingsRow(
-                palette: p,
-                fontFamily: widget.fontFamily,
-                title: privacyRuleTitle(key),
-                trailingText: widget.store.privacyRuleFor(key).summaryLabel,
-                onTap: () => widget.onOpenPrivacyRule?.call(key),
-              ),
+            _ruleRow(keyId: 'phone_number', p: p),
+            _ruleRow(keyId: 'last_seen', p: p),
+            _ruleRow(keyId: 'profile_photo', p: p),
+            _ruleRow(keyId: 'forwards', p: p),
+            _ruleRow(keyId: 'calls', p: p),
+            _ruleRow(keyId: 'voices', p: p),
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: widget.fontFamily,
+              title: 'Messages',
+              trailingText: _messagesSummary(gp),
+              onTap: _openMessagesPrivacyDialog,
+            ),
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: widget.fontFamily,
+              title: 'Gifts',
+              trailingText: _disallowedGiftsSummary(gp.disallowedGifts),
+              onTap: _openDisallowedGiftsDialog,
+            ),
+            _ruleRow(keyId: 'about', p: p),
+            _ruleRow(keyId: 'birthday', p: p),
+            for (final key in _extraRuleKeys) _ruleRow(keyId: key, p: p),
           ],
         ),
         ExteraSectionHeader(
@@ -334,13 +474,13 @@ class _PrivacyPageState extends State<PrivacyPage> {
         ),
         ExteraSectionCard(
           palette: p,
-          radius: cfg.sectionRadius,
-          dividerIndent: 58,
+          radius: 20.0,
+          dividerIndent: 64,
           children: <Widget>[
             ExteraSettingsRow(
               palette: p,
               fontFamily: widget.fontFamily,
-              icon: 'archive',
+              leading: _securityIcon('archive', p),
               title: 'Archive and Mute New Non-Contacts',
               switchValue: widget.store.archiveAndMute,
               md3Controls: cfg.md3Controls,
@@ -350,7 +490,7 @@ class _PrivacyPageState extends State<PrivacyPage> {
             ExteraSettingsRow(
               palette: p,
               fontFamily: widget.fontFamily,
-              icon: 'unmute',
+              leading: _securityIcon('unmute', p),
               title: 'Unarchive on New Message',
               subtitle: 'Move unmuted archived chats back to the main list',
               switchValue: gp.unarchiveOnNew != 0,
@@ -363,49 +503,28 @@ class _PrivacyPageState extends State<PrivacyPage> {
                 },
               ),
             ),
-            ExteraSettingsRow(
-              palette: p,
-              fontFamily: widget.fontFamily,
-              icon: 'settings_premium',
-              title: 'Messages Require Premium',
-              subtitle: 'Only contacts and Premium users can message you first',
-              switchValue: gp.requirePremium,
-              md3Controls: cfg.md3Controls,
-              transitionMode: cfg.transitionMode,
-              onSwitchChanged: (v) => widget.store.globalPrivacyAction(
-                <String, dynamic>{
-                  'action': 'set',
-                  'requirePremium': v,
-                },
-              ),
-            ),
-            ExteraSettingsRow(
-              palette: p,
-              fontFamily: widget.fontFamily,
-              icon: 'settings_stars',
-              title: 'Messages Fee',
-              subtitle: 'Charge Stars per message from unknown users',
-              trailingText: gp.chargeStars > 0
-                  ? '${gp.chargeStars} Stars'
-                  : 'Off',
-              onTap: () => _editMessagesFee(gp.chargeStars),
-            ),
           ],
         ),
+        ExteraSectionCaption(
+          text:
+              'Automatically archive and mute incoming chats from people not in your contacts.',
+          palette: p,
+          fontFamily: widget.fontFamily,
+        ),
         ExteraSectionHeader(
-          title: 'Global Privacy & Gifts',
+          title: 'Global Privacy',
           palette: p,
           fontFamily: widget.fontFamily,
         ),
         ExteraSectionCard(
           palette: p,
-          radius: cfg.sectionRadius,
-          dividerIndent: 58,
+          radius: 20.0,
+          dividerIndent: 64,
           children: <Widget>[
             ExteraSettingsRow(
               palette: p,
               fontFamily: widget.fontFamily,
-              icon: 'eye_off',
+              leading: _securityIcon('eye_off', p),
               title: 'Hide Read Time',
               subtitle: 'Hide when you read messages from other users',
               switchValue: gp.hideReadTime,
@@ -418,10 +537,15 @@ class _PrivacyPageState extends State<PrivacyPage> {
             ExteraSettingsRow(
               palette: p,
               fontFamily: widget.fontFamily,
-              icon: 'gift',
-              title: 'Disallowed Gift Types',
-              trailingText: _disallowedGiftsSummary(gp.disallowedGifts),
-              onTap: _openDisallowedGiftsDialog,
+              leading: _securityIcon('calls', p),
+              title: 'Hide Phone Number',
+              subtitle: 'Mask your number in settings and navigation drawer',
+              switchValue: cfg.hidePhoneNumber,
+              md3Controls: cfg.md3Controls,
+              transitionMode: cfg.transitionMode,
+              onSwitchChanged: (v) => widget.store.updateConfig(
+                (c) => c.copyWith(hidePhoneNumber: v),
+              ),
             ),
           ],
         ),
@@ -432,8 +556,8 @@ class _PrivacyPageState extends State<PrivacyPage> {
         ),
         ExteraSectionCard(
           palette: p,
-          radius: cfg.sectionRadius,
-          dividerIndent: 58,
+          radius: 20.0,
+          dividerIndent: 64,
           children: <Widget>[
             AnimatedOpacity(
               opacity: sensitive.canChange ? 1.0 : 0.52,
@@ -441,7 +565,7 @@ class _PrivacyPageState extends State<PrivacyPage> {
               child: ExteraSettingsRow(
                 palette: p,
                 fontFamily: widget.fontFamily,
-                icon: 'eye',
+                leading: _securityIcon('eye', p),
                 title: 'Disable Filtering',
                 subtitle: sensitive.canChange
                     ? 'Display sensitive media in public channels on all devices'
@@ -452,33 +576,6 @@ class _PrivacyPageState extends State<PrivacyPage> {
                 onSwitchChanged: sensitive.canChange
                     ? (v) => widget.store.sensitiveContentAction(1, enabled: v)
                     : null,
-              ),
-            ),
-          ],
-        ),
-        ExteraSectionCaption(
-          text:
-              'Automatically archive and mute incoming chats from people not in your contacts.',
-          palette: p,
-          fontFamily: widget.fontFamily,
-        ),
-        const SizedBox(height: 8),
-        ExteraSectionCard(
-          palette: p,
-          radius: cfg.sectionRadius,
-          dividerIndent: 58,
-          children: <Widget>[
-            ExteraSettingsRow(
-              palette: p,
-              fontFamily: widget.fontFamily,
-              icon: 'eye_off',
-              title: 'Hide Phone Number',
-              subtitle: 'Mask your number in settings and navigation drawer',
-              switchValue: cfg.hidePhoneNumber,
-              md3Controls: cfg.md3Controls,
-              transitionMode: cfg.transitionMode,
-              onSwitchChanged: (v) => widget.store.updateConfig(
-                (c) => c.copyWith(hidePhoneNumber: v),
               ),
             ),
           ],
@@ -531,7 +628,7 @@ class _BlockedUsersPageState extends State<BlockedUsersPage> {
         ),
         ExteraSectionCard(
           palette: p,
-          radius: cfg.sectionRadius,
+          radius: 20.0,
           dividerIndent: 68,
           children: peers.isEmpty
               ? <Widget>[
@@ -542,7 +639,11 @@ class _BlockedUsersPageState extends State<BlockedUsersPage> {
                     ),
                     child: Row(
                       children: <Widget>[
-                        SolarIcon('block', size: 20, color: p.textSecondary),
+                        SolarIcon(
+                          'stop_hand',
+                          size: 22,
+                          color: p.iconSecondary,
+                        ),
                         const SizedBox(width: 12),
                         Text(
                           'No blocked users.',
@@ -576,13 +677,15 @@ class _BlockedUsersPageState extends State<BlockedUsersPage> {
                       palette: p,
                       fontFamily: widget.fontFamily,
                       label: 'Unblock',
-                      height: 32,
-                      radius: 10,
+                      height: 30,
+                      radius: 999,
                       expanded: false,
-                      onTap: () {
-                        widget.store.setPeerBlocked(b.peerId, false);
-                        widget.store.showToast('Unblocked ${b.title}');
-                      },
+                      onTap: b.peerId != 0
+                          ? () {
+                              widget.store.setPeerBlocked(b.peerId, false);
+                              widget.store.showToast('Unblocked ${b.title}');
+                            }
+                          : null,
                     ),
                   );
                 }).toList(growable: false),
@@ -658,7 +761,6 @@ class _AutoDeleteTtlPageState extends State<AutoDeleteTtlPage> {
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
-    final cfg = widget.config;
     final historySec = widget.store.privacyTtl.historyTtlSec;
     final accountDays = _localAccountTtlDays ??
         _normalizeAccountDays(widget.store.privacyTtl.accountTtlDays);
@@ -673,7 +775,7 @@ class _AutoDeleteTtlPageState extends State<AutoDeleteTtlPage> {
         ),
         ExteraSectionCard(
           palette: p,
-          radius: cfg.sectionRadius,
+          radius: 20.0,
           dividerIndent: 16,
           children: _historyOptions.map((opt) {
             final selected = historySec == opt.sec;
@@ -708,7 +810,7 @@ class _AutoDeleteTtlPageState extends State<AutoDeleteTtlPage> {
         ),
         ExteraSectionCard(
           palette: p,
-          radius: cfg.sectionRadius,
+          radius: 20.0,
           showDividers: false,
           padding: const EdgeInsets.all(12),
           children: <Widget>[

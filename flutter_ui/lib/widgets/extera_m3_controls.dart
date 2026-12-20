@@ -7,12 +7,11 @@ import '../theme/extera_theme.dart';
 import 'glass_surface.dart';
 import 'solar_icon.dart';
 
-/// Material 3 Expressive Switch matching `SwitchUiHelper.java` from exteraGram-new:
-/// - `0.8125x` scale of M3 52x32dp -> `42.25 x 26.0 dp` track
-/// - Unchecked outline stroke `1.625 dp`
-/// - Thumb: `13dp` unchecked -> `19.5dp` checked -> `22.75dp` pressed
+/// Material 3 Expressive Switch matching `phone_08_appearance_1.png`:
+/// - `50 x 30 dp` compact pill
+/// - Unchecked dark hollow track with `1.6 px` muted outline (`#6E747E`) + clean solid round thumb
+/// - Checked vibrant accent track (`#3390EC` / `palette.accent`) with crisp clean thumb
 /// - Spring physics (`damping = 0.65, stiffness = 510`) + squash-stretch pill morph
-/// - Animated check <-> cross vector inside thumb
 /// - Legacy Telegram thin-track switch when `md3 == false`
 class ExteraM3Switch extends StatefulWidget {
   const ExteraM3Switch({
@@ -20,7 +19,7 @@ class ExteraM3Switch extends StatefulWidget {
     required this.palette,
     required this.value,
     this.md3 = true,
-    this.drawIcon = true,
+    this.drawIcon = false,
     this.transitionMode = TransitionMode.spring,
     this.onChanged,
   });
@@ -99,8 +98,8 @@ class _ExteraM3SwitchState extends State<ExteraM3Switch>
   @override
   Widget build(BuildContext context) {
     final switchBody = SizedBox(
-      width: widget.md3 ? 44.0 : 40.0,
-      height: widget.md3 ? 28.0 : 24.0,
+      width: widget.md3 ? 50.0 : 40.0,
+      height: widget.md3 ? 30.0 : 24.0,
       child: AnimatedBuilder(
         animation: Listenable.merge(<Listenable>[_toggleCtrl, _pressCtrl]),
         builder: (context, _) {
@@ -166,9 +165,8 @@ class _ExteraSwitchPainter extends CustomPainter {
       return;
     }
 
-    const scale = 26.0 / 32.0; // 0.8125
-    const trackW = 52.0 * scale; // 42.25
-    const trackH = 32.0 * scale; // 26.0
+    const trackW = 50.0;
+    const trackH = 30.0;
     final left = (size.width - trackW) * 0.5;
     final top = (size.height - trackH) * 0.5;
     final trackRect = Rect.fromLTWH(left, top, trackW, trackH);
@@ -179,26 +177,30 @@ class _ExteraSwitchPainter extends CustomPainter {
 
     final isDark = palette.isDark;
     final uncheckedTrack = isDark
-        ? Color.lerp(palette.settingsCard, Colors.white, 0.08)!
-        : Color.lerp(palette.settingsCanvas, Colors.black, 0.06)!;
-    final checkedTrack = palette.accent;
+        ? Color.lerp(palette.settingsCard, Colors.white, 0.06)!
+        : Color.lerp(palette.settingsCanvas, Colors.black, 0.04)!;
+    final checkedTrack = isDark
+        ? Color.lerp(palette.accent, const Color(0xFF3390EC), 0.35)!
+        : palette.accent;
     final trackColor = Color.lerp(uncheckedTrack, checkedTrack, p01)!;
 
-    final outlineColor = palette.textSecondary.withValues(alpha: 0.72);
+    final outlineColor = isDark
+        ? const Color(0xFF6E747E)
+        : palette.textSecondary.withValues(alpha: 0.65);
     final uncheckedThumb = isDark
-        ? Color.lerp(palette.textSecondary, Colors.white, 0.28)!
-        : Color.lerp(palette.textSecondary, Colors.black, 0.10)!;
-    final checkedThumb = isDark
-        ? Color.lerp(palette.windowBg, Colors.black, 0.25)!
+        ? const Color(0xFF8E949E)
+        : palette.textSecondary.withValues(alpha: 0.85);
+    final checkedThumb = checkedTrack.computeLuminance() > 0.55
+        ? const Color(0xFF0E1621)
         : Colors.white;
     final thumbColor = Color.lerp(uncheckedThumb, checkedThumb, p01)!;
 
     // 1. Track fill
     canvas.drawRRect(trackRRect, Paint()..color = trackColor);
 
-    // 2. Unchecked border outline (`1.625dp`)
+    // 2. Unchecked border outline (`1.6px`)
     if (p01 < 0.99) {
-      const strokeW = 2.0 * scale;
+      const strokeW = 1.6;
       final strokePaint = Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = strokeW
@@ -212,15 +214,15 @@ class _ExteraSwitchPainter extends CustomPainter {
       );
     }
 
-    // 3. Thumb center X & squash-stretch pill morph (`SwitchUiHelper`)
-    const travelHalf = 10.0 * scale;
+    // 3. Thumb center X & squash-stretch pill morph
+    const travelHalf = 10.0;
     final cx = size.width * 0.5 + (progress * 2.0 - 1.0) * travelHalf;
     final cy = size.height * 0.5;
 
-    final baseUncheckedR = (drawIcon ? 12.0 : 8.0) * scale;
-    const baseCheckedR = 12.0 * scale;
-    const morphMidR = 11.0 * scale;
-    const maxSpan = 5.0 * scale;
+    const baseUncheckedR = 7.5;
+    const baseCheckedR = 10.5;
+    const morphMidR = 9.5;
+    const maxSpan = 4.2;
 
     final motionTime = math.acos(1.0 - 2.0 * p01) / math.pi;
     final morphTime = checkedTarget ? motionTime : (1.0 - motionTime);
@@ -231,7 +233,8 @@ class _ExteraSwitchPainter extends CustomPainter {
     double thumbR;
     double span;
     if (morphTime < morphSplit) {
-      final t = Curves.easeInOut.transform((morphTime / morphSplit).clamp(0.0, 1.0));
+      final t =
+          Curves.easeInOut.transform((morphTime / morphSplit).clamp(0.0, 1.0));
       thumbR = uiLerp(fromR, morphMidR, t);
       span = uiLerp(0.0, maxSpan, t);
     } else {
@@ -243,12 +246,12 @@ class _ExteraSwitchPainter extends CustomPainter {
     }
 
     if (pressed > 0.001) {
-      thumbR = uiLerp(thumbR, 14.0 * scale, pressed);
+      thumbR = uiLerp(thumbR, 12.0, pressed);
       span *= (1.0 - pressed);
     } else if (hovered) {
       canvas.drawCircle(
         Offset(cx, cy),
-        16.25 * scale,
+        15.0,
         Paint()..color = palette.accent.withValues(alpha: 0.08),
       );
     }
@@ -264,25 +267,25 @@ class _ExteraSwitchPainter extends CustomPainter {
       Paint()..color = thumbColor,
     );
 
-    // 4. Morphing cross <-> check icon inside thumb (`drawIconType == 1`)
-    if (drawIcon) {
-      const unit = (16.0 / 24.0) * scale; // 0.54167dp per 24x24 grid unit
+    // 4. Optional subtle checkmark only when checked (never an `×` glyph on OFF)
+    if (drawIcon && p01 > 0.25) {
+      final checkAlpha = ((p01 - 0.25) / 0.75).clamp(0.0, 1.0);
+      const unit = 0.56;
       final iconPaint = Paint()
-        ..color = trackColor
+        ..color = trackColor.withValues(alpha: checkAlpha)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.0 * unit
-        ..strokeCap = StrokeCap.round;
+        ..strokeWidth = 2.1 * unit
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round;
 
       Offset mapPt(double gx, double gy) =>
           Offset(cx + (gx - 12.0) * unit, cy + (gy - 12.0) * unit);
 
-      final a1 = Offset.lerp(mapPt(6.0, 6.0), mapPt(4.5, 13.1), p01)!;
-      final a2 = Offset.lerp(mapPt(18.0, 18.0), mapPt(9.0, 17.6), p01)!;
-      final b1 = Offset.lerp(mapPt(6.0, 18.0), mapPt(9.0, 17.6), p01)!;
-      final b2 = Offset.lerp(mapPt(18.0, 6.0), mapPt(19.8, 6.8), p01)!;
-
-      canvas.drawLine(a1, a2, iconPaint);
-      canvas.drawLine(b1, b2, iconPaint);
+      final path = Path()
+        ..moveTo(mapPt(5.5, 12.5).dx, mapPt(5.5, 12.5).dy)
+        ..lineTo(mapPt(10.0, 16.8).dx, mapPt(10.0, 16.8).dy)
+        ..lineTo(mapPt(18.6, 7.6).dx, mapPt(18.6, 7.6).dy);
+      canvas.drawPath(path, iconPaint);
     }
   }
 
@@ -329,12 +332,11 @@ class _ExteraSwitchPainter extends CustomPainter {
   }
 }
 
-/// Material 3 Slider matching `MaterialSliderUiHelper` + `AltSeekbar` from
-/// `exteraGram-new` v13.4.6:
-/// - `8dp` track height (`4dp` outer / `2dp` inner corners facing thumb gap)
-/// - `3 x 24dp` vertical pill handle shrinking to `1.5 x 24dp` on press
-/// - `6dp` clear gap on each side of handle
-/// - Zero halo circle & zero stop indicator dot
+/// Material 3 Slider matching `phone_05` / `phone_08` / `phone_10`:
+/// - `6dp` rounded accent bar (`3dp` outer / `2dp` inner corners facing thumb gap)
+/// - `4 x 24dp` vertical pill handle (`2.5 x 24dp` on press)
+/// - `5dp` clear gap splitting active & inactive tracks
+/// - Optional accent value text on right (`fontWeight: w500`)
 class ExteraM3Slider extends StatefulWidget {
   const ExteraM3Slider({
     super.key,
@@ -344,6 +346,8 @@ class ExteraM3Slider extends StatefulWidget {
     required this.max,
     this.divisions,
     this.md3 = true,
+    this.valueText,
+    this.fontFamily,
     required this.onChanged,
   });
 
@@ -353,6 +357,8 @@ class ExteraM3Slider extends StatefulWidget {
   final double max;
   final int? divisions;
   final bool md3;
+  final String? valueText;
+  final String? fontFamily;
   final ValueChanged<double> onChanged;
 
   @override
@@ -380,7 +386,7 @@ class _ExteraM3SliderState extends State<ExteraM3Slider> {
             .clamp(0.0, 1.0)
         : 0.0;
 
-    return MouseRegion(
+    final sliderTrack = MouseRegion(
       cursor: SystemMouseCursors.click,
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -402,7 +408,7 @@ class _ExteraM3SliderState extends State<ExteraM3Slider> {
             },
             onTapUp: (_) => setState(() => _dragging = false),
             child: SizedBox(
-              height: 36,
+              height: 32,
               width: double.infinity,
               child: CustomPaint(
                 painter: _ExteraSliderPainter(
@@ -417,6 +423,27 @@ class _ExteraM3SliderState extends State<ExteraM3Slider> {
           );
         },
       ),
+    );
+
+    if (widget.valueText == null || widget.valueText!.isEmpty) {
+      return sliderTrack;
+    }
+
+    return Row(
+      children: <Widget>[
+        Expanded(child: sliderTrack),
+        const SizedBox(width: 12),
+        Text(
+          widget.valueText!,
+          style: TextStyle(
+            color: widget.palette.accent,
+            fontSize: 13.5,
+            fontWeight: FontWeight.w500,
+            fontFamily: widget.fontFamily,
+            fontFamilyFallback: ExteraTypography.fallbackChain,
+          ),
+        ),
+      ],
     );
   }
 }
@@ -469,12 +496,12 @@ class _ExteraSliderPainter extends CustomPainter {
       return;
     }
 
-    const trackH = 8.0;
-    const outerR = Radius.circular(4.0);
+    const trackH = 6.0;
+    const outerR = Radius.circular(3.0);
     const innerR = Radius.circular(2.0);
-    final handleW = dragging ? 1.5 : 3.0;
+    final handleW = dragging ? 2.5 : 4.0;
     const handleH = 24.0;
-    const gap = 6.0;
+    const gap = 5.0;
 
     final activeEnd = (hx - handleW * 0.5 - gap).clamp(left, right);
     final inactiveStart = (hx + handleW * 0.5 + gap).clamp(left, right);

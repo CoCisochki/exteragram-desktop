@@ -29,17 +29,17 @@ class ExteraSectionHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final effectivePadding = padding ??
         (separatedHeaders
-            ? const EdgeInsets.fromLTRB(28, 16, 24, 6)
-            : const EdgeInsets.fromLTRB(28, 8, 24, 4));
+            ? const EdgeInsets.fromLTRB(20, 14, 20, 8)
+            : const EdgeInsets.fromLTRB(20, 8, 20, 4));
     return Padding(
       padding: effectivePadding,
       child: Text(
         title,
         style: TextStyle(
           color: palette.accent,
-          fontSize: 13.0,
+          fontSize: 13.5,
           fontWeight: FontWeight.w500,
-          letterSpacing: 0.1,
+          letterSpacing: 0.0,
           fontFamily: fontFamily,
           fontFamilyFallback: ExteraTypography.fallbackChain,
         ),
@@ -90,7 +90,7 @@ class ExteraSectionCard extends StatelessWidget {
     this.margin = const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
     this.radius = 20.0,
     this.showDividers = true,
-    this.dividerIndent = 58.0,
+    this.dividerIndent = 68.0,
     this.backgroundColor,
     this.padding = EdgeInsets.zero,
   });
@@ -110,9 +110,8 @@ class ExteraSectionCard extends StatelessWidget {
     if (visible.isEmpty) {
       return const SizedBox.shrink();
     }
-    final dividerColor = palette.divider.withValues(
-      alpha: palette.isDark ? 0.36 : 0.72,
-    );
+    final dividerColor = (palette.isDark ? Colors.white : Colors.black)
+        .withValues(alpha: 0.05);
     final spaced = <Widget>[];
     for (var i = 0; i < visible.length; i++) {
       spaced.add(visible[i]);
@@ -146,7 +145,7 @@ class ExteraSectionCard extends StatelessWidget {
   }
 }
 
-/// Colored settings icon badge matching `scrcpy_initial` / `phone_devices`.
+/// Colored settings icon badge matching `phone_01_settings_top.png`.
 class ExteraIconBadge extends StatelessWidget {
   const ExteraIconBadge({
     super.key,
@@ -154,8 +153,8 @@ class ExteraIconBadge extends StatelessWidget {
     required this.color,
     required this.palette,
     this.style = SettingsIconStyle.classicSquircle,
-    this.size = 30.0,
-    this.iconSize = 21.0,
+    this.size = 28.0,
+    this.iconSize = 17.5,
   });
 
   final String icon;
@@ -181,15 +180,8 @@ class ExteraIconBadge extends StatelessWidget {
       width: size,
       height: size,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(isCircle ? size / 2 : 9.0),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: <Color>[
-            Color.lerp(color, Colors.white, 0.14) ?? color,
-            color,
-          ],
-        ),
+        color: color,
+        borderRadius: BorderRadius.circular(isCircle ? size / 2 : 8.5),
       ),
       child: Center(
         child: SolarIcon(icon, size: iconSize, color: Colors.white),
@@ -211,6 +203,7 @@ class ExteraSettingsRow extends StatefulWidget {
     this.iconColor,
     this.trailingText,
     this.trailing,
+    this.showChevron = false,
     this.switchValue,
     this.onSwitchChanged,
     this.splitSwitch = false,
@@ -233,6 +226,7 @@ class ExteraSettingsRow extends StatefulWidget {
   final Color? iconColor;
   final String? trailingText;
   final Widget? trailing;
+  final bool showChevron;
   final bool? switchValue;
   final ValueChanged<bool>? onSwitchChanged;
   final bool splitSwitch;
@@ -251,6 +245,7 @@ class ExteraSettingsRow extends StatefulWidget {
 
 class _ExteraSettingsRowState extends State<ExteraSettingsRow> {
   bool _hovered = false;
+  bool _pressed = false;
 
   @override
   Widget build(BuildContext context) {
@@ -264,8 +259,8 @@ class _ExteraSettingsRowState extends State<ExteraSettingsRow> {
     Widget? leadingWidget = widget.leading;
     if (leadingWidget == null && widget.icon != null) {
       leadingWidget = SizedBox(
-        width: 30,
-        height: 30,
+        width: 28,
+        height: 28,
         child: Center(
           child: SolarIcon(
             widget.icon!,
@@ -276,15 +271,22 @@ class _ExteraSettingsRowState extends State<ExteraSettingsRow> {
       );
     }
 
+    final rowBg = _pressed
+        ? p.selectedRowSoft
+        : (_hovered ? p.hoverRow : Colors.transparent);
+
     return MouseRegion(
       cursor: (effectiveTap != null || widget.onSwitchChanged != null)
           ? SystemMouseCursors.click
           : SystemMouseCursors.basic,
       onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
+      onExit: (_) => setState(() {
+        _hovered = false;
+        _pressed = false;
+      }),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 110),
-        color: _hovered ? p.hoverRow : Colors.transparent,
+        color: rowBg,
         child: ConstrainedBox(
           constraints: BoxConstraints(minHeight: widget.minHeight),
           child: Row(
@@ -292,6 +294,15 @@ class _ExteraSettingsRowState extends State<ExteraSettingsRow> {
               Expanded(
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
+                  onTapDown: effectiveTap == null
+                      ? null
+                      : (_) => setState(() => _pressed = true),
+                  onTapUp: effectiveTap == null
+                      ? null
+                      : (_) => setState(() => _pressed = false),
+                  onTapCancel: effectiveTap == null
+                      ? null
+                      : () => setState(() => _pressed = false),
                   onTap: effectiveTap,
                   onLongPress: widget.onLongPress,
                   child: Padding(
@@ -349,7 +360,7 @@ class _ExteraSettingsRowState extends State<ExteraSettingsRow> {
                             widget.trailingText!,
                             style: TextStyle(
                               color: p.accent,
-                              fontSize: 14.0,
+                              fontSize: 14.5,
                               fontWeight: FontWeight.w500,
                               fontFamily: widget.fontFamily,
                               fontFamilyFallback:
@@ -360,6 +371,14 @@ class _ExteraSettingsRowState extends State<ExteraSettingsRow> {
                         if (widget.trailing != null && !hasSwitch) ...<Widget>[
                           const SizedBox(width: 10),
                           widget.trailing!,
+                        ],
+                        if (widget.showChevron && !hasSwitch) ...<Widget>[
+                          const SizedBox(width: 8),
+                          SolarIcon(
+                            'chevron_right',
+                            size: 17,
+                            color: p.textMuted,
+                          ),
                         ],
                       ],
                     ),
@@ -951,7 +970,9 @@ class ExteraGlassHeader extends StatelessWidget {
     this.onBack,
     this.onClose,
     this.trailingActions = const <Widget>[],
-    this.height = 58.0,
+    this.height = 72.0,
+    this.titleOpacity = 1.0,
+    this.scrollOffset = 0.0,
   });
 
   final ExteraPalette palette;
@@ -962,6 +983,8 @@ class ExteraGlassHeader extends StatelessWidget {
   final VoidCallback? onClose;
   final List<Widget> trailingActions;
   final double height;
+  final double titleOpacity;
+  final double scrollOffset;
 
   Widget _pillButton({
     required String icon,
@@ -981,8 +1004,8 @@ class ExteraGlassHeader extends StatelessWidget {
                   palette.settingsCard)
               : Colors.white,
           borderRadius: BorderRadius.circular(20),
-          width: 38,
-          height: 38,
+          width: 40,
+          height: 40,
           child: Center(
             child: SolarIcon(icon, size: 19, color: palette.iconPrimary),
           ),
@@ -994,63 +1017,76 @@ class ExteraGlassHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final useBlur = config.headerBlurStyle != HeaderBlurStyle.solid;
+    final useBlur =
+        config.headerBlurStyle != HeaderBlurStyle.solid && scrollOffset > 4.0;
     return SizedBox(
       height: height,
       child: Stack(
         fit: StackFit.expand,
         children: <Widget>[
           IgnorePointer(
-            child: ClipRect(
-              child: Stack(
-                fit: StackFit.expand,
-                children: <Widget>[
-                  if (useBlur)
-                    BackdropFilter(
-                      filter: ui.ImageFilter.blur(
-                        sigmaX: 16.0,
-                        sigmaY: 16.0,
-                        tileMode: TileMode.clamp,
-                      ),
-                      child: const SizedBox.expand(),
-                    ),
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        stops: const <double>[0.0, 0.72, 1.0],
-                        colors: <Color>[
-                          palette.settingsCanvas,
-                          palette.settingsCanvas.withValues(alpha: 0.88),
-                          palette.settingsCanvas.withValues(alpha: 0.0),
-                        ],
+            child: Stack(
+              fit: StackFit.expand,
+              children: <Widget>[
+                if (useBlur)
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    height: height * 0.56,
+                    child: ClipRect(
+                      child: BackdropFilter(
+                        filter: ui.ImageFilter.blur(
+                          sigmaX: 12.0,
+                          sigmaY: 12.0,
+                          tileMode: TileMode.clamp,
+                        ),
+                        child: const SizedBox.expand(),
                       ),
                     ),
                   ),
-                ],
-              ),
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      stops: const <double>[0.0, 0.48, 0.78, 1.0],
+                      colors: <Color>[
+                        palette.settingsCanvas,
+                        palette.settingsCanvas.withValues(alpha: 0.94),
+                        palette.settingsCanvas.withValues(alpha: 0.52),
+                        palette.settingsCanvas.withValues(alpha: 0.0),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14),
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
             child: Row(
               children: <Widget>[
                 if (onBack != null) ...<Widget>[
                   _pillButton(icon: 'back', onTap: onBack!, tooltip: 'Back'),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 12),
                 ],
                 Expanded(
-                  child: Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: palette.textPrimary,
-                      fontSize: 17.5,
-                      fontWeight: FontWeight.w500,
-                      fontFamily: fontFamily,
-                      fontFamilyFallback: ExteraTypography.fallbackChain,
+                  child: AnimatedOpacity(
+                    opacity: titleOpacity.clamp(0.0, 1.0),
+                    duration: const Duration(milliseconds: 150),
+                    curve: Curves.easeOutCubic,
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: palette.textPrimary,
+                        fontSize: 17.5,
+                        fontWeight: FontWeight.w500,
+                        fontFamily: fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
                     ),
                   ),
                 ),

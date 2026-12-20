@@ -364,14 +364,14 @@ class ExteraPalette {
     mode: ExteraThemeMode.darkBlue,
     brightness: Brightness.dark,
     windowBg: Color(0xFF1D2733),
-    settingsCanvas: Color(0xFF151E27),
-    settingsCard: Color(0xFF1D2733),
+    settingsCanvas: Color(0xFF0E141B),
+    settingsCard: Color(0xFF17212B),
     railBg: Color(0xFF1B242F),
     railActiveBg: Color(0xFF25303E),
     headerBg: Color(0xFF242D39),
     composerBg: Color(0xFF212D3B),
     searchBg: Color(0xFF2A394B),
-    cardBg: Color(0xFF1D2733),
+    cardBg: Color(0xFF17212B),
     elevatedBg: Color(0xFF263344),
     chatCanvas: Color(0xFF151E27),
     wallpaperColors: <Color>[
@@ -413,14 +413,14 @@ class ExteraPalette {
     mode: ExteraThemeMode.night,
     brightness: Brightness.dark,
     windowBg: Color(0xFF181819),
-    settingsCanvas: Color(0xFF000000),
-    settingsCard: Color(0xFF181819),
+    settingsCanvas: Color(0xFF0B0D10),
+    settingsCard: Color(0xFF15181E),
     railBg: Color(0xFF242426),
     railActiveBg: Color(0xFF2E2E32),
     headerBg: Color(0xFF232326),
     composerBg: Color(0xFF1E1E1F),
     searchBg: Color(0xFF2D2D2D),
-    cardBg: Color(0xFF181819),
+    cardBg: Color(0xFF15181E),
     elevatedBg: Color(0xFF252528),
     chatCanvas: Color(0xFF0F0F10),
     wallpaperColors: <Color>[
@@ -463,13 +463,13 @@ class ExteraPalette {
     brightness: Brightness.dark,
     windowBg: Color(0xFF090A0C),
     settingsCanvas: Color(0xFF000000),
-    settingsCard: Color(0xFF121317),
+    settingsCard: Color(0xFF141517),
     railBg: Color(0xFF000000),
     railActiveBg: Color(0xFF17191E),
     headerBg: Color(0xFF0C0D10),
     composerBg: Color(0xFF0A0B0D),
     searchBg: Color(0xFF181A1F),
-    cardBg: Color(0xFF121317),
+    cardBg: Color(0xFF141517),
     elevatedBg: Color(0xFF1B1D23),
     chatCanvas: Color(0xFF000000),
     wallpaperColors: <Color>[
@@ -511,7 +511,7 @@ class ExteraPalette {
     mode: ExteraThemeMode.day,
     brightness: Brightness.light,
     windowBg: Color(0xFFFFFFFF),
-    settingsCanvas: Color(0xFFF1F1F3),
+    settingsCanvas: Color(0xFFF0F2F5),
     settingsCard: Color(0xFFFFFFFF),
     railBg: Color(0xFFF5F6F8),
     railActiveBg: Color(0xFFE6EEF6),
@@ -662,8 +662,8 @@ class ExteraPalette {
       final outBubble = tone((hsl.saturation * 0.65).clamp(0.30, 0.68), 0.36);
       final windowBg = amoled ? const Color(0xFF0A0B0D) : tone(0.14, 0.11);
       final settingsCanvas =
-          amoled ? const Color(0xFF000000) : tone(0.14, 0.08);
-      final settingsCard = amoled ? tone(0.14, 0.09) : tone(0.15, 0.14);
+          amoled ? const Color(0xFF000000) : tone(0.14, 0.065);
+      final settingsCard = amoled ? tone(0.12, 0.095) : tone(0.15, 0.125);
       final railBg = amoled ? const Color(0xFF000000) : tone(0.14, 0.09);
       final headerBg = amoled ? const Color(0xFF0D0E12) : tone(0.15, 0.13);
       final chatCanvas = amoled ? const Color(0xFF000000) : tone(0.15, 0.07);

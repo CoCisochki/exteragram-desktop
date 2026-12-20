@@ -39,7 +39,7 @@ class _InlineBanner extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
       decoration: BoxDecoration(
         color: tint.withValues(alpha: 0.13),
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(16),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -608,7 +608,8 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
       config: widget.config,
       fontFamily: widget.fontFamily,
       title: 'Recovery Email',
-      message: 'Enter a recovery email address for resetting a forgotten password.',
+      message:
+          'Enter a recovery email address for resetting a forgotten password.',
       hintText: 'name@example.com',
       confirmLabel: 'Next',
     );
@@ -624,7 +625,8 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
       palette: widget.palette,
       config: widget.config,
       title: 'Confirm Current Password',
-      message: 'Enter your current two-step verification password to update recovery email.',
+      message:
+          'Enter your current two-step verification password to update recovery email.',
       hintText: 'Current password',
       confirmLabel: 'Update Email',
       fontFamily: widget.fontFamily,
@@ -712,7 +714,7 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
           ),
           ExteraSectionCard(
             palette: p,
-            radius: cfg.sectionRadius,
+            radius: 20.0,
             showDividers: false,
             children: <Widget>[
               ExteraSettingsRow(
@@ -735,7 +737,7 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
             ),
             ExteraSectionCard(
               palette: p,
-              radius: cfg.sectionRadius,
+              radius: 20.0,
               showDividers: false,
               padding: const EdgeInsets.all(14),
               children: <Widget>[
@@ -787,7 +789,7 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
             ),
             ExteraSectionCard(
               palette: p,
-              radius: cfg.sectionRadius,
+              radius: 20.0,
               showDividers: false,
               padding: const EdgeInsets.all(14),
               children: <Widget>[
@@ -853,7 +855,7 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
             ),
             ExteraSectionCard(
               palette: p,
-              radius: cfg.sectionRadius,
+              radius: 20.0,
               showDividers: false,
               padding: const EdgeInsets.all(14),
               children: <Widget>[
@@ -916,14 +918,18 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
             ),
             ExteraSectionCard(
               palette: p,
-              radius: cfg.sectionRadius,
-              dividerIndent: 58,
+              radius: 20.0,
+              dividerIndent: 60,
               children: <Widget>[
                 ExteraSettingsRow(
                   palette: p,
                   fontFamily: widget.fontFamily,
-                  icon: 'two_step',
-                  iconColor: p.accent,
+                  leading: ExteraIconBadge(
+                    icon: 'two_step',
+                    color: p.accent,
+                    palette: p,
+                    style: cfg.settingsIconStyle,
+                  ),
                   title: 'Two-Step Verification',
                   trailingText: 'Enabled',
                 ),
@@ -971,9 +977,9 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
             ),
             ExteraSectionCard(
               palette: p,
-              radius: cfg.sectionRadius,
+              radius: 20.0,
               showDividers: _showChangeForm,
-              dividerIndent: 16,
+              dividerIndent: 60,
               children: <Widget>[
                 ExteraSettingsRow(
                   palette: p,
@@ -1059,15 +1065,16 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
             ),
             ExteraSectionCard(
               palette: p,
-              radius: cfg.sectionRadius,
-              dividerIndent: 58,
+              radius: 20.0,
+              dividerIndent: 60,
               children: <Widget>[
                 ExteraDestructiveRow(
                   palette: p,
                   fontFamily: widget.fontFamily,
                   icon: 'close',
                   title: 'Disable Password',
-                  subtitle: 'Turn off two-step verification with current password',
+                  subtitle:
+                      'Turn off two-step verification with current password',
                   onTap: () {
                     if (!_submitting) {
                       _disablePassword();
@@ -1081,7 +1088,8 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
                     icon: 'two_step',
                     iconColor: p.accent,
                     title: 'Recover via Email Code',
-                    subtitle: 'Reset or replace password using a recovery email code',
+                    subtitle:
+                        'Reset or replace password using a recovery email code',
                     onTap: _submitting ? null : _requestEmailRecovery,
                   ),
                 if (info.pendingResetDate <= 0)
@@ -1107,7 +1115,7 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
               ),
               ExteraSectionCard(
                 palette: p,
-                radius: cfg.sectionRadius,
+                radius: 20.0,
                 showDividers: false,
                 padding: const EdgeInsets.all(14),
                 children: <Widget>[
@@ -1371,7 +1379,7 @@ class _PasscodeLockPageState extends State<PasscodeLockPage> {
           ),
           ExteraSectionCard(
             palette: p,
-            radius: cfg.sectionRadius,
+            radius: 20.0,
             showDividers: false,
             padding: const EdgeInsets.all(14),
             children: <Widget>[
@@ -1415,7 +1423,7 @@ class _PasscodeLockPageState extends State<PasscodeLockPage> {
           ),
           ExteraSectionCard(
             palette: p,
-            radius: cfg.sectionRadius,
+            radius: 20.0,
             showDividers: false,
             padding: const EdgeInsets.all(14),
             children: <Widget>[
@@ -1475,7 +1483,7 @@ class _PasscodeLockPageState extends State<PasscodeLockPage> {
           ),
           ExteraSectionCard(
             palette: p,
-            radius: cfg.sectionRadius,
+            radius: 20.0,
             showDividers: false,
             children: <Widget>[
               ExteraSettingsPickerRow<int>(
@@ -1516,7 +1524,7 @@ class _PasscodeLockPageState extends State<PasscodeLockPage> {
           ),
           ExteraSectionCard(
             palette: p,
-            radius: cfg.sectionRadius,
+            radius: 20.0,
             showDividers: false,
             padding: const EdgeInsets.all(14),
             children: <Widget>[
@@ -1554,23 +1562,22 @@ class _PasscodeLockPageState extends State<PasscodeLockPage> {
               ),
             ],
           ),
-          ExteraSectionHeader(
-            title: 'Disable Passcode',
-            palette: p,
-            fontFamily: widget.fontFamily,
-          ),
+          const SizedBox(height: 8),
           ExteraSectionCard(
             palette: p,
-            radius: cfg.sectionRadius,
+            radius: 20.0,
             showDividers: false,
-            padding: const EdgeInsets.all(14),
             children: <Widget>[
-              ExteraDangerButton(
+              ExteraDestructiveRow(
                 palette: p,
                 fontFamily: widget.fontFamily,
-                label: 'Disable Passcode',
                 icon: 'close',
-                onTap: _submitting ? null : _disablePasscode,
+                title: 'Disable Passcode',
+                onTap: () {
+                  if (!_submitting) {
+                    _disablePasscode();
+                  }
+                },
               ),
             ],
           ),

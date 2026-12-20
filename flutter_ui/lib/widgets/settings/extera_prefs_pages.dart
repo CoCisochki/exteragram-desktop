@@ -70,9 +70,8 @@ class ExteraMenuPage extends StatelessWidget {
       key: const PageStorageKey<SettingsPageId>(SettingsPageId.exteraMenu),
       padding: _kPagePadding,
       children: <Widget>[
-        HeaderSettingsCell(
+        _ExteraMenuHeroHeader(
           palette: p,
-          config: config,
           fontFamily: fontFamily,
         ),
         ExteraSectionHeader(
@@ -151,6 +150,24 @@ class ExteraMenuPage extends StatelessWidget {
             ExteraSettingsRow(
               palette: p,
               fontFamily: fontFamily,
+              icon: 'palette',
+              iconColor: p.textSecondary,
+              title: 'Theme Editor (.attheme)',
+              trailingText: config.customThemeColors.isNotEmpty
+                  ? 'Custom'
+                  : null,
+              trailing: config.customThemeColors.isEmpty
+                  ? SolarIcon(
+                      'chevron_right',
+                      size: 17,
+                      color: p.textMuted,
+                    )
+                  : null,
+              onTap: () => onNavigate(SettingsPageId.themeEditor),
+            ),
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: fontFamily,
               icon: 'code',
               iconColor: p.textSecondary,
               title: 'Source Code',
@@ -160,6 +177,85 @@ class ExteraMenuPage extends StatelessWidget {
           ],
         ),
       ],
+    );
+  }
+}
+
+class _ExteraMenuHeroHeader extends StatelessWidget {
+  const _ExteraMenuHeroHeader({
+    required this.palette,
+    required this.fontFamily,
+  });
+
+  final ExteraPalette palette;
+  final String? fontFamily;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 14, 20, 14),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Container(
+            width: 84,
+            height: 84,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: <Color>[Color(0xFFEF473D), Color(0xFFE53935)],
+              ),
+              boxShadow: <BoxShadow>[
+                BoxShadow(
+                  color: const Color(0xFFE53935).withValues(
+                    alpha: p.isDark ? 0.34 : 0.22,
+                  ),
+                  blurRadius: 20,
+                  offset: const Offset(0, 6),
+                ),
+              ],
+            ),
+            child: const Center(
+              child: SolarIcon(
+                'extera_filled',
+                size: 44,
+                color: Colors.white,
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          Text(
+            'exteraGram',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: p.textPrimary,
+              fontSize: 22.0,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -0.35,
+              fontFamily: fontFamily,
+              fontFamilyFallback: ExteraTypography.fallbackChain,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '13.4.6 (Desktop)',
+            textAlign: TextAlign.center,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: p.textSecondary,
+              fontSize: 13.5,
+              fontWeight: FontWeight.w400,
+              fontFamily: fontFamily,
+              fontFamilyFallback: ExteraTypography.fallbackChain,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -325,7 +421,7 @@ class ExteraGeneralPage extends StatelessWidget {
   }
 }
 
-class ExteraAppearancePage extends StatelessWidget {
+class ExteraAppearancePage extends StatefulWidget {
   const ExteraAppearancePage({
     super.key,
     required this.store,
@@ -341,33 +437,96 @@ class ExteraAppearancePage extends StatelessWidget {
   final String? fontFamily;
   final ValueChanged<SettingsPageId> onNavigate;
 
+  @override
+  State<ExteraAppearancePage> createState() => _ExteraAppearancePageState();
+}
+
+class _ExteraAppearancePageState extends State<ExteraAppearancePage> {
+  bool _singleCornerRadius = false;
+
   Future<void> _editCustomWallpaperPath(BuildContext context) async {
     final result = await showExteraTextInputDialog(
       context,
-      palette: palette,
-      config: config,
-      fontFamily: fontFamily,
+      palette: widget.palette,
+      config: widget.config,
+      fontFamily: widget.fontFamily,
       title: 'Custom Wallpaper Path',
       message: 'Enter a local image path or leave empty to clear.',
       hintText: '/path/to/wallpaper.jpg',
-      initialValue: config.customWallpaperPath,
+      initialValue: widget.config.customWallpaperPath,
       confirmLabel: 'Apply',
     );
     if (result != null) {
-      store.updateConfig(
+      widget.store.updateConfig(
         (c) => c.copyWith(customWallpaperPath: result.trim()),
       );
     }
   }
 
+  Future<void> _openFontPicker(BuildContext context) async {
+    final p = widget.palette;
+    final cfg = widget.config;
+    final ff = widget.fontFamily;
+    final picked = await showDialog<FontMode>(
+      context: context,
+      barrierColor: Colors.black54,
+      builder: (ctx) {
+        return ExteraDialogShell(
+          palette: p,
+          config: cfg,
+          title: 'Fonts',
+          fontFamily: ff,
+          width: 340,
+          maxHeight: 300,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 6, 12, 14),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                for (final opt in const <(FontMode, String, String)>[
+                  (FontMode.system, 'System', 'OS default sans-serif'),
+                  (FontMode.builtIn, 'Roboto', 'exteraGram built-in default'),
+                  (FontMode.inter, 'Inter', 'Clean geometric UI font'),
+                ])
+                  ExteraSettingsRow(
+                    palette: p,
+                    fontFamily: ff,
+                    title: opt.$2,
+                    subtitle: opt.$3,
+                    trailing: cfg.fontMode == opt.$1
+                        ? SolarIcon('check', size: 18, color: p.accent)
+                        : null,
+                    onTap: () => Navigator.of(ctx).pop(opt.$1),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+    if (picked != null && picked != cfg.fontMode) {
+      widget.store.updateConfig((c) => c.copyWith(fontMode: picked));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final p = palette;
-    final radius = config.sectionRadius;
-    final customPath = config.customWallpaperPath;
+    final p = widget.palette;
+    final cfg = widget.config;
+    final ff = widget.fontFamily;
+    final radius = cfg.sectionRadius;
+    final customPath = cfg.customWallpaperPath;
     final customLabel = customPath.isEmpty
         ? 'None'
         : customPath.split(RegExp(r'[/\\]')).last;
+    final cornersBadge = cfg.avatarCorners >= 26.5
+        ? 'CIRCLE'
+        : '${cfg.avatarCorners.round()}dp';
+    final fontLabel = switch (cfg.fontMode) {
+      FontMode.system => 'System',
+      FontMode.builtIn => 'Roboto',
+      FontMode.inter => 'Inter',
+    };
 
     return ListView(
       key: const PageStorageKey<SettingsPageId>(
@@ -375,113 +534,280 @@ class ExteraAppearancePage extends StatelessWidget {
       ),
       padding: _kPagePadding,
       children: <Widget>[
-        ExteraSectionHeader(
-          title: 'Theme',
+        ExteraSectionCard(
           palette: p,
-          fontFamily: fontFamily,
-          padding: const EdgeInsets.fromLTRB(28, 6, 24, 6),
+          radius: radius,
+          dividerIndent: 16,
+          children: <Widget>[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      Text(
+                        'Avatar Corners',
+                        style: TextStyle(
+                          color: p.accent,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                          fontFamily: ff,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 2.5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: p.accentSoft,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          cornersBadge,
+                          style: TextStyle(
+                            color: p.accent,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.3,
+                            fontFamily: ff,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: <Widget>[
+                      Text(
+                        'Square',
+                        style: TextStyle(
+                          color: cfg.avatarCorners < 6
+                              ? p.accent
+                              : p.textSecondary,
+                          fontSize: 12.5,
+                          fontWeight: cfg.avatarCorners < 6
+                              ? FontWeight.w500
+                              : FontWeight.w400,
+                          fontFamily: ff,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                      Text(
+                        'Circle',
+                        style: TextStyle(
+                          color: cfg.avatarCorners >= 22
+                              ? p.accent
+                              : p.textSecondary,
+                          fontSize: 12.5,
+                          fontWeight: cfg.avatarCorners >= 22
+                              ? FontWeight.w500
+                              : FontWeight.w400,
+                          fontFamily: ff,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  ExteraM3Slider(
+                    palette: p,
+                    value: cfg.avatarCorners.clamp(0.0, 28.0),
+                    min: 0.0,
+                    max: 28.0,
+                    divisions: 28,
+                    md3: cfg.newSliderStyle,
+                    onChanged: (v) {
+                      widget.store.updateConfig(
+                        (c) => c.copyWith(
+                          avatarCorners: v,
+                          sectionRadius: _singleCornerRadius
+                              ? v.clamp(0.0, 28.0)
+                              : c.sectionRadius,
+                        ),
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  _AvatarCornerSkeletonPreview(
+                    palette: p,
+                    config: cfg,
+                  ),
+                ],
+              ),
+            ),
+            _switchRow(
+              palette: p,
+              config: cfg,
+              fontFamily: ff,
+              title: 'Single Corner Radius',
+              value: _singleCornerRadius,
+              onChanged: (v) {
+                setState(() => _singleCornerRadius = v);
+                if (v) {
+                  widget.store.updateConfig(
+                    (c) => c.copyWith(
+                      sectionRadius: c.avatarCorners.clamp(0.0, 28.0),
+                    ),
+                  );
+                }
+              },
+            ),
+            if (!_singleCornerRadius)
+              ExteraSliderRow(
+                palette: p,
+                fontFamily: ff,
+                title: 'Section Radius',
+                valueLabel: '${cfg.sectionRadius.round()} dp',
+                value: cfg.sectionRadius.clamp(0.0, 28.0),
+                min: 0,
+                max: 28,
+                divisions: 28,
+                md3Controls: cfg.newSliderStyle,
+                onChanged: (v) => widget.store.updateConfig(
+                  (c) => c.copyWith(sectionRadius: v),
+                ),
+              ),
+          ],
+        ),
+        ExteraSectionCaption(
+          text: 'Forums will have the same avatar shape as chats.',
+          palette: p,
+          fontFamily: ff,
+        ),
+        ExteraSectionHeader(
+          title: 'Chat List',
+          palette: p,
+          fontFamily: ff,
         ),
         ExteraSectionCard(
           palette: p,
           radius: radius,
           dividerIndent: 16,
           children: <Widget>[
-            ThemesHorizontalListCell(
+            _ChatListHeaderPreview(
               palette: p,
-              config: config,
-              fontFamily: fontFamily,
-              embedded: true,
-              onSelectTheme: store.setThemeMode,
+              config: cfg,
+              fontFamily: ff,
             ),
-            _MonetSeedRow(
+            _switchRow(
               palette: p,
-              fontFamily: fontFamily,
-              selectedIndex: config.monetSeedIndex,
-              onSelect: (idx) =>
-                  store.updateConfig((c) => c.copyWith(monetSeedIndex: idx)),
+              config: cfg,
+              fontFamily: ff,
+              title: 'Center Title',
+              value: cfg.centerTitle,
+              onChanged: (v) => widget.store.updateConfig(
+                (c) => c.copyWith(centerTitle: v),
+              ),
             ),
-            ExteraSettingsRow(
+            _switchRow(
               palette: p,
-              fontFamily: fontFamily,
-              icon: 'palette',
-              iconColor: p.accent,
-              title: 'Theme Editor & Import/Export',
-              subtitle: config.customThemeColors.isNotEmpty
-                  ? (config.customThemeName.isNotEmpty
-                      ? '${config.customThemeName} (${config.customThemeColors.length} tokens)'
-                      : '${config.customThemeColors.length} custom tokens')
-                  : 'Edit color tokens or import .attheme / .tdesktop-theme',
-              trailingText: config.customThemeColors.isNotEmpty ? 'Custom' : null,
-              onTap: () => onNavigate(SettingsPageId.themeEditor),
+              config: cfg,
+              fontFamily: ff,
+              title: 'Hide Stories',
+              value: !cfg.showStories,
+              onChanged: (v) => widget.store.updateConfig(
+                (c) => c.copyWith(showStories: !v),
+              ),
+            ),
+            _switchRow(
+              palette: p,
+              config: cfg,
+              fontFamily: ff,
+              title: 'Hide Search Bar',
+              value: cfg.hideDialogsSearchBar,
+              onChanged: (v) => widget.store.updateConfig(
+                (c) => c.copyWith(hideDialogsSearchBar: v),
+              ),
+            ),
+            _switchRow(
+              palette: p,
+              config: cfg,
+              fontFamily: ff,
+              title: 'Hide Archive Folder',
+              value: cfg.hideArchiveFolder,
+              onChanged: (v) => widget.store.updateConfig(
+                (c) => c.copyWith(hideArchiveFolder: v),
+              ),
+            ),
+            _switchRow(
+              palette: p,
+              config: cfg,
+              fontFamily: ff,
+              title: 'Show Chat Header Avatar',
+              value: cfg.showChatHeaderAvatar,
+              onChanged: (v) => widget.store.updateConfig(
+                (c) => c.copyWith(showChatHeaderAvatar: v),
+              ),
+            ),
+            _switchRow(
+              palette: p,
+              config: cfg,
+              fontFamily: ff,
+              title: 'Three-Line Dialogs',
+              value: cfg.useThreeLinesLayout,
+              onChanged: (v) => widget.store.updateConfig(
+                (c) => c.copyWith(useThreeLinesLayout: v),
+              ),
+            ),
+            _switchRow(
+              palette: p,
+              config: cfg,
+              fontFamily: ff,
+              title: 'Sender Mini Avatars',
+              value: cfg.senderMiniAvatars,
+              onChanged: (v) => widget.store.updateConfig(
+                (c) => c.copyWith(senderMiniAvatars: v),
+              ),
+            ),
+            ExteraSettingsPickerRow<SelectedRowStyle>(
+              palette: p,
+              config: cfg,
+              fontFamily: ff,
+              title: 'Selected Row',
+              value: cfg.selectedRowStyle,
+              options: const <ExteraPickerOption<SelectedRowStyle>>[
+                ExteraPickerOption(
+                  value: SelectedRowStyle.exteraSoft,
+                  label: 'exteraSoft',
+                ),
+                ExteraPickerOption(
+                  value: SelectedRowStyle.telegramSolid,
+                  label: 'Telegram Solid',
+                ),
+              ],
+              onChanged: (v) => widget.store.updateConfig(
+                (c) => c.copyWith(selectedRowStyle: v),
+              ),
             ),
           ],
         ),
         ExteraSectionHeader(
-          title: 'Avatars & Corners',
+          title: 'Chat Folders',
           palette: p,
-          fontFamily: fontFamily,
+          fontFamily: ff,
         ),
         ExteraSectionCard(
           palette: p,
           radius: radius,
           dividerIndent: 16,
           children: <Widget>[
-            AvatarCornersPreviewCell(
+            _ChatFoldersBarPreview(
               palette: p,
-              config: config,
-              fontFamily: fontFamily,
-              embedded: true,
-            ),
-            ExteraSliderRow(
-              palette: p,
-              fontFamily: fontFamily,
-              title: 'Avatar Corners',
-              valueLabel: '${config.avatarCorners.round()} dp',
-              value: config.avatarCorners,
-              min: 0,
-              max: 28,
-              divisions: 28,
-              md3Controls: config.newSliderStyle,
-              onChanged: (v) =>
-                  store.updateConfig((c) => c.copyWith(avatarCorners: v)),
-            ),
-            ExteraSliderRow(
-              palette: p,
-              fontFamily: fontFamily,
-              title: 'Section Radius',
-              valueLabel: '${config.sectionRadius.round()} dp',
-              value: config.sectionRadius,
-              min: 0,
-              max: 28,
-              divisions: 28,
-              md3Controls: config.newSliderStyle,
-              onChanged: (v) =>
-                  store.updateConfig((c) => c.copyWith(sectionRadius: v)),
-            ),
-          ],
-        ),
-        ExteraSectionHeader(
-          title: 'Folders & Tabs',
-          palette: p,
-          fontFamily: fontFamily,
-        ),
-        ExteraSectionCard(
-          palette: p,
-          radius: radius,
-          dividerIndent: 16,
-          children: <Widget>[
-            FilterTabsPreviewCell(
-              palette: p,
-              config: config,
-              fontFamily: fontFamily,
-              embedded: true,
+              config: cfg,
+              fontFamily: ff,
             ),
             ExteraSettingsPickerRow<TabIconsMode>(
               palette: p,
-              config: config,
-              fontFamily: fontFamily,
-              title: 'Tab Icons',
-              value: config.tabIcons,
+              config: cfg,
+              fontFamily: ff,
+              title: 'Folder Title',
+              value: cfg.tabIcons,
               options: const <ExteraPickerOption<TabIconsMode>>[
                 ExteraPickerOption(
                   value: TabIconsMode.iconsAndTitles,
@@ -493,20 +819,24 @@ class ExteraAppearancePage extends StatelessWidget {
                 ),
                 ExteraPickerOption(
                   value: TabIconsMode.titlesOnly,
-                  label: 'Titles Only',
+                  label: 'Names only',
                 ),
               ],
-              onChanged: (v) =>
-                  store.updateConfig((c) => c.copyWith(tabIcons: v)),
+              onChanged: (v) => widget.store.updateConfig(
+                (c) => c.copyWith(tabIcons: v),
+              ),
             ),
             ExteraSettingsPickerRow<TabCounterMode>(
               palette: p,
-              config: config,
-              fontFamily: fontFamily,
-              title: 'Tab Counter',
-              value: config.tabCounterMode,
+              config: cfg,
+              fontFamily: ff,
+              title: 'Notification Counter',
+              value: cfg.tabCounterMode,
               options: const <ExteraPickerOption<TabCounterMode>>[
-                ExteraPickerOption(value: TabCounterMode.all, label: 'All'),
+                ExteraPickerOption(
+                  value: TabCounterMode.all,
+                  label: 'All Chats',
+                ),
                 ExteraPickerOption(
                   value: TabCounterMode.unmuted,
                   label: 'Unmuted',
@@ -516,64 +846,183 @@ class ExteraAppearancePage extends StatelessWidget {
                   label: 'Hidden',
                 ),
               ],
-              onChanged: (v) =>
-                  store.updateConfig((c) => c.copyWith(tabCounterMode: v)),
+              onChanged: (v) => widget.store.updateConfig(
+                (c) => c.copyWith(tabCounterMode: v),
+              ),
             ),
             _switchRow(
               palette: p,
-              config: config,
-              fontFamily: fontFamily,
-              title: 'Hide All Chats Tab',
-              value: config.hideAllChats,
-              onChanged: (v) =>
-                  store.updateConfig((c) => c.copyWith(hideAllChats: v)),
+              config: cfg,
+              fontFamily: ff,
+              title: 'Hide "All Chats" Tab',
+              value: cfg.hideAllChats,
+              onChanged: (v) => widget.store.updateConfig(
+                (c) => c.copyWith(hideAllChats: v),
+              ),
+            ),
+          ],
+        ),
+        ExteraSectionCaption(
+          text: 'Icons are synchronized with your account.',
+          palette: p,
+          fontFamily: ff,
+        ),
+        ExteraSectionCard(
+          palette: p,
+          radius: radius,
+          dividerIndent: 58,
+          children: <Widget>[
+            ExteraSettingsPickerRow<IconPack>(
+              palette: p,
+              config: cfg,
+              fontFamily: ff,
+              icon: 'sticker',
+              iconColor: p.textSecondary,
+              title: 'Icon Packs',
+              subtitle: 'Customize icons across the app',
+              value: cfg.iconPack,
+              options: const <ExteraPickerOption<IconPack>>[
+                ExteraPickerOption(value: IconPack.solar, label: 'Solar'),
+                ExteraPickerOption(value: IconPack.remix, label: 'Remix'),
+                ExteraPickerOption(
+                  value: IconPack.defaultPack,
+                  label: 'Default',
+                ),
+              ],
+              onChanged: (v) => widget.store.updateConfig(
+                (c) => c.copyWith(iconPack: v),
+              ),
+            ),
+            ExteraSettingsPickerRow<SettingsIconStyle>(
+              palette: p,
+              config: cfg,
+              fontFamily: ff,
+              icon: 'palette',
+              iconColor: p.textSecondary,
+              title: 'Settings Icons',
+              value: cfg.settingsIconStyle,
+              options: const <ExteraPickerOption<SettingsIconStyle>>[
+                ExteraPickerOption(
+                  value: SettingsIconStyle.classicSquircle,
+                  label: 'Squircle',
+                ),
+                ExteraPickerOption(
+                  value: SettingsIconStyle.m3Circles,
+                  label: 'M3 Circles',
+                ),
+                ExteraPickerOption(
+                  value: SettingsIconStyle.monochrome,
+                  label: 'Monochrome',
+                ),
+              ],
+              onChanged: (v) => widget.store.updateConfig(
+                (c) => c.copyWith(settingsIconStyle: v),
+              ),
+            ),
+            _FontsNewRow(
+              palette: p,
+              fontFamily: ff,
+              currentLabel: fontLabel,
+              onTap: () => _openFontPicker(context),
+            ),
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: ff,
+              icon: 'palette',
+              iconColor: p.textSecondary,
+              title: 'Theme Editor',
+              subtitle: cfg.customThemeColors.isNotEmpty
+                  ? (cfg.customThemeName.isNotEmpty
+                      ? '${cfg.customThemeName} (${cfg.customThemeColors.length} tokens)'
+                      : '${cfg.customThemeColors.length} custom tokens')
+                  : 'Edit color tokens or import .attheme',
+              trailingText: cfg.customThemeColors.isNotEmpty ? 'Custom' : null,
+              onTap: () => widget.onNavigate(SettingsPageId.themeEditor),
+            ),
+            ExteraSettingsPickerRow<ProfileActionsStyle>(
+              palette: p,
+              config: cfg,
+              fontFamily: ff,
+              icon: 'profile',
+              iconColor: p.textSecondary,
+              title: 'Profile Actions',
+              value: cfg.profileActionsStyle,
+              options: const <ExteraPickerOption<ProfileActionsStyle>>[
+                ExteraPickerOption(
+                  value: ProfileActionsStyle.m3Expressive,
+                  label: 'M3 Expressive',
+                ),
+                ExteraPickerOption(
+                  value: ProfileActionsStyle.classicTiles,
+                  label: 'Classic Tiles',
+                ),
+              ],
+              onChanged: (v) => widget.store.updateConfig(
+                (c) => c.copyWith(profileActionsStyle: v),
+              ),
             ),
           ],
         ),
         ExteraSectionHeader(
-          title: 'Wallpaper',
+          title: 'Theme & Wallpaper',
           palette: p,
-          fontFamily: fontFamily,
+          fontFamily: ff,
         ),
         ExteraSectionCard(
           palette: p,
           radius: radius,
           dividerIndent: 16,
           children: <Widget>[
+            ThemesHorizontalListCell(
+              palette: p,
+              config: cfg,
+              fontFamily: ff,
+              embedded: true,
+              onSelectTheme: widget.store.setThemeMode,
+            ),
+            _MonetSeedRow(
+              palette: p,
+              fontFamily: ff,
+              selectedIndex: cfg.monetSeedIndex,
+              onSelect: (idx) => widget.store.updateConfig(
+                (c) => c.copyWith(monetSeedIndex: idx),
+              ),
+            ),
             _WallpaperPresetStrip(
               palette: p,
-              fontFamily: fontFamily,
-              selectedPresetId: config.wallpaperPresetId,
-              onSelect: (id) =>
-                  store.updateConfig((c) => c.copyWith(wallpaperPresetId: id)),
+              fontFamily: ff,
+              selectedPresetId: cfg.wallpaperPresetId,
+              onSelect: (id) => widget.store.updateConfig(
+                (c) => c.copyWith(wallpaperPresetId: id),
+              ),
             ),
             _switchRow(
               palette: p,
-              config: config,
-              fontFamily: fontFamily,
+              config: cfg,
+              fontFamily: ff,
               title: 'Wallpaper Pattern',
-              value: config.showWallpaperPattern,
-              onChanged: (v) => store.updateConfig(
+              value: cfg.showWallpaperPattern,
+              onChanged: (v) => widget.store.updateConfig(
                 (c) => c.copyWith(showWallpaperPattern: v),
               ),
             ),
             ExteraSliderRow(
               palette: p,
-              fontFamily: fontFamily,
+              fontFamily: ff,
               title: 'Wallpaper Intensity',
-              valueLabel: '${(config.wallpaperPatternIntensity * 100).round()}%',
-              value: config.wallpaperPatternIntensity,
+              valueLabel: '${(cfg.wallpaperPatternIntensity * 100).round()}%',
+              value: cfg.wallpaperPatternIntensity,
               min: 0.0,
               max: 0.65,
               divisions: 26,
-              md3Controls: config.newSliderStyle,
-              onChanged: (v) => store.updateConfig(
+              md3Controls: cfg.newSliderStyle,
+              onChanged: (v) => widget.store.updateConfig(
                 (c) => c.copyWith(wallpaperPatternIntensity: v),
               ),
             ),
             ExteraSettingsRow(
               palette: p,
-              fontFamily: fontFamily,
+              fontFamily: ff,
               title: 'Custom Wallpaper Image',
               subtitle: customPath.isEmpty
                   ? 'Set a local image file path'
@@ -584,19 +1033,19 @@ class ExteraAppearancePage extends StatelessWidget {
             if (customPath.isNotEmpty)
               ExteraSettingsRow(
                 palette: p,
-                fontFamily: fontFamily,
+                fontFamily: ff,
                 title: 'Clear Custom Wallpaper',
                 titleColor: p.danger,
-                onTap: () => store.updateConfig(
+                onTap: () => widget.store.updateConfig(
                   (c) => c.copyWith(customWallpaperPath: ''),
                 ),
               ),
           ],
         ),
         ExteraSectionHeader(
-          title: 'Glass & Chrome',
+          title: 'Blur & Glass',
           palette: p,
-          fontFamily: fontFamily,
+          fontFamily: ff,
         ),
         ExteraSectionCard(
           palette: p,
@@ -605,10 +1054,10 @@ class ExteraAppearancePage extends StatelessWidget {
           children: <Widget>[
             ExteraSettingsPickerRow<GlassSurfaceStyle>(
               palette: p,
-              config: config,
-              fontFamily: fontFamily,
+              config: cfg,
+              fontFamily: ff,
               title: 'Glass Style',
-              value: config.glassSurfaceStyle,
+              value: cfg.glassSurfaceStyle,
               options: const <ExteraPickerOption<GlassSurfaceStyle>>[
                 ExteraPickerOption(
                   value: GlassSurfaceStyle.frosted,
@@ -627,15 +1076,16 @@ class ExteraAppearancePage extends StatelessWidget {
                   label: 'Solid',
                 ),
               ],
-              onChanged: (v) =>
-                  store.updateConfig((c) => c.copyWith(glassSurfaceStyle: v)),
+              onChanged: (v) => widget.store.updateConfig(
+                (c) => c.copyWith(glassSurfaceStyle: v),
+              ),
             ),
             ExteraSettingsPickerRow<GlassOutlineStyle>(
               palette: p,
-              config: config,
-              fontFamily: fontFamily,
+              config: cfg,
+              fontFamily: ff,
               title: 'Glass Outline',
-              value: config.glassOutlineStyle,
+              value: cfg.glassOutlineStyle,
               options: const <ExteraPickerOption<GlassOutlineStyle>>[
                 ExteraPickerOption(
                   value: GlassOutlineStyle.glare,
@@ -650,15 +1100,16 @@ class ExteraAppearancePage extends StatelessWidget {
                   label: 'Hidden',
                 ),
               ],
-              onChanged: (v) =>
-                  store.updateConfig((c) => c.copyWith(glassOutlineStyle: v)),
+              onChanged: (v) => widget.store.updateConfig(
+                (c) => c.copyWith(glassOutlineStyle: v),
+              ),
             ),
             ExteraSettingsPickerRow<ChatHeaderStyle>(
               palette: p,
-              config: config,
-              fontFamily: fontFamily,
+              config: cfg,
+              fontFamily: ff,
               title: 'Header Style',
-              value: config.chatHeaderStyle,
+              value: cfg.chatHeaderStyle,
               options: const <ExteraPickerOption<ChatHeaderStyle>>[
                 ExteraPickerOption(
                   value: ChatHeaderStyle.classicBar,
@@ -673,15 +1124,16 @@ class ExteraAppearancePage extends StatelessWidget {
                   label: 'M3 Minimal',
                 ),
               ],
-              onChanged: (v) =>
-                  store.updateConfig((c) => c.copyWith(chatHeaderStyle: v)),
+              onChanged: (v) => widget.store.updateConfig(
+                (c) => c.copyWith(chatHeaderStyle: v),
+              ),
             ),
             ExteraSettingsPickerRow<HeaderBlurStyle>(
               palette: p,
-              config: config,
-              fontFamily: fontFamily,
+              config: cfg,
+              fontFamily: ff,
               title: 'Header Blur',
-              value: config.headerBlurStyle,
+              value: cfg.headerBlurStyle,
               options: const <ExteraPickerOption<HeaderBlurStyle>>[
                 ExteraPickerOption(
                   value: HeaderBlurStyle.progressive,
@@ -697,15 +1149,16 @@ class ExteraAppearancePage extends StatelessWidget {
                   label: 'Solid',
                 ),
               ],
-              onChanged: (v) =>
-                  store.updateConfig((c) => c.copyWith(headerBlurStyle: v)),
+              onChanged: (v) => widget.store.updateConfig(
+                (c) => c.copyWith(headerBlurStyle: v),
+              ),
             ),
             ExteraSettingsPickerRow<DividerStyle>(
               palette: p,
-              config: config,
-              fontFamily: fontFamily,
+              config: cfg,
+              fontFamily: ff,
               title: 'Divider Style',
-              value: config.dividerStyle,
+              value: cfg.dividerStyle,
               options: const <ExteraPickerOption<DividerStyle>>[
                 ExteraPickerOption(value: DividerStyle.line, label: 'Line'),
                 ExteraPickerOption(
@@ -714,232 +1167,535 @@ class ExteraAppearancePage extends StatelessWidget {
                 ),
                 ExteraPickerOption(value: DividerStyle.hidden, label: 'Hidden'),
               ],
-              onChanged: (v) =>
-                  store.updateConfig((c) => c.copyWith(dividerStyle: v)),
+              onChanged: (v) => widget.store.updateConfig(
+                (c) => c.copyWith(dividerStyle: v),
+              ),
             ),
             _switchRow(
               palette: p,
-              config: config,
-              fontFamily: fontFamily,
+              config: cfg,
+              fontFamily: ff,
               title: 'Separated Section Headers',
-              value: config.sectionsSeparatedHeaders,
-              onChanged: (v) => store.updateConfig(
+              value: cfg.sectionsSeparatedHeaders,
+              onChanged: (v) => widget.store.updateConfig(
                 (c) => c.copyWith(sectionsSeparatedHeaders: v),
               ),
             ),
-          ],
-        ),
-        ExteraSectionHeader(
-          title: 'Icons, Typography & Controls',
-          palette: p,
-          fontFamily: fontFamily,
-        ),
-        ExteraSectionCard(
-          palette: p,
-          radius: radius,
-          dividerIndent: 16,
-          children: <Widget>[
-            ExteraSettingsPickerRow<IconPack>(
+            _switchRow(
               palette: p,
-              config: config,
-              fontFamily: fontFamily,
-              title: 'Icon Pack',
-              value: config.iconPack,
-              options: const <ExteraPickerOption<IconPack>>[
-                ExteraPickerOption(value: IconPack.solar, label: 'Solar'),
-                ExteraPickerOption(value: IconPack.remix, label: 'Remix'),
-                ExteraPickerOption(
-                  value: IconPack.defaultPack,
-                  label: 'Default',
-                ),
-              ],
-              onChanged: (v) =>
-                  store.updateConfig((c) => c.copyWith(iconPack: v)),
-            ),
-            ExteraSettingsPickerRow<SettingsIconStyle>(
-              palette: p,
-              config: config,
-              fontFamily: fontFamily,
-              title: 'Settings Icons',
-              value: config.settingsIconStyle,
-              options: const <ExteraPickerOption<SettingsIconStyle>>[
-                ExteraPickerOption(
-                  value: SettingsIconStyle.classicSquircle,
-                  label: 'Squircle',
-                ),
-                ExteraPickerOption(
-                  value: SettingsIconStyle.m3Circles,
-                  label: 'M3 Circles',
-                ),
-                ExteraPickerOption(
-                  value: SettingsIconStyle.monochrome,
-                  label: 'Monochrome',
-                ),
-              ],
-              onChanged: (v) =>
-                  store.updateConfig((c) => c.copyWith(settingsIconStyle: v)),
-            ),
-            ExteraSettingsPickerRow<ProfileActionsStyle>(
-              palette: p,
-              config: config,
-              fontFamily: fontFamily,
-              title: 'Profile Actions',
-              value: config.profileActionsStyle,
-              options: const <ExteraPickerOption<ProfileActionsStyle>>[
-                ExteraPickerOption(
-                  value: ProfileActionsStyle.m3Expressive,
-                  label: 'M3 Expressive',
-                ),
-                ExteraPickerOption(
-                  value: ProfileActionsStyle.classicTiles,
-                  label: 'Classic Tiles',
-                ),
-              ],
-              onChanged: (v) => store.updateConfig(
-                (c) => c.copyWith(profileActionsStyle: v),
+              config: cfg,
+              fontFamily: ff,
+              title: 'Material 3 Switches',
+              value: cfg.md3Controls,
+              onChanged: (v) => widget.store.updateConfig(
+                (c) => c.copyWith(md3Controls: v),
               ),
             ),
-            ExteraSettingsPickerRow<FontMode>(
-              palette: p,
-              config: config,
-              fontFamily: fontFamily,
-              title: 'Font',
-              value: config.fontMode,
-              options: const <ExteraPickerOption<FontMode>>[
-                ExteraPickerOption(value: FontMode.system, label: 'System'),
-                ExteraPickerOption(value: FontMode.builtIn, label: 'Roboto'),
-                ExteraPickerOption(value: FontMode.inter, label: 'Inter'),
-              ],
-              onChanged: (v) =>
-                  store.updateConfig((c) => c.copyWith(fontMode: v)),
-            ),
             _switchRow(
               palette: p,
-              config: config,
-              fontFamily: fontFamily,
-              title: 'Material 3 Switches',
-              value: config.md3Controls,
-              onChanged: (v) =>
-                  store.updateConfig((c) => c.copyWith(md3Controls: v)),
-            ),
-            _switchRow(
-              palette: p,
-              config: config,
-              fontFamily: fontFamily,
+              config: cfg,
+              fontFamily: ff,
               title: 'Material 3 Sliders',
-              value: config.newSliderStyle,
-              onChanged: (v) =>
-                  store.updateConfig((c) => c.copyWith(newSliderStyle: v)),
+              value: cfg.newSliderStyle,
+              onChanged: (v) => widget.store.updateConfig(
+                (c) => c.copyWith(newSliderStyle: v),
+              ),
             ),
             _LoadingPreviewSwitchRow(
               palette: p,
-              config: config,
-              fontFamily: fontFamily,
-              value: config.newLoadingStyle,
-              onChanged: (v) =>
-                  store.updateConfig((c) => c.copyWith(newLoadingStyle: v)),
-            ),
-          ],
-        ),
-        ExteraSectionHeader(
-          title: 'Chat List & Header',
-          palette: p,
-          fontFamily: fontFamily,
-        ),
-        ExteraSectionCard(
-          palette: p,
-          radius: radius,
-          dividerIndent: 16,
-          children: <Widget>[
-            ExteraSettingsPickerRow<SelectedRowStyle>(
-              palette: p,
-              config: config,
-              fontFamily: fontFamily,
-              title: 'Selected Row',
-              value: config.selectedRowStyle,
-              options: const <ExteraPickerOption<SelectedRowStyle>>[
-                ExteraPickerOption(
-                  value: SelectedRowStyle.exteraSoft,
-                  label: 'exteraSoft',
-                ),
-                ExteraPickerOption(
-                  value: SelectedRowStyle.telegramSolid,
-                  label: 'Telegram Solid',
-                ),
-              ],
-              onChanged: (v) =>
-                  store.updateConfig((c) => c.copyWith(selectedRowStyle: v)),
-            ),
-            _switchRow(
-              palette: p,
-              config: config,
-              fontFamily: fontFamily,
-              title: 'Three-Line Dialogs',
-              value: config.useThreeLinesLayout,
-              onChanged: (v) => store.updateConfig(
-                (c) => c.copyWith(useThreeLinesLayout: v),
+              config: cfg,
+              fontFamily: ff,
+              value: cfg.newLoadingStyle,
+              onChanged: (v) => widget.store.updateConfig(
+                (c) => c.copyWith(newLoadingStyle: v),
               ),
-            ),
-            _switchRow(
-              palette: p,
-              config: config,
-              fontFamily: fontFamily,
-              title: 'Sender Mini Avatars',
-              value: config.senderMiniAvatars,
-              onChanged: (v) =>
-                  store.updateConfig((c) => c.copyWith(senderMiniAvatars: v)),
-            ),
-            _switchRow(
-              palette: p,
-              config: config,
-              fontFamily: fontFamily,
-              title: 'Hide Dialogs Search Bar',
-              value: config.hideDialogsSearchBar,
-              onChanged: (v) => store.updateConfig(
-                (c) => c.copyWith(hideDialogsSearchBar: v),
-              ),
-            ),
-            _switchRow(
-              palette: p,
-              config: config,
-              fontFamily: fontFamily,
-              title: 'Show Stories',
-              value: config.showStories,
-              onChanged: (v) => store.updateConfig(
-                (c) => c.copyWith(showStories: v),
-              ),
-            ),
-            _switchRow(
-              palette: p,
-              config: config,
-              fontFamily: fontFamily,
-              title: 'Hide Archive Folder',
-              value: config.hideArchiveFolder,
-              onChanged: (v) =>
-                  store.updateConfig((c) => c.copyWith(hideArchiveFolder: v)),
-            ),
-            _switchRow(
-              palette: p,
-              config: config,
-              fontFamily: fontFamily,
-              title: 'Show Chat Header Avatar',
-              value: config.showChatHeaderAvatar,
-              onChanged: (v) => store.updateConfig(
-                (c) => c.copyWith(showChatHeaderAvatar: v),
-              ),
-            ),
-            _switchRow(
-              palette: p,
-              config: config,
-              fontFamily: fontFamily,
-              title: 'Center Header Title',
-              value: config.centerTitle,
-              onChanged: (v) =>
-                  store.updateConfig((c) => c.copyWith(centerTitle: v)),
             ),
           ],
         ),
       ],
+    );
+  }
+}
+
+class _AvatarCornerSkeletonPreview extends StatelessWidget {
+  const _AvatarCornerSkeletonPreview({
+    required this.palette,
+    required this.config,
+  });
+
+  final ExteraPalette palette;
+  final ExteraConfig config;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    final boxBg = p.isDark
+        ? Colors.white.withValues(alpha: 0.045)
+        : Colors.black.withValues(alpha: 0.035);
+    final skeleton = p.textMuted.withValues(alpha: p.isDark ? 0.25 : 0.20);
+    final radiusValue =
+        (config.avatarCorners * (52.0 / 56.0)).clamp(0.0, 26.0);
+    final duration = Material3Tokens.durationFor(
+      config.transitionMode,
+      springMs: 180,
+      standardMs: 110,
+    );
+    final curve = Material3Tokens.curveFor(config.transitionMode);
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: boxBg,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        children: <Widget>[
+          SizedBox(
+            width: 56,
+            height: 56,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: <Widget>[
+                Center(
+                  child: AnimatedContainer(
+                    duration: duration,
+                    curve: curve,
+                    width: 52,
+                    height: 52,
+                    decoration: BoxDecoration(
+                      color: p.textMuted.withValues(alpha: 0.32),
+                      borderRadius: BorderRadius.circular(radiusValue),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  right: 1,
+                  bottom: 1,
+                  child: Container(
+                    width: 15,
+                    height: 15,
+                    padding: const EdgeInsets.all(2.2),
+                    decoration: BoxDecoration(
+                      color: p.settingsCard,
+                      shape: BoxShape.circle,
+                    ),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: p.accent,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: FractionallySizedBox(
+                        alignment: Alignment.centerLeft,
+                        widthFactor: 0.65,
+                        child: Container(
+                          height: 7,
+                          decoration: BoxDecoration(
+                            color: skeleton,
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                        ),
+                      ),
+                    ),
+                    Container(
+                      width: 34,
+                      height: 7,
+                      decoration: BoxDecoration(
+                        color: skeleton.withValues(alpha: 0.72),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                FractionallySizedBox(
+                  alignment: Alignment.centerLeft,
+                  widthFactor: 0.88,
+                  child: Container(
+                    height: 6.5,
+                    decoration: BoxDecoration(
+                      color: skeleton.withValues(alpha: 0.78),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 7),
+                FractionallySizedBox(
+                  alignment: Alignment.centerLeft,
+                  widthFactor: 0.56,
+                  child: Container(
+                    height: 6.5,
+                    decoration: BoxDecoration(
+                      color: skeleton.withValues(alpha: 0.64),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ChatListHeaderPreview extends StatelessWidget {
+  const _ChatListHeaderPreview({
+    required this.palette,
+    required this.config,
+    required this.fontFamily,
+  });
+
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final String? fontFamily;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    final boxBg = p.isDark
+        ? Colors.white.withValues(alpha: 0.045)
+        : Colors.black.withValues(alpha: 0.035);
+
+    final titleRow = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Text(
+          'exteraGram',
+          style: TextStyle(
+            color: p.textPrimary,
+            fontSize: 17.5,
+            fontWeight: FontWeight.w600,
+            letterSpacing: -0.2,
+            fontFamily: fontFamily,
+            fontFamilyFallback: ExteraTypography.fallbackChain,
+          ),
+        ),
+        const SizedBox(width: 8),
+        SolarIcon(
+          'extera_filled',
+          size: 16,
+          color: p.accent,
+        ),
+      ],
+    );
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
+      child: Container(
+        height: 54,
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        decoration: BoxDecoration(
+          color: boxBg,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Stack(
+          alignment: Alignment.center,
+          children: <Widget>[
+            Align(
+              alignment: config.centerTitle
+                  ? Alignment.center
+                  : Alignment.centerLeft,
+              child: titleRow,
+            ),
+            Align(
+              alignment: Alignment.centerRight,
+              child: SolarIcon(
+                'more',
+                size: 18,
+                color: p.textPrimary,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ChatFoldersBarPreview extends StatefulWidget {
+  const _ChatFoldersBarPreview({
+    required this.palette,
+    required this.config,
+    required this.fontFamily,
+  });
+
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final String? fontFamily;
+
+  @override
+  State<_ChatFoldersBarPreview> createState() => _ChatFoldersBarPreviewState();
+}
+
+class _ChatFoldersBarPreviewState extends State<_ChatFoldersBarPreview> {
+  String _selected = 'all';
+
+  static const List<(String id, String title, String icon, int all, int unmuted)>
+      _tabs = <(String, String, String, int, int)>[
+        ('all', 'All Chats', 'all_chats_active', 25, 9),
+        ('personal', 'Личные', 'contacts', 12, 5),
+        ('groups', 'группы', 'group', 7, 0),
+        ('channels', 'каналы', 'channel', 4, 0),
+      ];
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final cfg = widget.config;
+    final visible = cfg.hideAllChats
+        ? _tabs.where((t) => t.$1 != 'all').toList(growable: false)
+        : _tabs;
+    final activeId = visible.any((t) => t.$1 == _selected)
+        ? _selected
+        : visible.first.$1;
+    final showIcon = cfg.tabIcons != TabIconsMode.titlesOnly;
+    final showTitle = cfg.tabIcons != TabIconsMode.iconsOnly;
+    final pillBg = p.isDark
+        ? Colors.white.withValues(alpha: 0.045)
+        : Colors.black.withValues(alpha: 0.035);
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
+      child: Container(
+        padding: const EdgeInsets.all(5),
+        decoration: BoxDecoration(
+          color: pillBg,
+          borderRadius: BorderRadius.circular(22),
+        ),
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: <Widget>[
+              for (final tab in visible) ...<Widget>[
+                Builder(
+                  builder: (context) {
+                    final selected = tab.$1 == activeId;
+                    final count = switch (cfg.tabCounterMode) {
+                      TabCounterMode.all => tab.$4 > 0 ? tab.$4 : null,
+                      TabCounterMode.unmuted => tab.$5 > 0 ? tab.$5 : null,
+                      TabCounterMode.hidden => null,
+                    };
+                    final fg = selected ? p.accent : p.textSecondary;
+                    return MouseRegion(
+                      cursor: SystemMouseCursors.click,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => setState(() => _selected = tab.$1),
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 160),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 11,
+                            vertical: 6.5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: selected
+                                ? p.accentSoft
+                                : Colors.transparent,
+                            borderRadius: BorderRadius.circular(18),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              if (showIcon)
+                                SolarIcon(tab.$3, size: 15, color: fg),
+                              if (showIcon && showTitle)
+                                const SizedBox(width: 5),
+                              if (showTitle)
+                                Text(
+                                  tab.$2,
+                                  style: TextStyle(
+                                    color: fg,
+                                    fontSize: 13.0,
+                                    fontWeight: selected
+                                        ? FontWeight.w500
+                                        : FontWeight.w400,
+                                    fontFamily: widget.fontFamily,
+                                    fontFamilyFallback:
+                                        ExteraTypography.fallbackChain,
+                                  ),
+                                ),
+                              if (count != null) ...<Widget>[
+                                const SizedBox(width: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 1.5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: selected
+                                        ? p.accent
+                                        : p.mutedBadge.withValues(alpha: 0.72),
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Text(
+                                    '$count',
+                                    style: TextStyle(
+                                      color: selected
+                                          ? (ThemeData.estimateBrightnessForColor(
+                                                    p.accent,
+                                                  ) ==
+                                                  Brightness.dark
+                                              ? Colors.white
+                                              : const Color(0xFF101418))
+                                          : p.textPrimary,
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w700,
+                                      fontFamily: widget.fontFamily,
+                                      fontFamilyFallback:
+                                          ExteraTypography.fallbackChain,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FontsNewRow extends StatefulWidget {
+  const _FontsNewRow({
+    required this.palette,
+    required this.fontFamily,
+    required this.currentLabel,
+    required this.onTap,
+  });
+
+  final ExteraPalette palette;
+  final String? fontFamily;
+  final String currentLabel;
+  final VoidCallback onTap;
+
+  @override
+  State<_FontsNewRow> createState() => _FontsNewRowState();
+}
+
+class _FontsNewRowState extends State<_FontsNewRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 110),
+          color: _hovered ? p.hoverRow : Colors.transparent,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          child: Row(
+            children: <Widget>[
+              SizedBox(
+                width: 30,
+                height: 30,
+                child: Center(
+                  child: Text(
+                    'Aa',
+                    style: TextStyle(
+                      color: p.textSecondary,
+                      fontSize: 16.0,
+                      fontWeight: FontWeight.w500,
+                      fontFamily: widget.fontFamily,
+                      fontFamilyFallback: ExteraTypography.fallbackChain,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Text(
+                          'Fonts',
+                          style: TextStyle(
+                            color: p.textPrimary,
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w400,
+                            fontFamily: widget.fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: p.accent,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            'NEW',
+                            style: TextStyle(
+                              color: ThemeData.estimateBrightnessForColor(
+                                        p.accent,
+                                      ) ==
+                                      Brightness.dark
+                                  ? Colors.white
+                                  : const Color(0xFF101418),
+                              fontSize: 10.0,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.4,
+                              fontFamily: widget.fontFamily,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      widget.currentLabel,
+                      style: TextStyle(
+                        color: p.textSecondary,
+                        fontSize: 12.5,
+                        fontFamily: widget.fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -969,11 +1725,161 @@ class ExteraChatsPage extends StatelessWidget {
       key: const PageStorageKey<SettingsPageId>(SettingsPageId.exteraChats),
       padding: _kPagePadding,
       children: <Widget>[
+        ExteraSectionCard(
+          palette: p,
+          radius: radius,
+          dividerIndent: 16,
+          children: <Widget>[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      Text(
+                        'Sticker Size',
+                        style: TextStyle(
+                          color: p.accent,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                          fontFamily: fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 2.5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: p.accentSoft,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          '${config.stickerSize.round()}',
+                          style: TextStyle(
+                            color: p.accent,
+                            fontSize: 11.0,
+                            fontWeight: FontWeight.w700,
+                            fontFamily: fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: <Widget>[
+                      Text(
+                        'Small',
+                        style: TextStyle(
+                          color: p.textSecondary,
+                          fontSize: 12.5,
+                          fontFamily: fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                      Text(
+                        'Large',
+                        style: TextStyle(
+                          color: p.textSecondary,
+                          fontSize: 12.5,
+                          fontFamily: fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  ExteraM3Slider(
+                    palette: p,
+                    value: config.stickerSize.clamp(4.0, 20.0),
+                    min: 4,
+                    max: 20,
+                    divisions: 16,
+                    md3: config.newSliderStyle,
+                    onChanged: (v) => store.updateConfig(
+                      (c) => c.copyWith(stickerSize: v),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            _StickerLiveWallpaperPreview(
+              palette: p,
+              config: config,
+              fontFamily: fontFamily,
+            ),
+            ExteraSettingsPickerRow<StickerTimeMode>(
+              palette: p,
+              config: config,
+              fontFamily: fontFamily,
+              title: 'Time on Stickers',
+              value: config.stickerTimeMode,
+              options: const <ExteraPickerOption<StickerTimeMode>>[
+                ExteraPickerOption(
+                  value: StickerTimeMode.standard,
+                  label: 'Default',
+                ),
+                ExteraPickerOption(value: StickerTimeMode.side, label: 'Side'),
+                ExteraPickerOption(
+                  value: StickerTimeMode.hidden,
+                  label: 'Hidden',
+                ),
+              ],
+              onChanged: (v) => store.updateConfig(
+                (c) => c.copyWith(stickerTimeMode: v),
+              ),
+            ),
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: fontFamily,
+              title: 'Replies',
+              subtitle: config.replyColors && config.replyBackground
+                  ? '3/3 · Colors & background'
+                  : (config.replyColors ? 'Colors only' : 'Standard'),
+              splitSwitch: true,
+              switchValue: config.replyBackground,
+              md3Controls: config.md3Controls,
+              transitionMode: config.transitionMode,
+              onTap: () => store.updateConfig(
+                (c) => c.copyWith(replyColors: !c.replyColors),
+              ),
+              onSwitchChanged: (v) => store.updateConfig(
+                (c) => c.copyWith(replyBackground: v),
+              ),
+            ),
+          ],
+        ),
+        ExteraSectionHeader(
+          title: 'Sticker Shape',
+          palette: p,
+          fontFamily: fontFamily,
+        ),
+        ExteraSectionCard(
+          palette: p,
+          radius: radius,
+          showDividers: false,
+          children: <Widget>[
+            _StickerShapeSelector(
+              palette: p,
+              config: config,
+              fontFamily: fontFamily,
+              selected: config.stickerShape,
+              onSelect: (shape) => store.updateConfig(
+                (c) => c.copyWith(stickerShape: shape),
+              ),
+            ),
+          ],
+        ),
         ExteraSectionHeader(
           title: 'Messages',
           palette: p,
           fontFamily: fontFamily,
-          padding: const EdgeInsets.fromLTRB(28, 6, 24, 6),
         ),
         ExteraSectionCard(
           palette: p,
@@ -996,8 +1902,9 @@ class ExteraChatsPage extends StatelessWidget {
               max: 17,
               divisions: 17,
               md3Controls: config.newSliderStyle,
-              onChanged: (v) =>
-                  store.updateConfig((c) => c.copyWith(bubbleRadius: v)),
+              onChanged: (v) => store.updateConfig(
+                (c) => c.copyWith(bubbleRadius: v),
+              ),
             ),
             ExteraSliderRow(
               palette: p,
@@ -1009,8 +1916,9 @@ class ExteraChatsPage extends StatelessWidget {
               max: 20.0,
               divisions: 16,
               md3Controls: config.newSliderStyle,
-              onChanged: (v) =>
-                  store.updateConfig((c) => c.copyWith(messageFontSize: v)),
+              onChanged: (v) => store.updateConfig(
+                (c) => c.copyWith(messageFontSize: v),
+              ),
             ),
             _switchRow(
               palette: p,
@@ -1018,17 +1926,19 @@ class ExteraChatsPage extends StatelessWidget {
               fontFamily: fontFamily,
               title: 'Remove Tail',
               value: config.removeMessageTail,
-              onChanged: (v) =>
-                  store.updateConfig((c) => c.copyWith(removeMessageTail: v)),
+              onChanged: (v) => store.updateConfig(
+                (c) => c.copyWith(removeMessageTail: v),
+              ),
             ),
             _switchRow(
               palette: p,
-              config: config,
+              config: cfgOrDefault(config),
               fontFamily: fontFamily,
               title: 'Photo Border',
               value: config.photoBorder,
-              onChanged: (v) =>
-                  store.updateConfig((c) => c.copyWith(photoBorder: v)),
+              onChanged: (v) => store.updateConfig(
+                (c) => c.copyWith(photoBorder: v),
+              ),
             ),
             _switchRow(
               palette: p,
@@ -1036,8 +1946,9 @@ class ExteraChatsPage extends StatelessWidget {
               fontFamily: fontFamily,
               title: 'Wide Chat',
               value: config.wideChat,
-              onChanged: (v) =>
-                  store.updateConfig((c) => c.copyWith(wideChat: v)),
+              onChanged: (v) => store.updateConfig(
+                (c) => c.copyWith(wideChat: v),
+              ),
             ),
             _switchRow(
               palette: p,
@@ -1046,8 +1957,9 @@ class ExteraChatsPage extends StatelessWidget {
               title: 'Left-Aligned Messages (Desktop)',
               subtitle: 'Align outgoing messages to the left side',
               value: config.desktopLeftAlign,
-              onChanged: (v) =>
-                  store.updateConfig((c) => c.copyWith(desktopLeftAlign: v)),
+              onChanged: (v) => store.updateConfig(
+                (c) => c.copyWith(desktopLeftAlign: v),
+              ),
             ),
             _switchRow(
               palette: p,
@@ -1055,17 +1967,9 @@ class ExteraChatsPage extends StatelessWidget {
               fontFamily: fontFamily,
               title: 'Reply Colors',
               value: config.replyColors,
-              onChanged: (v) =>
-                  store.updateConfig((c) => c.copyWith(replyColors: v)),
-            ),
-            _switchRow(
-              palette: p,
-              config: config,
-              fontFamily: fontFamily,
-              title: 'Reply Background',
-              value: config.replyBackground,
-              onChanged: (v) =>
-                  store.updateConfig((c) => c.copyWith(replyBackground: v)),
+              onChanged: (v) => store.updateConfig(
+                (c) => c.copyWith(replyColors: v),
+              ),
             ),
             _switchRow(
               palette: p,
@@ -1107,8 +2011,9 @@ class ExteraChatsPage extends StatelessWidget {
                   label: 'Delete',
                 ),
               ],
-              onChanged: (v) =>
-                  store.updateConfig((c) => c.copyWith(doubleTapAction: v)),
+              onChanged: (v) => store.updateConfig(
+                (c) => c.copyWith(doubleTapAction: v),
+              ),
             ),
             ExteraSettingsPickerRow<MessageMenuStyle>(
               palette: p,
@@ -1117,7 +2022,10 @@ class ExteraChatsPage extends StatelessWidget {
               title: 'Message Menu',
               value: config.messageMenuStyle,
               options: const <ExteraPickerOption<MessageMenuStyle>>[
-                ExteraPickerOption(value: MessageMenuStyle.glass, label: 'Glass'),
+                ExteraPickerOption(
+                  value: MessageMenuStyle.glass,
+                  label: 'Glass',
+                ),
                 ExteraPickerOption(
                   value: MessageMenuStyle.frosted,
                   label: 'Frosted',
@@ -1127,8 +2035,9 @@ class ExteraChatsPage extends StatelessWidget {
                   label: 'Solid',
                 ),
               ],
-              onChanged: (v) =>
-                  store.updateConfig((c) => c.copyWith(messageMenuStyle: v)),
+              onChanged: (v) => store.updateConfig(
+                (c) => c.copyWith(messageMenuStyle: v),
+              ),
             ),
             _switchRow(
               palette: p,
@@ -1146,8 +2055,9 @@ class ExteraChatsPage extends StatelessWidget {
               fontFamily: fontFamily,
               title: 'Group Message Menu Actions',
               value: config.groupMessageMenu,
-              onChanged: (v) =>
-                  store.updateConfig((c) => c.copyWith(groupMessageMenu: v)),
+              onChanged: (v) => store.updateConfig(
+                (c) => c.copyWith(groupMessageMenu: v),
+              ),
             ),
             ExteraSettingsPickerRow<ComposerStyle>(
               palette: p,
@@ -1169,8 +2079,9 @@ class ExteraChatsPage extends StatelessWidget {
                   label: 'Floating Over Blur',
                 ),
               ],
-              onChanged: (v) =>
-                  store.updateConfig((c) => c.copyWith(composerStyle: v)),
+              onChanged: (v) => store.updateConfig(
+                (c) => c.copyWith(composerStyle: v),
+              ),
             ),
             ExteraSettingsPickerRow<String>(
               palette: p,
@@ -1183,8 +2094,9 @@ class ExteraChatsPage extends StatelessWidget {
                 ExteraPickerOption(value: 'forward', label: 'Forward'),
                 ExteraPickerOption(value: 'none', label: 'None'),
               ],
-              onChanged: (v) =>
-                  store.updateConfig((c) => c.copyWith(swipeRightAction: v)),
+              onChanged: (v) => store.updateConfig(
+                (c) => c.copyWith(swipeRightAction: v),
+              ),
             ),
             ExteraSettingsPickerRow<String>(
               palette: p,
@@ -1199,13 +2111,24 @@ class ExteraChatsPage extends StatelessWidget {
                 ExteraPickerOption(value: 'read', label: 'Read'),
                 ExteraPickerOption(value: 'none', label: 'None'),
               ],
-              onChanged: (v) =>
-                  store.updateConfig((c) => c.copyWith(swipeChatAction: v)),
+              onChanged: (v) => store.updateConfig(
+                (c) => c.copyWith(swipeChatAction: v),
+              ),
+            ),
+            _switchRow(
+              palette: p,
+              config: config,
+              fontFamily: fontFamily,
+              title: 'Square FAB',
+              value: config.squareFab,
+              onChanged: (v) => store.updateConfig(
+                (c) => c.copyWith(squareFab: v),
+              ),
             ),
           ],
         ),
         ExteraSectionHeader(
-          title: 'Stickers & FAB',
+          title: 'Media & Downloads',
           palette: p,
           fontFamily: fontFamily,
         ),
@@ -1214,74 +2137,459 @@ class ExteraChatsPage extends StatelessWidget {
           radius: radius,
           dividerIndent: 16,
           children: <Widget>[
-            StickerAndFabPreviewCell(
+            ExteraSettingsPickerRow<int>(
               palette: p,
               config: config,
               fontFamily: fontFamily,
-              embedded: true,
-            ),
-            ExteraSettingsPickerRow<StickerShape>(
-              palette: p,
-              config: config,
-              fontFamily: fontFamily,
-              title: 'Sticker Shape',
-              value: config.stickerShape,
-              options: const <ExteraPickerOption<StickerShape>>[
-                ExteraPickerOption(value: StickerShape.sharp, label: 'Sharp'),
-                ExteraPickerOption(
-                  value: StickerShape.rounded,
-                  label: 'Rounded',
-                ),
-                ExteraPickerOption(value: StickerShape.bubble, label: 'Bubble'),
+              title: 'Download Speed Boost',
+              subtitle: 'Increase parallel MTProto download connections',
+              value: config.downloadBoostLevel.clamp(0, 2),
+              options: const <ExteraPickerOption<int>>[
+                ExteraPickerOption(value: 0, label: 'Default'),
+                ExteraPickerOption(value: 1, label: 'Fast'),
+                ExteraPickerOption(value: 2, label: 'Ultra'),
               ],
-              onChanged: (v) =>
-                  store.updateConfig((c) => c.copyWith(stickerShape: v)),
-            ),
-            ExteraSliderRow(
-              palette: p,
-              fontFamily: fontFamily,
-              title: 'Sticker Size',
-              valueLabel: '${config.stickerSize.round()}',
-              value: config.stickerSize,
-              min: 4,
-              max: 20,
-              divisions: 16,
-              md3Controls: config.newSliderStyle,
-              onChanged: (v) =>
-                  store.updateConfig((c) => c.copyWith(stickerSize: v)),
-            ),
-            ExteraSettingsPickerRow<StickerTimeMode>(
-              palette: p,
-              config: config,
-              fontFamily: fontFamily,
-              title: 'Sticker Time',
-              value: config.stickerTimeMode,
-              options: const <ExteraPickerOption<StickerTimeMode>>[
-                ExteraPickerOption(
-                  value: StickerTimeMode.standard,
-                  label: 'Standard',
-                ),
-                ExteraPickerOption(value: StickerTimeMode.side, label: 'Side'),
-                ExteraPickerOption(
-                  value: StickerTimeMode.hidden,
-                  label: 'Hidden',
-                ),
-              ],
-              onChanged: (v) =>
-                  store.updateConfig((c) => c.copyWith(stickerTimeMode: v)),
-            ),
-            _switchRow(
-              palette: p,
-              config: config,
-              fontFamily: fontFamily,
-              title: 'Square FAB',
-              value: config.squareFab,
-              onChanged: (v) =>
-                  store.updateConfig((c) => c.copyWith(squareFab: v)),
+              onChanged: (level) {
+                store.updateConfig(
+                  (c) => c.copyWith(downloadBoostLevel: level),
+                );
+                store.setDownloadBoost(level);
+              },
             ),
           ],
         ),
       ],
+    );
+  }
+
+  static ExteraConfig cfgOrDefault(ExteraConfig c) => c;
+}
+
+class _StickerLiveWallpaperPreview extends StatelessWidget {
+  const _StickerLiveWallpaperPreview({
+    required this.palette,
+    required this.config,
+    required this.fontFamily,
+  });
+
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final String? fontFamily;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    final sizeNorm = ((config.stickerSize - 4.0) / 16.0).clamp(0.0, 1.0);
+    final stickerDim = 68.0 + sizeNorm * 58.0;
+    final stickerRadius = switch (config.stickerShape) {
+      StickerShape.sharp => 4.0,
+      StickerShape.rounded => 16.0,
+      StickerShape.bubble => (config.bubbleRadius - 2.0).clamp(6.0, 16.0),
+    };
+    final inBubble = config.stickerShape == StickerShape.bubble;
+    final replyAccent = config.replyColors ? p.inReplyLine : p.textSecondary;
+    final replyBg = config.replyBackground
+        ? replyAccent.withValues(alpha: 0.14)
+        : Colors.transparent;
+    final duration = Material3Tokens.durationFor(
+      config.transitionMode,
+      springMs: 200,
+      standardMs: 130,
+    );
+    final curve = Material3Tokens.curveFor(config.transitionMode);
+
+    final timePill = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+      decoration: BoxDecoration(
+        color: p.serviceBg,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Text(
+            '11:13 PM',
+            style: TextStyle(
+              color: p.serviceText,
+              fontSize: 10.0,
+              fontWeight: FontWeight.w500,
+              fontFamily: fontFamily,
+              fontFamilyFallback: ExteraTypography.fallbackChain,
+            ),
+          ),
+          const SizedBox(width: 3),
+          SolarIcon('check_double', size: 11, color: p.serviceText),
+        ],
+      ),
+    );
+
+    final stickerArt = AnimatedContainer(
+      duration: duration,
+      curve: curve,
+      width: stickerDim,
+      height: stickerDim,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(stickerRadius),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: <Color>[
+            Color.lerp(p.accent, const Color(0xFF4F6D7A), 0.45)!,
+            Color.lerp(p.outBubble, const Color(0xFF1F2A36), 0.45)!,
+          ],
+        ),
+      ),
+      child: Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          Center(
+            child: SolarIcon(
+              'sticker',
+              size: (stickerDim * 0.48).clamp(28.0, 56.0),
+              color: Colors.white.withValues(alpha: 0.92),
+            ),
+          ),
+          if (config.stickerTimeMode == StickerTimeMode.standard)
+            Positioned(
+              right: 6,
+              bottom: 6,
+              child: timePill,
+            ),
+        ],
+      ),
+    );
+
+    return SizedBox(
+      width: double.infinity,
+      height: 224,
+      child: Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          ChatWallpaper(
+            palette: p,
+            showPattern: config.showWallpaperPattern,
+            patternIntensity: config.wallpaperPatternIntensity,
+            presetId: config.wallpaperPresetId,
+            customWallpaperPath: config.customWallpaperPath,
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Container(
+                      padding: const EdgeInsets.fromLTRB(10, 7, 12, 7),
+                      decoration: BoxDecoration(
+                        color: p.inBubble,
+                        borderRadius: BorderRadius.circular(
+                          config.bubbleRadius.clamp(6.0, 16.0),
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Text(
+                            'immat0x1',
+                            style: TextStyle(
+                              color: p.textPrimary,
+                              fontSize: 12.0,
+                              fontWeight: FontWeight.w600,
+                              fontFamily: fontFamily,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                          const SizedBox(height: 1),
+                          Text(
+                            'wow',
+                            style: TextStyle(
+                              color: p.textPrimary,
+                              fontSize: 12.5,
+                              fontFamily: fontFamily,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Spacer(),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: <Widget>[
+                        if (config.stickerTimeMode ==
+                            StickerTimeMode.side) ...<Widget>[
+                          timePill,
+                          const SizedBox(width: 6),
+                        ],
+                        AnimatedContainer(
+                          duration: duration,
+                          curve: curve,
+                          padding: EdgeInsets.all(inBubble ? 6.0 : 0.0),
+                          decoration: BoxDecoration(
+                            color: inBubble ? p.outBubble : Colors.transparent,
+                            borderRadius: BorderRadius.circular(
+                              inBubble
+                                  ? config.bubbleRadius.clamp(6.0, 18.0)
+                                  : stickerRadius,
+                            ),
+                          ),
+                          child: stickerArt,
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Container(
+                    constraints: const BoxConstraints(maxWidth: 230),
+                    padding: const EdgeInsets.fromLTRB(9, 7, 10, 6),
+                    decoration: BoxDecoration(
+                      color: p.inBubble,
+                      borderRadius: BorderRadius.circular(
+                        config.bubbleRadius.clamp(6.0, 17.0),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Container(
+                          padding: const EdgeInsets.fromLTRB(0, 3, 8, 3),
+                          decoration: BoxDecoration(
+                            color: replyBg,
+                            borderRadius: BorderRadius.circular(
+                              ExteraTokens.replyRadius,
+                            ),
+                          ),
+                          child: IntrinsicHeight(
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                Container(
+                                  width: 2.5,
+                                  decoration: BoxDecoration(
+                                    color: replyAccent,
+                                    borderRadius: BorderRadius.circular(2),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Container(
+                                  width: 26,
+                                  height: 26,
+                                  decoration: BoxDecoration(
+                                    color: p.accentSoft,
+                                    borderRadius: BorderRadius.circular(5),
+                                  ),
+                                  child: Center(
+                                    child: SolarIcon(
+                                      'sticker',
+                                      size: 14,
+                                      color: p.accent,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: <Widget>[
+                                    Text(
+                                      '8055',
+                                      style: TextStyle(
+                                        color: replyAccent,
+                                        fontSize: 11.0,
+                                        fontWeight: FontWeight.w600,
+                                        fontFamily: fontFamily,
+                                        fontFamilyFallback:
+                                            ExteraTypography.fallbackChain,
+                                      ),
+                                    ),
+                                    Text(
+                                      'Sticker',
+                                      style: TextStyle(
+                                        color: p.textSecondary,
+                                        fontSize: 11.0,
+                                        fontFamily: fontFamily,
+                                        fontFamilyFallback:
+                                            ExteraTypography.fallbackChain,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: <Widget>[
+                            Text(
+                              'woah, so cute!',
+                              style: TextStyle(
+                                color: p.textPrimary,
+                                fontSize: 13.0,
+                                fontFamily: fontFamily,
+                                fontFamilyFallback:
+                                    ExteraTypography.fallbackChain,
+                              ),
+                            ),
+                            const SizedBox(width: 7),
+                            Text(
+                              '11:15 PM',
+                              style: TextStyle(
+                                color: p.inTime,
+                                fontSize: 10.0,
+                                fontFamily: fontFamily,
+                                fontFamilyFallback:
+                                    ExteraTypography.fallbackChain,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _StickerShapeSelector extends StatelessWidget {
+  const _StickerShapeSelector({
+    required this.palette,
+    required this.config,
+    required this.fontFamily,
+    required this.selected,
+    required this.onSelect,
+  });
+
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final String? fontFamily;
+  final StickerShape selected;
+  final ValueChanged<StickerShape> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final items = <(StickerShape, String, BorderRadius)>[
+      (StickerShape.sharp, 'Default', BorderRadius.circular(3)),
+      (StickerShape.rounded, 'Rounded', BorderRadius.circular(11)),
+      (
+        StickerShape.bubble,
+        'Message',
+        const BorderRadius.only(
+          topLeft: Radius.circular(14),
+          topRight: Radius.circular(14),
+          bottomRight: Radius.circular(14),
+          bottomLeft: Radius.circular(4),
+        ),
+      ),
+    ];
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
+      child: Row(
+        children: <Widget>[
+          for (var i = 0; i < items.length; i++) ...<Widget>[
+            if (i > 0) const SizedBox(width: 10),
+            Expanded(
+              child: _StickerShapeTile(
+                palette: palette,
+                fontFamily: fontFamily,
+                label: items[i].$2,
+                shapeRadius: items[i].$3,
+                selected: selected == items[i].$1,
+                onTap: () => onSelect(items[i].$1),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _StickerShapeTile extends StatelessWidget {
+  const _StickerShapeTile({
+    required this.palette,
+    required this.fontFamily,
+    required this.label,
+    required this.shapeRadius,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final ExteraPalette palette;
+  final String? fontFamily;
+  final String label;
+  final BorderRadius shapeRadius;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    final boxBg = p.isDark
+        ? Colors.white.withValues(alpha: 0.045)
+        : Colors.black.withValues(alpha: 0.035);
+    final fill = p.textMuted.withValues(alpha: p.isDark ? 0.28 : 0.22);
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Column(
+          children: <Widget>[
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 160),
+              height: 66,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: boxBg,
+                borderRadius: BorderRadius.circular(14),
+                border: selected
+                    ? Border.all(color: p.accent, width: 2.0)
+                    : null,
+              ),
+              child: Container(
+                decoration: BoxDecoration(
+                  color: fill,
+                  borderRadius: shapeRadius,
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: selected ? p.accent : p.textSecondary,
+                fontSize: 12.8,
+                fontWeight: selected ? FontWeight.w500 : FontWeight.w400,
+                fontFamily: fontFamily,
+                fontFamilyFallback: ExteraTypography.fallbackChain,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -1591,10 +2899,7 @@ class _WallpaperPresetStrip extends StatelessWidget {
                         borderRadius: BorderRadius.circular(14),
                         border: selected
                             ? Border.all(color: p.accent, width: 2.0)
-                            : Border.all(
-                                color: p.divider.withValues(alpha: 0.5),
-                                width: 1.0,
-                              ),
+                            : null,
                       ),
                       child: Container(
                         decoration: BoxDecoration(

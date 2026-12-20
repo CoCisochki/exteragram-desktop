@@ -195,6 +195,142 @@ class _AyuPreferencesPageState extends State<AyuPreferencesPage> {
       key: const PageStorageKey<SettingsPageId>(SettingsPageId.ayuPreferences),
       padding: const EdgeInsets.fromLTRB(0, 66, 0, 24),
       children: <Widget>[
+        _AyuHeroHeader(
+          palette: p,
+          fontFamily: ff,
+          ghostActive: cfg.ayuGhostEnabled,
+        ),
+        ExteraSectionHeader(
+          title: 'Anti-Delete',
+          palette: p,
+          fontFamily: ff,
+          padding: const EdgeInsets.fromLTRB(28, 8, 24, 6),
+        ),
+        ExteraSectionCard(
+          palette: p,
+          radius: radius,
+          dividerIndent: 16.0,
+          children: <Widget>[
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+              child: Row(
+                children: <Widget>[
+                  Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF7C5CFF).withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Center(
+                      child: SolarIcon(
+                        'storage',
+                        size: 18,
+                        color: Color(0xFF8B5CF6),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Text(
+                          'Local History Database',
+                          style: TextStyle(
+                            color: p.textPrimary,
+                            fontSize: 14.2,
+                            fontWeight: FontWeight.w500,
+                            fontFamily: ff,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'SQLite WAL · ${stats.deletedCount} deleted · ${stats.editCount} edits · ${stats.mediaCacheMb.toStringAsFixed(1)} MB',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: p.textSecondary,
+                            fontSize: 12.2,
+                            fontFamily: ff,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            _switchRow(
+              title: 'Save Deleted Messages',
+              value: cfg.ayuSaveDeletedMessages,
+              onChanged: (v) => widget.store.updateConfig(
+                (c) => c.copyWith(ayuSaveDeletedMessages: v),
+              ),
+            ),
+            _switchRow(
+              title: 'Save Deleted Media',
+              value: cfg.ayuSaveDeletedMedia,
+              onChanged: (v) => widget.store.updateConfig(
+                (c) => c.copyWith(ayuSaveDeletedMedia: v),
+              ),
+            ),
+            _switchRow(
+              title: 'Auto-Cache Media (<= 15 MB)',
+              value: cfg.ayuMediaCacheAuto,
+              onChanged: (v) => widget.store.updateConfig(
+                (c) => c.copyWith(ayuMediaCacheAuto: v),
+              ),
+            ),
+            _switchRow(
+              title: 'Auto-Cache Groups Media',
+              subtitle: 'Cache incoming media in groups and channels',
+              value: cfg.ayuMediaCacheAutoGroups,
+              onChanged: (v) => widget.store.updateConfig(
+                (c) => c.copyWith(ayuMediaCacheAutoGroups: v),
+              ),
+            ),
+            ExteraSliderRow(
+              palette: p,
+              fontFamily: ff,
+              title: 'Media Cache Quota',
+              valueLabel: '${cfg.ayuMediaQuotaMb} MB',
+              value: cfg.ayuMediaQuotaMb.clamp(256, 8192).toDouble(),
+              min: 256,
+              max: 8192,
+              divisions: 31,
+              md3Controls: cfg.newSliderStyle,
+              onChanged: (v) => widget.store.updateConfig(
+                (c) => c.copyWith(ayuMediaQuotaMb: (v / 128).round() * 128),
+              ),
+            ),
+            _switchRow(
+              title: 'Save Edit History',
+              value: cfg.ayuSaveEditHistory,
+              onChanged: (v) => widget.store.updateConfig(
+                (c) => c.copyWith(ayuSaveEditHistory: v),
+              ),
+            ),
+          ],
+        ),
+        ExteraSectionCard(
+          palette: p,
+          radius: radius,
+          dividerIndent: 58.0,
+          children: <Widget>[
+            ExteraDestructiveRow(
+              palette: p,
+              fontFamily: ff,
+              icon: 'delete',
+              title: 'Clear Deleted Media Cache',
+              subtitle: '${stats.mediaCacheMb.toStringAsFixed(1)} MB cached',
+              onTap: () => _confirmClearMediaCache(context),
+            ),
+          ],
+        ),
         ExteraSectionHeader(
           title: 'Ghost Mode',
           palette: p,
@@ -300,166 +436,7 @@ class _AyuPreferencesPageState extends State<AyuPreferencesPage> {
           fontFamily: ff,
         ),
         ExteraSectionHeader(
-          title: 'Anti-Delete & Edit History',
-          palette: p,
-          fontFamily: ff,
-        ),
-        ExteraSectionCard(
-          palette: p,
-          radius: radius,
-          dividerIndent: 16.0,
-          children: <Widget>[
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
-              child: Row(
-                children: <Widget>[
-                  Container(
-                    width: 34,
-                    height: 34,
-                    decoration: BoxDecoration(
-                      color: p.accentSoft,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Center(
-                      child: SolarIcon('storage', size: 18, color: p.accent),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        Text(
-                          'Local History Database',
-                          style: TextStyle(
-                            color: p.textPrimary,
-                            fontSize: 14.2,
-                            fontWeight: FontWeight.w500,
-                            fontFamily: ff,
-                            fontFamilyFallback: ExteraTypography.fallbackChain,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          'SQLite WAL · ${stats.deletedCount} deleted · ${stats.editCount} edits · ${stats.mediaCacheMb.toStringAsFixed(1)} MB',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: p.textSecondary,
-                            fontSize: 12.2,
-                            fontFamily: ff,
-                            fontFamilyFallback: ExteraTypography.fallbackChain,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            _switchRow(
-              title: 'Save Deleted Messages',
-              value: cfg.ayuSaveDeletedMessages,
-              onChanged: (v) => widget.store.updateConfig(
-                (c) => c.copyWith(ayuSaveDeletedMessages: v),
-              ),
-            ),
-            _switchRow(
-              title: 'Save Deleted Media',
-              value: cfg.ayuSaveDeletedMedia,
-              onChanged: (v) => widget.store.updateConfig(
-                (c) => c.copyWith(ayuSaveDeletedMedia: v),
-              ),
-            ),
-            _switchRow(
-              title: 'Auto-Cache Media (<= 15 MB)',
-              value: cfg.ayuMediaCacheAuto,
-              onChanged: (v) => widget.store.updateConfig(
-                (c) => c.copyWith(ayuMediaCacheAuto: v),
-              ),
-            ),
-            _switchRow(
-              title: 'Auto-Cache Groups Media',
-              subtitle: 'Cache incoming media in groups and channels',
-              value: cfg.ayuMediaCacheAutoGroups,
-              onChanged: (v) => widget.store.updateConfig(
-                (c) => c.copyWith(ayuMediaCacheAutoGroups: v),
-              ),
-            ),
-            ExteraSliderRow(
-              palette: p,
-              fontFamily: ff,
-              title: 'Media Cache Quota',
-              valueLabel: '${cfg.ayuMediaQuotaMb} MB',
-              value: cfg.ayuMediaQuotaMb.clamp(256, 8192).toDouble(),
-              min: 256,
-              max: 8192,
-              divisions: 31,
-              md3Controls: cfg.newSliderStyle,
-              onChanged: (v) => widget.store.updateConfig(
-                (c) => c.copyWith(ayuMediaQuotaMb: (v / 128).round() * 128),
-              ),
-            ),
-            _switchRow(
-              title: 'Save Edit History',
-              value: cfg.ayuSaveEditHistory,
-              onChanged: (v) => widget.store.updateConfig(
-                (c) => c.copyWith(ayuSaveEditHistory: v),
-              ),
-            ),
-          ],
-        ),
-        ExteraSectionCard(
-          palette: p,
-          radius: radius,
-          dividerIndent: 58.0,
-          children: <Widget>[
-            ExteraDestructiveRow(
-              palette: p,
-              fontFamily: ff,
-              icon: 'delete',
-              title: 'Clear Deleted Media Cache',
-              subtitle: '${stats.mediaCacheMb.toStringAsFixed(1)} MB cached',
-              onTap: () => _confirmClearMediaCache(context),
-            ),
-          ],
-        ),
-        ExteraSectionHeader(
-          title: 'Regex Filters',
-          palette: p,
-          fontFamily: ff,
-        ),
-        ExteraSectionCard(
-          palette: p,
-          radius: radius,
-          dividerIndent: 16.0,
-          children: <Widget>[
-            _switchRow(
-              title: 'Show Filtered Messages',
-              subtitle: 'Temporarily reveal messages hidden by regex filters',
-              value: widget.store.showFilteredMessages,
-              onChanged: (_) => widget.store.toggleShowFilteredMessages(),
-            ),
-            for (var i = 0; i < filters.length; i++)
-              _RegexFilterRow(
-                palette: p,
-                pattern: filters[i],
-                onDelete: () => _removeRegexFilter(i),
-              ),
-            ExteraSettingsRow(
-              palette: p,
-              fontFamily: ff,
-              icon: 'add',
-              iconColor: p.accent,
-              title: 'Add Filter',
-              titleColor: p.accent,
-              onTap: () => _addRegexFilter(context),
-            ),
-          ],
-        ),
-        ExteraSectionHeader(
-          title: 'Privacy & Streamer',
+          title: 'Streamer & Local Overrides',
           palette: p,
           fontFamily: ff,
         ),
@@ -505,6 +482,39 @@ class _AyuPreferencesPageState extends State<AyuPreferencesPage> {
           ],
         ),
         ExteraSectionHeader(
+          title: 'Regex Filters',
+          palette: p,
+          fontFamily: ff,
+        ),
+        ExteraSectionCard(
+          palette: p,
+          radius: radius,
+          dividerIndent: 16.0,
+          children: <Widget>[
+            _switchRow(
+              title: 'Show Filtered Messages',
+              subtitle: 'Temporarily reveal messages hidden by regex filters',
+              value: widget.store.showFilteredMessages,
+              onChanged: (_) => widget.store.toggleShowFilteredMessages(),
+            ),
+            for (var i = 0; i < filters.length; i++)
+              _RegexFilterRow(
+                palette: p,
+                pattern: filters[i],
+                onDelete: () => _removeRegexFilter(i),
+              ),
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: ff,
+              icon: 'add',
+              iconColor: p.accent,
+              title: 'Add Filter',
+              titleColor: p.accent,
+              onTap: () => _addRegexFilter(context),
+            ),
+          ],
+        ),
+        ExteraSectionHeader(
           title: 'Database Maintenance',
           palette: p,
           fontFamily: ff,
@@ -537,6 +547,86 @@ class _AyuPreferencesPageState extends State<AyuPreferencesPage> {
           ],
         ),
       ],
+    );
+  }
+}
+
+class _AyuHeroHeader extends StatelessWidget {
+  const _AyuHeroHeader({
+    required this.palette,
+    required this.fontFamily,
+    required this.ghostActive,
+  });
+
+  final ExteraPalette palette;
+  final String? fontFamily;
+  final bool ghostActive;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 14),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Container(
+            width: 76,
+            height: 76,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: <Color>[Color(0xFF9061FF), Color(0xFF6B3EE8)],
+              ),
+              boxShadow: <BoxShadow>[
+                BoxShadow(
+                  color: const Color(0xFF7C5CFF).withValues(
+                    alpha: p.isDark ? 0.34 : 0.22,
+                  ),
+                  blurRadius: 20,
+                  offset: const Offset(0, 6),
+                ),
+              ],
+            ),
+            child: const Center(
+              child: SolarIcon(
+                'ghost',
+                size: 38,
+                color: Colors.white,
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          Text(
+            'AyuGram Preferences',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: p.textPrimary,
+              fontSize: 21.0,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -0.3,
+              fontFamily: fontFamily,
+              fontFamilyFallback: ExteraTypography.fallbackChain,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            ghostActive
+                ? 'Ghost Mode active · local history & anti-delete'
+                : 'Anti-delete history, ghost mode & privacy overrides',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: ghostActive ? const Color(0xFF9D7BFF) : p.textSecondary,
+              fontSize: 13.0,
+              fontWeight: ghostActive ? FontWeight.w500 : FontWeight.w400,
+              fontFamily: fontFamily,
+              fontFamilyFallback: ExteraTypography.fallbackChain,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

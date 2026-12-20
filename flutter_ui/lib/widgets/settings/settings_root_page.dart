@@ -8,6 +8,7 @@ import '../../state/chat_store.dart';
 import '../../state/extera_config.dart';
 import '../../theme/extera_theme.dart';
 import '../../utils/url_launcher.dart';
+import '../apple_emoji_atlas.dart';
 import '../extera_m3_controls.dart';
 import '../peer_avatar.dart';
 import '../solar_icon.dart';
@@ -123,8 +124,9 @@ class SettingsRootPage extends StatelessWidget {
   }
 
   Widget _row({
-    required String icon,
-    required Color color,
+    Widget? leading,
+    String? icon,
+    Color? color,
     required String title,
     String? trailingText,
     Widget? trailing,
@@ -133,14 +135,19 @@ class SettingsRootPage extends StatelessWidget {
     return ExteraSettingsRow(
       palette: palette,
       fontFamily: fontFamily,
-      leading: _badge(icon, color),
+      leading: leading ?? _badge(icon!, color!),
       title: title,
       trailingText: trailingText,
       trailing: trailing,
-      minHeight: 49.0,
+      minHeight: 50.0,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
       onTap: onTap,
     );
+  }
+
+  static String _formatTonCompact(double ton) {
+    final formatted = ton.toStringAsFixed(2);
+    return formatted.replaceFirst(RegExp(r'\.?0+$'), '');
   }
 
   static String _formatGroupedInt(int value) {
@@ -194,9 +201,9 @@ class SettingsRootPage extends StatelessWidget {
 
     return ListView(
       controller: scrollController,
-      padding: const EdgeInsets.fromLTRB(0, 64, 0, 12),
+      padding: const EdgeInsets.fromLTRB(0, 72, 0, 14),
       children: <Widget>[
-        const SizedBox(height: 6),
+        const SizedBox(height: 4),
         Center(
           child: Builder(
             builder: (avatarCtx) => MouseRegion(
@@ -204,13 +211,13 @@ class SettingsRootPage extends StatelessWidget {
               child: GestureDetector(
                 onTap: () => _openPhotoMenu(avatarCtx),
                 child: SizedBox(
-                  width: 92,
-                  height: 92,
+                  width: 88,
+                  height: 88,
                   child: Stack(
                     clipBehavior: Clip.none,
                     children: <Widget>[
                       PeerAvatar(
-                        size: 92,
+                        size: 88,
                         colorIndex: session.selfColorIndex,
                         initials: _initials(selfName),
                         store: store,
@@ -222,20 +229,20 @@ class SettingsRootPage extends StatelessWidget {
                         right: -2,
                         bottom: -2,
                         child: Container(
-                          width: 30,
-                          height: 30,
+                          width: 28,
+                          height: 28,
                           decoration: BoxDecoration(
                             color: const Color(0xFF2EA6FF),
                             shape: BoxShape.circle,
                             border: Border.all(
                               color: p.settingsCanvas,
-                              width: 2.0,
+                              width: 2.5,
                             ),
                           ),
                           child: const Center(
                             child: SolarIcon(
                               'camera',
-                              size: 16,
+                              size: 15,
                               color: Colors.white,
                             ),
                           ),
@@ -251,18 +258,31 @@ class SettingsRootPage extends StatelessWidget {
         const SizedBox(height: 12),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 24),
-          child: Text(
-            selfName,
+          child: RichText(
             textAlign: TextAlign.center,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: p.textPrimary,
-              fontSize: 19.0,
-              fontWeight: FontWeight.w500,
-              height: 1.2,
-              fontFamily: fontFamily,
-              fontFamilyFallback: ExteraTypography.fallbackChain,
+            text: TextSpan(
+              style: TextStyle(
+                color: p.textPrimary,
+                fontSize: 22.0,
+                fontWeight: FontWeight.w600,
+                height: 1.2,
+                fontFamily: fontFamily,
+                fontFamilyFallback: ExteraTypography.fallbackChain,
+              ),
+              children: buildAppleEmojiSpans(
+                selfName,
+                style: TextStyle(
+                  color: p.textPrimary,
+                  fontSize: 22.0,
+                  fontWeight: FontWeight.w600,
+                  height: 1.2,
+                  fontFamily: fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+                emojiSize: 24.0,
+              ),
             ),
           ),
         ),
@@ -277,7 +297,7 @@ class SettingsRootPage extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 color: p.textSecondary,
-                fontSize: 13.0,
+                fontSize: 13.5,
                 height: 1.25,
                 fontFamily: fontFamily,
                 fontFamilyFallback: ExteraTypography.fallbackChain,
@@ -285,7 +305,7 @@ class SettingsRootPage extends StatelessWidget {
             ),
           ),
         ],
-        const SizedBox(height: 16),
+        const SizedBox(height: 18),
         ExteraSectionCard(
           palette: p,
           radius: config.sectionRadius,
@@ -367,30 +387,22 @@ class SettingsRootPage extends StatelessWidget {
               trailingText: _activeLanguageLabel(),
               onTap: () => onNavigate(SettingsPageId.language),
             ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        ExteraSectionCard(
+          palette: p,
+          radius: config.sectionRadius,
+          showDividers: false,
+          children: <Widget>[
             _row(
-              icon: 'translate',
-              color: const Color(0xFF20C997),
-              title: 'Spellcheck Dictionaries',
-              onTap: () => onNavigate(SettingsPageId.spellcheckDictionaries),
-            ),
-            _row(
-              icon: 'code',
-              color: const Color(0xFF5C7CFA),
-              title: 'Keyboard Shortcuts',
-              onTap: () => onNavigate(SettingsPageId.hotkeys),
-            ),
-            _row(
-              icon: 'download',
-              color: const Color(0xFF399EF3),
-              title: 'Export Telegram Data',
-              onTap: onExportData ??
-                  () => showFullAccountExportModal(context, store),
-            ),
-            _row(
-              icon: 'settings_advanced',
-              color: const Color(0xFF6B7B8C),
-              title: 'Advanced',
-              onTap: () => onNavigate(SettingsPageId.advanced),
+              leading: const _TonDiamondBadge(),
+              title: 'Money',
+              trailingText: (store.walletState.available &&
+                      store.walletState.balanceNano > 0)
+                  ? _formatTonCompact(store.walletState.balanceTon)
+                  : null,
+              onTap: () => showWalletModal(context, store),
             ),
           ],
         ),
@@ -429,35 +441,52 @@ class SettingsRootPage extends StatelessWidget {
               onTap: () => onNavigate(SettingsPageId.premium),
             ),
             _row(
-              icon: 'settings_business',
-              color: const Color(0xFF3B82F6),
-              title: 'Telegram Business',
-              onTap: () => onNavigate(SettingsPageId.business),
-            ),
-            _row(
               icon: 'settings_stars',
               color: const Color(0xFFF59E0B),
-              title: 'My Stars',
+              title: 'Telegram Stars',
               trailingText: store.premiumStars.starsBalance > 0
                   ? _formatGroupedInt(store.premiumStars.starsBalance)
                   : null,
               onTap: () => onNavigate(SettingsPageId.stars),
             ),
             _row(
-              icon: 'filter_money',
-              color: const Color(0xFF0098EA),
-              title: 'TON Wallet',
-              trailingText: (store.walletState.available &&
-                      store.walletState.balanceNano > 0)
-                  ? '${store.walletState.balanceTon.toStringAsFixed(2)} TON'
-                  : null,
-              onTap: () => showWalletModal(context, store),
+              icon: 'settings_business',
+              color: const Color(0xFFE5484D),
+              title: 'Telegram Business',
+              onTap: () => onNavigate(SettingsPageId.business),
             ),
             _row(
               icon: 'gift',
-              color: const Color(0xFFFF4D6D),
+              color: const Color(0xFFF97316),
               title: 'Send a Gift',
               onTap: () => _openSendGiftModal(context),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        ExteraSectionCard(
+          palette: p,
+          radius: config.sectionRadius,
+          showDividers: false,
+          children: <Widget>[
+            _row(
+              icon: 'code',
+              color: const Color(0xFF5C7CFA),
+              title: 'Keyboard Shortcuts',
+              onTap: () => onNavigate(SettingsPageId.hotkeys),
+            ),
+            _row(
+              icon: 'translate',
+              color: const Color(0xFF20C997),
+              title: 'Spellcheck Dictionaries',
+              onTap: () => onNavigate(SettingsPageId.spellcheckDictionaries),
+            ),
+            _row(
+              icon: 'download',
+              color: const Color(0xFF399EF3),
+              title: 'Export Telegram Data',
+              onTap: onExportData ??
+                  () => showFullAccountExportModal(context, store),
             ),
           ],
         ),
@@ -472,10 +501,52 @@ class SettingsRootPage extends StatelessWidget {
           showDividers: false,
           children: <Widget>[
             _row(
+              icon: 'settings_ask',
+              color: const Color(0xFFF5A623),
+              title: 'Ask a Question',
+              onTap: () {
+                const url = 'https://t.me/Telegram';
+                unawaited(
+                  openExternalUrl(url).then((ok) {
+                    if (!ok) {
+                      Clipboard.setData(const ClipboardData(text: url));
+                      store.showToast('Support link copied');
+                    }
+                  }),
+                );
+              },
+            ),
+            _row(
+              icon: 'settings_faq',
+              color: const Color(0xFF2EA6FF),
+              title: 'Telegram FAQ',
+              onTap: () {
+                const url = 'https://telegram.org/faq';
+                unawaited(
+                  openExternalUrl(url).then((ok) {
+                    if (!ok) {
+                      Clipboard.setData(const ClipboardData(text: url));
+                      store.showToast('Telegram FAQ link copied');
+                    }
+                  }),
+                );
+              },
+            ),
+            _row(
               icon: 'settings_features',
               color: const Color(0xFF9C5BFF),
-              title: 'Experimental Settings',
-              onTap: () => onNavigate(SettingsPageId.experimental),
+              title: 'Telegram Features',
+              onTap: () {
+                const url = 'https://t.me/TelegramTips';
+                unawaited(
+                  openExternalUrl(url).then((ok) {
+                    if (!ok) {
+                      Clipboard.setData(const ClipboardData(text: url));
+                      store.showToast('Telegram Features link copied');
+                    }
+                  }),
+                );
+              },
             ),
             _row(
               icon: 'settings_policy',
@@ -498,7 +569,7 @@ class SettingsRootPage extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 18),
           child: Text(
-            'exteraGram Desktop • v0.1.0',
+            'exteraGram Desktop',
             textAlign: TextAlign.center,
             style: TextStyle(
               color: p.textMuted,
@@ -512,6 +583,89 @@ class SettingsRootPage extends StatelessWidget {
       ],
     );
   }
+}
+
+class _TonDiamondBadge extends StatelessWidget {
+  const _TonDiamondBadge();
+
+  @override
+  Widget build(BuildContext context) {
+    return const SizedBox(
+      width: 28,
+      height: 28,
+      child: Center(
+        child: CustomPaint(
+          size: Size(22, 20),
+          painter: _TonDiamondPainter(),
+        ),
+      ),
+    );
+  }
+}
+
+class _TonDiamondPainter extends CustomPainter {
+  const _TonDiamondPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final topY = h * 0.06;
+    final midY = h * 0.36;
+    final botY = h * 0.96;
+
+    final leftTop = Offset(w * 0.22, topY);
+    final rightTop = Offset(w * 0.78, topY);
+    final leftMid = Offset(w * 0.04, midY);
+    final centerLeftMid = Offset(w * 0.34, midY);
+    final centerRightMid = Offset(w * 0.66, midY);
+    final rightMid = Offset(w * 0.96, midY);
+    final topCenter = Offset(w * 0.50, topY);
+    final bottomTip = Offset(w * 0.50, botY);
+
+    final topLeftFacet = Path()
+      ..moveTo(leftTop.dx, leftTop.dy)
+      ..lineTo(topCenter.dx, topCenter.dy)
+      ..lineTo(centerLeftMid.dx, centerLeftMid.dy)
+      ..lineTo(leftMid.dx, leftMid.dy)
+      ..close();
+    final topCenterFacet = Path()
+      ..moveTo(topCenter.dx, topCenter.dy)
+      ..lineTo(centerRightMid.dx, centerRightMid.dy)
+      ..lineTo(centerLeftMid.dx, centerLeftMid.dy)
+      ..close();
+    final topRightFacet = Path()
+      ..moveTo(topCenter.dx, topCenter.dy)
+      ..lineTo(rightTop.dx, rightTop.dy)
+      ..lineTo(rightMid.dx, rightMid.dy)
+      ..lineTo(centerRightMid.dx, centerRightMid.dy)
+      ..close();
+    final botLeftFacet = Path()
+      ..moveTo(leftMid.dx, leftMid.dy)
+      ..lineTo(centerLeftMid.dx, centerLeftMid.dy)
+      ..lineTo(bottomTip.dx, bottomTip.dy)
+      ..close();
+    final botCenterFacet = Path()
+      ..moveTo(centerLeftMid.dx, centerLeftMid.dy)
+      ..lineTo(centerRightMid.dx, centerRightMid.dy)
+      ..lineTo(bottomTip.dx, bottomTip.dy)
+      ..close();
+    final botRightFacet = Path()
+      ..moveTo(centerRightMid.dx, centerRightMid.dy)
+      ..lineTo(rightMid.dx, rightMid.dy)
+      ..lineTo(bottomTip.dx, bottomTip.dy)
+      ..close();
+
+    canvas.drawPath(topLeftFacet, Paint()..color = const Color(0xFF42C2FF));
+    canvas.drawPath(topCenterFacet, Paint()..color = const Color(0xFF66D1FF));
+    canvas.drawPath(topRightFacet, Paint()..color = const Color(0xFF28B1F8));
+    canvas.drawPath(botLeftFacet, Paint()..color = const Color(0xFF199CEB));
+    canvas.drawPath(botCenterFacet, Paint()..color = const Color(0xFF2EB7FA));
+    canvas.drawPath(botRightFacet, Paint()..color = const Color(0xFF0088D8));
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
 class _SendGiftRecipientDialog extends StatefulWidget {
