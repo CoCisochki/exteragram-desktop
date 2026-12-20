@@ -39,7 +39,7 @@ Future<void> showSendStarGiftModal(
     context: context,
     barrierDismissible: true,
     barrierLabel: 'Close Star Gifts shop',
-    barrierColor: Colors.black54,
+    barrierColor: Colors.black.withValues(alpha: 0.62),
     transitionDuration: duration,
     pageBuilder: (dialogCtx, _, __) {
       return _StarGiftShopModal(
@@ -530,8 +530,9 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
               final catalog = store.starGiftCatalog;
               final animateStickers = store.coreSettings
                   .isAnimationEnabled(PowerSavingBits.stickersPanel);
-              final screenH = MediaQuery.of(context).size.height;
-              final modalHeight = math.min(740.0, screenH * 0.90);
+              final screen = MediaQuery.sizeOf(context);
+              final modalWidth = math.min(500.0, screen.width * 0.92);
+              final modalHeight = math.min(760.0, screen.height * 0.90);
 
               final showBackInHeader = _inSubView || widget.peerId == 0;
               final leftIcon = (_pickingRecipient && widget.peerId == 0)
@@ -549,7 +550,7 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
                   surfaceStyle: config.glassSurfaceStyle,
                   outlineStyle: GlassOutlineStyle.hidden,
                   borderRadius: BorderRadius.circular(24),
-                  width: 472,
+                  width: modalWidth,
                   height: modalHeight,
                   child: Stack(
                     children: <Widget>[

@@ -35,7 +35,7 @@ Future<void> showWalletModal(BuildContext context, ChatStore store) {
     context: context,
     barrierDismissible: true,
     barrierLabel: 'Close TON Wallet',
-    barrierColor: Colors.black54,
+    barrierColor: Colors.black.withValues(alpha: 0.62),
     transitionDuration: duration,
     pageBuilder: (dialogCtx, _, __) {
       return _WalletModal(store: store);
@@ -530,8 +530,9 @@ class _WalletModalState extends State<_WalletModal> {
 
   @override
   Widget build(BuildContext context) {
-    final screenH = MediaQuery.sizeOf(context).height;
-    final modalH = math.min(740.0, screenH * 0.90);
+    final screen = MediaQuery.sizeOf(context);
+    final modalW = math.min(500.0, screen.width * 0.92);
+    final modalH = math.min(760.0, screen.height * 0.90);
 
     return Center(
       child: Material(
@@ -593,7 +594,7 @@ class _WalletModalState extends State<_WalletModal> {
                   surfaceStyle: surfaceStyle,
                   outlineStyle: outlineStyle,
                   borderRadius: BorderRadius.circular(26),
-                  width: 448,
+                  width: modalW,
                   height: modalH,
                   child: Stack(
                     children: <Widget>[
@@ -1417,8 +1418,11 @@ class _WalletModalState extends State<_WalletModal> {
         state.addressFriendly.isNotEmpty ? state.addressFriendly : state.address;
     final friendlyAddr = _toFriendlyTonAddress(rawAddr);
     final staking = widget.store.walletStakingInfo;
-    final aprLabel = (staking != null && staking.apr > 0)
-        ? 'Earn ${staking.apr.toStringAsFixed(1).replaceFirst(RegExp(r'\.0$'), '')}% per year'
+    final aprPct = (staking != null && staking.apr > 0)
+        ? (staking.apr <= 1.0 ? staking.apr * 100.0 : staking.apr)
+        : 0.0;
+    final aprLabel = aprPct > 0
+        ? 'Earn ${aprPct.toStringAsFixed(1).replaceFirst(RegExp(r'\.0$'), '')}% per year'
         : 'Earn with TON Staking';
 
     final cardTint = (state.ownCard != null &&
@@ -1912,6 +1916,9 @@ class _WalletModalState extends State<_WalletModal> {
     }
     final maxNano =
         _stakingDeposit ? staking.availableNano : staking.stakedNano;
+    final aprPct = staking.apr <= 1.0 ? staking.apr * 100.0 : staking.apr;
+    final aprText =
+        '${aprPct.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '')}%';
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 18),
       children: <Widget>[
@@ -1925,7 +1932,7 @@ class _WalletModalState extends State<_WalletModal> {
               palette: p,
               fontFamily: fontFamily,
               title: 'Estimated APR',
-              trailingText: '${staking.apr.toStringAsFixed(2)}%',
+              trailingText: aprText,
               minHeight: 42,
             ),
             ExteraSettingsRow(
@@ -2795,40 +2802,49 @@ class _PhysicalBankCard extends StatelessWidget {
                           child: GestureDetector(
                             behavior: HitTestBehavior.opaque,
                             onTap: onAddressTap,
-                            child: RotatedBox(
-                              quarterTurns: 1,
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: <Widget>[
-                                  Text(
-                                    lines.$1,
-                                    style: TextStyle(
-                                      color:
-                                          Colors.white.withValues(alpha: 0.36),
-                                      fontSize: 9.2,
-                                      fontWeight: FontWeight.w600,
-                                      letterSpacing: 0.35,
-                                      height: 1.25,
-                                      fontFamily: 'RobotoMono',
-                                      fontFamilyFallback:
-                                          ExteraTypography.fallbackChain,
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.center,
+                              child: RotatedBox(
+                                quarterTurns: 1,
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment: CrossAxisAlignment.center,
+                                  children: <Widget>[
+                                    Text(
+                                      lines.$1,
+                                      softWrap: false,
+                                      maxLines: 1,
+                                      style: TextStyle(
+                                        color:
+                                            Colors.white.withValues(alpha: 0.36),
+                                        fontSize: 9.2,
+                                        fontWeight: FontWeight.w600,
+                                        letterSpacing: 0.35,
+                                        height: 1.25,
+                                        fontFamily: 'RobotoMono',
+                                        fontFamilyFallback:
+                                            ExteraTypography.fallbackChain,
+                                      ),
                                     ),
-                                  ),
-                                  Text(
-                                    lines.$2,
-                                    style: TextStyle(
-                                      color:
-                                          Colors.white.withValues(alpha: 0.36),
-                                      fontSize: 9.2,
-                                      fontWeight: FontWeight.w600,
-                                      letterSpacing: 0.35,
-                                      height: 1.25,
-                                      fontFamily: 'RobotoMono',
-                                      fontFamilyFallback:
-                                          ExteraTypography.fallbackChain,
+                                    Text(
+                                      lines.$2,
+                                      softWrap: false,
+                                      maxLines: 1,
+                                      style: TextStyle(
+                                        color:
+                                            Colors.white.withValues(alpha: 0.36),
+                                        fontSize: 9.2,
+                                        fontWeight: FontWeight.w600,
+                                        letterSpacing: 0.35,
+                                        height: 1.25,
+                                        fontFamily: 'RobotoMono',
+                                        fontFamilyFallback:
+                                            ExteraTypography.fallbackChain,
+                                      ),
                                     ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
                             ),
                           ),
@@ -2846,15 +2862,15 @@ class _PhysicalBankCard extends StatelessWidget {
   }
 
   static (String, String)? _splitAddressLines(String addr) {
-    final trimmed = addr.trim();
-    if (trimmed.isEmpty) {
+    final compact = addr.replaceAll(RegExp(r'\s+'), '');
+    if (compact.isEmpty) {
       return null;
     }
     final blocks = <String>[];
-    for (var i = 0; i < trimmed.length; i += 4) {
-      blocks.add(trimmed.substring(i, math.min(i + 4, trimmed.length)));
+    for (var i = 0; i < compact.length; i += 4) {
+      blocks.add(compact.substring(i, math.min(i + 4, compact.length)));
     }
-    final half = (blocks.length / 2).ceil();
+    final half = blocks.length == 12 ? 6 : (blocks.length / 2).ceil();
     return (blocks.sublist(0, half).join(' '), blocks.sublist(half).join(' '));
   }
 }

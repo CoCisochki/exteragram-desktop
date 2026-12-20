@@ -7,6 +7,7 @@ import '../models/chat_models.dart';
 import '../state/chat_store.dart';
 import '../state/extera_config.dart';
 import '../theme/extera_theme.dart';
+import 'apple_emoji_atlas.dart';
 import 'call_history_modal.dart';
 import 'csd_window_frame.dart';
 import 'extera_m3_controls.dart';
@@ -452,19 +453,23 @@ class _MainMenuDrawerState extends State<MainMenuDrawer> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 mainAxisSize: MainAxisSize.min,
                                 children: <Widget>[
-                                  Text(
-                                    displayName,
+                                  Text.rich(
+                                    TextSpan(
+                                      children: buildAppleEmojiSpans(
+                                        displayName,
+                                        style: TextStyle(
+                                          color: headerTitleColor,
+                                          fontSize: 15.0,
+                                          fontWeight: FontWeight.w700,
+                                          height: 1.2,
+                                          fontFamily: fontFamily,
+                                          fontFamilyFallback:
+                                              ExteraTypography.fallbackChain,
+                                        ),
+                                      ),
+                                    ),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: headerTitleColor,
-                                      fontSize: 15.0,
-                                      fontWeight: FontWeight.w700,
-                                      height: 1.2,
-                                      fontFamily: fontFamily,
-                                      fontFamilyFallback:
-                                          ExteraTypography.fallbackChain,
-                                    ),
                                   ),
                                   if (secondaryLine != null) ...<Widget>[
                                     const SizedBox(height: 2),
@@ -644,7 +649,7 @@ class _MainMenuDrawerState extends State<MainMenuDrawer> {
                             ),
                           ...menuWidgets,
                           _DrawerRow(
-                            icon: 'filter_money',
+                            leading: const _DrawerTonDiamondIcon(size: 20),
                             label: 'Wallet',
                             palette: p,
                             config: config,
@@ -978,19 +983,25 @@ class _InlineAccountRowState extends State<_InlineAccountRow> {
                     mainAxisAlignment: MainAxisAlignment.center,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
-                      Text(
-                        acc.name.isNotEmpty ? acc.name : 'Account',
+                      Text.rich(
+                        TextSpan(
+                          children: buildAppleEmojiSpans(
+                            acc.name.isNotEmpty ? acc.name : 'Account',
+                            style: TextStyle(
+                              color: p.textPrimary,
+                              fontSize: 13.3,
+                              fontWeight: acc.isActive
+                                  ? FontWeight.w600
+                                  : FontWeight.w500,
+                              height: 1.18,
+                              fontFamily: widget.fontFamily,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                        ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: p.textPrimary,
-                          fontSize: 13.3,
-                          fontWeight:
-                              acc.isActive ? FontWeight.w600 : FontWeight.w500,
-                          height: 1.18,
-                          fontFamily: widget.fontFamily,
-                          fontFamilyFallback: ExteraTypography.fallbackChain,
-                        ),
                       ),
                       if (widget.subtitle != null &&
                           widget.subtitle!.isNotEmpty)
@@ -1177,16 +1188,18 @@ class _AddAccountRowState extends State<_AddAccountRow> {
 
 class _DrawerRow extends StatefulWidget {
   const _DrawerRow({
-    required this.icon,
+    this.icon,
+    this.leading,
     required this.label,
     required this.palette,
     required this.config,
     required this.onTap,
     this.active = false,
     this.trailing,
-  });
+  }) : assert(icon != null || leading != null);
 
-  final String icon;
+  final String? icon;
+  final Widget? leading;
   final String label;
   final ExteraPalette palette;
   final ExteraConfig config;
@@ -1243,11 +1256,17 @@ class _DrawerRowState extends State<_DrawerRow> {
               ),
               child: Row(
                 children: <Widget>[
-                  SolarIcon(
-                    widget.icon,
-                    size: 21,
-                    color: iconColor,
-                  ),
+                  widget.leading != null
+                      ? SizedBox(
+                          width: 21,
+                          height: 21,
+                          child: Center(child: widget.leading!),
+                        )
+                      : SolarIcon(
+                          widget.icon!,
+                          size: 21,
+                          color: iconColor,
+                        ),
                   const SizedBox(width: 16),
                   Expanded(
                     child: Text(
@@ -1275,4 +1294,83 @@ class _DrawerRowState extends State<_DrawerRow> {
       ),
     );
   }
+}
+
+class _DrawerTonDiamondIcon extends StatelessWidget {
+  const _DrawerTonDiamondIcon({required this.size});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      size: Size(size, size * 0.91),
+      painter: const _DrawerTonDiamondPainter(),
+    );
+  }
+}
+
+class _DrawerTonDiamondPainter extends CustomPainter {
+  const _DrawerTonDiamondPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final topY = h * 0.06;
+    final midY = h * 0.36;
+    final botY = h * 0.96;
+
+    final leftTop = Offset(w * 0.22, topY);
+    final rightTop = Offset(w * 0.78, topY);
+    final leftMid = Offset(w * 0.04, midY);
+    final centerLeftMid = Offset(w * 0.34, midY);
+    final centerRightMid = Offset(w * 0.66, midY);
+    final rightMid = Offset(w * 0.96, midY);
+    final topCenter = Offset(w * 0.50, topY);
+    final bottomTip = Offset(w * 0.50, botY);
+
+    final topLeftFacet = Path()
+      ..moveTo(leftTop.dx, leftTop.dy)
+      ..lineTo(topCenter.dx, topCenter.dy)
+      ..lineTo(centerLeftMid.dx, centerLeftMid.dy)
+      ..lineTo(leftMid.dx, leftMid.dy)
+      ..close();
+    final topCenterFacet = Path()
+      ..moveTo(topCenter.dx, topCenter.dy)
+      ..lineTo(centerRightMid.dx, centerRightMid.dy)
+      ..lineTo(centerLeftMid.dx, centerLeftMid.dy)
+      ..close();
+    final topRightFacet = Path()
+      ..moveTo(topCenter.dx, topCenter.dy)
+      ..lineTo(rightTop.dx, rightTop.dy)
+      ..lineTo(rightMid.dx, rightMid.dy)
+      ..lineTo(centerRightMid.dx, centerRightMid.dy)
+      ..close();
+    final botLeftFacet = Path()
+      ..moveTo(leftMid.dx, leftMid.dy)
+      ..lineTo(centerLeftMid.dx, centerLeftMid.dy)
+      ..lineTo(bottomTip.dx, bottomTip.dy)
+      ..close();
+    final botCenterFacet = Path()
+      ..moveTo(centerLeftMid.dx, centerLeftMid.dy)
+      ..lineTo(centerRightMid.dx, centerRightMid.dy)
+      ..lineTo(bottomTip.dx, bottomTip.dy)
+      ..close();
+    final botRightFacet = Path()
+      ..moveTo(centerRightMid.dx, centerRightMid.dy)
+      ..lineTo(rightMid.dx, rightMid.dy)
+      ..lineTo(bottomTip.dx, bottomTip.dy)
+      ..close();
+
+    canvas.drawPath(topLeftFacet, Paint()..color = const Color(0xFF42C2FF));
+    canvas.drawPath(topCenterFacet, Paint()..color = const Color(0xFF66D1FF));
+    canvas.drawPath(topRightFacet, Paint()..color = const Color(0xFF28B1F8));
+    canvas.drawPath(botLeftFacet, Paint()..color = const Color(0xFF199CEB));
+    canvas.drawPath(botCenterFacet, Paint()..color = const Color(0xFF2EB7FA));
+    canvas.drawPath(botRightFacet, Paint()..color = const Color(0xFF0088D8));
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }

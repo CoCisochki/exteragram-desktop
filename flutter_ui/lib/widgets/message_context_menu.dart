@@ -438,9 +438,12 @@ class _MessageContextMenuOverlayState extends State<_MessageContextMenuOverlay>
   }
 
   GlassOutlineStyle get _effectiveOutlineStyle {
-    return widget.menuStyle == MessageMenuStyle.glass
-        ? widget.glassOutlineStyle
-        : GlassOutlineStyle.hidden;
+    if (widget.menuStyle != MessageMenuStyle.glass) {
+      return GlassOutlineStyle.hidden;
+    }
+    return widget.glassOutlineStyle == GlassOutlineStyle.solid
+        ? GlassOutlineStyle.glare
+        : widget.glassOutlineStyle;
   }
 
   List<_MenuActionSpec> _buildPrimarySpecs() {
@@ -1086,7 +1089,7 @@ class _MessageContextMenuOverlayState extends State<_MessageContextMenuOverlay>
                 Container(
                   height: 0.75,
                   margin: const EdgeInsets.fromLTRB(12, 0, 12, 4),
-                  color: p.divider.withValues(alpha: p.isDark ? 0.42 : 0.72),
+                  color: p.divider.withValues(alpha: p.isDark ? 0.30 : 0.52),
                 ),
               ],
               for (var i = 0; i < primarySpecs.length; i++)
@@ -1109,7 +1112,7 @@ class _MessageContextMenuOverlayState extends State<_MessageContextMenuOverlay>
                 Container(
                   height: 0.75,
                   margin: const EdgeInsets.fromLTRB(44, 4, 12, 4),
-                  color: p.divider.withValues(alpha: p.isDark ? 0.42 : 0.72),
+                  color: p.divider.withValues(alpha: p.isDark ? 0.30 : 0.52),
                 ),
               for (var j = 0; j < destructiveSpecs.length; j++)
                 _CascadeMenuItem(
@@ -1832,10 +1835,6 @@ Future<void> showDeleteMessageConfirmDialog(
                       decoration: BoxDecoration(
                         color: p.settingsCard,
                         borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
-                          color: p.divider.withValues(alpha: 0.4),
-                          width: 0.75,
-                        ),
                       ),
                       child: Text.rich(
                         TextSpan(
@@ -2033,12 +2032,6 @@ class _DeleteDialogActionButtonState extends State<_DeleteDialogActionButton> {
           decoration: BoxDecoration(
             color: bg,
             borderRadius: BorderRadius.circular(12),
-            border: widget.destructive
-                ? null
-                : Border.all(
-                    color: p.divider.withValues(alpha: 0.45),
-                    width: 0.75,
-                  ),
           ),
           alignment: Alignment.center,
           child: Text(

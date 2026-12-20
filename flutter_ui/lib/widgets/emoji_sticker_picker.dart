@@ -483,7 +483,7 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker> {
         palette: p,
         baseColor: p.elevatedBg,
         surfaceStyle: surfaceStyle,
-        outlineStyle: config.glassOutlineStyle == GlassOutlineStyle.hidden
+        outlineStyle: config.glassOutlineStyle == GlassOutlineStyle.solid
             ? GlassOutlineStyle.glare
             : config.glassOutlineStyle,
         borderRadius: BorderRadius.circular(22),
@@ -765,7 +765,7 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker> {
                     width: 1,
                     height: 18,
                     margin: const EdgeInsets.symmetric(horizontal: 4),
-                    color: p.divider.withValues(alpha: p.isDark ? 0.5 : 0.8),
+                    color: p.divider.withValues(alpha: p.isDark ? 0.34 : 0.55),
                   ),
                   Expanded(
                     child: ListView.separated(
@@ -2251,12 +2251,6 @@ class _PackRailTileState extends State<_PackRailTile> {
                       ? p.hoverRow
                       : p.searchBg.withValues(alpha: 0.55)),
               borderRadius: BorderRadius.circular(12),
-              border: widget.selected
-                  ? Border.all(
-                      color: p.accent.withValues(alpha: 0.72),
-                      width: 1.0,
-                    )
-                  : null,
             ),
             child: widget.thumbBytes != null
                 ? Image.memory(
