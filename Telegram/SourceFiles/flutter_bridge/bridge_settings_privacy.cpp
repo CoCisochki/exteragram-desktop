@@ -1,23 +1,6 @@
 #include "flutter_bridge/bridge_controller.h"
 
-#include "chat_helpers/stickers_list_widget.h"
-#include "chat_helpers/tabbed_panel.h"
-#include "core/application.h"
-#include "core/launcher.h"
-#include "core/sandbox.h"
-#include "dialogs/dialogs_entry.h"
-#include "dialogs/dialogs_widget.h"
-#include "dialogs/ui/dialogs_layout.h"
-#include "ffmpeg/ffmpeg_utility.h"
-#include "info/profile/info_profile_actions.h"
 #include "lang/lang_keys.h"
-#include "mainwidget.h"
-#include "media/player/media_player_instance.h"
-#include "mtproto/session_private.h"
-#include "ui/chat/chat_style_radius.h"
-#include "window/main_window.h"
-#include "window/notifications_manager.h"
-#include "window/window_session_controller.h"
 
 #include <cstring>
 
@@ -31,28 +14,28 @@ struct ExperimentalEntry {
 };
 
 constexpr ExperimentalEntry kExperimentalEntries[] = {
-	{ "Chats", Dialogs::kOptionForumHideChatsList },
-	{ "Chats", Dialogs::kOptionDialogsUnreadOnTop },
-	{ "Chats", Dialogs::Ui::kOptionDialogsMuteIcon },
-	{ "Chats", kOptionUseNewChatView },
-	{ "Messages", Ui::kOptionUseSmallMsgBubbleRadius },
-	{ "Profile", Info::Profile::kOptionShowPeerIdBelowAbout },
-	{ "Profile", Info::Profile::kOptionShowChannelJoinedBelowAbout },
-	{ "Stickers and emoji", ChatHelpers::kOptionTabbedPanelShowOnClick },
-	{ "Stickers and emoji", ChatHelpers::kOptionUnlimitedRecentStickers },
-	{ "Media", Media::Player::kOptionDisableAutoplayNext },
-	{ "Media", Window::kOptionExternalMediaViewer },
-	{ "Media", FFmpeg::kOptionFFmpegMultiThread },
-	{ "Notifications", Window::Notifications::kOptionHideReplyButton },
-	{ "Notifications", Window::Notifications::kOptionCustomNotification },
-	{ "Notifications", Window::Notifications::kOptionGNotification },
-	{ "Interface", Core::kOptionFractionalScalingEnabled },
-	{ "Interface", Core::kOptionHighDpiDownscale },
-	{ "Interface", Core::kOptionFreeType },
-	{ "Interface", Window::kOptionNewWindowsSizeAsFirst },
-	{ "System", MTP::details::kOptionPreferIPv6 },
-	{ "System", Core::kOptionSkipUrlSchemeRegister },
-	{ "System", Core::kOptionDeadlockDetector },
+	{ "Chats", "forum-hide-chats-list" },
+	{ "Chats", "dialogs-unread-on-top" },
+	{ "Chats", "dialogs-mute-icon" },
+	{ "Chats", "use-modern-chat-view" },
+	{ "Messages", "use-small-msg-bubble-radius" },
+	{ "Profile", "show-peer-id-below-about" },
+	{ "Profile", "show-channel-joined-below-about" },
+	{ "Stickers and emoji", "tabbed-panel-show-on-click" },
+	{ "Stickers and emoji", "unlimited-recent-stickers" },
+	{ "Media", "disable-autoplay-next" },
+	{ "Media", "external-media-viewer" },
+	{ "Media", "ffmpeg-multithread" },
+	{ "Notifications", "hide-reply-button" },
+	{ "Notifications", "custom-notification" },
+	{ "Notifications", "gnotification" },
+	{ "Interface", "fractional-scaling-enabled" },
+	{ "Interface", "high-dpi-downscale" },
+	{ "Interface", "freetype" },
+	{ "Interface", "new-windows-size-as-first" },
+	{ "System", "prefer-ipv6" },
+	{ "System", "skip-url-scheme-register" },
+	{ "System", "deadlock-detector" },
 };
 
 bool ParseNotifyScope(const QString &scope, Data::DefaultNotify *out) {

@@ -218,7 +218,6 @@ private:
 	[[nodiscard]] static bool ChargeRun(HostedRun &run, MessageMemory &memory);
 
 	[[nodiscard]] Main::Session &session() const;
-	[[nodiscard]] GlobalMsgId testKey() const;
 	[[nodiscard]] twidget::WidgetData hostData() const;
 	[[nodiscard]] twidget::WidgetContext hostContext() const;
 	[[nodiscard]] bool currentContent() const;

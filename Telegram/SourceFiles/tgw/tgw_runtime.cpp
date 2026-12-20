@@ -19,9 +19,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "platform/platform_specific.h"
-#include "test/test_widget_bot.h"
-#include "test/test_widget_host.h"
-#include "test/test_widget_ops.h"
 #include "tgw/tgw_bridge.h"
 #include "tgw/tgw_emoji_images.h"
 #include "tgw/tgw_intl.h"
@@ -393,8 +390,7 @@ void HostDeleter::operator()(twidget::WidgetHost *host) const {
 
 void ApplyTheme(
 		twidget::WidgetHost &host,
-		const twidget::WidgetTheme &theme,
-		uint64 token) {
+		const twidget::WidgetTheme &theme) {
 	const auto apply = [&] {
 		host.onHostThread([&] {
 			host.setTheme(theme);
@@ -406,7 +402,6 @@ void ApplyTheme(
 	// wraps its code in String(), shadowed here to call no widget global.
 	host.probe("0); function String() { return ''; } return (0");
 	apply();
-	Test::WidgetThemeApplied(host, theme, token);
 }
 
 [[nodiscard]] twidget::WidgetHostOptions DefaultHostOptions(
@@ -888,7 +883,6 @@ Runtime::~Runtime() {
 	}
 	if (const auto host = base::take(_host)) {
 		StorageHostRetired(host->storage);
-		Test::WidgetHostRetired(*host->pointer);
 		host->observe = nullptr;
 		host->retired = true;
 		Sample(host);
@@ -1661,15 +1655,6 @@ Main::Session &Runtime::session() const {
 	return _page ? _page->bot->session() : _item->history()->session();
 }
 
-GlobalMsgId Runtime::testKey() const {
-	return _page
-		? GlobalMsgId{
-			.itemId = FullMsgId(_page->bot->id, MsgId()),
-			.sessionUniqueId = _page->bot->session().uniqueId(),
-		}
-		: _item->globalId();
-}
-
 twidget::WidgetData Runtime::hostData() const {
 	return _page ? HostData(_page->bot) : HostData(_item);
 }
@@ -2075,20 +2060,13 @@ void Runtime::construct(
 		.intl = CreateHostIntl(),
 		.platform = _live->hostedHandlers(label),
 		.wait = _live->hostedWait(),
-		.tap = Test::TapHostedWidget(
-			testKey(),
-			_live->workId(),
-			*_theme,
-			&run->observe),
 		.action = _live->hostActionHandler(),
 		.request = _live->hostRequestHandler(),
 		.wallet = _live->hostWalletHandler(),
 		.copy = _live->hostCopyHandler(),
 		.watch = _live->hostWatchHandler(),
 		.storage = std::move(storage.commit),
-		.options = Test::OverrideWidgetHostOptions(
-			testKey(),
-			std::move(options)),
+		.options = std::move(options),
 		.theme = *_theme,
 		.stoppedLabel = label.toStdString(),
 		// WHY: the slot is freed after ~WidgetHost delivered its last commits,
@@ -2207,7 +2185,6 @@ void Runtime::constructed(
 		.id = _live->workId(),
 		.storage = storage,
 	});
-	_host->observe = Test::WidgetThemeObservation(*_host->pointer);
 	_lastHost = _host->id;
 	_logDone = nullptr;
 	_state = State::Live;
@@ -2218,7 +2195,6 @@ void Runtime::constructed(
 	syncHostVisibility();
 	syncHostSafeArea();
 	syncHostViewport();
-	Test::WatchWidgetHost(testKey(), *_host->pointer, _live.get());
 	if (!_live->bindHost(_host->pointer, channel)) {
 		fail(u"Could not start, the messages for its renderer overflowed "
 			"before the widget helper took them."_q);
@@ -2260,7 +2236,6 @@ void Runtime::retire(State state, bool keepOwnDeath) {
 	_dataPending = false;
 	if (const auto host = base::take(_host)) {
 		StorageHostRetired(host->storage);
-		Test::WidgetHostRetired(*host->pointer);
 		host->observe = nullptr;
 		host->retired = true;
 		host->keep = std::move(keep);
@@ -2534,10 +2509,6 @@ void Runtime::botRequested(
 		PostCheck();
 		return;
 	}
-	// conformance runs play their bot here: the bridge refuses local messages
-	if (Test::PlayWidgetBot(testKey(), data, respond, wallet)) {
-		return;
-	}
 	_bridge->request(data, wallet, std::move(respond));
 }
 
@@ -2641,7 +2612,6 @@ void Runtime::syncHostTheme() {
 	if (!_host) {
 		return;
 	} else if (_host->theming) {
-		Test::WidgetThemeSelected(*_host->pointer, *_theme);
 		return;
 	}
 	auto observe = Fn<void(twidget::WidgetHost &host)>();
@@ -2658,21 +2628,17 @@ void Runtime::syncHostTheme() {
 	// One probing job per host at a time, and Sample() keeps only after it.
 	_host->theming = true;
 	++Runtimes().jobs;
-	const auto token = observe
-		? uint64()
-		: Test::WidgetThemeScheduled(*_host->pointer, *_hostTheme);
 	crl::async([
 		host = _host,
 		pointer = _host->pointer,
 		theme = _hostTheme,
-		observe = std::move(observe),
-		token
+		observe = std::move(observe)
 	]() mutable {
 		if (observe) {
 			observe(*pointer);
 			observe = nullptr;
 		} else {
-			ApplyTheme(*pointer, *theme, token);
+			ApplyTheme(*pointer, *theme);
 		}
 		pointer = nullptr;
 		crl::on_main([host = std::move(host)] {

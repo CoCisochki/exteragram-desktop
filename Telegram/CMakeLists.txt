@@ -131,7 +131,7 @@ PRIVATE
     desktop-app::external_tinylid
     desktop-app::external_wallet_engine
     desktop-app::external_xxhash
-    $<$<OR:$<CONFIG:Debug>,$<AND:$<CONFIG:Release>,$<BOOL:${TDESKTOP_RELEASE_TEST_HARNESS}>>>:desktop-app::external_webrtc>
+    $<$<CONFIG:Debug>:desktop-app::external_webrtc>
 )
 nice_target_link_libraries(Telegram PRIVATE tdesktop::td_mac_touchbar)
 
@@ -2344,195 +2344,6 @@ PRIVATE
     support/support_templates.h
     tde2e/tde2e_integration.cpp
     tde2e/tde2e_integration.h
-    test/test_activation.cpp
-    test/test_activation.h
-    test/test_agent.cpp
-    test/test_agent.h
-    test/test_animation_clock.cpp
-    test/test_animation_clock.h
-    test/test_application_state.cpp
-    test/test_application_state.h
-    test/test_box_button.cpp
-    test/test_box_button.h
-    test/test_call_microphone.cpp
-    test/test_call_microphone.h
-    test/test_capture.cpp
-    test/test_capture.h
-    test/test_chat_menu.cpp
-    test/test_chat_menu.h
-    test/test_chat_show.cpp
-    test/test_chat_show.h
-    test/test_chat_show_place.cpp
-    test/test_chat_show_place.h
-    test/test_chat_show_self_test.cpp
-    test/test_clipboard.cpp
-    test/test_clipboard.h
-    test/test_console_lock.cpp
-    test/test_console_lock.h
-    test/test_console_shield.cpp
-    test/test_console_shield.h
-    test/test_controller_ready.cpp
-    test/test_controller_ready.h
-    test/test_corner_patch.cpp
-    test/test_corner_patch.h
-    test/test_custom_emoji.cpp
-    test/test_custom_emoji.h
-    test/test_expiry_window.cpp
-    test/test_expiry_window.h
-    test/test_field_submit.cpp
-    test/test_field_submit.h
-    test/test_fixture_fence.cpp
-    test/test_fixture_fence.h
-    test/test_fixture_transaction.cpp
-    test/test_fixture_transaction.h
-    test/test_full_owner_capture.cpp
-    test/test_full_owner_capture.h
-    test/test_gated_stage.cpp
-    test/test_gated_stage.h
-    test/test_gram_reconcile.cpp
-    test/test_gram_reconcile.h
-    test/test_history_fixtures.cpp
-    test/test_history_fixtures.h
-    test/test_hover.cpp
-    test/test_hover.h
-    test/test_ink.cpp
-    test/test_ink.h
-    test/test_keyboard_modifiers.cpp
-    test/test_keyboard_modifiers.h
-    test/test_l10n_seams.cpp
-    test/test_l10n_seams.h
-    test/test_lang_ids_migration.cpp
-    test/test_lang_ids_migration.h
-    test/test_lang_pack.cpp
-    test/test_lang_pack.h
-    test/test_launch_fuse.cpp
-    test/test_launch_fuse.h
-    test/test_layer_root.cpp
-    test/test_layer_root.h
-    test/test_log.cpp
-    test/test_log.h
-    test/test_log_lines.cpp
-    test/test_log_lines.h
-    test/test_log_scan_internal.h
-    test/test_mapped_target.cpp
-    test/test_mapped_target.h
-    test/test_marking_read.cpp
-    test/test_marking_read.h
-    test/test_menu.cpp
-    test/test_menu.h
-    test/test_messages.cpp
-    test/test_messages.h
-    test/test_notify_override.cpp
-    test/test_notify_override.h
-    test/test_open_handoff.cpp
-    test/test_open_handoff.h
-    test/test_paint_stream.h
-    test/test_palette.cpp
-    test/test_palette.h
-    test/test_panel.cpp
-    test/test_panel.h
-    test/test_popup_hold.cpp
-    test/test_popup_hold.h
-    test/test_post_paint.cpp
-    test/test_post_paint.h
-    test/test_premium_hold.cpp
-    test/test_premium_hold.h
-    test/test_press_origin.cpp
-    test/test_press_origin.h
-    test/test_probe.cpp
-    test/test_probe.h
-    test/test_publication_identity_scan.cpp
-    test/test_publication_identity_scan.h
-    test/test_publication_identity_scan_self_test.cpp
-    test/test_qpa_mouse.cpp
-    test/test_qpa_mouse.h
-    test/test_qpa_mouse_held_self_test.cpp
-    test/test_qpa_mouse_self_test.cpp
-    test/test_queued_drag.cpp
-    test/test_queued_drag.h
-    test/test_rpc_fixture.cpp
-    test/test_rpc_fixture.h
-    test/test_rpc_retry.cpp
-    test/test_rpc_retry.h
-    test/test_runner.cpp
-    test/test_runner.h
-    test/test_scenario.cpp
-    test/test_secrecy_scan.cpp
-    test/test_secrecy_scan.h
-    test/test_session_end.cpp
-    test/test_session_end.h
-    test/test_session_gate.cpp
-    test/test_session_gate.h
-    test/test_style.cpp
-    test/test_style.h
-    test/test_text_drop.cpp
-    test/test_text_drop.h
-    test/test_text_reads.cpp
-    test/test_text_reads.h
-    test/test_toast_capture.cpp
-    test/test_toast_capture.h
-    test/test_touch.cpp
-    test/test_touch.h
-    test/test_transfer.cpp
-    test/test_transfer.h
-    test/test_via_window.cpp
-    test/test_via_window.h
-    test/test_wallet_intercept.cpp
-    test/test_wallet_intercept.h
-    test/test_wallet_ready.cpp
-    test/test_wallet_ready.h
-    test/test_web_cache.cpp
-    test/test_web_cache.h
-    test/test_wheel.cpp
-    test/test_wheel.h
-    test/test_widget_attacks.cpp
-    test/test_widget_attacks.h
-    test/test_widget_bot.cpp
-    test/test_widget_bot.h
-    test/test_widget_conformance.cpp
-    test/test_widget_conformance.h
-    test/test_widget_conformance_actions.cpp
-    test/test_widget_conformance_actions.h
-    test/test_widget_conformance_bridge.cpp
-    test/test_widget_conformance_bridge.h
-    test/test_widget_conformance_context.cpp
-    test/test_widget_conformance_context.h
-    test/test_widget_conformance_death.cpp
-    test/test_widget_conformance_death.h
-    test/test_widget_conformance_hosts.cpp
-    test/test_widget_conformance_hosts.h
-    test/test_widget_conformance_input.cpp
-    test/test_widget_conformance_input.h
-    test/test_widget_conformance_pictures.cpp
-    test/test_widget_conformance_pictures.h
-    test/test_widget_conformance_profile.cpp
-    test/test_widget_conformance_profile.h
-    test/test_widget_conformance_state.h
-    test/test_widget_conformance_stop.cpp
-    test/test_widget_conformance_stop.h
-    test/test_widget_fixture.cpp
-    test/test_widget_fixture.h
-    test/test_widget_helper_probe.cpp
-    test/test_widget_helper_probe.h
-    test/test_widget_helper_probe_lockdown.h
-    test/test_widget_host.cpp
-    test/test_widget_host.h
-    test/test_widget_ops.cpp
-    test/test_widget_ops.h
-    test/test_widget_ops_check.cpp
-    test/test_widget_ops_deaths.cpp
-    test/test_widget_ops_exchanges.cpp
-    test/test_widget_ops_hosted.cpp
-    test/test_widget_ops_internal.h
-    test/test_widget_renderer_forward.h
-    test/test_widget_stress.cpp
-    test/test_widget_stress.h
-    test/test_widget_stress_internal.h
-    test/test_widget_stress_live.cpp
-    test/test_widgets.cpp
-    test/test_widgets.h
-    test/test_window_exposure.cpp
-    test/test_window_exposure.h
     tgw/tgw_backend.cpp
     tgw/tgw_backend.h
     tgw/tgw_bridge.cpp
@@ -2978,10 +2789,6 @@ else()
     PRIVATE
         tray_accounts_menu_dummy.cpp
     )
-endif()
-
-if (TDESKTOP_L10N_CAPTURE)
-    include(${TDESKTOP_L10N_CAPTURE}/capture.cmake)
 endif()
 
 if (NOT build_winstore)

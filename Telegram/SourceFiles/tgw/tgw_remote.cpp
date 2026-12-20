@@ -10,7 +10,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/timer.h"
 #include "core/version.h"
 #include "platform/platform_widget_helper.h"
-#include "test/test_widget_helper_probe.h"
 #include "tgw/tgw_hosted_wire.h"
 #include "twidget/remote_stream.h"
 
@@ -526,24 +525,6 @@ void PublishEnd(Reports &reports, const std::string &reason) {
 	}, QString());
 }
 
-// Engine switches and probes bypass or inspect the sandbox: never shipped.
-#if defined _DEBUG && !defined DESKTOP_APP_DISABLE_PRIVATE_QT_API
-[[nodiscard]] QString EnginesSwitch() {
-	return qEnvironmentVariable("TDESKTOP_WIDGET_ENGINES");
-}
-
-[[nodiscard]] Choice ChoosePlace() {
-	const auto value = EnginesSwitch();
-	if (value == u"helper"_q || Test::IsWidgetHelperProbeMode(value)) {
-		return Logged({ .place = EnginePlace::Helper }, value);
-	}
-	return DefaultPlace();
-}
-
-[[nodiscard]] QStringList HelperArguments() {
-	return Test::WidgetHelperProbeArguments(EnginesSwitch());
-}
-#else // _DEBUG && !DESKTOP_APP_DISABLE_PRIVATE_QT_API
 [[nodiscard]] Choice ChoosePlace() {
 	return DefaultPlace();
 }
@@ -551,7 +532,6 @@ void PublishEnd(Reports &reports, const std::string &reason) {
 [[nodiscard]] QStringList HelperArguments() {
 	return {};
 }
-#endif // _DEBUG && !DESKTOP_APP_DISABLE_PRIVATE_QT_API
 
 Manager::Manager()
 : _idle([=] { checkIdle(); }) {

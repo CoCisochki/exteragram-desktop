@@ -24,7 +24,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/call_delayed.h"
 #include "base/timer.h"
 #include "base/network_reachability.h"
-#include "test/test_rpc_retry.h"
 
 namespace MTP {
 namespace {
@@ -1715,7 +1714,6 @@ bool Instance::Private::onErrorDefault(
 						SerializedRequest::kMessageBodyPosition]);
 				}
 			}
-			Test::RecordRpcRetry(code, type, body);
 
 			const auto it = _requestsDelays.find(requestId);
 			if (it != _requestsDelays.cend()) {

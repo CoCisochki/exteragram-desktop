@@ -1,5 +1,8 @@
 #include "flutter_bridge/bridge_controller.h"
 
+#include "ui/widgets/fields/input_field.h"
+#include "window/window_controller.h"
+
 namespace FlutterBridge::detail {
 
 Storage::SharedMediaType ParseSharedMediaKind(const std::string &kind) {

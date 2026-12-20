@@ -38,7 +38,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "platform/platform_specific.h"
 #include "tde2e/tde2e_api.h"
 #include "tde2e/tde2e_integration.h"
-#include "test/test_call_microphone.h"
 #include "ui/toast/toast.h"
 #include "ui/ui_utility.h"
 #include "webrtc/webrtc_create_adm.h"
@@ -3057,7 +3056,6 @@ bool GroupCall::tryCreateController() {
 		descriptor.config.need_log = false;
 	}
 	setupListener(descriptor, listenerAudio);
-	Test::ApplyCallMicrophoneTone(descriptor);
 
 	LOG(("Call Info: Creating group instance"));
 	_instance = Group::CreateInstance(

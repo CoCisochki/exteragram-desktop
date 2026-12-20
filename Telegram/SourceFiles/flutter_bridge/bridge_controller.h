@@ -89,7 +89,6 @@
 #include "history/history_item_reply_markup.h"
 #include "history/history_item.h"
 #include "history/history_item_components.h"
-#include "history/view/history_view_send_action.h"
 #include "lang/lang_cloud_manager.h"
 #include "lang/lang_instance.h"
 #include "lottie/lottie_animation.h"
@@ -98,34 +97,14 @@
 #include "main/main_app_config.h"
 #include "main/main_domain.h"
 #include "main/main_session.h"
-#include "mainwindow.h"
 #include "media/audio/media_audio.h"
 #include "media/audio/media_audio_capture.h"
 #include "media/audio/media_audio_capture_common.h"
 #include "media/player/media_player_instance.h"
-#include "boxes/connection_box.h"
-#include "boxes/language_box.h"
 #include "mtproto/facade.h"
 #include "mtproto/mtproto_config.h"
 #include "mtproto/mtp_instance.h"
 #include "qr/qr_generate.h"
-#include "settings/sections/settings_active_sessions.h"
-#include "settings/sections/settings_advanced.h"
-#include "settings/sections/settings_blocked_peers.h"
-#include "settings/sections/settings_calls.h"
-#include "settings/sections/settings_chat.h"
-#include "settings/sections/settings_credits.h"
-#include "settings/sections/settings_folders.h"
-#include "settings/sections/settings_global_ttl.h"
-#include "settings/sections/settings_information.h"
-#include "settings/sections/settings_local_storage.h"
-#include "settings/sections/settings_main.h"
-#include "settings/sections/settings_notifications.h"
-#include "settings/sections/settings_premium.h"
-#include "settings/sections/settings_privacy_security.h"
-#include "settings/sections/settings_shortcuts.h"
-#include "settings/sections/settings_stickers.h"
-#include "settings/settings_experimental.h"
 #include "storage/cache/storage_cache_database.h"
 #include "storage/localimageloader.h"
 #include "storage/storage_domain.h"
@@ -141,10 +120,7 @@
 #include "ui/text/text_options.h"
 #include "ui/text/text_utilities.h"
 #include "ui/userpic_view.h"
-#include "ui/widgets/fields/input_field.h"
 #include "window/notifications_manager.h"
-#include "window/window_controller.h"
-#include "window/window_session_controller.h"
 
 #include <algorithm>
 #include <atomic>
@@ -176,11 +152,6 @@
 #include <QtGui/QGuiApplication>
 #include <QtGui/QImageReader>
 #include <QtGui/QPainter>
-#include <QtWidgets/QDialog>
-#include <QtWidgets/QLabel>
-#include <QtWidgets/QLineEdit>
-#include <QtWidgets/QPushButton>
-#include <QtWidgets/QVBoxLayout>
 
 
 namespace FlutterBridge::detail {

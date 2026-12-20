@@ -8,7 +8,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "tgw/tgw_renderer.h"
 
 #include "base/platform/base_platform_info.h"
-#include "test/test_widget_ops.h"
 #include "tgw/tgw_hosted_wire.h"
 #include "tgw/tgw_render_thread.h"
 #include "tgw/tgw_renderer_input.h"
@@ -1266,7 +1265,6 @@ bool RendererCore::bindHost(
 
 void RendererCore::detach() {
 	_detached = true;
-	Test::WidgetCoreDetached(workId());
 	endInput();
 	forgetSelection();
 	_reports->close();
@@ -1336,7 +1334,6 @@ void RendererCore::pointerPress(QPointF point, int modifiers) {
 	forgetSelection();
 	const auto serial = ++_pointerSerial;
 	const auto selection = _selectionSerial;
-	Test::WidgetPressDispatched(workId(), serial);
 	work([=](RendererWork &work) {
 		work.pointerPress(point, modifiers, serial, selection);
 	});

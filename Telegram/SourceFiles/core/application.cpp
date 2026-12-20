@@ -112,7 +112,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/cached_webview_availability.h"
 #include "flutter_bridge/flutter_bridge_internal.h"
 #include "flutter_bridge/flutter_host.h"
-#include "test/test_agent.h"
 
 #include <QtCore/QStandardPaths>
 #include <QtCore/QMimeDatabase>
@@ -332,11 +331,6 @@ void Application::run() {
 	style::SetCustomFont(settings().customFontFamily());
 	style::internal::StartFonts();
 
-	if (!Test::ApplyStartupOverrides()) {
-		Quit();
-		return;
-	}
-
 	ValidateScale();
 
 	refreshGlobalProxy(); // Depends on app settings being read.
@@ -522,14 +516,10 @@ void Application::run() {
 	if (!flutterHostStarted) {
 		_savedWindows->startRestore();
 	}
-
-	Test::Fire(u"launch_finished"_q);
-	Test::Start();
 }
 
 void Application::autoRegisterUrlScheme() {
-	if (!OptionSkipUrlSchemeRegister.value()
-		&& Test::AllowAutomaticUrlRegistration()) {
+	if (!OptionSkipUrlSchemeRegister.value()) {
 		InvokeQueued(this, [] { RegisterUrlScheme(); });
 	}
 }

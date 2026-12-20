@@ -38,7 +38,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/localstorage.h"
 #include "storage/storage_account.h"
 #include "storage/streamed_file_downloader.h"
-#include "test/test_transfer.h"
 #include "ui/boxes/confirm_box.h"
 #include "window/window_session_controller.h"
 
@@ -1229,7 +1228,6 @@ void DocumentData::save(
 		const QString &toFile,
 		LoadFromCloudSetting fromCloud,
 		bool autoLoading) {
-	Test::NotifyDocumentSave(this, toFile, autoLoading);
 	if (const auto media = activeMediaView(); media && media->loaded(true)) {
 		const auto &l = location(true);
 		if (!toFile.isEmpty()) {
@@ -1389,7 +1387,6 @@ void DocumentData::handleLoaderUpdates() {
 		}
 		finishLoad();
 		status = FileDownloadFailed;
-		Test::NotifyDocumentLoadFailed(this, error.started);
 		_owner->documentLoadFail(this, error.started);
 	}, [=] {
 		finishLoad();

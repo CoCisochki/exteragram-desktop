@@ -7,7 +7,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "tgw/tgw_renderer_work.h"
 
-#include "test/test_widget_ops.h"
 #include "tgw/tgw_backend.h"
 #include "tgw/tgw_kept_budget.h"
 #include "tgw/tgw_painter.h"
@@ -647,9 +646,6 @@ std::unique_ptr<RendererWork::Hosted> RendererWork::makeHosted(
 				crl::on_main(_chat, [chat = _chat] {
 					chat->takeReports();
 				});
-			},
-			.observed = [=](PressStep step, uint64 press) {
-				Test::WidgetPressObserved(_id, press, step);
 			},
 			.overflow = [=](QString limit) {
 				refuse(std::move(limit));

@@ -103,13 +103,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include <QtCore/QMimeData>
 
-namespace Test {
-
-// Defined in test/test_premium_hold.cpp, so data includes no test/ header.
-[[nodiscard]] bool IncomingUserPremium(not_null<UserData*> user, bool served);
-
-} // namespace Test
-
 namespace Data {
 namespace {
 
@@ -823,9 +816,7 @@ not_null<UserData*> Session::processUser(const MTPUser &data) {
 			| (data.is_fake() ? Flag::Fake : Flag())
 			| (data.is_bot_inline_geo() ? Flag::BotInlineGeo : Flag())
 			| (data.is_bot_forum_view() ? Flag::Forum : Flag())
-			| (Test::IncomingUserPremium(result, data.is_premium())
-				? Flag::Premium
-				: Flag())
+			| (data.is_premium() ? Flag::Premium : Flag())
 			| (data.is_support() ? Flag::Support : Flag())
 			| (hasRequirePremiumToWrite
 				? (Flag::HasRequirePremiumToWrite

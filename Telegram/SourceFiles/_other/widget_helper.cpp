@@ -7,7 +7,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "_other/widget_helper.h"
 
-#include "test/test_widget_helper_probe_lockdown.h"
 #include "twidget/remote_stream.h"
 
 #include <algorithm>
@@ -24,20 +23,6 @@ constexpr auto kMaxReasonBytes = size_t(4096);
 	return std::to_string(TDESKTOP_APP_VERSION);
 }
 
-// Probes inspect the sandbox from inside the helper: never shipped.
-#ifdef _DEBUG
-[[nodiscard]] bool ArgumentsAllowed(
-		const std::vector<std::string> &arguments) {
-	return !arguments.empty();
-}
-
-[[nodiscard]] std::string Lockdown(
-		const std::vector<std::string> &arguments) {
-	return Test::WidgetHelperProbeLockdown(arguments, [] {
-		return WidgetHelper::Lockdown();
-	});
-}
-#else // _DEBUG
 [[nodiscard]] bool ArgumentsAllowed(
 		const std::vector<std::string> &arguments) {
 	return arguments.size() == 1;
@@ -46,7 +31,6 @@ constexpr auto kMaxReasonBytes = size_t(4096);
 [[nodiscard]] std::string Lockdown(const std::vector<std::string> &) {
 	return WidgetHelper::Lockdown();
 }
-#endif // _DEBUG
 
 [[noreturn]] void Exit(const std::string &reason) {
 	if (!reason.empty()) {
