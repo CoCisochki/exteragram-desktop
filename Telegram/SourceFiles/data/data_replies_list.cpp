@@ -24,6 +24,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "window/notifications_manager.h"
 
+#ifdef TDESKTOP_WITH_FLUTTER
+#include "flutter_bridge/ayu_store.h"
+#endif // TDESKTOP_WITH_FLUTTER
+
 namespace Data {
 namespace {
 
@@ -927,6 +931,12 @@ void RepliesList::readTill(MsgId tillId) {
 void RepliesList::readTill(
 		MsgId tillId,
 		HistoryItem *tillIdItem) {
+#ifdef TDESKTOP_WITH_FLUTTER
+	if (FlutterBridge::AyuShouldSuppressRead()
+		&& !FlutterBridge::AyuHasOneShotRead(_history->peer->id.value)) {
+		return;
+	}
+#endif // TDESKTOP_WITH_FLUTTER
 	if (!IsServerMsgId(tillId)) {
 		return;
 	}
@@ -965,6 +975,15 @@ void RepliesList::readTill(
 }
 
 void RepliesList::sendReadTillRequest() {
+#ifdef TDESKTOP_WITH_FLUTTER
+	if (FlutterBridge::AyuShouldSuppressRead()
+		&& !FlutterBridge::AyuHasOneShotRead(_history->peer->id.value)) {
+		if (_readRequestTimer.isActive()) {
+			_readRequestTimer.cancel();
+		}
+		return;
+	}
+#endif // TDESKTOP_WITH_FLUTTER
 	if (_readRequestTimer.isActive()) {
 		_readRequestTimer.cancel();
 	}

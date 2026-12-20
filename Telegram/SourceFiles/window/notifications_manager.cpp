@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/notifications_manager.h"
 
 #ifdef TDESKTOP_WITH_FLUTTER
+#include "flutter_bridge/ayu_store.h"
 #include "flutter_bridge/flutter_bridge_internal.h"
 #include "flutter_bridge/flutter_host.h"
 #endif // TDESKTOP_WITH_FLUTTER
@@ -362,6 +363,14 @@ System::SkipState System::skipNotification(
 			&& skipSentNotification(item, _sentPollVoteNotifications))) {
 		return { SkipState::Skip };
 	}
+#ifdef TDESKTOP_WITH_FLUTTER
+	if (cNewUiMode()
+		&& FlutterBridge::IsHostWindowActive()
+		&& (item->history()->peer->id.value
+			== FlutterBridge::ActivePeerIdRaw())) {
+		return { SkipState::Skip };
+	}
+#endif // TDESKTOP_WITH_FLUTTER
 	return computeSkipState(notification);
 }
 
@@ -1285,7 +1294,11 @@ Manager::DisplayOptions Manager::getNotificationOptions(
 		HistoryItem *item,
 		Data::ItemNotificationType type) const {
 	const auto hideEverything = Core::App().passcodeLocked()
-		|| forceHideDetails();
+		|| forceHideDetails()
+#ifdef TDESKTOP_WITH_FLUTTER
+		|| FlutterBridge::AyuIsStreamerMode()
+#endif // TDESKTOP_WITH_FLUTTER
+		;
 	const auto view = Core::App().settings().notifyView();
 	const auto peer = item ? item->history()->peer.get() : nullptr;
 	const auto topic = item ? item->topic() : nullptr;
@@ -1636,8 +1649,10 @@ Window::SessionController *Manager::openNotificationMessage(
 #ifdef TDESKTOP_WITH_FLUTTER
 	if (cNewUiMode() && !separate && !openSeparated) {
 		FlutterBridge::ActivateHost();
-		FlutterBridge::DispatchOpenChat(
-			static_cast<int64_t>(history->peer->id.value));
+		FlutterBridge::DispatchOpenChatTarget(
+			static_cast<int64_t>(history->peer->id.value),
+			topic ? static_cast<int64_t>(topic->rootId().bare) : 0,
+			static_cast<int64_t>(itemId.bare));
 		return window;
 	}
 #endif // TDESKTOP_WITH_FLUTTER

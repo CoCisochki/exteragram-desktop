@@ -1,5 +1,6 @@
 #include "flutter_bridge/bridge_controller.h"
 
+#include "api/api_websites.h"
 #include "base/random.h"
 #include "config.h"
 #include "lang/lang_cloud_manager.h"
@@ -16,6 +17,38 @@ namespace {
 
 using PrivacyKey = Api::UserPrivacy::Key;
 using PrivacyOption = Api::UserPrivacy::Option;
+
+rpl::lifetime gWebsitesLifetime;
+
+void EmitWebsitesList(const Api::Websites::List &list) {
+	QJsonArray arr;
+	for (const auto &entry : list) {
+		QJsonObject o;
+		o[u"hash"_q] = QString::number(entry.hash);
+		o[u"botId"_q] = QString::number(entry.bot->id.value);
+		o[u"botName"_q] = entry.bot->name();
+		o[u"botUsername"_q] = entry.bot->username();
+		o[u"domain"_q] = entry.domain;
+		o[u"browser"_q] = entry.browser;
+		o[u"platform"_q] = entry.platform;
+		o[u"ip"_q] = entry.ip;
+		o[u"location"_q] = entry.location;
+		o[u"active"_q] = entry.active;
+		o[u"activeTime"_q] = static_cast<qint64>(entry.activeTime);
+		arr.append(o);
+	}
+	QJsonObject out;
+	out[u"websites"_q] = arr;
+	FlutterBridge::PostJsonEvent("websites_state", ToUtf8Json(out));
+}
+
+} // namespace
+
+void ResetAuthBridgeStateImpl() {
+	gWebsitesLifetime.destroy();
+}
+
+namespace {
 
 struct PrivacyKeyMapping {
 	const char *name;
@@ -389,6 +422,183 @@ void CoreBridgeController::ResetCloudPassword(bool cancel) {
 	}
 }
 
+void CoreBridgeController::CloudPasswordExtra(const std::string &jsonUtf8) {
+	if (!_session) {
+		return;
+	}
+	const auto doc = QJsonDocument::fromJson(
+		QByteArray::fromStdString(jsonUtf8));
+	if (!doc.isObject()) {
+		return;
+	}
+	const auto o = doc.object();
+	const auto action = o.value(u"action"_q).toString();
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+	auto &cp = _session->api().cloudPassword();
+
+	if (action == u"set_email"_q) {
+		const auto oldPwd = o.value(u"oldPassword"_q).toString();
+		const auto email = o.contains(u"recoveryEmail"_q)
+			? o.value(u"recoveryEmail"_q).toString().trimmed()
+			: o.value(u"email"_q).toString().trimmed();
+		auto emitted = std::make_shared<bool>(false);
+		cp.setEmail(oldPwd, email) | rpl::on_next_error_done(
+			[this, alive, capturedSession, emitted](
+					const Api::CloudPassword::SetOk &ok) {
+				if (!*alive || _session != capturedSession) return;
+				*emitted = true;
+				QJsonObject res;
+				res[u"ok"_q] = true;
+				res[u"action"_q] = u"set_email"_q;
+				res[u"unconfirmedEmailLengthCode"_q]
+					= ok.unconfirmedEmailLengthCode;
+				PostJsonEvent("cloud_password_result", ToUtf8Json(res));
+			}, [this, alive, emitted](const QString &error) {
+				if (!*alive || *emitted) return;
+				*emitted = true;
+				QJsonObject res;
+				res[u"ok"_q] = false;
+				res[u"action"_q] = u"set_email"_q;
+				res[u"error"_q] = error;
+				PostJsonEvent("cloud_password_result", ToUtf8Json(res));
+			}, [this, alive, capturedSession, emitted] {
+				if (!*alive || _session != capturedSession || *emitted) return;
+				*emitted = true;
+				QJsonObject res;
+				res[u"ok"_q] = true;
+				res[u"action"_q] = u"set_email"_q;
+				PostJsonEvent("cloud_password_result", ToUtf8Json(res));
+			}, _cloudPasswordActionLifetime);
+	} else if (action == u"clear_unconfirmed"_q) {
+		cp.clearUnconfirmedPassword();
+		cp.reload();
+		QJsonObject res;
+		res[u"ok"_q] = true;
+		res[u"action"_q] = u"clear_unconfirmed"_q;
+		PostJsonEvent("cloud_password_result", ToUtf8Json(res));
+	} else if (action == u"request_recovery"_q) {
+		auto emitted = std::make_shared<bool>(false);
+		cp.requestPasswordRecovery() | rpl::on_next_error_done(
+			[this, alive, capturedSession, emitted](const QString &pattern) {
+				if (!*alive || _session != capturedSession) return;
+				*emitted = true;
+				QJsonObject res;
+				res[u"ok"_q] = true;
+				res[u"action"_q] = u"request_recovery"_q;
+				res[u"emailPattern"_q] = pattern;
+				PostJsonEvent("cloud_password_result", ToUtf8Json(res));
+			}, [this, alive, emitted](const QString &error) {
+				if (!*alive || *emitted) return;
+				*emitted = true;
+				QJsonObject res;
+				res[u"ok"_q] = false;
+				res[u"action"_q] = u"request_recovery"_q;
+				res[u"error"_q] = error;
+				PostJsonEvent("cloud_password_result", ToUtf8Json(res));
+			}, [this, alive, capturedSession, emitted] {
+				if (!*alive || _session != capturedSession || *emitted) return;
+				*emitted = true;
+				QJsonObject res;
+				res[u"ok"_q] = true;
+				res[u"action"_q] = u"request_recovery"_q;
+				PostJsonEvent("cloud_password_result", ToUtf8Json(res));
+			}, _cloudPasswordActionLifetime);
+	} else if (action == u"recover"_q) {
+		const auto code = o.value(u"code"_q).toString().trimmed();
+		const auto newPwd = o.value(u"newPassword"_q).toString();
+		const auto hint = o.contains(u"hint"_q)
+			? o.value(u"hint"_q).toString()
+			: o.value(u"newHint"_q).toString();
+		auto emitted = std::make_shared<bool>(false);
+		cp.recoverPassword(code, newPwd, hint) | rpl::on_next_error_done(
+			[](rpl::no_value) {
+			}, [this, alive, emitted](const QString &error) {
+				if (!*alive || *emitted) return;
+				*emitted = true;
+				QJsonObject res;
+				res[u"ok"_q] = false;
+				res[u"action"_q] = u"recover"_q;
+				res[u"error"_q] = error;
+				PostJsonEvent("cloud_password_result", ToUtf8Json(res));
+			}, [this, alive, capturedSession, emitted] {
+				if (!*alive || _session != capturedSession || *emitted) return;
+				*emitted = true;
+				QJsonObject res;
+				res[u"ok"_q] = true;
+				res[u"action"_q] = u"recover"_q;
+				PostJsonEvent("cloud_password_result", ToUtf8Json(res));
+			}, _cloudPasswordActionLifetime);
+	}
+}
+
+void CoreBridgeController::LoadWebsites() {
+	if (!_session) {
+		return;
+	}
+	gWebsitesLifetime.destroy();
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+	_session->api().websites().listValue(
+	) | rpl::on_next([this, alive, capturedSession](
+			const Api::Websites::List &list) {
+		if (!*alive || _session != capturedSession) {
+			return;
+		}
+		EmitWebsitesList(list);
+	}, gWebsitesLifetime);
+	_session->api().websites().reload();
+}
+
+void CoreBridgeController::TerminateWebsite(
+		uint64_t hash,
+		bool blockBot) {
+	if (!_session) {
+		return;
+	}
+	std::optional<uint64> hashOpt;
+	if (hash != 0) {
+		hashOpt = static_cast<uint64>(hash);
+	}
+	const auto q = QString::number(static_cast<qulonglong>(hash));
+	UserData *botToBlock = nullptr;
+	if (hashOpt && blockBot) {
+		for (const auto &entry : _session->api().websites().list()) {
+			if (entry.hash == *hashOpt) {
+				botToBlock = entry.bot.get();
+				break;
+			}
+		}
+	}
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+	_session->api().websites().requestTerminate(
+		[this, alive, capturedSession, q](const MTPBool &) {
+			if (!*alive || _session != capturedSession || !_session) {
+				return;
+			}
+			EmitWebsitesList(_session->api().websites().list());
+			QJsonObject res;
+			res[u"ok"_q] = true;
+			res[u"action"_q] = u"terminate_website"_q;
+			res[u"hash"_q] = q;
+			PostJsonEvent("security_action_result", ToUtf8Json(res));
+		},
+		[this, alive, q](const MTP::Error &error) {
+			if (!*alive) {
+				return;
+			}
+			QJsonObject res;
+			res[u"ok"_q] = false;
+			res[u"action"_q] = u"terminate_website"_q;
+			res[u"hash"_q] = q;
+			res[u"error"_q] = error.type();
+			PostJsonEvent("security_action_result", ToUtf8Json(res));
+		},
+		hashOpt,
+		botToBlock);
+}
+
 // ---------------------------------------------------------------------------
 // Local Passcode Lock (Storage::Domain + Core::Application)
 // ---------------------------------------------------------------------------
@@ -402,6 +612,7 @@ void CoreBridgeController::EmitPasscodeState() {
 	QJsonObject out;
 	out[u"hasPasscode"_q] = local.hasLocalPasscode();
 	out[u"locked"_q] = Core::App().passcodeLocked();
+	out[u"autoLockSeconds"_q] = Core::App().settings().autoLock();
 	PostJsonEvent("passcode_state", ToUtf8Json(out));
 }
 

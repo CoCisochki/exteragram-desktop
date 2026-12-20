@@ -741,6 +741,8 @@ void CoreBridgeController::EmitFoldersAndDialogs() {
 			const auto activeFilterId = (_folderKind == 2)
 				? FilterId(_filterId)
 				: FilterId(0);
+			const uint64_t acctId = _session->userId().bare;
+			const bool searching = !_searchQuery.isEmpty();
 			size_t emitted = 0;
 			for (const auto &row : list->indexed()->all()) {
 				History *h = row->history();
@@ -748,9 +750,19 @@ void CoreBridgeController::EmitFoldersAndDialogs() {
 					continue;
 				}
 				const auto peer = h->peer;
-				const auto title = peer->name();
-				if (!_searchQuery.isEmpty()
+				if (!searching
+					&& FlutterBridge::AyuIsPeerHidden(acctId, peer->id.value)) {
+					continue;
+				}
+				const auto customTitle = FlutterBridge::AyuGetPeerCustomTitle(
+					acctId,
+					peer->id.value);
+				const auto title = customTitle.empty()
+					? peer->name()
+					: QString::fromStdString(customTitle);
+				if (searching
 					&& !title.contains(_searchQuery, Qt::CaseInsensitive)
+					&& !peer->name().contains(_searchQuery, Qt::CaseInsensitive)
 					&& !peer->username().contains(
 						_searchQuery,
 						Qt::CaseInsensitive)) {
@@ -761,6 +773,7 @@ void CoreBridgeController::EmitFoldersAndDialogs() {
 				QJsonObject dObj;
 				dObj[u"peerId"_q] = QString::number(peer->id.value);
 				dObj[u"title"_q] = title;
+				dObj[u"hasCustomTitle"_q] = !customTitle.empty();
 				dObj[u"peerKind"_q] = PeerKindString(peer);
 				dObj[u"isVerified"_q] = peer->isVerified();
 				dObj[u"isForum"_q] = peer->isForum();

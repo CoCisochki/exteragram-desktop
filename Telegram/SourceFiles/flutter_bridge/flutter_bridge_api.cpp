@@ -12,7 +12,7 @@ namespace {
 
 std::atomic<Dart_Port_DL> gSendPort{ILLEGAL_PORT};
 std::atomic<bool> gDartApiReady{false};
-std::atomic<bool> gHostWindowActive{true};
+std::atomic<bool> gHostWindowActive{false};
 
 void PostPong(const FlutterBridge::PingReply &reply) {
 	if (!gDartApiReady.load(std::memory_order_acquire)) {
@@ -1630,6 +1630,120 @@ void tg_bridge_payment_action(const char *json_utf8) {
 void tg_bridge_paid_reaction_action(const char *json_utf8) {
 	FlutterBridge::DispatchPaidReactionAction(
 		std::string(json_utf8 ? json_utf8 : ""));
+}
+
+void tg_bridge_load_instant_view(const char *url, int64_t hash) {
+	FlutterBridge::DispatchLoadInstantView(
+		std::string(url ? url : ""),
+		hash);
+}
+
+void tg_bridge_export_action(const char *json_utf8) {
+	FlutterBridge::DispatchExportAction(
+		std::string(json_utf8 ? json_utf8 : ""));
+}
+
+void tg_bridge_paste_clipboard_rich(void) {
+	FlutterBridge::DispatchPasteClipboardRich();
+}
+
+void tg_bridge_storage_action(const char *json_utf8) {
+	FlutterBridge::DispatchStorageAction(
+		std::string(json_utf8 ? json_utf8 : ""));
+}
+
+void tg_bridge_proxy_action(const char *json_utf8) {
+	FlutterBridge::DispatchProxyAction(
+		std::string(json_utf8 ? json_utf8 : ""));
+}
+
+void tg_bridge_set_auto_lock(int32_t seconds) {
+	FlutterBridge::DispatchSetAutoLock(seconds);
+}
+
+void tg_bridge_cloud_password_extra(const char *json_utf8) {
+	FlutterBridge::DispatchCloudPasswordExtra(
+		std::string(json_utf8 ? json_utf8 : ""));
+}
+
+void tg_bridge_load_websites(void) {
+	FlutterBridge::DispatchLoadWebsites();
+}
+
+void tg_bridge_terminate_website(uint64_t hash, int32_t block_bot) {
+	FlutterBridge::DispatchTerminateWebsite(hash, block_bot != 0);
+}
+
+void tg_bridge_sensitive_content(int32_t action, int32_t enabled) {
+	FlutterBridge::DispatchSensitiveContentAction(action, enabled != 0);
+}
+
+void tg_bridge_global_privacy_action(const char *json_utf8) {
+	FlutterBridge::DispatchGlobalPrivacyAction(
+		std::string(json_utf8 ? json_utf8 : ""));
+}
+
+void tg_bridge_passkeys_action(const char *json_utf8) {
+	FlutterBridge::DispatchPasskeysAction(
+		std::string(json_utf8 ? json_utf8 : ""));
+}
+
+void tg_bridge_business_action(const char *json_utf8) {
+	FlutterBridge::DispatchBusinessAction(
+		std::string(json_utf8 ? json_utf8 : ""));
+}
+
+void tg_bridge_spellcheck_action(const char *json_utf8) {
+	FlutterBridge::DispatchSpellcheckAction(
+		std::string(json_utf8 ? json_utf8 : ""));
+}
+
+void tg_bridge_hotkeys_action(const char *json_utf8) {
+	FlutterBridge::DispatchHotkeysAction(
+		std::string(json_utf8 ? json_utf8 : ""));
+}
+
+void tg_bridge_ayu_db_action(const char *json_utf8) {
+	FlutterBridge::DispatchAyuDbAction(
+		std::string(json_utf8 ? json_utf8 : ""));
+}
+
+void tg_bridge_set_download_boost(int32_t level) {
+	FlutterBridge::DispatchSetDownloadBoost(level);
+}
+
+void tg_bridge_pick_save_path(
+		int64_t request_id,
+		const char *suggested_name) {
+	FlutterBridge::DispatchPickSavePath(
+		request_id,
+		std::string(suggested_name ? suggested_name : ""));
+}
+
+void tg_bridge_save_media_to_path(
+		int64_t peer_id,
+		int64_t msg_id,
+		const char *dest_path) {
+	FlutterBridge::DispatchSaveMediaToPath(
+		peer_id,
+		msg_id,
+		std::string(dest_path ? dest_path : ""));
+}
+
+void tg_bridge_read_text_file(int64_t request_id, const char *path) {
+	FlutterBridge::DispatchReadTextFile(
+		request_id,
+		std::string(path ? path : ""));
+}
+
+void tg_bridge_write_text_file(
+		int64_t request_id,
+		const char *path,
+		const char *content) {
+	FlutterBridge::DispatchWriteTextFile(
+		request_id,
+		std::string(path ? path : ""),
+		std::string(content ? content : ""));
 }
 
 } // extern "C"

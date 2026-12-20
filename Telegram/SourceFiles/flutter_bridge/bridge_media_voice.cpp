@@ -400,6 +400,125 @@ void CoreBridgeController::SaveMediaToDownloads(int64_t peerIdRaw, int64_t msgId
 	}
 }
 
+void CoreBridgeController::SaveMediaToPath(
+		int64_t peerIdRaw,
+		int64_t msgId,
+		const std::string &destPathUtf8) {
+	const auto destPath = QString::fromStdString(destPathUtf8).trimmed();
+	const auto emitResult = [&](bool ok, const QString &error) {
+		QJsonObject out;
+		out[u"ok"_q] = ok;
+		out[u"path"_q] = destPath;
+		out[u"error"_q] = error;
+		PostJsonEvent("media_saved_result", ToUtf8Json(out));
+	};
+	if (!_session || peerIdRaw == 0 || msgId == 0 || destPath.isEmpty()) {
+		emitResult(false, u"Invalid arguments"_q);
+		return;
+	}
+	const QFileInfo dstInfo(destPath);
+	if (!dstInfo.absolutePath().isEmpty()) {
+		QDir().mkpath(dstInfo.absolutePath());
+	}
+	const auto writeBytes = [&](const QByteArray &bytes) -> bool {
+		QFile out(destPath);
+		if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+			return false;
+		}
+		const auto written = out.write(bytes);
+		out.close();
+		return written == bytes.size();
+	};
+	const auto copyFile = [&](const QString &srcPath) -> bool {
+		if (srcPath.isEmpty() || !QFileInfo::exists(srcPath)) {
+			return false;
+		}
+		if (QFileInfo::exists(destPath)) {
+			QFile::remove(destPath);
+		}
+		return QFile::copy(srcPath, destPath);
+	};
+
+	const auto fullId = FullMsgId(
+		PeerId(static_cast<uint64>(peerIdRaw)),
+		MsgId(msgId));
+	auto *item = _session->data().message(fullId);
+	if (!item || !item->media()) {
+		const auto deleted = FlutterBridge::AyuLoadDeletedInRange(
+			static_cast<uint64_t>(peerIdRaw),
+			msgId,
+			msgId);
+		if (!deleted.empty() && !deleted.front().mediaBlobPath.empty()) {
+			const auto src = QString::fromStdString(
+				deleted.front().mediaBlobPath);
+			if (copyFile(src)) {
+				emitResult(true, QString());
+			} else {
+				emitResult(false, u"Failed to copy archived media"_q);
+			}
+			return;
+		}
+		emitResult(false, u"Media not found"_q);
+		return;
+	}
+
+	auto *doc = item->media()->document();
+	auto *photo = item->media()->photo();
+	if (!doc && !photo) {
+		if (const auto *wp = item->media()->webpage()) {
+			doc = wp->document;
+			photo = wp->photo;
+		}
+	}
+	if (doc && !doc->isNull()) {
+		const auto src = ResolveDocLocalPath(doc);
+		if (!src.isEmpty()) {
+			if (copyFile(src)) {
+				emitResult(true, QString());
+			} else {
+				emitResult(false, u"Failed to copy file to destination"_q);
+			}
+			return;
+		}
+		if (const auto view = doc->activeMediaView()) {
+			const auto bytes = view->bytes();
+			if (!bytes.isEmpty()) {
+				if (writeBytes(bytes)) {
+					emitResult(true, QString());
+				} else {
+					emitResult(false, u"Failed to write media bytes"_q);
+				}
+				return;
+			}
+		}
+		emitResult(false, u"Media is not cached locally yet"_q);
+		return;
+	}
+	if (photo && !photo->isNull()) {
+		auto &entry = TouchPhotoEntry(fullId, photo);
+		Image *img = entry.media->image(Data::PhotoSize::Large);
+		if (!img) {
+			img = entry.media->image(Data::PhotoSize::Small);
+		}
+		if (!img) {
+			img = entry.media->image(Data::PhotoSize::Thumbnail);
+		}
+		if (img) {
+			const auto jpg = EncodePhotoForBridge(img->original(), true);
+			if (!jpg.isEmpty() && writeBytes(jpg)) {
+				emitResult(true, QString());
+			} else {
+				emitResult(false, u"Failed to write photo bytes"_q);
+			}
+			return;
+		}
+		entry.media->wanted(Data::PhotoSize::Large, fullId);
+		emitResult(false, u"Photo is not loaded yet"_q);
+		return;
+	}
+	emitResult(false, u"Message has no savable media"_q);
+}
+
 void CoreBridgeController::VoicePlayPause(int64_t peerIdRaw, int64_t msgId) {
 	if (!_session || peerIdRaw == 0 || msgId == 0) {
 		return;

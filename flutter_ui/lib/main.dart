@@ -71,6 +71,7 @@ class _ExteraGramAppState extends State<ExteraGramApp> {
     _bridge = NativeBridge();
     _store = ChatStore(_bridge);
     _store.botCallbackAlertNotifier.addListener(_onBotCallbackAlert);
+    _store.openChatTargetNotifier.addListener(_onOpenChatTarget);
     _shortcuts = DesktopShortcutController(store: _store, navKey: _navKey);
     HardwareKeyboard.instance.addHandler(_shortcuts.handleHardwareKey);
     final cmdPath = Platform.environment['EXTERAGRAM_DEV_CMD_FILE'] ??
@@ -473,9 +474,59 @@ class _ExteraGramAppState extends State<ExteraGramApp> {
     });
   }
 
+  void _onOpenChatTarget() {
+    final payload = _store.openChatTargetNotifier.value;
+    if (!mounted || payload == null) {
+      return;
+    }
+    final peerId = parseUint64Id(payload['peerId']);
+    if (peerId == 0) {
+      return;
+    }
+    final topicRootId = parseUint64Id(payload['topicRootId']);
+    final msgId = (payload['msgId'] as num?)?.toInt() ??
+        int.tryParse('${payload['msgId'] ?? 0}') ??
+        0;
+    if (topicRootId != 0) {
+      ForumTopicItem? found;
+      for (final t in _store.forumTopicsFor(peerId)) {
+        if (t.rootId == topicRootId) {
+          found = t;
+          break;
+        }
+      }
+      _store.openForumTopic(
+        peerId,
+        found ??
+            ForumTopicItem(
+              rootId: topicRootId,
+              title: 'Topic #$topicRootId',
+              colorId: 0,
+              iconId: 0,
+              isGeneral: false,
+              closed: false,
+              isPinned: false,
+              unreadCount: 0,
+              isMuted: false,
+              lastPreview: '',
+              lastDate: 0,
+              lastFromName: '',
+            ),
+      );
+      return;
+    }
+    if (_store.activePeerId != peerId) {
+      _store.openChat(peerId);
+    }
+    if (msgId > 0) {
+      _store.jumpToMessage(peerId, msgId);
+    }
+  }
+
   @override
   void dispose() {
     _store.botCallbackAlertNotifier.removeListener(_onBotCallbackAlert);
+    _store.openChatTargetNotifier.removeListener(_onOpenChatTarget);
     HardwareKeyboard.instance.removeHandler(_shortcuts.handleHardwareKey);
     _devCmdTimer?.cancel();
     _shortcuts.dispose();
@@ -667,6 +718,7 @@ class _ExteraGramAppState extends State<ExteraGramApp> {
               body: CsdWindowFrame(
                 bridge: _bridge,
                 palette: p,
+                isMaximized: _store.isWindowMaximized,
                 child: _store.passcodeState.locked
                     ? ColoredBox(color: p.windowBg)
                     : (!_store.session.authorized || _store.addingAccount)
@@ -696,6 +748,7 @@ class _ExteraGramAppState extends State<ExteraGramApp> {
                                         bridge: _bridge,
                                         palette: p,
                                         visible: config.showWindowButtons,
+                                        isMaximized: _store.isWindowMaximized,
                                       ),
                                     ),
                                   ),
@@ -706,58 +759,232 @@ class _ExteraGramAppState extends State<ExteraGramApp> {
                         : Stack(
                             fit: StackFit.expand,
                             children: <Widget>[
-                              Row(
-                                children: <Widget>[
-                                  if (showRail)
-                                    RepaintBoundary(
-                                      child: ListenableBuilder(
-                                        listenable: _store.dialogsTick,
-                                        builder: (_, __) =>
-                                            FoldersRail(store: _store),
+                              LayoutBuilder(
+                                builder: (context, constraints) {
+                                  final w = constraints.maxWidth;
+                                  final adaptive =
+                                      _store.coreSettings.adaptiveForWide;
+                                  final narrowSinglePane =
+                                      adaptive && w < 640.0;
+                                  final showPopout = _store.popoutPeerId != 0 &&
+                                      _store.popoutPeerId !=
+                                          _store.activePeerId &&
+                                      w >= 860.0;
+                                  final popoutWidth =
+                                      (w * 0.28).clamp(290.0, 380.0);
+
+                                  if (narrowSinglePane) {
+                                    final showingChat =
+                                        _store.activePeerId != 0;
+                                    return Row(
+                                      children: <Widget>[
+                                        if (!showingChat && showRail)
+                                          RepaintBoundary(
+                                            child: ListenableBuilder(
+                                              listenable: _store.dialogsTick,
+                                              builder: (_, __) =>
+                                                  FoldersRail(store: _store),
+                                            ),
+                                          ),
+                                        if (!showingChat)
+                                          Expanded(
+                                            child: RepaintBoundary(
+                                              child: ListenableBuilder(
+                                                listenable: _store.dialogsTick,
+                                                builder: (_, __) =>
+                                                    DialogsColumn(
+                                                  store: _store,
+                                                  width: w,
+                                                  showMenuButton: !showRail,
+                                                ),
+                                              ),
+                                            ),
+                                          )
+                                        else
+                                          Expanded(
+                                            child: Stack(
+                                              children: <Widget>[
+                                                RepaintBoundary(
+                                                  child: ListenableBuilder(
+                                                    listenable:
+                                                        _store.messagesTick,
+                                                    builder: (_, __) =>
+                                                        ChatView(store: _store),
+                                                  ),
+                                                ),
+                                                Positioned(
+                                                  top: 10,
+                                                  left: 10,
+                                                  child: MouseRegion(
+                                                    cursor: SystemMouseCursors
+                                                        .click,
+                                                    child: GestureDetector(
+                                                      onTap: _store
+                                                          .closeActiveChat,
+                                                      child: Container(
+                                                        width: 32,
+                                                        height: 32,
+                                                        decoration:
+                                                            BoxDecoration(
+                                                          color: p.headerBg
+                                                              .withValues(
+                                                            alpha: 0.9,
+                                                          ),
+                                                          shape:
+                                                              BoxShape.circle,
+                                                          border: Border.all(
+                                                            color: p.divider,
+                                                          ),
+                                                        ),
+                                                        alignment:
+                                                            Alignment.center,
+                                                        child: SolarIcon(
+                                                          'back',
+                                                          size: 16,
+                                                          color: p.iconPrimary,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                      ],
+                                    );
+                                  }
+
+                                  return Row(
+                                    children: <Widget>[
+                                      if (showRail)
+                                        RepaintBoundary(
+                                          child: ListenableBuilder(
+                                            listenable: _store.dialogsTick,
+                                            builder: (_, __) =>
+                                                FoldersRail(store: _store),
+                                          ),
+                                        ),
+                                      RepaintBoundary(
+                                        child: ValueListenableBuilder<double>(
+                                          valueListenable:
+                                              _store.dialogsWidthNotifier,
+                                          builder: (_, width, __) {
+                                            final effectiveWidth = adaptive
+                                                ? width.clamp(
+                                                    210.0,
+                                                    (w * 0.36)
+                                                        .clamp(220.0, 480.0),
+                                                  )
+                                                : width;
+                                            return ListenableBuilder(
+                                              listenable: _store.dialogsTick,
+                                              builder: (_, __) => DialogsColumn(
+                                                store: _store,
+                                                width: effectiveWidth,
+                                                showMenuButton: !showRail,
+                                              ),
+                                            );
+                                          },
+                                        ),
                                       ),
-                                    ),
-                                  RepaintBoundary(
-                                    child: ValueListenableBuilder<double>(
-                                      valueListenable: _store.dialogsWidthNotifier,
-                                      builder: (_, width, __) => ListenableBuilder(
-                                        listenable: _store.dialogsTick,
-                                        builder: (_, __) => DialogsColumn(
-                                          store: _store,
-                                          width: width,
-                                          showMenuButton: !showRail,
+                                      _SidebarResizeSplitter(
+                                        palette: p,
+                                        showLineDivider: config.dividerStyle ==
+                                            DividerStyle.line,
+                                        currentWidth: () =>
+                                            _store.dialogsWidthNotifier.value,
+                                        onPreviewWidth:
+                                            _store.previewDialogsWidth,
+                                        onCommitWidth: (w) =>
+                                            _store.updateConfig(
+                                          (c) => c.copyWith(dialogsWidth: w),
+                                        ),
+                                      ),
+                                      Expanded(
+                                        child: RepaintBoundary(
+                                          child: ListenableBuilder(
+                                            listenable: _store.messagesTick,
+                                            builder: (_, __) =>
+                                                ChatView(store: _store),
+                                          ),
+                                        ),
+                                      ),
+                                      if (showPopout)
+                                        SizedBox(
+                                          width: popoutWidth,
+                                          child: RepaintBoundary(
+                                            child: ListenableBuilder(
+                                              listenable: _store.dialogsTick,
+                                              builder: (_, __) =>
+                                                  PopoutChatPane(
+                                                store: _store,
+                                                peerId: _store.popoutPeerId,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      RepaintBoundary(
+                                        child: ListenableBuilder(
+                                          listenable: _store.peerInfoTick,
+                                          builder: (_, __) =>
+                                              PeerInfoPanel(store: _store),
+                                        ),
+                                      ),
+                                    ],
+                                  );
+                                },
+                              ),
+                              if (config.ayuStreamerMode)
+                                Positioned(
+                                  top: 8,
+                                  left: 0,
+                                  right: 0,
+                                  child: IgnorePointer(
+                                    child: Center(
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                          vertical: 4,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: p.accentSoft.withValues(
+                                            alpha: 0.92,
+                                          ),
+                                          borderRadius:
+                                              BorderRadius.circular(999),
+                                          border: Border.all(
+                                            color: p.accent.withValues(
+                                              alpha: 0.35,
+                                            ),
+                                          ),
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: <Widget>[
+                                            SolarIcon(
+                                              'eye_off',
+                                              size: 12,
+                                              color: p.accent,
+                                            ),
+                                            const SizedBox(width: 5),
+                                            Text(
+                                              'Streamer Mode',
+                                              style: TextStyle(
+                                                color: p.accent,
+                                                fontSize: 11.0,
+                                                fontWeight: FontWeight.w600,
+                                                fontFamily: fontFamily,
+                                                fontFamilyFallback:
+                                                    ExteraTypography
+                                                        .fallbackChain,
+                                              ),
+                                            ),
+                                          ],
                                         ),
                                       ),
                                     ),
                                   ),
-                                  _SidebarResizeSplitter(
-                                    palette: p,
-                                    showLineDivider:
-                                        config.dividerStyle == DividerStyle.line,
-                                    currentWidth: () =>
-                                        _store.dialogsWidthNotifier.value,
-                                    onPreviewWidth: _store.previewDialogsWidth,
-                                    onCommitWidth: (w) => _store.updateConfig(
-                                      (c) => c.copyWith(dialogsWidth: w),
-                                    ),
-                                  ),
-                                  Expanded(
-                                    child: RepaintBoundary(
-                                      child: ListenableBuilder(
-                                        listenable: _store.messagesTick,
-                                        builder: (_, __) =>
-                                            ChatView(store: _store),
-                                      ),
-                                    ),
-                                  ),
-                                  RepaintBoundary(
-                                    child: ListenableBuilder(
-                                      listenable: _store.peerInfoTick,
-                                      builder: (_, __) =>
-                                          PeerInfoPanel(store: _store),
-                                    ),
-                                  ),
-                                ],
-                              ),
+                                ),
                               MainMenuDrawer(store: _store),
                               ActiveCallOverlay(store: _store),
                             ],

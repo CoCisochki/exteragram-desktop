@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import '../models/chat_models.dart';
 import '../theme/extera_theme.dart';
 
 class ExteraConfig {
@@ -80,6 +81,14 @@ class ExteraConfig {
     required this.ayuOfflineAfterSend,
     required this.ayuRegexFilters,
     required this.ayuStreamerMode,
+    required this.ayuDontReadStories,
+    required this.ayuDontIncrementViews,
+    required this.perChatWallpapers,
+    required this.customThemeName,
+    required this.customThemeColors,
+    required this.downloadBoostLevel,
+    required this.swipeRightAction,
+    required this.swipeChatAction,
   });
 
   factory ExteraConfig.defaults() {
@@ -159,6 +168,14 @@ class ExteraConfig {
       ayuOfflineAfterSend: true,
       ayuRegexFilters: const <String>[],
       ayuStreamerMode: false,
+      ayuDontReadStories: true,
+      ayuDontIncrementViews: true,
+      perChatWallpapers: const <int, Map<String, dynamic>>{},
+      customThemeName: '',
+      customThemeColors: const <String, int>{},
+      downloadBoostLevel: 0,
+      swipeRightAction: 'reply',
+      swipeChatAction: 'archive',
     );
   }
 
@@ -248,6 +265,14 @@ class ExteraConfig {
   final bool ayuOfflineAfterSend;
   final List<String> ayuRegexFilters;
   final bool ayuStreamerMode;
+  final bool ayuDontReadStories;
+  final bool ayuDontIncrementViews;
+  final Map<int, Map<String, dynamic>> perChatWallpapers;
+  final String customThemeName;
+  final Map<String, int> customThemeColors;
+  final int downloadBoostLevel;
+  final String swipeRightAction;
+  final String swipeChatAction;
 
   ExteraConfig copyWith({
     ExteraThemeMode? themeMode,
@@ -325,6 +350,14 @@ class ExteraConfig {
     bool? ayuOfflineAfterSend,
     List<String>? ayuRegexFilters,
     bool? ayuStreamerMode,
+    bool? ayuDontReadStories,
+    bool? ayuDontIncrementViews,
+    Map<int, Map<String, dynamic>>? perChatWallpapers,
+    String? customThemeName,
+    Map<String, int>? customThemeColors,
+    int? downloadBoostLevel,
+    String? swipeRightAction,
+    String? swipeChatAction,
   }) {
     return ExteraConfig(
       themeMode: themeMode ?? this.themeMode,
@@ -411,6 +444,20 @@ class ExteraConfig {
       ayuOfflineAfterSend: ayuOfflineAfterSend ?? this.ayuOfflineAfterSend,
       ayuRegexFilters: ayuRegexFilters ?? this.ayuRegexFilters,
       ayuStreamerMode: ayuStreamerMode ?? this.ayuStreamerMode,
+      ayuDontReadStories: ayuDontReadStories ?? this.ayuDontReadStories,
+      ayuDontIncrementViews:
+          ayuDontIncrementViews ?? this.ayuDontIncrementViews,
+      perChatWallpapers: perChatWallpapers != null
+          ? Map<int, Map<String, dynamic>>.unmodifiable(perChatWallpapers)
+          : this.perChatWallpapers,
+      customThemeName: customThemeName ?? this.customThemeName,
+      customThemeColors: customThemeColors != null
+          ? Map<String, int>.unmodifiable(customThemeColors)
+          : this.customThemeColors,
+      downloadBoostLevel:
+          (downloadBoostLevel ?? this.downloadBoostLevel).clamp(0, 2),
+      swipeRightAction: swipeRightAction ?? this.swipeRightAction,
+      swipeChatAction: swipeChatAction ?? this.swipeChatAction,
     );
   }
 
@@ -493,6 +540,17 @@ class ExteraConfig {
       'ayuOfflineAfterSend': ayuOfflineAfterSend,
       'ayuRegexFilters': ayuRegexFilters,
       'ayuStreamerMode': ayuStreamerMode,
+      'ayuDontReadStories': ayuDontReadStories,
+      'ayuDontIncrementViews': ayuDontIncrementViews,
+      'perChatWallpapers': <String, Map<String, dynamic>>{
+        for (final entry in perChatWallpapers.entries)
+          '${entry.key}': entry.value,
+      },
+      'customThemeName': customThemeName,
+      'customThemeColors': customThemeColors,
+      'downloadBoostLevel': downloadBoostLevel,
+      'swipeRightAction': swipeRightAction,
+      'swipeChatAction': swipeChatAction,
     };
   }
 
@@ -764,7 +822,77 @@ class ExteraConfig {
       ayuRegexFilters: parsedFilters,
       ayuStreamerMode:
           json['ayuStreamerMode'] as bool? ?? base.ayuStreamerMode,
+      ayuDontReadStories:
+          json['ayuDontReadStories'] as bool? ?? base.ayuDontReadStories,
+      ayuDontIncrementViews:
+          json['ayuDontIncrementViews'] as bool? ?? base.ayuDontIncrementViews,
+      perChatWallpapers: _parsePerChatWallpapers(json['perChatWallpapers']),
+      customThemeName:
+          json['customThemeName'] as String? ?? base.customThemeName,
+      customThemeColors: _parseCustomThemeColors(json['customThemeColors']),
+      downloadBoostLevel:
+          ((json['downloadBoostLevel'] as num?)?.toInt() ??
+                  base.downloadBoostLevel)
+              .clamp(0, 2),
+      swipeRightAction: _parseAllowedString(
+        json['swipeRightAction'],
+        const <String>{'reply', 'forward', 'none'},
+        base.swipeRightAction,
+      ),
+      swipeChatAction: _parseAllowedString(
+        json['swipeChatAction'],
+        const <String>{'archive', 'mute', 'pin', 'read', 'none'},
+        base.swipeChatAction,
+      ),
     );
+  }
+
+  static String _parseAllowedString(
+    Object? raw,
+    Set<String> allowed,
+    String fallback,
+  ) {
+    if (raw is String && allowed.contains(raw)) {
+      return raw;
+    }
+    return fallback;
+  }
+
+  static Map<int, Map<String, dynamic>> _parsePerChatWallpapers(Object? raw) {
+    if (raw is! Map) {
+      return const <int, Map<String, dynamic>>{};
+    }
+    final result = <int, Map<String, dynamic>>{};
+    raw.forEach((k, v) {
+      final peerId = parseUint64Id(k);
+      if (peerId != 0 && v is Map) {
+        final cfg = <String, dynamic>{};
+        v.forEach((ck, cv) {
+          cfg['$ck'] = cv;
+        });
+        result[peerId] = Map<String, dynamic>.unmodifiable(cfg);
+      }
+    });
+    return Map<int, Map<String, dynamic>>.unmodifiable(result);
+  }
+
+  static Map<String, int> _parseCustomThemeColors(Object? raw) {
+    if (raw is! Map) {
+      return const <String, int>{};
+    }
+    final result = <String, int>{};
+    raw.forEach((k, v) {
+      final key = '$k';
+      if (v is num) {
+        result[key] = v.toInt() & 0xFFFFFFFF;
+      } else if (v is String) {
+        final parsed = int.tryParse(v);
+        if (parsed != null) {
+          result[key] = parsed & 0xFFFFFFFF;
+        }
+      }
+    });
+    return Map<String, int>.unmodifiable(result);
   }
 
   static File? _prefsFile() {

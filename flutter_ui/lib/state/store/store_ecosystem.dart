@@ -403,4 +403,115 @@ extension ChatStoreEcosystem on ChatStore {
   void paidReactionAction(Map<String, dynamic> payload) {
     bridge.paidReactionAction(jsonEncode(payload));
   }
+
+  // Wave D ecosystem, navigation, privacy, and desktop controls
+
+  void openPopoutChat(int peerId) {
+    if (peerId == 0 || _popoutPeerId == peerId) {
+      return;
+    }
+    _popoutPeerId = peerId;
+    _notifyShell();
+  }
+
+  void closePopoutChat() {
+    if (_popoutPeerId == 0) {
+      return;
+    }
+    _popoutPeerId = 0;
+    _notifyShell();
+  }
+
+  void loadInstantView(String url, {int hash = 0}) {
+    if (url.isEmpty) {
+      return;
+    }
+    _instantViewPage = InstantViewPage(url: url, hash: hash, loading: true);
+    notifyListeners();
+    bridge.loadInstantView(url, hash: hash);
+  }
+
+  void exportAction(Map<String, dynamic> payload) {
+    bridge.exportAction(jsonEncode(payload));
+  }
+
+  void pasteClipboardRich() => bridge.pasteClipboardRich();
+
+  void storageAction(Map<String, dynamic> payload) {
+    bridge.storageAction(jsonEncode(payload));
+  }
+
+  void proxyAction(Map<String, dynamic> payload) {
+    bridge.proxyAction(jsonEncode(payload));
+  }
+
+  void setAutoLock(int seconds) {
+    bridge.setAutoLock(seconds);
+  }
+
+  void cloudPasswordExtra(Map<String, dynamic> payload) {
+    bridge.cloudPasswordExtra(jsonEncode(payload));
+  }
+
+  void loadWebsites() => bridge.loadWebsites();
+
+  void terminateWebsite(int hash, {bool blockBot = false}) {
+    if (hash != 0) {
+      bridge.terminateWebsite(hash, blockBot: blockBot);
+    }
+  }
+
+  void sensitiveContentAction(int action, {bool enabled = false}) {
+    bridge.sensitiveContentAction(action, enabled: enabled);
+  }
+
+  void globalPrivacyAction(Map<String, dynamic> payload) {
+    bridge.globalPrivacyAction(jsonEncode(payload));
+  }
+
+  void passkeysAction(Map<String, dynamic> payload) {
+    bridge.passkeysAction(jsonEncode(payload));
+  }
+
+  void businessAction(Map<String, dynamic> payload) {
+    bridge.businessAction(jsonEncode(payload));
+  }
+
+  void spellcheckAction(Map<String, dynamic> payload) {
+    bridge.spellcheckAction(jsonEncode(payload));
+  }
+
+  void hotkeysAction(Map<String, dynamic> payload) {
+    bridge.hotkeysAction(jsonEncode(payload));
+  }
+
+  void ayuDbAction(Map<String, dynamic> payload) {
+    bridge.ayuDbAction(jsonEncode(payload));
+  }
+
+  void setDownloadBoost(int level) {
+    bridge.setDownloadBoost(level.clamp(0, 2));
+  }
+
+  void pickSavePath(int requestId, {String suggestedName = ''}) {
+    bridge.pickSavePath(requestId, suggestedName: suggestedName);
+  }
+
+  void saveMediaToPath(int peerId, int msgId, String destPath) {
+    if (peerId != 0 && msgId != 0 && destPath.isNotEmpty) {
+      bridge.saveMediaToPath(peerId, msgId, destPath);
+    }
+  }
+
+  void readTextFile(int requestId, String path) {
+    if (path.isNotEmpty) {
+      bridge.readTextFile(requestId, path);
+    }
+  }
+
+  void writeTextFile(int requestId, String path, String content) {
+    if (path.isNotEmpty) {
+      bridge.writeTextFile(requestId, path, content);
+    }
+  }
 }

@@ -390,6 +390,20 @@ typedef _WithdrawStarsRevenueNative = Void Function(
 typedef _WithdrawStarsRevenueDart = void Function(
     int, int, int, Pointer<Utf8>);
 
+typedef _PtrUtf8Int64Native = Void Function(Pointer<Utf8>, Int64);
+typedef _PtrUtf8Int64Dart = void Function(Pointer<Utf8>, int);
+
+typedef _Uint64Int32Native = Void Function(Uint64, Int32);
+typedef _Uint64Int32Dart = void Function(int, int);
+
+typedef _Int64PtrUtf8Native = Void Function(Int64, Pointer<Utf8>);
+typedef _Int64PtrUtf8Dart = void Function(int, Pointer<Utf8>);
+
+typedef _Int64TwoPtrUtf8Native = Void Function(
+    Int64, Pointer<Utf8>, Pointer<Utf8>);
+typedef _Int64TwoPtrUtf8Dart = void Function(
+    int, Pointer<Utf8>, Pointer<Utf8>);
+
 class NativeBridge {
   NativeBridge() {
     _bind();
@@ -648,6 +662,29 @@ class NativeBridge {
   _SetSearchDart? _starsSubscriptions;
   _SetSearchDart? _paymentAction;
   _SetSearchDart? _paidReactionAction;
+
+  // Wave D exports
+  _PtrUtf8Int64Dart? _loadInstantView;
+  _SetSearchDart? _exportAction;
+  _VoidCall2Dart? _pasteClipboardRich;
+  _SetSearchDart? _storageAction;
+  _SetSearchDart? _proxyAction;
+  _Int32CallDart? _setAutoLock;
+  _SetSearchDart? _cloudPasswordExtra;
+  _VoidCall2Dart? _loadWebsites;
+  _Uint64Int32Dart? _terminateWebsite;
+  _PairInt32Dart? _sensitiveContentAction;
+  _SetSearchDart? _globalPrivacyAction;
+  _SetSearchDart? _passkeysAction;
+  _SetSearchDart? _businessAction;
+  _SetSearchDart? _spellcheckAction;
+  _SetSearchDart? _hotkeysAction;
+  _SetSearchDart? _ayuDbAction;
+  _Int32CallDart? _setDownloadBoost;
+  _Int64PtrUtf8Dart? _pickSavePath;
+  _EditMessageDart? _saveMediaToPath;
+  _Int64PtrUtf8Dart? _readTextFile;
+  _Int64TwoPtrUtf8Dart? _writeTextFile;
 
   void _bind() {
     try {
@@ -2622,6 +2659,93 @@ class NativeBridge {
       (n) => lib.lookupFunction<_SetSearchNative, _SetSearchDart>(n),
       'tg_bridge_paid_reaction_action',
     );
+
+    // Wave D bindings
+    _loadInstantView = tryLookup(
+      (n) => lib.lookupFunction<_PtrUtf8Int64Native, _PtrUtf8Int64Dart>(n),
+      'tg_bridge_load_instant_view',
+    );
+    _exportAction = tryLookup(
+      (n) => lib.lookupFunction<_SetSearchNative, _SetSearchDart>(n),
+      'tg_bridge_export_action',
+    );
+    _pasteClipboardRich = tryLookup(
+      (n) => lib.lookupFunction<_VoidCall2Native, _VoidCall2Dart>(n),
+      'tg_bridge_paste_clipboard_rich',
+    );
+    _storageAction = tryLookup(
+      (n) => lib.lookupFunction<_SetSearchNative, _SetSearchDart>(n),
+      'tg_bridge_storage_action',
+    );
+    _proxyAction = tryLookup(
+      (n) => lib.lookupFunction<_SetSearchNative, _SetSearchDart>(n),
+      'tg_bridge_proxy_action',
+    );
+    _setAutoLock = tryLookup(
+      (n) => lib.lookupFunction<_Int32CallNative, _Int32CallDart>(n),
+      'tg_bridge_set_auto_lock',
+    );
+    _cloudPasswordExtra = tryLookup(
+      (n) => lib.lookupFunction<_SetSearchNative, _SetSearchDart>(n),
+      'tg_bridge_cloud_password_extra',
+    );
+    _loadWebsites = tryLookup(
+      (n) => lib.lookupFunction<_VoidCall2Native, _VoidCall2Dart>(n),
+      'tg_bridge_load_websites',
+    );
+    _terminateWebsite = tryLookup(
+      (n) => lib.lookupFunction<_Uint64Int32Native, _Uint64Int32Dart>(n),
+      'tg_bridge_terminate_website',
+    );
+    _sensitiveContentAction = tryLookup(
+      (n) => lib.lookupFunction<_PairInt32Native, _PairInt32Dart>(n),
+      'tg_bridge_sensitive_content',
+    );
+    _globalPrivacyAction = tryLookup(
+      (n) => lib.lookupFunction<_SetSearchNative, _SetSearchDart>(n),
+      'tg_bridge_global_privacy_action',
+    );
+    _passkeysAction = tryLookup(
+      (n) => lib.lookupFunction<_SetSearchNative, _SetSearchDart>(n),
+      'tg_bridge_passkeys_action',
+    );
+    _businessAction = tryLookup(
+      (n) => lib.lookupFunction<_SetSearchNative, _SetSearchDart>(n),
+      'tg_bridge_business_action',
+    );
+    _spellcheckAction = tryLookup(
+      (n) => lib.lookupFunction<_SetSearchNative, _SetSearchDart>(n),
+      'tg_bridge_spellcheck_action',
+    );
+    _hotkeysAction = tryLookup(
+      (n) => lib.lookupFunction<_SetSearchNative, _SetSearchDart>(n),
+      'tg_bridge_hotkeys_action',
+    );
+    _ayuDbAction = tryLookup(
+      (n) => lib.lookupFunction<_SetSearchNative, _SetSearchDart>(n),
+      'tg_bridge_ayu_db_action',
+    );
+    _setDownloadBoost = tryLookup(
+      (n) => lib.lookupFunction<_Int32CallNative, _Int32CallDart>(n),
+      'tg_bridge_set_download_boost',
+    );
+    _pickSavePath = tryLookup(
+      (n) => lib.lookupFunction<_Int64PtrUtf8Native, _Int64PtrUtf8Dart>(n),
+      'tg_bridge_pick_save_path',
+    );
+    _saveMediaToPath = tryLookup(
+      (n) => lib.lookupFunction<_EditMessageNative, _EditMessageDart>(n),
+      'tg_bridge_save_media_to_path',
+    );
+    _readTextFile = tryLookup(
+      (n) => lib.lookupFunction<_Int64PtrUtf8Native, _Int64PtrUtf8Dart>(n),
+      'tg_bridge_read_text_file',
+    );
+    _writeTextFile = tryLookup(
+      (n) =>
+          lib.lookupFunction<_Int64TwoPtrUtf8Native, _Int64TwoPtrUtf8Dart>(n),
+      'tg_bridge_write_text_file',
+    );
   }
 
   void loadAvailableReactions(int peerId) {
@@ -3448,6 +3572,144 @@ class NativeBridge {
 
   void paidReactionAction(String jsonPayload) =>
       _callStringFn(_paidReactionAction, jsonPayload);
+
+  // Wave D API
+  void loadInstantView(String url, {int hash = 0}) {
+    final fn = _loadInstantView;
+    if (!_connected || fn == null || url.isEmpty) {
+      return;
+    }
+    final urlPtr = url.toNativeUtf8();
+    try {
+      fn(urlPtr, hash);
+    } finally {
+      calloc.free(urlPtr);
+    }
+  }
+
+  void exportAction(String jsonPayload) =>
+      _callStringFn(_exportAction, jsonPayload);
+
+  void pasteClipboardRich() {
+    if (_connected) {
+      _pasteClipboardRich?.call();
+    }
+  }
+
+  void storageAction(String jsonPayload) =>
+      _callStringFn(_storageAction, jsonPayload);
+
+  void proxyAction(String jsonPayload) =>
+      _callStringFn(_proxyAction, jsonPayload);
+
+  void setAutoLock(int seconds) {
+    if (_connected) {
+      _setAutoLock?.call(seconds);
+    }
+  }
+
+  void cloudPasswordExtra(String jsonPayload) =>
+      _callStringFn(_cloudPasswordExtra, jsonPayload);
+
+  void loadWebsites() {
+    if (_connected) {
+      _loadWebsites?.call();
+    }
+  }
+
+  void terminateWebsite(int hash, {bool blockBot = false}) {
+    if (_connected && hash != 0) {
+      _terminateWebsite?.call(hash, blockBot ? 1 : 0);
+    }
+  }
+
+  void sensitiveContentAction(int action, {bool enabled = false}) {
+    if (_connected) {
+      _sensitiveContentAction?.call(action, enabled ? 1 : 0);
+    }
+  }
+
+  void globalPrivacyAction(String jsonPayload) =>
+      _callStringFn(_globalPrivacyAction, jsonPayload);
+
+  void passkeysAction(String jsonPayload) =>
+      _callStringFn(_passkeysAction, jsonPayload);
+
+  void businessAction(String jsonPayload) =>
+      _callStringFn(_businessAction, jsonPayload);
+
+  void spellcheckAction(String jsonPayload) =>
+      _callStringFn(_spellcheckAction, jsonPayload);
+
+  void hotkeysAction(String jsonPayload) =>
+      _callStringFn(_hotkeysAction, jsonPayload);
+
+  void ayuDbAction(String jsonPayload) =>
+      _callStringFn(_ayuDbAction, jsonPayload);
+
+  void setDownloadBoost(int level) {
+    if (_connected) {
+      _setDownloadBoost?.call(level.clamp(0, 2));
+    }
+  }
+
+  void pickSavePath(int requestId, {String suggestedName = ''}) {
+    final fn = _pickSavePath;
+    if (!_connected || fn == null) {
+      return;
+    }
+    final namePtr = suggestedName.toNativeUtf8();
+    try {
+      fn(requestId, namePtr);
+    } finally {
+      calloc.free(namePtr);
+    }
+  }
+
+  void saveMediaToPath(int peerId, int msgId, String destPath) {
+    final fn = _saveMediaToPath;
+    if (!_connected ||
+        fn == null ||
+        peerId == 0 ||
+        msgId == 0 ||
+        destPath.isEmpty) {
+      return;
+    }
+    final pathPtr = destPath.toNativeUtf8();
+    try {
+      fn(peerId, msgId, pathPtr);
+    } finally {
+      calloc.free(pathPtr);
+    }
+  }
+
+  void readTextFile(int requestId, String path) {
+    final fn = _readTextFile;
+    if (!_connected || fn == null || path.isEmpty) {
+      return;
+    }
+    final pathPtr = path.toNativeUtf8();
+    try {
+      fn(requestId, pathPtr);
+    } finally {
+      calloc.free(pathPtr);
+    }
+  }
+
+  void writeTextFile(int requestId, String path, String content) {
+    final fn = _writeTextFile;
+    if (!_connected || fn == null || path.isEmpty) {
+      return;
+    }
+    final pathPtr = path.toNativeUtf8();
+    final contentPtr = content.toNativeUtf8();
+    try {
+      fn(requestId, pathPtr, contentPtr);
+    } finally {
+      calloc.free(pathPtr);
+      calloc.free(contentPtr);
+    }
+  }
 
   void dispose() {
     if (_connected) {

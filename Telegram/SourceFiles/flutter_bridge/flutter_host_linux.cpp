@@ -35,6 +35,8 @@ gulong gDragMotionHandlerId = 0;
 gulong gDragLeaveHandlerId = 0;
 gulong gActiveNotifyHandlerId = 0;
 gulong gKeyPressHandlerId = 0;
+gulong gWindowStateHandlerId = 0;
+gulong gDeleteEventHandlerId = 0;
 bool gDragHoverActive = false;
 std::function<void()> gOnWindowClosed;
 bool gShuttingDown = false;
@@ -183,6 +185,33 @@ void OnFileChooserResponse(
 	PostJsonEvent("file_picked", json);
 }
 
+void OnSaveFileChooserResponse(
+		GtkNativeDialog *dialog,
+		gint responseId,
+		gpointer) {
+	auto *reqIdPtr = static_cast<int64_t*>(
+		g_object_get_data(G_OBJECT(dialog), "tg_req_id"));
+	const int64_t requestId = reqIdPtr ? *reqIdPtr : 0;
+	auto it = std::find(gOpenDialogs.begin(), gOpenDialogs.end(), dialog);
+	if (it != gOpenDialogs.end()) {
+		gOpenDialogs.erase(it);
+	}
+
+	std::string pathStr;
+	if (responseId == GTK_RESPONSE_ACCEPT) {
+		gchar *path = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dialog));
+		if (path) {
+			pathStr = path;
+			g_free(path);
+		}
+	}
+	g_object_unref(dialog);
+	PostJsonEvent(
+		"save_path_picked",
+		"{\"requestId\":" + std::to_string(requestId)
+			+ ",\"path\":\"" + EscapeJsonString(pathStr.c_str()) + "\"}");
+}
+
 void OnWindowDestroy(GtkWidget *, gpointer) {
 	SetHostWindowActive(false);
 	ResetBridgePort();
@@ -199,12 +228,36 @@ void OnWindowDestroy(GtkWidget *, gpointer) {
 	gDragLeaveHandlerId = 0;
 	gActiveNotifyHandlerId = 0;
 	gKeyPressHandlerId = 0;
+	gWindowStateHandlerId = 0;
+	gDeleteEventHandlerId = 0;
 	gDragHoverActive = false;
 	gOnWindowClosed = nullptr;
 	gLastPress = {};
 	if (!gShuttingDown && callback) {
 		callback();
 	}
+}
+
+gboolean OnWindowStateEvent(
+		GtkWidget *,
+		GdkEventWindowState *event,
+		gpointer) {
+	if (event && (event->changed_mask & GDK_WINDOW_STATE_MAXIMIZED) != 0) {
+		const bool maximized =
+			(event->new_window_state & GDK_WINDOW_STATE_MAXIMIZED) != 0;
+		PostJsonEvent(
+			"window_state",
+			maximized ? "{\"maximized\":true}" : "{\"maximized\":false}");
+	}
+	return FALSE;
+}
+
+gboolean OnWindowDeleteEvent(GtkWidget *, GdkEvent *, gpointer) {
+	if (ShouldHideHostOnClose()) {
+		HostHide();
+		return TRUE;
+	}
+	return FALSE;
 }
 
 void OnWindowActiveNotify(GObject *obj, GParamSpec *, gpointer) {
@@ -465,6 +518,16 @@ bool StartHost(std::function<void()> onWindowClosed) {
 		"key-press-event",
 		G_CALLBACK(OnWindowKeyPress),
 		nullptr);
+	gWindowStateHandlerId = g_signal_connect(
+		windowWidget,
+		"window-state-event",
+		G_CALLBACK(OnWindowStateEvent),
+		nullptr);
+	gDeleteEventHandlerId = g_signal_connect(
+		windowWidget,
+		"delete-event",
+		G_CALLBACK(OnWindowDeleteEvent),
+		nullptr);
 	gDestroyHandlerId = g_signal_connect(
 		windowWidget,
 		"destroy",
@@ -477,8 +540,19 @@ bool ActivateHost() {
 	if (!gWindow) {
 		return false;
 	}
+	gtk_widget_show(GTK_WIDGET(gWindow));
+	gtk_window_deiconify(gWindow);
 	gtk_window_present(gWindow);
+	SetHostWindowActive(true);
 	return true;
+}
+
+void HideHost() {
+	HostHide();
+}
+
+bool IsHostWindowVisible() {
+	return gWindow && gtk_widget_get_visible(GTK_WIDGET(gWindow));
 }
 
 void ShutdownHost() {
@@ -520,6 +594,14 @@ void ShutdownHost() {
 	if (gActiveNotifyHandlerId != 0) {
 		g_signal_handler_disconnect(window, gActiveNotifyHandlerId);
 		gActiveNotifyHandlerId = 0;
+	}
+	if (gWindowStateHandlerId != 0) {
+		g_signal_handler_disconnect(window, gWindowStateHandlerId);
+		gWindowStateHandlerId = 0;
+	}
+	if (gDeleteEventHandlerId != 0) {
+		g_signal_handler_disconnect(window, gDeleteEventHandlerId);
+		gDeleteEventHandlerId = 0;
 	}
 	if (gDestroyHandlerId != 0) {
 		g_signal_handler_disconnect(window, gDestroyHandlerId);
@@ -582,10 +664,22 @@ void HostToggleMaximize() {
 	}
 }
 
-void HostClose() {
+void HostHide() {
 	if (gWindow) {
-		gtk_window_close(gWindow);
+		SetHostWindowActive(false);
+		gtk_widget_hide(GTK_WIDGET(gWindow));
 	}
+}
+
+void HostClose() {
+	if (!gWindow) {
+		return;
+	}
+	if (ShouldHideHostOnClose()) {
+		HostHide();
+		return;
+	}
+	gtk_window_close(gWindow);
 }
 
 void HostPickFile(int64_t requestId, bool mediaOnly) {
@@ -654,6 +748,104 @@ void HostPasteClipboardImage(int64_t requestId) {
 		"clipboard_image",
 		"{\"requestId\":" + std::to_string(requestId)
 			+ ",\"path\":\"" + EscapeJsonString(outPath.c_str()) + "\"}");
+}
+
+void HostPasteClipboardRich() {
+	GtkClipboard *cb = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
+	if (cb) {
+		if (gchar **uris = gtk_clipboard_wait_for_uris(cb)) {
+			std::string json = "{\"kind\":\"files\",\"paths\":[";
+			bool first = true;
+			for (gchar **it = uris; *it; ++it) {
+				gchar *path = g_filename_from_uri(*it, nullptr, nullptr);
+				if (path) {
+					if (g_file_test(path, G_FILE_TEST_EXISTS)) {
+						if (!first) {
+							json += ",";
+						}
+						first = false;
+						json += "\"";
+						json += EscapeJsonString(path);
+						json += "\"";
+					}
+					g_free(path);
+				}
+			}
+			json += "]}";
+			g_strfreev(uris);
+			if (!first) {
+				PostJsonEvent("clipboard_paste_result", json);
+				return;
+			}
+		}
+		if (GdkPixbuf *pixbuf = gtk_clipboard_wait_for_image(cb)) {
+			const char *cacheDir = g_get_user_cache_dir();
+			const char *resolvedDir = cacheDir ? cacheDir : "/tmp";
+			CleanupOldClipboardPngs(resolvedDir);
+			std::string outPath = std::string(resolvedDir)
+				+ "/exteragram_clip_"
+				+ std::to_string(g_get_real_time())
+				+ ".png";
+			GError *err = nullptr;
+			const gboolean saved = gdk_pixbuf_save(
+				pixbuf,
+				outPath.c_str(),
+				"png",
+				&err,
+				nullptr);
+			if (err) {
+				g_error_free(err);
+			}
+			g_object_unref(pixbuf);
+			if (saved && !outPath.empty()) {
+				PostJsonEvent(
+					"clipboard_paste_result",
+					"{\"kind\":\"image\",\"paths\":[\""
+						+ EscapeJsonString(outPath.c_str()) + "\"]}");
+				return;
+			}
+		}
+	}
+	PostJsonEvent(
+		"clipboard_paste_result",
+		"{\"kind\":\"none\",\"paths\":[]}");
+}
+
+void HostPickSavePath(
+		int64_t requestId,
+		const std::string &suggestedNameUtf8) {
+	if (!gWindow) {
+		PostJsonEvent(
+			"save_path_picked",
+			"{\"requestId\":" + std::to_string(requestId) + ",\"path\":\"\"}");
+		return;
+	}
+	GtkFileChooserNative *chooser = gtk_file_chooser_native_new(
+		"Save File",
+		gWindow,
+		GTK_FILE_CHOOSER_ACTION_SAVE,
+		"Save",
+		"Cancel");
+	gtk_file_chooser_set_do_overwrite_confirmation(
+		GTK_FILE_CHOOSER(chooser),
+		TRUE);
+	if (!suggestedNameUtf8.empty()) {
+		gtk_file_chooser_set_current_name(
+			GTK_FILE_CHOOSER(chooser),
+			suggestedNameUtf8.c_str());
+	}
+	g_object_set_data_full(
+		G_OBJECT(chooser),
+		"tg_req_id",
+		new int64_t(requestId),
+		DestroyReqId);
+	gOpenDialogs.push_back(GTK_NATIVE_DIALOG(chooser));
+	g_signal_connect(
+		chooser,
+		"response",
+		G_CALLBACK(OnSaveFileChooserResponse),
+		nullptr);
+	gtk_native_dialog_show(GTK_NATIVE_DIALOG(chooser));
 }
 
 } // namespace FlutterBridge

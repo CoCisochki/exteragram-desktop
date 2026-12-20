@@ -689,6 +689,12 @@ void Application::createTray() {
 
 	_tray->hideToTrayRequests(
 	) | rpl::on_next([=] {
+#ifdef TDESKTOP_WITH_FLUTTER
+		if (cNewUiMode()) {
+			FlutterBridge::HideHost();
+			return;
+		}
+#endif // TDESKTOP_WITH_FLUTTER
 		enumerateWindows([&](WindowRaw w) {
 			w->widget()->minimizeToTray();
 		});
@@ -741,6 +747,11 @@ void Application::clearEmojiSourceImages() {
 }
 
 bool Application::isActiveForTrayMenu() const {
+#ifdef TDESKTOP_WITH_FLUTTER
+	if (cNewUiMode()) {
+		return FlutterBridge::IsHostWindowVisible();
+	}
+#endif // TDESKTOP_WITH_FLUTTER
 	return ranges::any_of(ranges::views::values(_windows), [=](
 			const std::unique_ptr<Window::Controller> &controller) {
 		return controller->widget()->isActiveForTrayMenu();
@@ -1616,9 +1627,9 @@ bool Application::hasActiveWindow(not_null<Main::Session*> session) const {
 	if (Quitting()) {
 		return false;
 #ifdef TDESKTOP_WITH_FLUTTER
-	} else if (FlutterBridge::IsHostWindowActive()
-			&& (session == maybePrimarySession())) {
-		return true;
+	} else if (cNewUiMode()) {
+		return FlutterBridge::IsHostWindowActive()
+			&& (session == maybePrimarySession());
 #endif // TDESKTOP_WITH_FLUTTER
 	} else if (!_lastActiveWindow) {
 		return false;

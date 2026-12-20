@@ -315,10 +315,14 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
   final TextEditingController _hintCtrl = TextEditingController();
   final TextEditingController _emailCtrl = TextEditingController();
   final TextEditingController _codeCtrl = TextEditingController();
+  final TextEditingController _recoveryCodeCtrl = TextEditingController();
+  final TextEditingController _recoveryNewPwdCtrl = TextEditingController();
 
   int _lastResultSeq = 0;
   bool _submitting = false;
   bool _showChangeForm = false;
+  bool _recoveryMode = false;
+  String _recoveryEmailPattern = '';
   String? _inlineError;
 
   @override
@@ -326,6 +330,7 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
     super.initState();
     _lastResultSeq = widget.store.lastCloudPasswordResult?.seq ?? 0;
     widget.store.addListener(_onStoreChanged);
+    widget.store.securityActionNotifier.addListener(_onSecurityAction);
     widget.store.loadCloudPassword();
   }
 
@@ -334,20 +339,25 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.store != widget.store) {
       oldWidget.store.removeListener(_onStoreChanged);
+      oldWidget.store.securityActionNotifier.removeListener(_onSecurityAction);
       _lastResultSeq = widget.store.lastCloudPasswordResult?.seq ?? 0;
       widget.store.addListener(_onStoreChanged);
+      widget.store.securityActionNotifier.addListener(_onSecurityAction);
     }
   }
 
   @override
   void dispose() {
     widget.store.removeListener(_onStoreChanged);
+    widget.store.securityActionNotifier.removeListener(_onSecurityAction);
     _currentCtrl.dispose();
     _newCtrl.dispose();
     _confirmCtrl.dispose();
     _hintCtrl.dispose();
     _emailCtrl.dispose();
     _codeCtrl.dispose();
+    _recoveryCodeCtrl.dispose();
+    _recoveryNewPwdCtrl.dispose();
     super.dispose();
   }
 
@@ -358,6 +368,47 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
     _hintCtrl.clear();
     _emailCtrl.clear();
     _codeCtrl.clear();
+    _recoveryCodeCtrl.clear();
+    _recoveryNewPwdCtrl.clear();
+  }
+
+  void _onSecurityAction() {
+    if (!mounted) {
+      return;
+    }
+    final res = widget.store.securityActionNotifier.value;
+    if (res == null) {
+      return;
+    }
+    final action = res['action'] as String? ?? '';
+    final ok = res['ok'] as bool? ?? false;
+    final err = res['error'] as String? ?? '';
+    setState(() {
+      _submitting = false;
+      if (ok) {
+        _inlineError = null;
+        if (action == 'set_email') {
+          widget.store.showToast('Recovery email updated');
+          widget.store.loadCloudPassword();
+        } else if (action == 'clear_unconfirmed') {
+          widget.store.showToast('Pending recovery email cancelled');
+          widget.store.loadCloudPassword();
+        } else if (action == 'request_recovery') {
+          _recoveryMode = true;
+          _recoveryEmailPattern =
+              res['emailPattern'] as String? ?? _recoveryEmailPattern;
+          widget.store.showToast('Recovery code sent');
+        } else if (action == 'recover') {
+          _recoveryMode = false;
+          _recoveryCodeCtrl.clear();
+          _recoveryNewPwdCtrl.clear();
+          widget.store.showToast('Two-step verification recovered');
+          widget.store.loadCloudPassword();
+        }
+      } else if (err.isNotEmpty) {
+        _inlineError = err;
+      }
+    });
   }
 
   void _onStoreChanged() {
@@ -540,6 +591,87 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
     widget.store.resendCloudEmail();
   }
 
+  void _cancelPendingEmail() {
+    setState(() {
+      _submitting = true;
+      _inlineError = null;
+    });
+    widget.store.cloudPasswordExtra(
+      const <String, dynamic>{'action': 'clear_unconfirmed'},
+    );
+  }
+
+  Future<void> _openChangeRecoveryEmailDialog() async {
+    final email = await showExteraTextInputDialog(
+      context,
+      palette: widget.palette,
+      config: widget.config,
+      fontFamily: widget.fontFamily,
+      title: 'Recovery Email',
+      message: 'Enter a recovery email address for resetting a forgotten password.',
+      hintText: 'name@example.com',
+      confirmLabel: 'Next',
+    );
+    if (email == null || !mounted) {
+      return;
+    }
+    final trimmedEmail = email.trim();
+    if (trimmedEmail.isEmpty) {
+      return;
+    }
+    final curPwd = await _showSecretPromptDialog(
+      context,
+      palette: widget.palette,
+      config: widget.config,
+      title: 'Confirm Current Password',
+      message: 'Enter your current two-step verification password to update recovery email.',
+      hintText: 'Current password',
+      confirmLabel: 'Update Email',
+      fontFamily: widget.fontFamily,
+    );
+    if (curPwd == null || !mounted) {
+      return;
+    }
+    setState(() {
+      _submitting = true;
+      _inlineError = null;
+    });
+    widget.store.cloudPasswordExtra(<String, dynamic>{
+      'action': 'set_email',
+      'oldPassword': curPwd,
+      'email': trimmedEmail,
+    });
+  }
+
+  void _requestEmailRecovery() {
+    setState(() {
+      _submitting = true;
+      _inlineError = null;
+      _recoveryMode = true;
+    });
+    widget.store.cloudPasswordExtra(
+      const <String, dynamic>{'action': 'request_recovery'},
+    );
+  }
+
+  void _submitEmailRecovery() {
+    final code = _recoveryCodeCtrl.text.trim();
+    if (code.isEmpty) {
+      setState(() => _inlineError = 'Enter the recovery code sent to your email.');
+      return;
+    }
+    setState(() {
+      _submitting = true;
+      _inlineError = null;
+    });
+    final newPwd = _recoveryNewPwdCtrl.text;
+    widget.store.cloudPasswordExtra(<String, dynamic>{
+      'action': 'recover',
+      'code': code,
+      if (newPwd.isNotEmpty) 'newPassword': newPwd,
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
@@ -702,6 +834,14 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
                     ),
                   ],
                 ),
+                const SizedBox(height: 8),
+                ExteraTonalButton(
+                  palette: p,
+                  fontFamily: widget.fontFamily,
+                  label: 'Cancel Pending Email',
+                  icon: 'close',
+                  onTap: _submitting ? null : _cancelPendingEmail,
+                ),
               ],
             ),
           ],
@@ -801,7 +941,27 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
                   title: 'Recovery Email',
                   subtitle: emailSubtitle,
                   trailingText: emailStatus,
+                  onTap: _submitting ? null : _openChangeRecoveryEmailDialog,
                 ),
+                ExteraSettingsRow(
+                  palette: p,
+                  fontFamily: widget.fontFamily,
+                  icon: 'edit',
+                  title: 'Change Recovery Email',
+                  onTap: _submitting ? null : _openChangeRecoveryEmailDialog,
+                ),
+                if (info.unconfirmedPattern.isNotEmpty)
+                  ExteraDestructiveRow(
+                    palette: p,
+                    fontFamily: widget.fontFamily,
+                    icon: 'close',
+                    title: 'Cancel Pending Email',
+                    onTap: () {
+                      if (!_submitting) {
+                        _cancelPendingEmail();
+                      }
+                    },
+                  ),
               ],
             ),
             ExteraSectionHeader(
@@ -914,6 +1074,16 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
                     }
                   },
                 ),
+                if (info.hasRecovery)
+                  ExteraSettingsRow(
+                    palette: p,
+                    fontFamily: widget.fontFamily,
+                    icon: 'two_step',
+                    iconColor: p.accent,
+                    title: 'Recover via Email Code',
+                    subtitle: 'Reset or replace password using a recovery email code',
+                    onTap: _submitting ? null : _requestEmailRecovery,
+                  ),
                 if (info.pendingResetDate <= 0)
                   ExteraDestructiveRow(
                     palette: p,
@@ -929,6 +1099,76 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
                   ),
               ],
             ),
+            if (_recoveryMode) ...<Widget>[
+              ExteraSectionHeader(
+                title: 'Recover via Email Code',
+                palette: p,
+                fontFamily: widget.fontFamily,
+              ),
+              ExteraSectionCard(
+                palette: p,
+                radius: cfg.sectionRadius,
+                showDividers: false,
+                padding: const EdgeInsets.all(14),
+                children: <Widget>[
+                  Text(
+                    _recoveryEmailPattern.isNotEmpty
+                        ? 'Enter the recovery code sent to $_recoveryEmailPattern.'
+                        : 'Enter the recovery code sent to your recovery email.',
+                    style: TextStyle(
+                      color: p.textSecondary,
+                      fontSize: 13.0,
+                      height: 1.35,
+                      fontFamily: widget.fontFamily,
+                      fontFamilyFallback: ExteraTypography.fallbackChain,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  ExteraTextField(
+                    controller: _recoveryCodeCtrl,
+                    palette: p,
+                    fontFamily: widget.fontFamily,
+                    labelText: 'Recovery Code',
+                    hintText: 'Enter code',
+                    keyboardType: TextInputType.number,
+                  ),
+                  const SizedBox(height: 10),
+                  _PasswordField(
+                    controller: _recoveryNewPwdCtrl,
+                    palette: p,
+                    fontFamily: widget.fontFamily,
+                    labelText: 'New Password (Optional)',
+                    hintText: 'Leave empty to disable password',
+                    onSubmitted: (_) => _submitEmailRecovery(),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: ExteraTonalButton(
+                          palette: p,
+                          fontFamily: widget.fontFamily,
+                          label: 'Cancel',
+                          onTap: _submitting
+                              ? null
+                              : () => setState(() => _recoveryMode = false),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: ExteraPrimaryButton(
+                          palette: p,
+                          fontFamily: widget.fontFamily,
+                          label: _submitting ? 'Recovering...' : 'Recover',
+                          icon: 'check',
+                          onTap: _submitting ? null : _submitEmailRecovery,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ],
             ExteraSectionCaption(
               text:
                   'Resetting a forgotten password without a recovery email requires waiting 7 days.',
@@ -961,12 +1201,29 @@ class PasscodeLockPage extends StatefulWidget {
 }
 
 class _PasscodeLockPageState extends State<PasscodeLockPage> {
+  static int _normalizeAutoLock(int seconds) {
+    if (seconds <= 0) {
+      return 0;
+    }
+    if (seconds <= 60) {
+      return 60;
+    }
+    if (seconds <= 300) {
+      return 300;
+    }
+    if (seconds <= 3600) {
+      return 3600;
+    }
+    return 18000;
+  }
+
   final TextEditingController _currentCtrl = TextEditingController();
   final TextEditingController _newCtrl = TextEditingController();
   final TextEditingController _confirmCtrl = TextEditingController();
 
   int _lastResultSeq = 0;
   bool _submitting = false;
+  int? _pendingAutoLockSec;
   String? _inlineError;
 
   @override
@@ -1208,6 +1465,47 @@ class _PasscodeLockPageState extends State<PasscodeLockPage> {
                 label: 'Lock Now',
                 icon: 'privacy',
                 onTap: () => widget.store.lockPasscode(),
+              ),
+            ],
+          ),
+          ExteraSectionHeader(
+            title: 'Auto-Lock Timer',
+            palette: p,
+            fontFamily: widget.fontFamily,
+          ),
+          ExteraSectionCard(
+            palette: p,
+            radius: cfg.sectionRadius,
+            showDividers: false,
+            children: <Widget>[
+              ExteraSettingsPickerRow<int>(
+                palette: p,
+                config: cfg,
+                fontFamily: widget.fontFamily,
+                icon: 'autodelete',
+                title: 'Auto-Lock If Away For',
+                value: _normalizeAutoLock(
+                  _pendingAutoLockSec ?? passcode.autoLockSeconds,
+                ),
+                options: const <ExteraPickerOption<int>>[
+                  ExteraPickerOption(value: 60, label: '1 minute'),
+                  ExteraPickerOption(value: 300, label: '5 minutes'),
+                  ExteraPickerOption(value: 3600, label: '1 hour'),
+                  ExteraPickerOption(value: 18000, label: '5 hours'),
+                  ExteraPickerOption(value: 0, label: 'Disabled'),
+                ],
+                onChanged: (sec) {
+                  setState(() => _pendingAutoLockSec = sec);
+                  widget.store.setAutoLock(sec);
+                  final label = switch (sec) {
+                    60 => '1 minute',
+                    300 => '5 minutes',
+                    3600 => '1 hour',
+                    18000 => '5 hours',
+                    _ => 'Disabled',
+                  };
+                  widget.store.showToast('Auto-lock set to $label');
+                },
               ),
             ],
           ),

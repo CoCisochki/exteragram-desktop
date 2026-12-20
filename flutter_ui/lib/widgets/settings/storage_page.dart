@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../kit/extera_kit.dart';
+import '../../models/chat_models.dart';
 import '../../state/chat_store.dart';
 import '../../state/extera_config.dart';
 import '../../theme/extera_theme.dart';
@@ -25,11 +28,102 @@ class StoragePage extends StatefulWidget {
 }
 
 class _StoragePageState extends State<StoragePage> {
+  static const List<({String tag, String label, String icon, Color color, List<String> aliases})>
+      _kCategories = <({
+    String tag,
+    String label,
+    String icon,
+    Color color,
+    List<String> aliases,
+  })>[
+    (
+      tag: 'images',
+      label: 'Images',
+      icon: 'photo',
+      color: Color(0xFF399EF3),
+      aliases: <String>['images', 'image', 'photos', 'photo'],
+    ),
+    (
+      tag: 'stickers',
+      label: 'Stickers',
+      icon: 'sticker',
+      color: Color(0xFFF5A623),
+      aliases: <String>['stickers', 'sticker'],
+    ),
+    (
+      tag: 'voice',
+      label: 'Voice Messages',
+      icon: 'mic',
+      color: Color(0xFF34C759),
+      aliases: <String>['voice', 'voice_messages', 'voices', 'audio'],
+    ),
+    (
+      tag: 'video_messages',
+      label: 'Video Messages',
+      icon: 'video',
+      color: Color(0xFF7D7BE6),
+      aliases: <String>['video_messages', 'round_videos', 'videomessages', 'video'],
+    ),
+    (
+      tag: 'animations',
+      label: 'Animations',
+      icon: 'gif',
+      color: Color(0xFF22B8CF),
+      aliases: <String>['animations', 'animation', 'gifs', 'gif'],
+    ),
+    (
+      tag: 'other',
+      label: 'Other',
+      icon: 'file',
+      color: Color(0xFF6B7B8C),
+      aliases: <String>['other', 'files', 'documents'],
+    ),
+    (
+      tag: 'big_files',
+      label: 'Large Files',
+      icon: 'storage',
+      color: Color(0xFFE5484D),
+      aliases: <String>['big_files', 'large_files', 'bigfiles', 'media'],
+    ),
+  ];
+
+  // Bytes: 1GB, 2GB, 4GB, 8GB, 16GB, 32GB, 0 (No Limit).
+  static const List<({int bytes, String label})> _kSizeSteps =
+      <({int bytes, String label})>[
+    (bytes: 1 * 1024 * 1024 * 1024, label: '1 GB'),
+    (bytes: 2 * 1024 * 1024 * 1024, label: '2 GB'),
+    (bytes: 4 * 1024 * 1024 * 1024, label: '4 GB'),
+    (bytes: 8 * 1024 * 1024 * 1024, label: '8 GB'),
+    (bytes: 16 * 1024 * 1024 * 1024, label: '16 GB'),
+    (bytes: 32 * 1024 * 1024 * 1024, label: '32 GB'),
+    (bytes: 0, label: 'No Limit'),
+  ];
+
+  // Seconds: 3 days, 1 week, 1 month, 0 (Forever).
+  static const List<({int seconds, String label})> _kTtlSteps =
+      <({int seconds, String label})>[
+    (seconds: 3 * 86400, label: '3 Days'),
+    (seconds: 7 * 86400, label: '1 Week'),
+    (seconds: 30 * 86400, label: '1 Month'),
+    (seconds: 0, label: 'Forever'),
+  ];
+
+  int? _pendingSizeIdx;
+  int? _pendingTtlIdx;
+  Timer? _limitsDebounce;
+
   @override
   void initState() {
     super.initState();
     widget.store.loadStorage();
+    widget.store.storageAction(const <String, dynamic>{'action': 'load'});
     widget.store.requestAyuStats();
+  }
+
+  @override
+  void dispose() {
+    _limitsDebounce?.cancel();
+    super.dispose();
   }
 
   String _formatBytes(int bytes) {
@@ -58,15 +152,106 @@ class _StoragePageState extends State<StoragePage> {
     return _formatBytes((mb * 1024.0 * 1024.0).round());
   }
 
+  int _sizeIndexFromBytes(int bytes) {
+    if (bytes <= 0) {
+      return _kSizeSteps.length - 1;
+    }
+    var best = 0;
+    var bestDiff = (bytes - _kSizeSteps.first.bytes).abs();
+    for (var i = 1; i < _kSizeSteps.length - 1; i++) {
+      final diff = (bytes - _kSizeSteps[i].bytes).abs();
+      if (diff < bestDiff) {
+        best = i;
+        bestDiff = diff;
+      }
+    }
+    return best;
+  }
+
+  int _ttlIndexFromSeconds(int seconds) {
+    if (seconds <= 0) {
+      return _kTtlSteps.length - 1;
+    }
+    var best = 0;
+    var bestDiff = (seconds - _kTtlSteps.first.seconds).abs();
+    for (var i = 1; i < _kTtlSteps.length - 1; i++) {
+      final diff = (seconds - _kTtlSteps[i].seconds).abs();
+      if (diff < bestDiff) {
+        best = i;
+        bestDiff = diff;
+      }
+    }
+    return best;
+  }
+
+  void _scheduleCommitLimits(int sizeIdx, int ttlIdx) {
+    _limitsDebounce?.cancel();
+    _limitsDebounce = Timer(const Duration(milliseconds: 280), () {
+      if (!mounted) {
+        return;
+      }
+      widget.store.storageAction(<String, dynamic>{
+        'action': 'set_limits',
+        'sizeLimitBytes': _kSizeSteps[sizeIdx].bytes,
+        'timeLimitSeconds': _kTtlSteps[ttlIdx].seconds,
+      });
+    });
+  }
+
+  StorageCategoryStat? _findCategoryStat(
+    StorageStatsData detailed,
+    List<String> aliases,
+  ) {
+    for (final stat in detailed.categories) {
+      final key = stat.category.trim().toLowerCase();
+      if (aliases.contains(key)) {
+        return stat;
+      }
+    }
+    return null;
+  }
+
+  int _numericTagForCategory(String tag, int? statTag) {
+    if (statTag != null && statTag > 0) {
+      return statTag;
+    }
+    return switch (tag) {
+      'images' => 1,
+      'stickers' => 2,
+      'voice' => 3,
+      'video_messages' => 4,
+      'animations' => 5,
+      _ => 0,
+    };
+  }
+
+  Future<void> _clearCategory({
+    required String tag,
+    required int numericTag,
+    required String label,
+    required bool isBigFiles,
+  }) async {
+    widget.store.storageAction(
+      isBigFiles
+          ? const <String, dynamic>{'action': 'clear_big_files'}
+          : <String, dynamic>{
+              'action': 'clear_tag',
+              'tag': numericTag,
+              'category': tag,
+            },
+    );
+    widget.store.showToast('$label cache cleared');
+  }
+
   Future<void> _confirmClearLocalCache() async {
     final confirmed = await showExteraConfirmDialog(
       context,
       palette: widget.palette,
       config: widget.config,
-      title: 'Clear Local Cache',
+      title: 'Clear All Cache',
       message: 'Remove all temporary cached files and thumbnails from this '
           'device? Cloud media will remain accessible in Telegram.',
-      confirmLabel: 'Clear Cache',
+      confirmLabel: 'Clear All',
       destructive: true,
       fontFamily: widget.fontFamily,
     );
@@ -74,6 +259,8 @@ class _StoragePageState extends State<StoragePage> {
       return;
     }
     widget.store.clearStorage();
+    widget.store.storageAction(const <String, dynamic>{'action': 'clear_all'});
+    widget.store.storageAction(const <String, dynamic>{'action': 'load'});
     widget.store.showToast('Local cache cleared');
   }
 
@@ -100,14 +287,24 @@ class _StoragePageState extends State<StoragePage> {
     final p = widget.palette;
     final cfg = widget.config;
     final st = widget.store.storageStats;
+    final detailed = widget.store.detailedStorageStats;
     final ayu = widget.store.ayuStats;
     final core = widget.store.coreSettings;
+
+    final totalBytes =
+        detailed.totalBytes > 0 ? detailed.totalBytes : st.totalBytes;
+    final itemCount =
+        detailed.filesCount > 0 ? detailed.filesCount : st.itemCount;
+    final sizeIdx =
+        _pendingSizeIdx ?? _sizeIndexFromBytes(detailed.cacheSizeLimitBytes);
+    final ttlIdx =
+        _pendingTtlIdx ?? _ttlIndexFromSeconds(detailed.timeLimitSeconds);
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(0, 66, 0, 24),
       children: <Widget>[
         ExteraSectionHeader(
-          title: 'Disk and network usage',
+          title: 'Disk and Network Usage',
           palette: p,
           fontFamily: widget.fontFamily,
         ),
@@ -120,42 +317,16 @@ class _StoragePageState extends State<StoragePage> {
               palette: p,
               fontFamily: widget.fontFamily,
               leading: ExteraIconBadge(
-                icon: 'settings_data',
-                color: const Color(0xFF399EF3),
-                palette: p,
-                style: cfg.settingsIconStyle,
-              ),
-              title: 'Database Cache',
-              subtitle: 'Local thumbnails and metadata',
-              trailingText: _formatBytes(st.dbBytes),
-            ),
-            ExteraSettingsRow(
-              palette: p,
-              fontFamily: widget.fontFamily,
-              leading: ExteraIconBadge(
-                icon: 'settings_folders',
-                color: const Color(0xFF4CAF50),
-                palette: p,
-                style: cfg.settingsIconStyle,
-              ),
-              title: 'Media Cache',
-              subtitle: 'Photos, videos, and files',
-              trailingText: _formatBytes(st.mediaBytes),
-            ),
-            ExteraSettingsRow(
-              palette: p,
-              fontFamily: widget.fontFamily,
-              leading: ExteraIconBadge(
                 icon: 'settings_advanced',
                 color: const Color(0xFF7D7BE6),
                 palette: p,
                 style: cfg.settingsIconStyle,
               ),
               title: 'Total Cache',
-              subtitle: st.itemCount > 0
-                  ? '${st.itemCount} cached items'
+              subtitle: itemCount > 0
+                  ? '$itemCount cached items · DB ${_formatBytes(st.dbBytes)}'
                   : 'Combined local storage',
-              trailingText: _formatBytes(st.totalBytes),
+              trailingText: _formatBytes(totalBytes),
             ),
             ExteraSettingsRow(
               palette: p,
@@ -168,15 +339,116 @@ class _StoragePageState extends State<StoragePage> {
               ),
               title: 'AyuGram Deleted Media Cache',
               subtitle: '${ayu.deletedCount} deleted · ${ayu.editCount} edits',
-              trailingText: _formatMb(ayu.mediaCacheMb),
-              onTap: ayu.mediaCacheMb > 0 ? _confirmClearAyuMediaCache : null,
+              trailingText: detailed.ayuCacheBytes > 0
+                  ? _formatBytes(detailed.ayuCacheBytes)
+                  : _formatMb(ayu.mediaCacheMb),
+              onTap: (ayu.mediaCacheMb > 0 || detailed.ayuCacheBytes > 0)
+                  ? _confirmClearAyuMediaCache
+                  : null,
             ),
             ExteraDestructiveRow(
               palette: p,
               fontFamily: widget.fontFamily,
               icon: 'delete',
-              title: 'Clear Local Cache',
+              title: 'Clear All Cache',
               onTap: _confirmClearLocalCache,
+            ),
+          ],
+        ),
+        ExteraSectionHeader(
+          title: 'Cache Breakdown',
+          palette: p,
+          fontFamily: widget.fontFamily,
+        ),
+        ExteraSectionCard(
+          palette: p,
+          radius: cfg.sectionRadius,
+          dividerIndent: 60,
+          children: <Widget>[
+            for (final cat in _kCategories)
+              Builder(
+                builder: (context) {
+                  final stat = _findCategoryStat(detailed, cat.aliases);
+                  final bytes = stat?.bytes ?? 0;
+                  final count = stat?.count ?? 0;
+                  final effectiveTag = (stat != null && stat.category.isNotEmpty)
+                      ? stat.category
+                      : cat.tag;
+                  final isBig = cat.tag == 'big_files';
+                  final sub = count > 0
+                      ? '$count items · ${_formatBytes(bytes)}'
+                      : _formatBytes(bytes);
+                  return ExteraSettingsRow(
+                    palette: p,
+                    fontFamily: widget.fontFamily,
+                    leading: ExteraIconBadge(
+                      icon: cat.icon,
+                      color: cat.color,
+                      palette: p,
+                      style: cfg.settingsIconStyle,
+                    ),
+                    title: cat.label,
+                    subtitle: sub,
+                    trailing: _ClearPill(
+                      palette: p,
+                      fontFamily: widget.fontFamily,
+                      enabled: bytes > 0 || count > 0 || detailed.categories.isEmpty,
+                      onTap: () => _clearCategory(
+                        tag: effectiveTag,
+                        numericTag: _numericTagForCategory(
+                          effectiveTag,
+                          stat?.tag,
+                        ),
+                        label: cat.label,
+                        isBigFiles: isBig,
+                      ),
+                    ),
+                  );
+                },
+              ),
+          ],
+        ),
+        ExteraSectionHeader(
+          title: 'Cache Limits',
+          palette: p,
+          fontFamily: widget.fontFamily,
+        ),
+        ExteraSectionCard(
+          palette: p,
+          radius: cfg.sectionRadius,
+          dividerIndent: 16,
+          children: <Widget>[
+            ExteraSliderRow(
+              palette: p,
+              fontFamily: widget.fontFamily,
+              title: 'Max Cache Size',
+              valueLabel: _kSizeSteps[sizeIdx].label,
+              value: sizeIdx.toDouble(),
+              min: 0,
+              max: (_kSizeSteps.length - 1).toDouble(),
+              divisions: _kSizeSteps.length - 1,
+              md3Controls: cfg.newSliderStyle,
+              onChanged: (v) {
+                final next = v.round().clamp(0, _kSizeSteps.length - 1);
+                setState(() => _pendingSizeIdx = next);
+                _scheduleCommitLimits(next, ttlIdx);
+              },
+            ),
+            ExteraSliderRow(
+              palette: p,
+              fontFamily: widget.fontFamily,
+              title: 'Keep Media',
+              valueLabel: _kTtlSteps[ttlIdx].label,
+              value: ttlIdx.toDouble(),
+              min: 0,
+              max: (_kTtlSteps.length - 1).toDouble(),
+              divisions: _kTtlSteps.length - 1,
+              md3Controls: cfg.newSliderStyle,
+              onChanged: (v) {
+                final next = v.round().clamp(0, _kTtlSteps.length - 1);
+                setState(() => _pendingTtlIdx = next);
+                _scheduleCommitLimits(sizeIdx, next);
+              },
             ),
           ],
         ),
@@ -212,6 +484,34 @@ class _StoragePageState extends State<StoragePage> {
           ],
         ),
       ],
+    );
+  }
+}
+
+class _ClearPill extends StatelessWidget {
+  const _ClearPill({
+    required this.palette,
+    required this.fontFamily,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  final ExteraPalette palette;
+  final String? fontFamily;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    return ExteraTonalButton(
+      palette: p,
+      fontFamily: fontFamily,
+      label: 'Clear',
+      height: 30,
+      radius: 999,
+      expanded: false,
+      onTap: enabled ? onTap : null,
     );
   }
 }

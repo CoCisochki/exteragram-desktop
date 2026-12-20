@@ -36,6 +36,7 @@ void DispatchPingOnQtMain(
 	std::function<void(PingReply)> onReply);
 void ShutdownCoreBridge();
 void ResetWalletBridgeState();
+void ResetSettingsAndAuthBridgeState();
 
 void DispatchRequestInitialState();
 void DispatchSelectFolder(int32_t folderKind, int32_t filterId);
@@ -496,9 +497,44 @@ void DispatchStarsSubscriptionsAction(std::string jsonUtf8);
 void DispatchPaymentAction(std::string jsonUtf8);
 void DispatchPaidReactionAction(std::string jsonUtf8);
 
+// Wave D dispatches.
+void DispatchLoadInstantView(std::string urlUtf8, int64_t hash);
+void DispatchExportAction(std::string jsonUtf8);
+void DispatchPasteClipboardRich();
+void DispatchStorageAction(std::string jsonUtf8);
+void DispatchProxyAction(std::string jsonUtf8);
+void DispatchSetAutoLock(int32_t seconds);
+void DispatchCloudPasswordExtra(std::string jsonUtf8);
+void DispatchLoadWebsites();
+void DispatchTerminateWebsite(uint64_t hash, bool blockBot);
+void DispatchSensitiveContentAction(int32_t action, bool enabled);
+void DispatchGlobalPrivacyAction(std::string jsonUtf8);
+void DispatchPasskeysAction(std::string jsonUtf8);
+void DispatchBusinessAction(std::string jsonUtf8);
+void DispatchSpellcheckAction(std::string jsonUtf8);
+void DispatchHotkeysAction(std::string jsonUtf8);
+void DispatchAyuDbAction(std::string jsonUtf8);
+void DispatchSetDownloadBoost(int32_t level);
+void DispatchPickSavePath(int64_t requestId, std::string suggestedNameUtf8);
+void DispatchSaveMediaToPath(
+	int64_t peerIdRaw,
+	int64_t msgId,
+	std::string destPathUtf8);
+void DispatchReadTextFile(int64_t requestId, std::string pathUtf8);
+void DispatchWriteTextFile(
+	int64_t requestId,
+	std::string pathUtf8,
+	std::string contentUtf8);
+void DispatchOpenChatTarget(
+	int64_t peerIdRaw,
+	int64_t topicRootId,
+	int64_t msgId);
+
 // Host window activity tracking (for online/idle handling under -new-ui).
 void SetHostWindowActive(bool active);
 bool IsHostWindowActive();
+uint64_t ActivePeerIdRaw();
+bool ShouldHideHostOnClose();
 void DispatchResumeCustomEmojis();
 
 // Window & native dialog operations executed on the shared GLib/Qt main thread.
@@ -506,9 +542,12 @@ void HostStartDrag();
 void HostStartResize(int32_t edge);
 void HostMinimize();
 void HostToggleMaximize();
+void HostHide();
 void HostClose();
 void HostPickFile(int64_t requestId, bool mediaOnly);
 void HostPasteClipboardImage(int64_t requestId);
+void HostPasteClipboardRich();
+void HostPickSavePath(int64_t requestId, const std::string &suggestedNameUtf8);
 void HostOpenWebAppWindow(
 	const std::string &titleUtf8,
 	const std::string &urlUtf8,

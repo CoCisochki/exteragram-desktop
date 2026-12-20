@@ -13,6 +13,7 @@ import '../peer_avatar.dart';
 import '../solar_icon.dart';
 import '../star_gift_shop_modal.dart';
 import '../wallet_modal.dart';
+import 'business_security_extra_pages.dart';
 import 'settings_routes.dart';
 
 class SettingsRootPage extends StatelessWidget {
@@ -24,6 +25,7 @@ class SettingsRootPage extends StatelessWidget {
     required this.fontFamily,
     required this.onNavigate,
     required this.onPickPhoto,
+    this.onExportData,
     this.scrollController,
   });
 
@@ -33,6 +35,7 @@ class SettingsRootPage extends StatelessWidget {
   final String? fontFamily;
   final ValueChanged<SettingsPageId> onNavigate;
   final VoidCallback onPickPhoto;
+  final VoidCallback? onExportData;
   final ScrollController? scrollController;
 
   static String _initials(String name) {
@@ -365,6 +368,25 @@ class SettingsRootPage extends StatelessWidget {
               onTap: () => onNavigate(SettingsPageId.language),
             ),
             _row(
+              icon: 'translate',
+              color: const Color(0xFF20C997),
+              title: 'Spellcheck Dictionaries',
+              onTap: () => onNavigate(SettingsPageId.spellcheckDictionaries),
+            ),
+            _row(
+              icon: 'code',
+              color: const Color(0xFF5C7CFA),
+              title: 'Keyboard Shortcuts',
+              onTap: () => onNavigate(SettingsPageId.hotkeys),
+            ),
+            _row(
+              icon: 'download',
+              color: const Color(0xFF399EF3),
+              title: 'Export Telegram Data',
+              onTap: onExportData ??
+                  () => showFullAccountExportModal(context, store),
+            ),
+            _row(
               icon: 'settings_advanced',
               color: const Color(0xFF6B7B8C),
               title: 'Advanced',
@@ -405,6 +427,12 @@ class SettingsRootPage extends StatelessWidget {
                     )
                   : null,
               onTap: () => onNavigate(SettingsPageId.premium),
+            ),
+            _row(
+              icon: 'settings_business',
+              color: const Color(0xFF3B82F6),
+              title: 'Telegram Business',
+              onTap: () => onNavigate(SettingsPageId.business),
             ),
             _row(
               icon: 'settings_stars',

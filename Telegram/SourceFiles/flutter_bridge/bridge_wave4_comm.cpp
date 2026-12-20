@@ -1906,7 +1906,7 @@ void CoreBridgeController::MarkStoryRead(int64_t peerIdRaw, int32_t storyId) {
 	if (!_session || peerIdRaw == 0 || storyId <= 0) {
 		return;
 	}
-	if (FlutterBridge::AyuShouldSuppressRead()) {
+	if (FlutterBridge::AyuShouldSuppressStoryRead()) {
 		return;
 	}
 	_session->data().stories().markAsRead(

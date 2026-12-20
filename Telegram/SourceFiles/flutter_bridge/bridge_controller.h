@@ -112,6 +112,7 @@
 #include "mtproto/facade.h"
 #include "mtproto/mtproto_config.h"
 #include "mtproto/mtp_instance.h"
+#include "mtproto/proxy_check.h"
 #include "qr/qr_generate.h"
 #include "storage/cache/storage_cache_database.h"
 #include "storage/localimageloader.h"
@@ -161,6 +162,10 @@
 #include <QtGui/QImageReader>
 #include <QtGui/QPainter>
 
+namespace Export {
+class Controller;
+} // namespace Export
+
 
 namespace FlutterBridge::detail {
 
@@ -183,6 +188,8 @@ QString DocCachePathFor(not_null<DocumentData*> doc);
 QString ResolveDocLocalPath(not_null<DocumentData*> doc);
 void InvalidateDocLocalPath(DocumentId docId = 0);
 std::string ExtensionForDoc(not_null<DocumentData*> doc, const QString &path);
+void ResetSettingsBridgeStateImpl();
+void ResetAuthBridgeStateImpl();
 QString FormatDuration(crl::time ms);
 QString ConnectionStateString(Main::Session *session);
 QString EntityTypeString(EntityType type);
@@ -771,6 +778,37 @@ public:
 	void PaymentAction(const std::string &jsonUtf8);
 	void PaidReactionAction(const std::string &jsonUtf8);
 
+	// Wave D methods.
+	void LoadInstantView(const std::string &urlUtf8, int64_t hash);
+	void ExportAction(const std::string &jsonUtf8);
+	void PasteClipboardRich();
+	void StorageAction(const std::string &jsonUtf8);
+	void ProxyAction(const std::string &jsonUtf8);
+	void SetAutoLock(int32_t seconds);
+	void CloudPasswordExtra(const std::string &jsonUtf8);
+	void LoadWebsites();
+	void TerminateWebsite(uint64_t hash, bool blockBot);
+	void SensitiveContentAction(int32_t action, bool enabled);
+	void GlobalPrivacyAction(const std::string &jsonUtf8);
+	void PasskeysAction(const std::string &jsonUtf8);
+	void BusinessAction(const std::string &jsonUtf8);
+	void SpellcheckAction(const std::string &jsonUtf8);
+	void HotkeysAction(const std::string &jsonUtf8);
+	void AyuDbAction(const std::string &jsonUtf8);
+	void SetDownloadBoost(int32_t level);
+	void PickSavePath(int64_t requestId, const std::string &suggestedNameUtf8);
+	void SaveMediaToPath(
+			int64_t peerIdRaw,
+			int64_t msgId,
+			const std::string &destPathUtf8);
+	void ReadTextFile(int64_t requestId, const std::string &pathUtf8);
+	void WriteTextFile(
+			int64_t requestId,
+			const std::string &pathUtf8,
+			const std::string &contentUtf8);
+
+	uint64_t activePeerIdRaw() const { return _activePeerId.value; }
+
 	void EmitStoryStealthState(const Data::StealthMode &stealth);
 	void EmitStoryVideoState(
 			bool force = false,
@@ -962,6 +1000,11 @@ private:
 	rpl::lifetime _similarChannelsLifetime;
 	rpl::lifetime _walletPreviewLifetime;
 	rpl::lifetime _giftAuctionLifetime;
+
+	std::unique_ptr<Export::Controller> _exportController;
+	rpl::lifetime _exportLifetime;
+	rpl::lifetime _ivLifetime;
+	mtpRequestId _ivReqId = 0;
 };
 
 CoreBridgeController *TryController();

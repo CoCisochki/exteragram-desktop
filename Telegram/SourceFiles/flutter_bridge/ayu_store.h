@@ -21,6 +21,9 @@ struct AyuSettings {
 	bool dontSendTyping = true;
 	bool dontSendOnline = true;
 	bool offlineAfterSend = true;
+	bool dontReadStories = true;
+	bool dontIncrementViews = true;
+	bool streamerMode = false;
 };
 
 struct AyuDeletedMessage {
@@ -56,6 +59,13 @@ struct AyuStats {
 	double mediaCacheMb = 0.0;
 };
 
+struct AyuPeerOverride {
+	uint64_t accountUserId = 0;
+	uint64_t peerId = 0;
+	bool hidden = false;
+	std::string customTitle;
+};
+
 void AyuInit(const std::string &workDirUtf8);
 void AyuShutdown();
 void AyuUpdateCurrentUserId(uint64_t userId);
@@ -74,6 +84,14 @@ bool AyuShouldReadOnSendReply();
 bool AyuShouldSuppressTyping();
 bool AyuShouldSuppressOnline();
 bool AyuShouldGoOfflineAfterSend();
+bool AyuShouldSuppressStoryRead();
+bool AyuShouldSuppressViews();
+
+bool AyuIsStreamerMode();
+void AyuSetStreamerMode(bool enabled);
+
+int AyuDownloadBoostLevel();
+void AyuSetDownloadBoostLevel(int level);
 
 void AyuGrantOneShotRead(uint64_t peerIdRaw);
 bool AyuHasOneShotRead(uint64_t peerIdRaw);
@@ -114,5 +132,17 @@ std::string AyuDownloadCacheDir();
 
 AyuStats AyuGetStats();
 void AyuClearMediaCache();
+bool AyuVacuum();
+bool AyuExportDb(const std::string &destPathUtf8, std::string *errorOut);
+
+void AyuSetPeerOverride(
+	uint64_t accountUserId,
+	uint64_t peerId,
+	bool hidden,
+	const std::string &customTitle);
+void AyuClearPeerOverride(uint64_t accountUserId, uint64_t peerId);
+std::vector<AyuPeerOverride> AyuListPeerOverrides(uint64_t accountUserId);
+bool AyuIsPeerHidden(uint64_t accountUserId, uint64_t peerId);
+std::string AyuGetPeerCustomTitle(uint64_t accountUserId, uint64_t peerId);
 
 } // namespace FlutterBridge

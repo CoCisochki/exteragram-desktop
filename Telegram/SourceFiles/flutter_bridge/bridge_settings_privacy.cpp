@@ -1,8 +1,25 @@
 #include "flutter_bridge/bridge_controller.h"
 
+#include "api/api_chat_links.h"
 #include "api/api_global_privacy.h"
+#include "api/api_sensitive_content.h"
+#include "chat_helpers/spellchecker_common.h"
+#include "core/shortcuts.h"
+#include "data/business/data_business_chatbots.h"
+#include "data/business/data_business_common.h"
+#include "data/business/data_business_info.h"
+#include "data/business/data_shortcut_messages.h"
+#include "data/components/passkeys.h"
+#include "data/data_location.h"
 #include "lang/lang_keys.h"
+#include "mtproto/proxy_check.h"
+#include "spellcheck/platform/platform_spellcheck.h"
+#include "spellcheck/spellcheck_utils.h"
+#include "storage/storage_account.h"
 
+#include <QtGui/QKeySequence>
+
+#include <cmath>
 #include <cstring>
 
 namespace FlutterBridge::detail {
@@ -13,6 +30,335 @@ struct ExperimentalEntry {
 	const char *category;
 	const char *id;
 };
+
+struct ProxyCheckEntry {
+	MTP::ProxyCheckConnection v4;
+	MTP::ProxyCheckConnection v6;
+	bool finished = false;
+};
+
+std::unordered_map<int, std::shared_ptr<ProxyCheckEntry>> gProxyChecks;
+rpl::lifetime gSensitiveContentLifetime;
+rpl::lifetime gPasskeysLifetime;
+rpl::lifetime gBusinessLifetime;
+rpl::lifetime gSpellcheckLifetime;
+base::unique_qptr<Spellchecker::DictLoader> gDictLoader;
+
+struct HotkeyEntry {
+	Shortcuts::Command command;
+	const char *name;
+	const char *label;
+};
+
+constexpr HotkeyEntry kHotkeyEntries[] = {
+	{ Shortcuts::Command::Close, "close_telegram", "Close Window" },
+	{ Shortcuts::Command::Lock, "lock_telegram", "Lock Telegram" },
+	{ Shortcuts::Command::Minimize, "minimize_telegram", "Minimize Window" },
+	{ Shortcuts::Command::Quit, "quit_telegram", "Quit Telegram" },
+	{ Shortcuts::Command::ReopenClosedWindow, "reopen_closed_window", "Reopen Closed Window" },
+	{ Shortcuts::Command::CloseOtherWindows, "close_other_windows", "Close Other Windows" },
+	{ Shortcuts::Command::Search, "search", "Search" },
+	{ Shortcuts::Command::ChatPrevious, "previous_chat", "Previous Chat" },
+	{ Shortcuts::Command::ChatNext, "next_chat", "Next Chat" },
+	{ Shortcuts::Command::ChatFirst, "first_chat", "First Chat" },
+	{ Shortcuts::Command::ChatLast, "last_chat", "Last Chat" },
+	{ Shortcuts::Command::ChatSelf, "self_chat", "Saved Messages" },
+	{ Shortcuts::Command::ChatPinned1, "pinned_chat1", "Pinned Chat 1" },
+	{ Shortcuts::Command::ChatPinned2, "pinned_chat2", "Pinned Chat 2" },
+	{ Shortcuts::Command::ChatPinned3, "pinned_chat3", "Pinned Chat 3" },
+	{ Shortcuts::Command::ChatPinned4, "pinned_chat4", "Pinned Chat 4" },
+	{ Shortcuts::Command::ChatPinned5, "pinned_chat5", "Pinned Chat 5" },
+	{ Shortcuts::Command::ChatPinned6, "pinned_chat6", "Pinned Chat 6" },
+	{ Shortcuts::Command::ChatPinned7, "pinned_chat7", "Pinned Chat 7" },
+	{ Shortcuts::Command::ChatPinned8, "pinned_chat8", "Pinned Chat 8" },
+	{ Shortcuts::Command::ShowAccount1, "account1", "Account 1" },
+	{ Shortcuts::Command::ShowAccount2, "account2", "Account 2" },
+	{ Shortcuts::Command::ShowAccount3, "account3", "Account 3" },
+	{ Shortcuts::Command::ShowAccount4, "account4", "Account 4" },
+	{ Shortcuts::Command::ShowAccount5, "account5", "Account 5" },
+	{ Shortcuts::Command::ShowAccount6, "account6", "Account 6" },
+	{ Shortcuts::Command::ShowAllChats, "all_chats", "All Chats" },
+	{ Shortcuts::Command::ShowFolder1, "folder1", "Folder 1" },
+	{ Shortcuts::Command::ShowFolder2, "folder2", "Folder 2" },
+	{ Shortcuts::Command::ShowFolder3, "folder3", "Folder 3" },
+	{ Shortcuts::Command::ShowFolder4, "folder4", "Folder 4" },
+	{ Shortcuts::Command::ShowFolder5, "folder5", "Folder 5" },
+	{ Shortcuts::Command::ShowFolder6, "folder6", "Folder 6" },
+	{ Shortcuts::Command::ShowFolderLast, "last_folder", "Last Folder" },
+	{ Shortcuts::Command::FolderPrevious, "previous_folder", "Previous Folder" },
+	{ Shortcuts::Command::FolderNext, "next_folder", "Next Folder" },
+	{ Shortcuts::Command::ShowArchive, "show_archive", "Show Archive" },
+	{ Shortcuts::Command::ShowContacts, "show_contacts", "Show Contacts" },
+	{ Shortcuts::Command::ReadChat, "read_chat", "Mark Chat Read" },
+	{ Shortcuts::Command::ArchiveChat, "archive_chat", "Archive Chat" },
+	{ Shortcuts::Command::ShowScheduled, "show_scheduled", "Show Scheduled" },
+	{ Shortcuts::Command::ShowHighlightedMessageMenu, "show_highlighted_message_menu", "Message Context Menu" },
+	{ Shortcuts::Command::ShowChatMenu, "show_chat_menu", "Chat Menu" },
+	{ Shortcuts::Command::ShowChatPreview, "show_chat_preview", "Chat Preview" },
+	{ Shortcuts::Command::JustSendMessage, "message", "Send Message" },
+	{ Shortcuts::Command::SendSilentMessage, "message_silently", "Send Silently" },
+	{ Shortcuts::Command::ScheduleMessage, "message_scheduled", "Schedule Message" },
+	{ Shortcuts::Command::ComposeAiApplyInPlace, "ai_compose_apply", "Apply AI Compose" },
+	{ Shortcuts::Command::ShowRichEditor, "show_rich_editor", "Rich Text Editor" },
+	{ Shortcuts::Command::ToggleWebPagePreview, "toggle_webpage_preview", "Toggle Link Preview" },
+	{ Shortcuts::Command::StashMessage, "stash_message", "Stash Message" },
+	{ Shortcuts::Command::RecordVoice, "record_voice", "Record Voice" },
+	{ Shortcuts::Command::RecordRound, "record_round", "Record Video Note" },
+	{ Shortcuts::Command::ShowAdminLog, "show_admin_log", "Show Admin Log" },
+	{ Shortcuts::Command::MediaViewerFullscreen, "media_viewer_video_fullscreen", "Fullscreen Media" },
+	{ Shortcuts::Command::MediaPlay, "media_play", "Media Play" },
+	{ Shortcuts::Command::MediaPause, "media_pause", "Media Pause" },
+	{ Shortcuts::Command::MediaPlayPause, "media_playpause", "Media Play/Pause" },
+	{ Shortcuts::Command::MediaStop, "media_stop", "Media Stop" },
+	{ Shortcuts::Command::MediaPrevious, "media_previous", "Media Previous" },
+	{ Shortcuts::Command::MediaNext, "media_next", "Media Next" },
+};
+
+const HotkeyEntry *FindHotkeyByName(const QString &name) {
+	const auto utf8 = name.toUtf8();
+	for (const auto &e : kHotkeyEntries) {
+		if (std::strcmp(e.name, utf8.constData()) == 0) {
+			return &e;
+		}
+	}
+	return nullptr;
+}
+
+void EmitHotkeysState() {
+	const auto currents = Shortcuts::KeysCurrents();
+	const auto defaults = Shortcuts::KeysDefaults();
+	QJsonArray arr;
+	for (const auto &e : kHotkeyEntries) {
+		QJsonArray curKeys;
+		for (const auto &[seq, cmds] : currents) {
+			if (!seq.isEmpty() && cmds.contains(e.command)) {
+				curKeys.append(seq.toString());
+			}
+		}
+		QJsonArray defKeys;
+		for (const auto &[seq, cmds] : defaults) {
+			if (!seq.isEmpty() && cmds.contains(e.command)) {
+				defKeys.append(seq.toString());
+			}
+		}
+		QJsonObject o;
+		o[u"command"_q] = QString::fromUtf8(e.name);
+		o[u"label"_q] = QString::fromUtf8(e.label);
+		o[u"keys"_q] = curKeys;
+		o[u"defaultKeys"_q] = defKeys;
+		arr.append(o);
+	}
+	QJsonObject out;
+	out[u"shortcuts"_q] = arr;
+	FlutterBridge::PostJsonEvent("hotkeys_state", ToUtf8Json(out));
+}
+
+void EmitSpellcheckState() {
+	const auto &s = Core::App().settings();
+	const auto enabledLangs = s.dictionariesEnabled();
+	QJsonArray enabledArr;
+	for (const int id : enabledLangs) {
+		enabledArr.append(id);
+	}
+	QJsonArray dictsArr;
+	std::unordered_set<int> seenIds;
+	const auto appendDict = [&](const Spellchecker::Dict &d) {
+		if (d.id == 0 || !seenIds.insert(d.id).second) {
+			return;
+		}
+		QJsonObject o;
+		o[u"id"_q] = d.id;
+		o[u"name"_q] = d.name;
+		o[u"locale"_q] = Spellchecker::LocaleFromLangId(d.id).name();
+		o[u"size"_q] = static_cast<qint64>(d.size);
+		o[u"sizeBytes"_q] = static_cast<qint64>(d.size);
+		const bool isSystem = Spellchecker::IsSystemDictionary(d.id);
+		const bool downloaded = Spellchecker::DictionaryDownloaded(d.id);
+		const bool exists = Spellchecker::DictionaryExists(d.id);
+		o[u"system"_q] = isSystem;
+		o[u"isSystem"_q] = isSystem;
+		o[u"downloaded"_q] = downloaded;
+		o[u"exists"_q] = exists;
+		o[u"installed"_q] = (exists || downloaded || isSystem);
+		o[u"enabled"_q] = ranges::contains(enabledLangs, d.id);
+		dictsArr.append(o);
+	};
+	for (const auto &d : Spellchecker::DictionariesFromSystem()) {
+		appendDict(d);
+	}
+	for (const auto &d : Spellchecker::Dictionaries()) {
+		appendDict(d);
+	}
+	QJsonObject out;
+	out[u"isSystem"_q] = Platform::Spellchecker::IsSystemSpellchecker();
+	out[u"enabled"_q] = s.spellcheckerEnabled();
+	out[u"autoDownload"_q] = s.autoDownloadDictionaries();
+	out[u"enabledLangs"_q] = enabledArr;
+	out[u"dictionaries"_q] = dictsArr;
+	FlutterBridge::PostJsonEvent("spellcheck_state", ToUtf8Json(out));
+}
+
+QJsonObject SerializeBusinessRecipients(const Data::BusinessRecipients &r) {
+	QJsonObject o;
+	o[u"allButExcluded"_q] = r.allButExcluded;
+	o[u"includedTypes"_q] = static_cast<int>(r.included.types.value());
+	o[u"excludedTypes"_q] = static_cast<int>(r.excluded.types.value());
+	QJsonArray incUsers;
+	for (const auto &u : r.included.list) {
+		incUsers.append(QString::number(u->id.value));
+	}
+	QJsonArray excUsers;
+	for (const auto &u : r.excluded.list) {
+		excUsers.append(QString::number(u->id.value));
+	}
+	o[u"includedUserIds"_q] = incUsers;
+	o[u"excludedUserIds"_q] = excUsers;
+	return o;
+}
+
+Data::BusinessRecipients ParseBusinessRecipients(
+		not_null<Main::Session*> session,
+		const QJsonObject &o) {
+	Data::BusinessRecipients r;
+	r.allButExcluded = o.value(u"allButExcluded"_q).toBool(false);
+	r.included.types = Data::BusinessChatTypes::from_raw(
+		Data::BusinessChatTypes::Type(o.value(u"includedTypes"_q).toInt(0)));
+	r.excluded.types = Data::BusinessChatTypes::from_raw(
+		Data::BusinessChatTypes::Type(o.value(u"excludedTypes"_q).toInt(0)));
+	const auto parseUsers = [&](
+			const QJsonArray &arr,
+			std::vector<not_null<UserData*>> &out) {
+		for (const auto &v : arr) {
+			uint64 raw = 0;
+			if (v.isString()) {
+				bool ok = false;
+				raw = v.toString().trimmed().toULongLong(&ok);
+				if (!ok) raw = 0;
+			} else {
+				const auto n = v.toInteger(0);
+				if (n > 0) raw = static_cast<uint64>(n);
+			}
+			if (raw != 0) {
+				if (auto *p = session->data().peerLoaded(PeerId(raw))) {
+					if (auto *u = p->asUser()) {
+						out.push_back(u);
+					}
+				}
+			}
+		}
+	};
+	parseUsers(o.value(u"includedUserIds"_q).toArray(), r.included.list);
+	parseUsers(o.value(u"excludedUserIds"_q).toArray(), r.excluded.list);
+	return Data::BusinessRecipients::MakeValid(std::move(r));
+}
+
+void EmitBusinessState(not_null<Main::Session*> session) {
+	const auto self = session->user();
+	const auto &details = self->businessDetails();
+	const auto &binfo = session->data().businessInfo();
+	const auto &bots = session->data().chatbots();
+	const auto &shortcuts = session->data().shortcutMessages();
+	const auto &links = session->api().chatLinks();
+
+	QJsonObject hoursObj;
+	hoursObj[u"timezoneId"_q] = details.hours.timezoneId;
+	QJsonArray intervalsArr;
+	for (const auto &iv : details.hours.intervals.list) {
+		QJsonObject io;
+		io[u"start"_q] = static_cast<int>(iv.start);
+		io[u"end"_q] = static_cast<int>(iv.end);
+		intervalsArr.append(io);
+	}
+	hoursObj[u"intervals"_q] = intervalsArr;
+
+	QJsonObject locObj;
+	locObj[u"address"_q] = details.location.address;
+	locObj[u"hasPoint"_q] = details.location.point.has_value();
+	if (details.location.point) {
+		locObj[u"lat"_q] = details.location.point->lat();
+		locObj[u"lon"_q] = details.location.point->lon();
+	}
+
+	QJsonObject introObj;
+	introObj[u"title"_q] = details.intro.title;
+	introObj[u"description"_q] = details.intro.description;
+	introObj[u"stickerDocId"_q] = details.intro.sticker
+		? QString::number(details.intro.sticker->id)
+		: u"0"_q;
+
+	const auto away = binfo.awaySettings();
+	QJsonObject awayObj;
+	awayObj[u"loaded"_q] = binfo.awaySettingsLoaded();
+	awayObj[u"enabled"_q] = static_cast<bool>(away);
+	awayObj[u"scheduleType"_q] = static_cast<int>(away.schedule.type);
+	awayObj[u"customStart"_q] = static_cast<int>(away.schedule.customInterval.start);
+	awayObj[u"customEnd"_q] = static_cast<int>(away.schedule.customInterval.end);
+	awayObj[u"shortcutId"_q] = static_cast<qint64>(away.shortcutId);
+	awayObj[u"offlineOnly"_q] = away.offlineOnly;
+	awayObj[u"recipients"_q] = SerializeBusinessRecipients(away.recipients);
+
+	const auto greet = binfo.greetingSettings();
+	QJsonObject greetObj;
+	greetObj[u"loaded"_q] = binfo.greetingSettingsLoaded();
+	greetObj[u"enabled"_q] = static_cast<bool>(greet);
+	greetObj[u"noActivityDays"_q] = greet.noActivityDays;
+	greetObj[u"shortcutId"_q] = static_cast<qint64>(greet.shortcutId);
+	greetObj[u"recipients"_q] = SerializeBusinessRecipients(greet.recipients);
+
+	const auto &cb = bots.current();
+	QJsonObject botsObj;
+	botsObj[u"loaded"_q] = bots.loaded();
+	botsObj[u"botId"_q] = cb.bot
+		? QString::number(cb.bot->id.value)
+		: u"0"_q;
+	botsObj[u"botUsername"_q] = cb.bot ? cb.bot->username() : QString();
+	botsObj[u"botName"_q] = cb.bot ? cb.bot->name() : QString();
+	botsObj[u"permissionsMask"_q] = static_cast<int>(cb.permissions.value());
+	botsObj[u"recipients"_q] = SerializeBusinessRecipients(cb.recipients);
+
+	QJsonArray shortcutsArr;
+	for (const auto &[id, s] : shortcuts.shortcuts().list) {
+		QJsonObject so;
+		so[u"id"_q] = static_cast<qint64>(s.id);
+		so[u"name"_q] = s.name;
+		so[u"count"_q] = s.count;
+		so[u"topMessageId"_q] = static_cast<qint64>(s.topMessageId.bare);
+		shortcutsArr.append(so);
+	}
+
+	QJsonArray linksArr;
+	for (const auto &l : links.list()) {
+		QJsonObject lo;
+		lo[u"link"_q] = l.link;
+		lo[u"title"_q] = l.title;
+		lo[u"message"_q] = l.message.text;
+		lo[u"clicks"_q] = l.clicks;
+		linksArr.append(lo);
+	}
+
+	QJsonObject out;
+	out[u"isPremium"_q] = session->premium();
+	out[u"hours"_q] = hoursObj;
+	out[u"location"_q] = locObj;
+	out[u"intro"_q] = introObj;
+	out[u"away"_q] = awayObj;
+	out[u"greeting"_q] = greetObj;
+	out[u"chatbots"_q] = botsObj;
+	out[u"shortcuts"_q] = shortcutsArr;
+	out[u"chatLinks"_q] = linksArr;
+	FlutterBridge::PostJsonEvent("business_state", ToUtf8Json(out));
+}
+
+void EmitBusinessActionResult(
+		const QString &action,
+		bool ok,
+		const QString &error = QString()) {
+	QJsonObject res;
+	res[u"action"_q] = action;
+	res[u"ok"_q] = ok;
+	res[u"error"_q] = error;
+	FlutterBridge::PostJsonEvent("business_action_result", ToUtf8Json(res));
+}
 
 constexpr ExperimentalEntry kExperimentalEntries[] = {
 	{ "Chats", "forum-hide-chats-list" },
@@ -316,12 +662,68 @@ void CoreBridgeController::LoadStorage() {
 		return;
 	}
 	_storageStatsLifetime.destroy();
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
 	rpl::combine(
 		_session->data().cache().statsOnMain(),
 		_session->data().cacheBigFile().statsOnMain()
-	) | rpl::take(1) | rpl::on_next([this](
+	) | rpl::take(1) | rpl::on_next([this, alive, capturedSession](
 			Storage::Cache::Database::Stats &&st,
 			Storage::Cache::Database::Stats &&stBig) {
+		if (!*alive || _session != capturedSession || !_session) {
+			return;
+		}
+		int64 taggedBytes = 0;
+		qint64 taggedCount = 0;
+		QJsonArray cats;
+		const auto appendTaggedCat = [&](
+				uint8 tag,
+				const QString &category,
+				const QString &name) {
+			const auto i = st.tagged.find(tag);
+			const auto sz = (i != end(st.tagged)) ? i->second.totalSize : int64(0);
+			const auto cnt = (i != end(st.tagged)) ? i->second.count : size_type(0);
+			taggedBytes += sz;
+			taggedCount += static_cast<qint64>(cnt);
+			QJsonObject cat;
+			cat[u"tag"_q] = static_cast<int>(tag);
+			cat[u"category"_q] = category;
+			cat[u"name"_q] = name;
+			cat[u"bytes"_q] = static_cast<qint64>(sz);
+			cat[u"count"_q] = static_cast<qint64>(cnt);
+			cats.append(cat);
+		};
+		appendTaggedCat(Data::kImageCacheTag, u"images"_q, u"Images"_q);
+		appendTaggedCat(Data::kStickerCacheTag, u"stickers"_q, u"Stickers"_q);
+		appendTaggedCat(Data::kVoiceMessageCacheTag, u"voice"_q, u"Voice Messages"_q);
+		appendTaggedCat(Data::kVideoMessageCacheTag, u"video_messages"_q, u"Video Messages"_q);
+		appendTaggedCat(Data::kAnimationCacheTag, u"animations"_q, u"Animations"_q);
+
+		QJsonObject otherCat;
+		otherCat[u"tag"_q] = 0;
+		otherCat[u"category"_q] = u"other"_q;
+		otherCat[u"name"_q] = u"Other"_q;
+		otherCat[u"bytes"_q] = static_cast<qint64>(
+			std::max<int64>(0, st.full.totalSize - taggedBytes));
+		otherCat[u"count"_q] = std::max<qint64>(
+			0,
+			static_cast<qint64>(st.full.count) - taggedCount);
+		cats.append(otherCat);
+
+		QJsonObject bigCat;
+		bigCat[u"tag"_q] = -1;
+		bigCat[u"category"_q] = u"big_files"_q;
+		bigCat[u"name"_q] = u"Large Files"_q;
+		bigCat[u"bytes"_q] = static_cast<qint64>(stBig.full.totalSize);
+		bigCat[u"count"_q] = static_cast<qint64>(stBig.full.count);
+		cats.append(bigCat);
+
+		const auto s = _session->local().cacheSettings();
+		const auto sBig = _session->local().cacheBigFileSettings();
+		const auto sizeLimitBytes = static_cast<qint64>(
+			s.totalSizeLimit + sBig.totalSizeLimit);
+		const auto timeLimitSeconds = static_cast<qint64>(s.totalTimeLimit);
+
 		QJsonObject out;
 		out[u"dbBytes"_q] = static_cast<qint64>(st.full.totalSize);
 		out[u"mediaBytes"_q] = static_cast<qint64>(stBig.full.totalSize);
@@ -329,6 +731,18 @@ void CoreBridgeController::LoadStorage() {
 			st.full.totalSize + stBig.full.totalSize);
 		out[u"itemCount"_q] = static_cast<qint64>(
 			st.full.count + stBig.full.count);
+		out[u"totalCount"_q] = static_cast<qint64>(
+			st.full.count + stBig.full.count);
+		out[u"bigFilesBytes"_q] = static_cast<qint64>(stBig.full.totalSize);
+		out[u"bigFilesCount"_q] = static_cast<qint64>(stBig.full.count);
+		out[u"sizeLimitBytes"_q] = sizeLimitBytes;
+		out[u"sizeLimitMb"_q] = static_cast<qint64>(sizeLimitBytes / (1024 * 1024));
+		out[u"dbSizeLimit"_q] = static_cast<qint64>(s.totalSizeLimit);
+		out[u"mediaSizeLimit"_q] = static_cast<qint64>(sBig.totalSizeLimit);
+		out[u"timeLimitSeconds"_q] = timeLimitSeconds;
+		out[u"timeLimitDays"_q] = static_cast<int>(timeLimitSeconds / 86400);
+		out[u"clearing"_q] = false;
+		out[u"categories"_q] = cats;
 		PostJsonEvent("storage_stats", ToUtf8Json(out));
 	}, _storageStatsLifetime);
 }
@@ -453,6 +867,10 @@ void CoreBridgeController::EmitProxiesState() {
 	QJsonObject out;
 	out[u"mode"_q] = modeStr;
 	out[u"selectedIdx"_q] = selectedIdx;
+	out[u"tryIPv6"_q] = proxyCfg.tryIPv6();
+	out[u"useProxyForCalls"_q] = proxyCfg.useProxyForCalls();
+	out[u"proxyRotationEnabled"_q] = proxyCfg.proxyRotationEnabled();
+	out[u"proxyRotationTimeout"_q] = proxyCfg.proxyRotationTimeout();
 	out[u"proxies"_q] = arr;
 	PostJsonEvent("proxies_state", ToUtf8Json(out));
 }
@@ -711,12 +1129,992 @@ void CoreBridgeController::SetExperimental(
 	LoadExperimental();
 }
 
+void CoreBridgeController::StorageAction(const std::string &jsonUtf8) {
+	if (!_session) {
+		return;
+	}
+	const auto doc = QJsonDocument::fromJson(
+		QByteArray::fromStdString(jsonUtf8));
+	if (!doc.isObject()) {
+		return;
+	}
+	const auto o = doc.object();
+	const auto action = o.value(u"action"_q).toString();
+	if (action == u"load"_q) {
+		LoadStorage();
+	} else if (action == u"clear_all"_q) {
+		ClearStorage();
+	} else if (action == u"clear_big_files"_q) {
+		_session->data().cacheBigFile().clear();
+		LoadStorage();
+	} else if (action == u"clear_tag"_q) {
+		int tag = 0;
+		const auto tagVal = o.value(u"tag"_q);
+		if (tagVal.isDouble()) {
+			tag = tagVal.toInt(0);
+		}
+		if (tag == 0) {
+			const auto cat = tagVal.isString()
+				? tagVal.toString()
+				: o.value(u"category"_q).toString();
+			if (cat == u"images"_q) tag = Data::kImageCacheTag;
+			else if (cat == u"stickers"_q) tag = Data::kStickerCacheTag;
+			else if (cat == u"voice"_q) tag = Data::kVoiceMessageCacheTag;
+			else if (cat == u"videoNotes"_q || cat == u"video_messages"_q) tag = Data::kVideoMessageCacheTag;
+			else if (cat == u"animations"_q) tag = Data::kAnimationCacheTag;
+			else if (cat == u"big_files"_q || cat == u"bigFiles"_q) tag = -1;
+		}
+		if (tag == -1) {
+			_session->data().cacheBigFile().clear();
+		} else if (tag >= 1 && tag <= 5) {
+			_session->data().cache().clearByTag(static_cast<uint8>(tag));
+		}
+		LoadStorage();
+	} else if (action == u"set_limits"_q) {
+		constexpr auto kMinPartBytes = int64(64) * 1024 * 1024;
+		const auto cur = _session->local().cacheSettings();
+		const auto curBig = _session->local().cacheBigFileSettings();
+		int64 mediaLimit = o.contains(u"mediaSizeLimit"_q)
+			? static_cast<int64>(o.value(u"mediaSizeLimit"_q).toDouble(
+				static_cast<double>(curBig.totalSizeLimit)))
+			: curBig.totalSizeLimit;
+		int64 dbLimit = cur.totalSizeLimit;
+		if (o.contains(u"dbSizeLimit"_q)) {
+			dbLimit = static_cast<int64>(o.value(u"dbSizeLimit"_q).toDouble(
+				static_cast<double>(cur.totalSizeLimit)));
+			mediaLimit = std::max(kMinPartBytes, mediaLimit);
+			dbLimit = std::max(kMinPartBytes, dbLimit);
+		} else if (o.contains(u"sizeLimitBytes"_q)
+				|| o.contains(u"totalSizeLimit"_q)
+				|| o.contains(u"sizeLimitMb"_q)) {
+			int64 total = cur.totalSizeLimit + curBig.totalSizeLimit;
+			if (o.contains(u"sizeLimitBytes"_q)) {
+				total = static_cast<int64>(o.value(u"sizeLimitBytes"_q).toDouble(0.0));
+			} else if (o.contains(u"totalSizeLimit"_q)) {
+				total = static_cast<int64>(o.value(u"totalSizeLimit"_q).toDouble(0.0));
+			} else if (o.contains(u"sizeLimitMb"_q)) {
+				total = static_cast<int64>(o.value(u"sizeLimitMb"_q).toDouble(0.0))
+					* 1024 * 1024;
+			}
+			if (total <= 0) {
+				dbLimit = 0;
+				mediaLimit = 0;
+			} else {
+				mediaLimit = std::max(kMinPartBytes, total / 2);
+				dbLimit = std::max(kMinPartBytes, total - mediaLimit);
+			}
+		}
+		auto timeLimit = cur.totalTimeLimit;
+		if (o.contains(u"timeLimitSeconds"_q)) {
+			timeLimit = std::max<size_type>(
+				0,
+				static_cast<size_type>(std::max<qint64>(
+					0,
+					static_cast<qint64>(
+						o.value(u"timeLimitSeconds"_q).toDouble(
+							static_cast<double>(cur.totalTimeLimit))))));
+		} else if (o.contains(u"timeLimitDays"_q)) {
+			timeLimit = std::max<size_type>(
+				0,
+				static_cast<size_type>(std::max<qint64>(
+					0,
+					static_cast<qint64>(
+						o.value(u"timeLimitDays"_q).toDouble(0.0) * 86400.0))));
+		}
+
+		Storage::Cache::Database::SettingsUpdate update;
+		update.totalSizeLimit = dbLimit;
+		update.totalTimeLimit = timeLimit;
+		Storage::Cache::Database::SettingsUpdate updateBig;
+		updateBig.totalSizeLimit = mediaLimit;
+		updateBig.totalTimeLimit = timeLimit;
+		_session->local().updateCacheSettings(update, updateBig);
+		_session->data().cache().updateSettings(update);
+		_session->data().cacheBigFile().updateSettings(updateBig);
+		LoadStorage();
+	}
+}
+
+void CoreBridgeController::ProxyAction(const std::string &jsonUtf8) {
+	const auto doc = QJsonDocument::fromJson(
+		QByteArray::fromStdString(jsonUtf8));
+	if (!doc.isObject()) {
+		return;
+	}
+	const auto o = doc.object();
+	const auto action = o.value(u"action"_q).toString();
+	auto &proxyCfg = Core::App().settings().proxy();
+
+	const auto emitPing = [](int index, const QString &status, int pingMs) {
+		QJsonObject p;
+		p[u"index"_q] = index;
+		p[u"status"_q] = status;
+		p[u"pingMs"_q] = pingMs;
+		p[u"available"_q] = (status == u"available"_q);
+		p[u"checking"_q] = (status == u"checking"_q);
+		FlutterBridge::PostJsonEvent("proxy_ping", ToUtf8Json(p));
+	};
+
+	const auto startCheckIndex = [&](int index) {
+		const auto &list = proxyCfg.list();
+		if (index < 0 || index >= static_cast<int>(list.size())) {
+			return;
+		}
+		const auto &proxy = list[index];
+		if (proxy.type == MTP::ProxyData::Type::Web
+			|| proxy.type == MTP::ProxyData::Type::None) {
+			emitPing(index, u"unavailable"_q, -1);
+			return;
+		}
+		if (const auto it = gProxyChecks.find(index); it != gProxyChecks.end()) {
+			MTP::ResetProxyCheckers(it->second->v4, it->second->v6);
+			it->second->finished = true;
+		}
+		auto entry = std::make_shared<ProxyCheckEntry>();
+		gProxyChecks[index] = entry;
+		const auto weak = std::weak_ptr<ProxyCheckEntry>(entry);
+		const auto alive = _aliveToken;
+		const auto account = _session
+			? &_session->account()
+			: &Core::App().activeAccount();
+		emitPing(index, u"checking"_q, 0);
+		MTP::StartProxyCheck(
+			&account->mtp(),
+			proxy,
+			proxyCfg.tryIPv6(),
+			entry->v4,
+			entry->v6,
+			[alive, weak, index, emitPing](
+					MTP::details::AbstractConnection *raw,
+					int ping) {
+				const auto st = weak.lock();
+				if (!*alive || !st || st->finished) {
+					return;
+				}
+				MTP::DropProxyChecker(st->v4, st->v6, raw);
+				st->finished = true;
+				MTP::ResetProxyCheckers(st->v4, st->v6);
+				emitPing(index, u"available"_q, ping);
+			},
+			[alive, weak, index, emitPing](
+					MTP::details::AbstractConnection *raw) {
+				const auto st = weak.lock();
+				if (!*alive || !st || st->finished) {
+					return;
+				}
+				MTP::DropProxyChecker(st->v4, st->v6, raw);
+				if (!MTP::HasProxyCheckers(st->v4, st->v6)) {
+					st->finished = true;
+					emitPing(index, u"unavailable"_q, -1);
+				}
+			});
+		if (!MTP::HasProxyCheckers(entry->v4, entry->v6) && !entry->finished) {
+			entry->finished = true;
+			emitPing(index, u"unavailable"_q, -1);
+		}
+	};
+
+	if (action == u"ping_all"_q) {
+		const int count = static_cast<int>(proxyCfg.list().size());
+		for (int i = 0; i < count; ++i) {
+			startCheckIndex(i);
+		}
+	} else if (action == u"ping_one"_q || action == u"ping"_q) {
+		startCheckIndex(o.value(u"index"_q).toInt(-1));
+	} else if (action == u"set_prefs"_q || action == u"set_options"_q) {
+		if (o.contains(u"tryIPv6"_q)) {
+			proxyCfg.setTryIPv6(o.value(u"tryIPv6"_q).toBool());
+		}
+		if (o.contains(u"useProxyForCalls"_q) || o.contains(u"useForCalls"_q)) {
+			const bool val = o.contains(u"useProxyForCalls"_q)
+				? o.value(u"useProxyForCalls"_q).toBool()
+				: o.value(u"useForCalls"_q).toBool();
+			proxyCfg.setUseProxyForCalls(val);
+		}
+		if (o.contains(u"proxyRotationEnabled"_q) || o.contains(u"rotationEnabled"_q)) {
+			const bool val = o.contains(u"proxyRotationEnabled"_q)
+				? o.value(u"proxyRotationEnabled"_q).toBool()
+				: o.value(u"rotationEnabled"_q).toBool();
+			proxyCfg.setProxyRotationEnabled(val);
+		}
+		if (o.contains(u"proxyRotationTimeout"_q) || o.contains(u"rotationTimeout"_q)) {
+			const int val = o.contains(u"proxyRotationTimeout"_q)
+				? o.value(u"proxyRotationTimeout"_q).toInt(10)
+				: o.value(u"rotationTimeout"_q).toInt(10);
+			proxyCfg.setProxyRotationTimeout(std::clamp(val, 5, 60));
+		}
+		Core::App().saveSettingsDelayed();
+		EmitProxiesState();
+	}
+}
+
+void CoreBridgeController::SetAutoLock(int32_t seconds) {
+	const int clamped = std::clamp(static_cast<int>(seconds), 60, 86400);
+	Core::App().settings().setAutoLock(clamped);
+	Core::App().checkAutoLock(crl::now());
+	Core::App().saveSettingsDelayed();
+	EmitPasscodeState();
+}
+
+void CoreBridgeController::SensitiveContentAction(
+		int32_t action,
+		bool enabled) {
+	if (!_session) {
+		return;
+	}
+	auto &sc = _session->api().sensitiveContent();
+	const auto emitState = [this, &sc] {
+		QJsonObject out;
+		out[u"enabled"_q] = sc.enabledCurrent();
+		out[u"canChange"_q] = sc.canChangeCurrent();
+		out[u"loaded"_q] = sc.loaded();
+		PostJsonEvent("sensitive_content_state", ToUtf8Json(out));
+	};
+	if (action == 0) {
+		gSensitiveContentLifetime.destroy();
+		const auto alive = _aliveToken;
+		auto *capturedSession = _session;
+		rpl::combine(
+			sc.enabled(),
+			sc.canChange(),
+			sc.loadedValue()
+		) | rpl::on_next([this, alive, capturedSession](bool, bool, bool) {
+			if (!*alive || _session != capturedSession || !_session) {
+				return;
+			}
+			auto &cur = _session->api().sensitiveContent();
+			QJsonObject out;
+			out[u"enabled"_q] = cur.enabledCurrent();
+			out[u"canChange"_q] = cur.canChangeCurrent();
+			out[u"loaded"_q] = cur.loaded();
+			PostJsonEvent("sensitive_content_state", ToUtf8Json(out));
+		}, gSensitiveContentLifetime);
+		sc.reload(true);
+		emitState();
+	} else {
+		sc.update(enabled);
+		emitState();
+	}
+}
+
+void CoreBridgeController::GlobalPrivacyAction(const std::string &jsonUtf8) {
+	if (!_session) {
+		return;
+	}
+	const auto doc = QJsonDocument::fromJson(
+		QByteArray::fromStdString(jsonUtf8));
+	if (!doc.isObject()) {
+		return;
+	}
+	const auto o = doc.object();
+	const auto action = o.value(u"action"_q).toString();
+	auto &gp = _session->api().globalPrivacy();
+
+	const auto emitState = [this, &gp] {
+		QJsonObject out;
+		out[u"archiveAndMute"_q] = gp.archiveAndMuteCurrent();
+		out[u"hideReadTime"_q] = gp.hideReadTimeCurrent();
+		out[u"unarchiveOnNew"_q] = static_cast<int>(
+			gp.unarchiveOnNewMessageCurrent());
+		out[u"requirePremium"_q] = gp.newRequirePremiumCurrent();
+		out[u"chargeStars"_q] = gp.newChargeStarsCurrent();
+		out[u"disallowedGiftsMask"_q] = static_cast<int>(
+			gp.disallowedGiftTypesCurrent().value());
+		PostJsonEvent("global_privacy_state", ToUtf8Json(out));
+	};
+
+	if (action == u"load"_q) {
+		const auto alive = _aliveToken;
+		auto *capturedSession = _session;
+		gp.reload([this, alive, capturedSession] {
+			if (!*alive || _session != capturedSession || !_session) {
+				return;
+			}
+			auto &cur = _session->api().globalPrivacy();
+			QJsonObject out;
+			out[u"archiveAndMute"_q] = cur.archiveAndMuteCurrent();
+			out[u"hideReadTime"_q] = cur.hideReadTimeCurrent();
+			out[u"unarchiveOnNew"_q] = static_cast<int>(
+				cur.unarchiveOnNewMessageCurrent());
+			out[u"requirePremium"_q] = cur.newRequirePremiumCurrent();
+			out[u"chargeStars"_q] = cur.newChargeStarsCurrent();
+			out[u"disallowedGiftsMask"_q] = static_cast<int>(
+				cur.disallowedGiftTypesCurrent().value());
+			PostJsonEvent("global_privacy_state", ToUtf8Json(out));
+		});
+		emitState();
+	} else if (action == u"set"_q) {
+		if (o.contains(u"archiveAndMute"_q)) {
+			gp.updateArchiveAndMute(o.value(u"archiveAndMute"_q).toBool());
+		}
+		if (o.contains(u"hideReadTime"_q)) {
+			gp.updateHideReadTime(o.value(u"hideReadTime"_q).toBool());
+		}
+		if (o.contains(u"unarchiveOnNew"_q)) {
+			const auto v = o.value(u"unarchiveOnNew"_q);
+			auto mode = gp.unarchiveOnNewMessageCurrent();
+			if (v.isString()) {
+				const auto s = v.toString();
+				if (s == u"none"_q) {
+					mode = Api::UnarchiveOnNewMessage::None;
+				} else if (s == u"not_in_folders_unmuted"_q) {
+					mode = Api::UnarchiveOnNewMessage::NotInFoldersUnmuted;
+				} else if (s == u"any_unmuted"_q) {
+					mode = Api::UnarchiveOnNewMessage::AnyUnmuted;
+				}
+			} else {
+				const int idx = v.toInt(0);
+				if (idx == 0) {
+					mode = Api::UnarchiveOnNewMessage::None;
+				} else if (idx == 1) {
+					mode = Api::UnarchiveOnNewMessage::NotInFoldersUnmuted;
+				} else if (idx == 2) {
+					mode = Api::UnarchiveOnNewMessage::AnyUnmuted;
+				}
+			}
+			gp.updateUnarchiveOnNewMessage(mode);
+		}
+		if (o.contains(u"requirePremium"_q) || o.contains(u"chargeStars"_q)) {
+			const bool req = o.value(u"requirePremium"_q).toBool(
+				gp.newRequirePremiumCurrent());
+			const int stars = std::max(
+				0,
+				o.value(u"chargeStars"_q).toInt(gp.newChargeStarsCurrent()));
+			gp.updateMessagesPrivacy(req, stars);
+		}
+		if (o.contains(u"disallowedGiftsMask"_q)) {
+			const auto mask = Api::DisallowedGiftTypes::Type(
+				o.value(u"disallowedGiftsMask"_q).toInt(0));
+			gp.updateDisallowedGiftTypes(
+				Api::DisallowedGiftTypes::from_raw(mask));
+		}
+		emitState();
+	}
+}
+
+void CoreBridgeController::PasskeysAction(const std::string &jsonUtf8) {
+	if (!_session) {
+		return;
+	}
+	const auto doc = QJsonDocument::fromJson(
+		QByteArray::fromStdString(jsonUtf8));
+	if (!doc.isObject()) {
+		return;
+	}
+	const auto o = doc.object();
+	const auto action = o.value(u"action"_q).toString();
+	auto &pk = _session->passkeys();
+
+	const auto emitPasskeys = [this](const Data::Passkeys &p) {
+		QJsonArray arr;
+		for (const auto &entry : p.list()) {
+			QJsonObject e;
+			e[u"id"_q] = entry.id;
+			e[u"name"_q] = entry.name;
+			e[u"date"_q] = static_cast<qint64>(entry.date);
+			e[u"lastUsageDate"_q] = static_cast<qint64>(entry.lastUsageDate);
+			e[u"softwareEmojiId"_q] = QString::number(entry.softwareEmojiId);
+			arr.append(e);
+		}
+		QJsonObject out;
+		out[u"possible"_q] = p.possible();
+		out[u"canRegister"_q] = p.canRegister();
+		out[u"known"_q] = p.listKnown();
+		out[u"passkeys"_q] = arr;
+		PostJsonEvent("passkeys_state", ToUtf8Json(out));
+	};
+
+	if (action == u"load"_q) {
+		gPasskeysLifetime.destroy();
+		const auto alive = _aliveToken;
+		auto *capturedSession = _session;
+		pk.requestList() | rpl::on_next([this, alive, capturedSession, emitPasskeys] {
+			if (!*alive || _session != capturedSession || !_session) {
+				return;
+			}
+			emitPasskeys(_session->passkeys());
+		}, gPasskeysLifetime);
+		emitPasskeys(pk);
+	} else if (action == u"delete"_q) {
+		const auto id = o.value(u"id"_q).toString().trimmed();
+		if (id.isEmpty()) {
+			return;
+		}
+		const auto alive = _aliveToken;
+		auto *capturedSession = _session;
+		pk.deletePasskey(
+			id,
+			[this, alive, capturedSession, id, emitPasskeys] {
+				if (!*alive || _session != capturedSession || !_session) {
+					return;
+				}
+				emitPasskeys(_session->passkeys());
+				QJsonObject res;
+				res[u"ok"_q] = true;
+				res[u"action"_q] = u"delete_passkey"_q;
+				res[u"id"_q] = id;
+				PostJsonEvent("security_action_result", ToUtf8Json(res));
+			},
+			[this, alive, id](QString err) {
+				if (!*alive) {
+					return;
+				}
+				QJsonObject res;
+				res[u"ok"_q] = false;
+				res[u"action"_q] = u"delete_passkey"_q;
+				res[u"id"_q] = id;
+				res[u"error"_q] = err;
+				PostJsonEvent("security_action_result", ToUtf8Json(res));
+			});
+	}
+}
+
+void CoreBridgeController::BusinessAction(const std::string &jsonUtf8) {
+	if (!_session) {
+		return;
+	}
+	const auto doc = QJsonDocument::fromJson(
+		QByteArray::fromStdString(jsonUtf8));
+	if (!doc.isObject()) {
+		return;
+	}
+	const auto o = doc.object();
+	const auto action = o.value(u"action"_q).toString();
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+	auto &binfo = _session->data().businessInfo();
+	auto &bots = _session->data().chatbots();
+	auto &shortcuts = _session->data().shortcutMessages();
+	auto &links = _session->api().chatLinks();
+
+	const auto makeFail = [this, alive, capturedSession, action](QString err) {
+		if (!*alive || _session != capturedSession || !_session) {
+			return;
+		}
+		EmitBusinessActionResult(action, false, err);
+		EmitBusinessState(_session);
+	};
+
+	if (action == u"load"_q) {
+		gBusinessLifetime.destroy();
+		const auto refresh = [alive, capturedSession, this] {
+			if (!*alive || _session != capturedSession || !_session) {
+				return;
+			}
+			EmitBusinessState(_session);
+		};
+		binfo.awaySettingsChanged() | rpl::on_next(refresh, gBusinessLifetime);
+		binfo.greetingSettingsChanged() | rpl::on_next(refresh, gBusinessLifetime);
+		bots.changes() | rpl::on_next(
+			[refresh](const Data::ChatbotsSettings &) { refresh(); },
+			gBusinessLifetime);
+		shortcuts.shortcutsChanged() | rpl::on_next(refresh, gBusinessLifetime);
+		links.loadedUpdates() | rpl::on_next(refresh, gBusinessLifetime);
+		links.updates() | rpl::on_next(
+			[refresh](const Api::ChatLinkUpdate &) { refresh(); },
+			gBusinessLifetime);
+
+		binfo.preload();
+		bots.preload();
+		shortcuts.preloadShortcuts();
+		links.preload();
+		_session->user()->updateFullForced();
+		EmitBusinessState(_session);
+	} else if (action == u"save_hours"_q) {
+		Data::WorkingHours hours;
+		hours.timezoneId = o.value(u"timezoneId"_q).toString().trimmed();
+		for (const auto &v : o.value(u"intervals"_q).toArray()) {
+			const auto io = v.toObject();
+			Data::WorkingInterval iv;
+			iv.start = static_cast<TimeId>(io.value(u"start"_q).toInt(0));
+			iv.end = static_cast<TimeId>(io.value(u"end"_q).toInt(0));
+			if (iv) {
+				hours.intervals.list.push_back(iv);
+			}
+		}
+		binfo.saveWorkingHours(std::move(hours), makeFail);
+		EmitBusinessActionResult(action, true);
+		EmitBusinessState(_session);
+	} else if (action == u"save_location"_q) {
+		Data::BusinessLocation loc;
+		loc.address = o.value(u"address"_q).toString().trimmed();
+		if (o.value(u"hasPoint"_q).toBool(false)
+			|| (o.contains(u"lat"_q) && o.contains(u"lon"_q))) {
+			const double lat = o.value(u"lat"_q).toDouble(0.0);
+			const double lon = o.value(u"lon"_q).toDouble(0.0);
+			if (std::isfinite(lat) && std::isfinite(lon)) {
+				loc.point = Data::LocationPoint::FromCoordinates(lat, lon);
+			}
+		}
+		binfo.saveLocation(std::move(loc), makeFail);
+		EmitBusinessActionResult(action, true);
+		EmitBusinessState(_session);
+	} else if (action == u"save_intro"_q) {
+		Data::ChatIntro intro;
+		intro.title = o.value(u"title"_q).toString();
+		intro.description = o.value(u"description"_q).toString();
+		const auto docStr = o.value(u"stickerDocId"_q).toString().trimmed();
+		if (!docStr.isEmpty() && docStr != u"0"_q) {
+			bool ok = false;
+			const auto docId = docStr.toULongLong(&ok);
+			if (ok && docId != 0) {
+				intro.sticker = LookupDocById(docId);
+			}
+		}
+		binfo.saveChatIntro(std::move(intro), makeFail);
+		EmitBusinessActionResult(action, true);
+		EmitBusinessState(_session);
+	} else if (action == u"save_greeting"_q) {
+		Data::GreetingSettings gs;
+		const bool enabled = o.value(u"enabled"_q).toBool(true);
+		gs.noActivityDays = enabled
+			? std::max(1, o.value(u"noActivityDays"_q).toInt(7))
+			: 0;
+		gs.shortcutId = static_cast<BusinessShortcutId>(
+			o.value(u"shortcutId"_q).toInteger(0));
+		gs.recipients = ParseBusinessRecipients(
+			_session,
+			o.value(u"recipients"_q).toObject());
+		binfo.saveGreetingSettings(std::move(gs), makeFail);
+		EmitBusinessActionResult(action, true);
+		EmitBusinessState(_session);
+	} else if (action == u"save_away"_q) {
+		Data::AwaySettings as;
+		const bool enabled = o.value(u"enabled"_q).toBool(true);
+		const int sched = enabled
+			? std::clamp(o.value(u"scheduleType"_q).toInt(1), 0, 3)
+			: 0;
+		as.schedule.type = static_cast<Data::AwayScheduleType>(sched);
+		as.schedule.customInterval.start = static_cast<TimeId>(
+			o.value(u"customStart"_q).toInt(0));
+		as.schedule.customInterval.end = static_cast<TimeId>(
+			o.value(u"customEnd"_q).toInt(0));
+		as.shortcutId = static_cast<BusinessShortcutId>(
+			o.value(u"shortcutId"_q).toInteger(0));
+		as.offlineOnly = o.value(u"offlineOnly"_q).toBool(false);
+		as.recipients = ParseBusinessRecipients(
+			_session,
+			o.value(u"recipients"_q).toObject());
+		binfo.saveAwaySettings(std::move(as), makeFail);
+		EmitBusinessActionResult(action, true);
+		EmitBusinessState(_session);
+	} else if (action == u"add_shortcut"_q) {
+		const auto name = o.value(u"name"_q).toString().trimmed();
+		const auto id = shortcuts.emplaceShortcut(name);
+		EmitBusinessActionResult(
+			action,
+			id != 0,
+			id == 0 ? u"Invalid shortcut name"_q : QString());
+		EmitBusinessState(_session);
+	} else if (action == u"edit_shortcut"_q) {
+		const auto id = static_cast<BusinessShortcutId>(
+			o.value(u"id"_q).toInteger(0));
+		const auto name = o.value(u"name"_q).toString().trimmed();
+		shortcuts.editShortcut(
+			id,
+			name,
+			[this, alive, capturedSession, action] {
+				if (!*alive || _session != capturedSession || !_session) {
+					return;
+				}
+				EmitBusinessActionResult(action, true);
+				EmitBusinessState(_session);
+			},
+			makeFail);
+	} else if (action == u"remove_shortcut"_q) {
+		const auto id = static_cast<BusinessShortcutId>(
+			o.value(u"id"_q).toInteger(0));
+		if (id != 0) {
+			shortcuts.removeShortcut(id);
+		}
+		EmitBusinessActionResult(action, id != 0);
+		EmitBusinessState(_session);
+	} else if (action == u"create_link"_q) {
+		const auto title = o.value(u"title"_q).toString();
+		const auto msg = o.value(u"message"_q).toString();
+		links.create(
+			title,
+			TextWithEntities{ msg },
+			[this, alive, capturedSession, action](Api::ChatLink created) {
+				if (!*alive || _session != capturedSession || !_session) {
+					return;
+				}
+				EmitBusinessActionResult(
+					action,
+					!created.link.isEmpty(),
+					created.link.isEmpty() ? u"Failed to create link"_q : QString());
+				EmitBusinessState(_session);
+			});
+	} else if (action == u"edit_link"_q) {
+		const auto link = o.value(u"link"_q).toString().trimmed();
+		const auto title = o.value(u"title"_q).toString();
+		const auto msg = o.value(u"message"_q).toString();
+		links.edit(
+			link,
+			title,
+			TextWithEntities{ msg },
+			[this, alive, capturedSession, action](Api::ChatLink edited) {
+				if (!*alive || _session != capturedSession || !_session) {
+					return;
+				}
+				EmitBusinessActionResult(
+					action,
+					!edited.link.isEmpty(),
+					edited.link.isEmpty() ? u"Failed to edit link"_q : QString());
+				EmitBusinessState(_session);
+			});
+	} else if (action == u"delete_link"_q) {
+		const auto link = o.value(u"link"_q).toString().trimmed();
+		links.destroy(
+			link,
+			[this, alive, capturedSession, action] {
+				if (!*alive || _session != capturedSession || !_session) {
+					return;
+				}
+				EmitBusinessActionResult(action, true);
+				EmitBusinessState(_session);
+			});
+	} else if (action == u"save_chatbots"_q) {
+		Data::ChatbotsSettings cs;
+		cs.permissions = Data::ChatbotsPermissions::from_raw(
+			Data::ChatbotsPermissions::Type(
+				o.value(u"permissionsMask"_q).toInt(0)));
+		cs.recipients = ParseBusinessRecipients(
+			_session,
+			o.value(u"recipients"_q).toObject());
+
+		const auto saveWithBot = [this, alive, capturedSession, action, makeFail](
+				Data::ChatbotsSettings settings) {
+			_session->data().chatbots().save(
+				std::move(settings),
+				[this, alive, capturedSession, action] {
+					if (!*alive || _session != capturedSession || !_session) {
+						return;
+					}
+					EmitBusinessActionResult(action, true);
+					EmitBusinessState(_session);
+				},
+				makeFail);
+		};
+
+		auto username = o.value(u"botUsername"_q).toString().trimmed();
+		if (username.startsWith(QLatin1Char('@'))) {
+			username = username.mid(1);
+		}
+		const auto botIdStr = o.value(u"botId"_q).toString().trimmed();
+		uint64 botIdRaw = 0;
+		if (!botIdStr.isEmpty() && botIdStr != u"0"_q) {
+			bool ok = false;
+			botIdRaw = botIdStr.toULongLong(&ok);
+			if (!ok) botIdRaw = 0;
+		}
+		if (botIdRaw == 0 && username.isEmpty()) {
+			saveWithBot(Data::ChatbotsSettings{});
+			return;
+		}
+		if (botIdRaw != 0) {
+			if (auto *p = _session->data().peerLoaded(PeerId(botIdRaw))) {
+				cs.bot = p->asUser();
+			}
+		}
+		if (!cs.bot && !username.isEmpty()) {
+			if (auto *peer = _session->data().peerByUsername(username)) {
+				cs.bot = peer->asUser();
+			}
+		}
+		if (cs.bot) {
+			saveWithBot(std::move(cs));
+		} else if (!username.isEmpty()) {
+			_session->api().request(MTPcontacts_ResolveUsername(
+				MTP_flags(0),
+				MTP_string(username),
+				MTP_string()
+			)).done([this, alive, capturedSession, cs, saveWithBot, makeFail](
+					const MTPcontacts_ResolvedPeer &result) mutable {
+				if (!*alive || _session != capturedSession || !_session) {
+					return;
+				}
+				const auto &d = result.data();
+				_session->data().processUsers(d.vusers());
+				const auto resolvedId = peerFromMTP(d.vpeer());
+				const auto resolvedPeer = _session->data().peerLoaded(resolvedId);
+				if (auto *u = resolvedPeer ? resolvedPeer->asUser() : nullptr) {
+					cs.bot = u;
+					saveWithBot(std::move(cs));
+				} else {
+					makeFail(u"Bot user not found"_q);
+				}
+			}).fail([makeFail](const MTP::Error &error) {
+				makeFail(error.type());
+			}).send();
+		} else {
+			makeFail(u"Bot not found"_q);
+		}
+	}
+}
+
+void CoreBridgeController::SpellcheckAction(const std::string &jsonUtf8) {
+	const auto doc = QJsonDocument::fromJson(
+		QByteArray::fromStdString(jsonUtf8));
+	if (!doc.isObject()) {
+		return;
+	}
+	const auto o = doc.object();
+	const auto action = o.value(u"action"_q).toString();
+
+	if (action == u"load"_q) {
+		gSpellcheckLifetime.destroy();
+		const auto alive = _aliveToken;
+		rpl::merge(
+			Spellchecker::DictionariesChanged(),
+			Spellchecker::SystemDictionariesChanged(),
+			Spellchecker::GlobalLoaderChanged() | rpl::to_empty
+		) | rpl::on_next([alive] {
+			if (*alive) {
+				EmitSpellcheckState();
+			}
+		}, gSpellcheckLifetime);
+		if (_session && Spellchecker::Dictionaries().empty()) {
+			Spellchecker::RefreshDictionariesManifest(_session);
+		}
+		EmitSpellcheckState();
+	} else if (action == u"refresh_manifest"_q) {
+		if (_session) {
+			Spellchecker::RefreshDictionariesManifest(_session);
+		}
+		EmitSpellcheckState();
+	} else if (action == u"toggle_auto_download"_q) {
+		auto &s = Core::App().settings();
+		const bool hadSpellToggle = o.contains(u"spellcheckerEnabled"_q);
+		if (hadSpellToggle) {
+			s.setSpellcheckerEnabled(
+				o.value(u"spellcheckerEnabled"_q).toBool());
+		}
+		if (o.contains(u"enabled"_q)) {
+			s.setAutoDownloadDictionaries(o.value(u"enabled"_q).toBool());
+		} else if (!hadSpellToggle) {
+			s.setAutoDownloadDictionaries(!s.autoDownloadDictionaries());
+		}
+		Core::App().saveSettingsDelayed();
+		if (hadSpellToggle) {
+			EmitCoreSettings();
+		}
+		EmitSpellcheckState();
+	} else if (action == u"toggle_lang"_q) {
+		const int langId = o.value(u"langId"_q).toInt(0);
+		if (langId == 0) {
+			return;
+		}
+		auto dicts = Core::App().settings().dictionariesEnabled();
+		const bool currently = ranges::contains(dicts, langId);
+		const bool enable = o.contains(u"enabled"_q)
+			? o.value(u"enabled"_q).toBool()
+			: !currently;
+		if (enable && !currently) {
+			dicts.push_back(langId);
+		} else if (!enable && currently) {
+			dicts.erase(ranges::remove(dicts, langId), dicts.end());
+		}
+		Core::App().settings().setDictionariesEnabled(std::move(dicts));
+		Core::App().saveSettingsDelayed();
+		EmitSpellcheckState();
+	} else if (action == u"download_dict"_q) {
+		const int langId = o.value(u"langId"_q).toInt(0);
+		if (!_session || langId == 0 || Spellchecker::DictionaryExists(langId)) {
+			EmitSpellcheckState();
+			return;
+		}
+		const auto location = Spellchecker::GetDownloadLocation(langId);
+		if (location.username.isEmpty() || location.postId <= 0) {
+			Spellchecker::RefreshDictionariesManifest(_session);
+			EmitSpellcheckState();
+			return;
+		}
+		gDictLoader = nullptr;
+		const auto alive = _aliveToken;
+		gDictLoader = base::make_unique_q<Spellchecker::DictLoader>(
+			QCoreApplication::instance(),
+			_session,
+			langId,
+			location,
+			Spellchecker::DictPathByLangId(langId),
+			Spellchecker::GetDownloadSize(langId),
+			[alive, langId] {
+				gDictLoader = nullptr;
+				if (!*alive) {
+					return;
+				}
+				if (Spellchecker::DictionaryExists(langId)) {
+					auto dicts = Core::App().settings().dictionariesEnabled();
+					if (!ranges::contains(dicts, langId)) {
+						dicts.push_back(langId);
+						Core::App().settings().setDictionariesEnabled(
+							std::move(dicts));
+						Core::App().saveSettingsDelayed();
+					}
+				}
+				EmitSpellcheckState();
+			});
+		EmitSpellcheckState();
+	} else if (action == u"remove_dict"_q) {
+		const int langId = o.value(u"langId"_q).toInt(0);
+		if (langId != 0) {
+			Spellchecker::RemoveDictionary(langId);
+			auto dicts = Core::App().settings().dictionariesEnabled();
+			if (ranges::contains(dicts, langId)) {
+				dicts.erase(ranges::remove(dicts, langId), dicts.end());
+				Core::App().settings().setDictionariesEnabled(std::move(dicts));
+				Core::App().saveSettingsDelayed();
+			}
+		}
+		EmitSpellcheckState();
+	} else if (action == u"add_word"_q) {
+		const auto word = o.value(u"word"_q).toString().trimmed();
+		if (!word.isEmpty()) {
+			Platform::Spellchecker::AddWord(word);
+		}
+	} else if (action == u"check_word"_q) {
+		const auto word = o.value(u"word"_q).toString().trimmed();
+		if (word.isEmpty() || Spellchecker::IsWordSkippable(word)) {
+			QJsonObject out;
+			out[u"word"_q] = word;
+			out[u"correct"_q] = true;
+			out[u"suggestions"_q] = QJsonArray();
+			PostJsonEvent("spellcheck_suggestions", ToUtf8Json(out));
+			return;
+		}
+		const auto alive = _aliveToken;
+		Platform::Spellchecker::LookupWord(
+			word,
+			[this, alive, word](
+					bool correct,
+					std::vector<QString> &&suggestions) {
+				if (!*alive) {
+					return;
+				}
+				QJsonArray arr;
+				for (const auto &s : suggestions) {
+					arr.append(s);
+				}
+				QJsonObject out;
+				out[u"word"_q] = word;
+				out[u"correct"_q] = correct;
+				out[u"suggestions"_q] = arr;
+				PostJsonEvent("spellcheck_suggestions", ToUtf8Json(out));
+			});
+	}
+}
+
+void CoreBridgeController::HotkeysAction(const std::string &jsonUtf8) {
+	const auto doc = QJsonDocument::fromJson(
+		QByteArray::fromStdString(jsonUtf8));
+	if (!doc.isObject()) {
+		return;
+	}
+	const auto o = doc.object();
+	const auto action = o.value(u"action"_q).toString();
+
+	if (action == u"load"_q) {
+		EmitHotkeysState();
+	} else if (action == u"reset_all"_q) {
+		Shortcuts::ResetToDefaults();
+		EmitHotkeysState();
+	} else if (action == u"change"_q) {
+		const auto *entry = FindHotkeyByName(o.value(u"command"_q).toString());
+		if (!entry) {
+			return;
+		}
+		const auto wasStr = o.value(u"was"_q).toString().trimmed();
+		const auto nowStr = o.value(u"now"_q).toString().trimmed();
+		const auto wasSeq = wasStr.isEmpty()
+			? QKeySequence()
+			: QKeySequence(wasStr, QKeySequence::PortableText);
+		const auto nowSeq = nowStr.isEmpty()
+			? QKeySequence()
+			: QKeySequence(nowStr, QKeySequence::PortableText);
+		if (!nowStr.isEmpty() && nowSeq.isEmpty()) {
+			EmitHotkeysState();
+			return;
+		}
+		Shortcuts::Change(wasSeq, nowSeq, entry->command);
+		EmitHotkeysState();
+	} else if (action == u"reset_one"_q) {
+		const auto *entry = FindHotkeyByName(o.value(u"command"_q).toString());
+		if (!entry) {
+			return;
+		}
+		const auto wasStr = o.value(u"was"_q).toString().trimmed();
+		const auto nowStr = o.value(u"now"_q).toString().trimmed();
+		auto wasSeq = wasStr.isEmpty()
+			? QKeySequence()
+			: QKeySequence(wasStr, QKeySequence::PortableText);
+		auto nowSeq = nowStr.isEmpty()
+			? QKeySequence()
+			: QKeySequence(nowStr, QKeySequence::PortableText);
+
+		const auto currents = Shortcuts::KeysCurrents();
+		const auto defaults = Shortcuts::KeysDefaults();
+		if (wasSeq.isEmpty()) {
+			for (const auto &[seq, cmds] : currents) {
+				if (!seq.isEmpty() && cmds.contains(entry->command)) {
+					wasSeq = seq;
+					break;
+				}
+			}
+		}
+		if (nowSeq.isEmpty()) {
+			for (const auto &[seq, cmds] : defaults) {
+				if (!seq.isEmpty() && cmds.contains(entry->command)) {
+					const auto it = currents.find(seq);
+					if (it == end(currents) || !it->second.contains(entry->command)) {
+						nowSeq = seq;
+						break;
+					}
+				}
+			}
+		}
+		if (!nowSeq.isEmpty()) {
+			Shortcuts::RestoreDefaultFor(wasSeq, nowSeq, entry->command);
+		} else if (!wasSeq.isEmpty()) {
+			Shortcuts::Change(wasSeq, QKeySequence(), entry->command);
+		}
+		EmitHotkeysState();
+	}
+}
+
+void CoreBridgeController::SetDownloadBoost(int32_t level) {
+	FlutterBridge::AyuSetDownloadBoostLevel(level);
+	QJsonObject out;
+	out[u"level"_q] = FlutterBridge::AyuDownloadBoostLevel();
+	PostJsonEvent("download_boost_state", ToUtf8Json(out));
+}
+
+void ResetSettingsBridgeStateImpl() {
+	for (auto &[idx, entry] : gProxyChecks) {
+		if (entry) {
+			entry->finished = true;
+			MTP::ResetProxyCheckers(entry->v4, entry->v6);
+		}
+	}
+	gProxyChecks.clear();
+	gSensitiveContentLifetime.destroy();
+	gPasskeysLifetime.destroy();
+	gBusinessLifetime.destroy();
+	gSpellcheckLifetime.destroy();
+	gDictLoader = nullptr;
+}
+
 } // namespace FlutterBridge::detail
 
 
 namespace FlutterBridge {
 
 using detail::TryController;
+
+void ResetSettingsAndAuthBridgeState() {
+	detail::ResetSettingsBridgeStateImpl();
+	detail::ResetAuthBridgeStateImpl();
+}
 
 void DispatchUpdateProfile(std::string jsonUtf8) {
 	DispatchOnQtMain([jsonUtf8 = std::move(jsonUtf8)] {

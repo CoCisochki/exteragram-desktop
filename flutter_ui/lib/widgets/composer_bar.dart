@@ -121,10 +121,20 @@ class _ComposerBarState extends State<ComposerBar> {
   String _lastInlineQueryKey = '';
   bool _inlinePopupActive = false;
 
+  Timer? _spellcheckTimer;
+  String _spellcheckWord = '';
+  int _spellcheckStart = -1;
+  int _spellcheckEnd = -1;
+  List<String> _spellcheckSuggestions = const <String>[];
+  String _dismissedSpellcheckWord = '';
+  bool _spellcheckMisspelled = false;
+
   @override
   void initState() {
     super.initState();
     widget.controller.addListener(_onControllerChangedForInline);
+    widget.store?.spellcheckSuggestionsNotifier
+        .addListener(_onSpellcheckSuggestions);
     _syncSlowmodeFromPeerInfo(force: true);
   }
 
@@ -134,6 +144,12 @@ class _ComposerBarState extends State<ComposerBar> {
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.removeListener(_onControllerChangedForInline);
       widget.controller.addListener(_onControllerChangedForInline);
+    }
+    if (oldWidget.store != widget.store) {
+      oldWidget.store?.spellcheckSuggestionsNotifier
+          .removeListener(_onSpellcheckSuggestions);
+      widget.store?.spellcheckSuggestionsNotifier
+          .addListener(_onSpellcheckSuggestions);
     }
     final nextPeerId =
         widget.peerInfo?.peerId ?? widget.store?.activePeerId ?? 0;
@@ -145,6 +161,10 @@ class _ComposerBarState extends State<ComposerBar> {
       _lastInlineQueryKey = '';
       _inlinePopupActive = false;
       _inlineDebounceTimer?.cancel();
+      _spellcheckTimer?.cancel();
+      _spellcheckWord = '';
+      _spellcheckSuggestions = const <String>[];
+      _spellcheckMisspelled = false;
       widget.store?.clearInlineBotResults();
     }
     _syncSlowmodeFromPeerInfo(
@@ -157,8 +177,11 @@ class _ComposerBarState extends State<ComposerBar> {
   @override
   void dispose() {
     widget.controller.removeListener(_onControllerChangedForInline);
+    widget.store?.spellcheckSuggestionsNotifier
+        .removeListener(_onSpellcheckSuggestions);
     _slowmodeTimer?.cancel();
     _inlineDebounceTimer?.cancel();
+    _spellcheckTimer?.cancel();
     super.dispose();
   }
 
@@ -225,7 +248,288 @@ class _ComposerBarState extends State<ComposerBar> {
     }
   }
 
+  static final RegExp _kSpellWordChar = RegExp(r"[A-Za-zÀ-ÖØ-öø-ÿА-Яа-яЁё'-]");
+
+  void _onSpellcheckSuggestions() {
+    if (!mounted) {
+      return;
+    }
+    final payload = widget.store?.spellcheckSuggestionsNotifier.value;
+    if (payload == null) {
+      return;
+    }
+    final word = (payload['word'] as String? ?? '').trim();
+    if (word.isEmpty || word != _spellcheckWord) {
+      return;
+    }
+    final correct = payload['correct'] as bool? ?? true;
+    final misspelled = (payload['misspelled'] as bool?) ?? !correct;
+    final rawList = payload['suggestions'] as List<dynamic>? ?? const [];
+    final suggestions = rawList
+        .map((e) => e.toString().trim())
+        .where((s) => s.isNotEmpty)
+        .take(5)
+        .toList(growable: false);
+    if (!misspelled) {
+      if (_spellcheckMisspelled || _spellcheckSuggestions.isNotEmpty) {
+        setState(() {
+          _spellcheckMisspelled = false;
+          _spellcheckSuggestions = const <String>[];
+        });
+      }
+      return;
+    }
+    setState(() {
+      _spellcheckMisspelled = true;
+      _spellcheckSuggestions = suggestions;
+    });
+  }
+
+  void _scheduleSpellcheck() {
+    final store = widget.store;
+    if (store == null || !store.coreSettings.spellcheckerEnabled) {
+      if (_spellcheckMisspelled || _spellcheckSuggestions.isNotEmpty) {
+        setState(() {
+          _spellcheckMisspelled = false;
+          _spellcheckSuggestions = const <String>[];
+        });
+      }
+      return;
+    }
+    final value = widget.controller.value;
+    final text = value.text;
+    final cursor = value.selection.baseOffset;
+    if (text.isEmpty || cursor <= 0 || cursor > text.length) {
+      _spellcheckTimer?.cancel();
+      if (_spellcheckMisspelled) {
+        setState(() {
+          _spellcheckMisspelled = false;
+          _spellcheckSuggestions = const <String>[];
+        });
+      }
+      return;
+    }
+
+    var probe = cursor - 1;
+    // If user just typed whitespace/punctuation, inspect the finished word before it.
+    if (!_kSpellWordChar.hasMatch(text[probe])) {
+      while (probe >= 0 && !_kSpellWordChar.hasMatch(text[probe])) {
+        probe--;
+      }
+    }
+    if (probe < 0) {
+      return;
+    }
+    var start = probe;
+    while (start > 0 && _kSpellWordChar.hasMatch(text[start - 1])) {
+      start--;
+    }
+    var end = probe + 1;
+    while (end < text.length && _kSpellWordChar.hasMatch(text[end])) {
+      end++;
+    }
+    if (start > 0 &&
+        (text[start - 1] == '@' ||
+            text[start - 1] == '/' ||
+            text[start - 1] == '#')) {
+      return;
+    }
+    final word = text.substring(start, end);
+    if (word.length < 3 || word == _dismissedSpellcheckWord) {
+      if (_spellcheckMisspelled) {
+        setState(() {
+          _spellcheckMisspelled = false;
+          _spellcheckSuggestions = const <String>[];
+        });
+      }
+      return;
+    }
+    if (word == _spellcheckWord && start == _spellcheckStart) {
+      return;
+    }
+    _spellcheckWord = word;
+    _spellcheckStart = start;
+    _spellcheckEnd = end;
+    _spellcheckMisspelled = false;
+    _spellcheckSuggestions = const <String>[];
+    _spellcheckTimer?.cancel();
+    _spellcheckTimer = Timer(const Duration(milliseconds: 350), () {
+      if (!mounted) {
+        return;
+      }
+      store.spellcheckAction(<String, dynamic>{
+        'action': 'check_word',
+        'word': word,
+      });
+    });
+  }
+
+  void _replaceSpellcheckWord(String replacement) {
+    final text = widget.controller.text;
+    if (_spellcheckStart < 0 ||
+        _spellcheckEnd > text.length ||
+        _spellcheckStart >= _spellcheckEnd) {
+      return;
+    }
+    if (text.substring(_spellcheckStart, _spellcheckEnd) != _spellcheckWord) {
+      return;
+    }
+    final nextText = text.replaceRange(
+      _spellcheckStart,
+      _spellcheckEnd,
+      replacement,
+    );
+    final nextOffset = _spellcheckStart + replacement.length;
+    widget.controller.value = TextEditingValue(
+      text: nextText,
+      selection: TextSelection.collapsed(offset: nextOffset),
+    );
+    setState(() {
+      _spellcheckMisspelled = false;
+      _spellcheckSuggestions = const <String>[];
+      _spellcheckWord = '';
+    });
+    widget.focusNode.requestFocus();
+  }
+
+  Widget _buildSpellcheckBar(ExteraPalette p, {required bool floating}) {
+    if (!_spellcheckMisspelled ||
+        _spellcheckWord.isEmpty ||
+        !(widget.store?.coreSettings.spellcheckerEnabled ?? false)) {
+      return const SizedBox.shrink();
+    }
+    final ff = ExteraTypography.fontFamily(widget.config.fontMode);
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        floating ? 14 : 10,
+        0,
+        floating ? 14 : 10,
+        6,
+      ),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: p.composerBg.withValues(alpha: 0.94),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: p.divider),
+        ),
+        child: Row(
+          children: <Widget>[
+            SolarIcon('edit', size: 13, color: p.danger),
+            const SizedBox(width: 6),
+            Text(
+              _spellcheckWord,
+              style: TextStyle(
+                color: p.danger,
+                fontSize: 12.0,
+                fontWeight: FontWeight.w600,
+                decoration: TextDecoration.underline,
+                decorationStyle: TextDecorationStyle.wavy,
+                fontFamily: ff,
+                fontFamilyFallback: ExteraTypography.fallbackChain,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: <Widget>[
+                    for (final s in _spellcheckSuggestions) ...<Widget>[
+                      MouseRegion(
+                        cursor: SystemMouseCursors.click,
+                        child: GestureDetector(
+                          onTap: () => _replaceSpellcheckWord(s),
+                          child: Container(
+                            margin: const EdgeInsets.only(right: 6),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: p.accentSoft,
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              s,
+                              style: TextStyle(
+                                color: p.accent,
+                                fontSize: 12.0,
+                                fontWeight: FontWeight.w500,
+                                fontFamily: ff,
+                                fontFamilyFallback:
+                                    ExteraTypography.fallbackChain,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                    MouseRegion(
+                      cursor: SystemMouseCursors.click,
+                      child: GestureDetector(
+                        onTap: () {
+                          final word = _spellcheckWord;
+                          widget.store?.spellcheckAction(<String, dynamic>{
+                            'action': 'add_word',
+                            'word': word,
+                          });
+                          setState(() {
+                            _dismissedSpellcheckWord = word;
+                            _spellcheckMisspelled = false;
+                            _spellcheckSuggestions = const <String>[];
+                          });
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: p.hoverRow,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            'Add',
+                            style: TextStyle(
+                              color: p.textSecondary,
+                              fontSize: 11.4,
+                              fontWeight: FontWeight.w500,
+                              fontFamily: ff,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: 4),
+            MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: GestureDetector(
+                onTap: () => setState(() {
+                  _dismissedSpellcheckWord = _spellcheckWord;
+                  _spellcheckMisspelled = false;
+                  _spellcheckSuggestions = const <String>[];
+                }),
+                child: Padding(
+                  padding: const EdgeInsets.all(2),
+                  child: SolarIcon('close', size: 13, color: p.textSecondary),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   void _onControllerChangedForInline() {
+    _scheduleSpellcheck();
     final store = widget.store;
     final peerId = widget.peerInfo?.peerId ?? store?.activePeerId ?? 0;
     if (store == null || peerId == 0 || widget.editingMessage != null) {
@@ -750,7 +1054,9 @@ class _ComposerBarState extends State<ComposerBar> {
       onCancelReply: widget.onCancelReply,
       onCancelEdit: widget.onCancelEdit,
       onSend: _handleSend,
-      onPasteImage: widget.onPasteImage,
+      onPasteImage: widget.store != null
+          ? widget.store!.pasteClipboardRich
+          : widget.onPasteImage,
       onTyping: widget.onTyping,
       onFormatWrap: _applyWrapFormat,
       onFormatQuote: _applyQuoteFormat,
@@ -1577,6 +1883,18 @@ class _ComposerBarState extends State<ComposerBar> {
           )
         : coreBar;
 
+    final Widget withSpellcheck = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        _buildSpellcheckBar(
+          p,
+          floating: config.composerStyle != ComposerStyle.classic,
+        ),
+        withReplyKb,
+      ],
+    );
+
     final hasModifiers = (_slowmodeRemaining > 0 && widget.editingMessage == null) ||
         widget.disableWebPreview ||
         widget.invertMedia;
@@ -1600,10 +1918,10 @@ class _ComposerBarState extends State<ComposerBar> {
                     ? () => widget.onToggleInvertMedia!(false)
                     : null,
               ),
-              withReplyKb,
+              withSpellcheck,
             ],
           )
-        : withReplyKb;
+        : withSpellcheck;
 
     return ValueListenableBuilder<TextEditingValue>(
       valueListenable: widget.controller,

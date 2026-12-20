@@ -100,6 +100,26 @@ class ChatStore extends ChangeNotifier {
       ValueNotifier<Map<String, dynamic>?>(null);
   final ValueNotifier<Map<String, dynamic>?> economyActionNotifier =
       ValueNotifier<Map<String, dynamic>?>(null);
+  final ValueNotifier<Map<String, dynamic>?> openChatTargetNotifier =
+      ValueNotifier<Map<String, dynamic>?>(null);
+  final ValueNotifier<Map<String, dynamic>?> clipboardPasteNotifier =
+      ValueNotifier<Map<String, dynamic>?>(null);
+  final ValueNotifier<Map<String, dynamic>?> businessActionNotifier =
+      ValueNotifier<Map<String, dynamic>?>(null);
+  final ValueNotifier<Map<String, dynamic>?> spellcheckSuggestionsNotifier =
+      ValueNotifier<Map<String, dynamic>?>(null);
+  final ValueNotifier<Map<String, dynamic>?> ayuDbActionNotifier =
+      ValueNotifier<Map<String, dynamic>?>(null);
+  final ValueNotifier<Map<String, dynamic>?> securityActionNotifier =
+      ValueNotifier<Map<String, dynamic>?>(null);
+  final ValueNotifier<Map<String, dynamic>?> savePathPickedNotifier =
+      ValueNotifier<Map<String, dynamic>?>(null);
+  final ValueNotifier<Map<String, dynamic>?> mediaSavedNotifier =
+      ValueNotifier<Map<String, dynamic>?>(null);
+  final ValueNotifier<Map<String, dynamic>?> textFileLoadedNotifier =
+      ValueNotifier<Map<String, dynamic>?>(null);
+  final ValueNotifier<Map<String, dynamic>?> textFileSavedNotifier =
+      ValueNotifier<Map<String, dynamic>?>(null);
 
   final Map<int, ValueNotifier<int>> _avatarNotifiers =
       <int, ValueNotifier<int>>{};
@@ -168,9 +188,10 @@ class ChatStore extends ChangeNotifier {
   ExteraThemeMode get lastDarkTheme => _lastDarkTheme;
   ExteraThemeMode _lastDarkTheme = ExteraThemeMode.darkBlue;
 
-  ExteraPalette get palette => ExteraPalette.of(
+  ExteraPalette get palette => ExteraPalette.resolve(
         _config.themeMode,
         monetSeedIndex: _config.monetSeedIndex,
+        customColors: _config.customThemeColors,
       );
 
   SessionState _session = const SessionState.initial();
@@ -749,6 +770,53 @@ class ChatStore extends ChangeNotifier {
   AyuStats _ayuStats = const AyuStats.empty();
   AyuStats get ayuStats => _ayuStats;
 
+  bool _isWindowMaximized = false;
+  bool get isWindowMaximized => _isWindowMaximized;
+
+  int _popoutPeerId = 0;
+  int get popoutPeerId => _popoutPeerId;
+
+  InstantViewPage _instantViewPage = const InstantViewPage.empty();
+  InstantViewPage get instantViewPage => _instantViewPage;
+
+  ExportProgressState _dataExportProgress = const ExportProgressState.idle();
+  ExportProgressState get dataExportProgress => _dataExportProgress;
+
+  StorageStatsData _detailedStorageStats = const StorageStatsData.empty();
+  StorageStatsData get detailedStorageStats => _detailedStorageStats;
+
+  final Map<int, ProxyPingResult> _proxyPingResults =
+      <int, ProxyPingResult>{};
+  Map<int, ProxyPingResult> get proxyPingResults =>
+      Map<int, ProxyPingResult>.unmodifiable(_proxyPingResults);
+
+  List<ConnectedWebsiteItem> _connectedWebsites =
+      const <ConnectedWebsiteItem>[];
+  List<ConnectedWebsiteItem> get connectedWebsites => _connectedWebsites;
+
+  SensitiveContentState _sensitiveContentState =
+      const SensitiveContentState.initial();
+  SensitiveContentState get sensitiveContentState => _sensitiveContentState;
+
+  GlobalPrivacyState _globalPrivacyState = const GlobalPrivacyState.initial();
+  GlobalPrivacyState get globalPrivacyState => _globalPrivacyState;
+
+  PasskeysStateData _passkeysState = const PasskeysStateData.initial();
+  PasskeysStateData get passkeysState => _passkeysState;
+
+  BusinessStateData _businessState = const BusinessStateData.initial();
+  BusinessStateData get businessState => _businessState;
+
+  SpellcheckStateData _spellcheckState = const SpellcheckStateData.initial();
+  SpellcheckStateData get spellcheckState => _spellcheckState;
+
+  List<HotkeyItem> _hotkeysList = const <HotkeyItem>[];
+  List<HotkeyItem> get hotkeysList => _hotkeysList;
+
+  List<AyuPeerOverrideItem> _ayuPeerOverrides =
+      const <AyuPeerOverrideItem>[];
+  List<AyuPeerOverrideItem> get ayuPeerOverrides => _ayuPeerOverrides;
+
   final Map<String, List<EditHistoryEntry>> _editHistory =
       <String, List<EditHistoryEntry>>{};
   List<EditHistoryEntry> editHistoryFor(int peerId, int msgId) =>
@@ -851,6 +919,9 @@ class ChatStore extends ChangeNotifier {
       'dontSendTyping': _config.ayuDontSendTyping,
       'dontSendOnline': _config.ayuDontSendOnline,
       'offlineAfterSend': _config.ayuOfflineAfterSend,
+      'dontReadStories': _config.ayuDontReadStories,
+      'dontIncrementViews': _config.ayuDontIncrementViews,
+      'streamerMode': _config.ayuStreamerMode,
     });
   }
 
@@ -1563,6 +1634,7 @@ class ChatStore extends ChangeNotifier {
         break;
       case 'storage_stats':
         _storageStats = StorageStatsInfo.fromJson(event.payload);
+        _detailedStorageStats = StorageStatsData.fromJson(event.payload);
         notifyListeners();
         break;
       case 'languages_list':
@@ -2562,6 +2634,167 @@ class ChatStore extends ChangeNotifier {
         _lastWebappEvent = Map<String, dynamic>.unmodifiable(event.payload);
         notifyListeners();
         break;
+      case 'instant_view':
+        _instantViewPage = InstantViewPage.fromJson(event.payload);
+        notifyListeners();
+        break;
+      case 'export_progress':
+        _dataExportProgress = ExportProgressState.fromJson(event.payload);
+        notifyListeners();
+        break;
+      case 'window_state':
+        _isWindowMaximized = (event.payload['maximized'] as bool?) ??
+            (event.payload['isMaximized'] as bool?) ??
+            _isWindowMaximized;
+        _notifyShell();
+        break;
+      case 'clipboard_paste_result':
+        clipboardPasteNotifier.value =
+            Map<String, dynamic>.unmodifiable(event.payload);
+        notifyListeners();
+        break;
+      case 'open_chat_target':
+        openChatTargetNotifier.value =
+            Map<String, dynamic>.unmodifiable(event.payload);
+        notifyListeners();
+        break;
+      case 'proxy_ping':
+        final rawResults = event.payload['results'];
+        if (rawResults is List) {
+          for (final item in rawResults) {
+            if (item is Map<String, dynamic>) {
+              final parsed = ProxyPingResult.fromJson(item);
+              if (parsed.index >= 0) {
+                _proxyPingResults[parsed.index] = parsed;
+              }
+            }
+          }
+        } else {
+          final parsed = ProxyPingResult.fromJson(event.payload);
+          if (parsed.index >= 0) {
+            _proxyPingResults[parsed.index] = parsed;
+          }
+        }
+        notifyListeners();
+        break;
+      case 'websites_state':
+        final raw = event.payload['websites'] as List<dynamic>? ??
+            event.payload['items'] as List<dynamic>? ??
+            const [];
+        _connectedWebsites = raw
+            .whereType<Map<String, dynamic>>()
+            .map(ConnectedWebsiteItem.fromJson)
+            .toList(growable: false);
+        notifyListeners();
+        break;
+      case 'sensitive_content_state':
+        _sensitiveContentState =
+            SensitiveContentState.fromJson(event.payload);
+        notifyListeners();
+        break;
+      case 'global_privacy_state':
+        _globalPrivacyState = GlobalPrivacyState.fromJson(event.payload);
+        notifyListeners();
+        break;
+      case 'passkeys_state':
+        _passkeysState = PasskeysStateData.fromJson(event.payload);
+        notifyListeners();
+        break;
+      case 'business_state':
+        _businessState = BusinessStateData.fromJson(event.payload);
+        notifyListeners();
+        break;
+      case 'business_action_result':
+        businessActionNotifier.value =
+            Map<String, dynamic>.unmodifiable(event.payload);
+        if (!(event.payload['ok'] as bool? ?? true)) {
+          final err = event.payload['error'] as String? ?? '';
+          if (err.isNotEmpty) {
+            showToast(err);
+          }
+        }
+        notifyListeners();
+        break;
+      case 'spellcheck_state':
+        _spellcheckState = SpellcheckStateData.fromJson(event.payload);
+        notifyListeners();
+        break;
+      case 'spellcheck_suggestions':
+        spellcheckSuggestionsNotifier.value =
+            Map<String, dynamic>.unmodifiable(event.payload);
+        notifyListeners();
+        break;
+      case 'hotkeys_state':
+        final raw = event.payload['shortcuts'] as List<dynamic>? ??
+            event.payload['hotkeys'] as List<dynamic>? ??
+            event.payload['items'] as List<dynamic>? ??
+            const [];
+        _hotkeysList = raw
+            .whereType<Map<String, dynamic>>()
+            .map(HotkeyItem.fromJson)
+            .toList(growable: false);
+        notifyListeners();
+        break;
+      case 'ayu_db_result':
+        ayuDbActionNotifier.value =
+            Map<String, dynamic>.unmodifiable(event.payload);
+        if (!(event.payload['ok'] as bool? ?? true)) {
+          final err = event.payload['error'] as String? ?? '';
+          if (err.isNotEmpty) {
+            showToast(err);
+          }
+        }
+        notifyListeners();
+        break;
+      case 'ayu_peer_overrides':
+        final raw = event.payload['overrides'] as List<dynamic>? ??
+            event.payload['items'] as List<dynamic>? ??
+            const [];
+        _ayuPeerOverrides = raw
+            .whereType<Map<String, dynamic>>()
+            .map(AyuPeerOverrideItem.fromJson)
+            .toList(growable: false);
+        notifyListeners();
+        break;
+      case 'save_path_picked':
+        savePathPickedNotifier.value =
+            Map<String, dynamic>.unmodifiable(event.payload);
+        notifyListeners();
+        break;
+      case 'text_file_loaded':
+        textFileLoadedNotifier.value =
+            Map<String, dynamic>.unmodifiable(event.payload);
+        notifyListeners();
+        break;
+      case 'text_file_saved':
+        textFileSavedNotifier.value =
+            Map<String, dynamic>.unmodifiable(event.payload);
+        notifyListeners();
+        break;
+      case 'security_action_result':
+        securityActionNotifier.value =
+            Map<String, dynamic>.unmodifiable(event.payload);
+        if (!(event.payload['ok'] as bool? ?? true)) {
+          final err = event.payload['error'] as String? ?? '';
+          if (err.isNotEmpty) {
+            showToast(err);
+          }
+        }
+        notifyListeners();
+        break;
+      case 'media_saved_result':
+        mediaSavedNotifier.value =
+            Map<String, dynamic>.unmodifiable(event.payload);
+        if (event.payload['ok'] as bool? ?? false) {
+          showToast('Saved to disk');
+        } else {
+          final err = event.payload['error'] as String? ?? '';
+          if (err.isNotEmpty) {
+            showToast(err);
+          }
+        }
+        notifyListeners();
+        break;
     }
   }
 
@@ -2794,6 +3027,16 @@ class ChatStore extends ChangeNotifier {
     starGiftActionNotifier.dispose();
     starsWithdrawalNotifier.dispose();
     economyActionNotifier.dispose();
+    openChatTargetNotifier.dispose();
+    clipboardPasteNotifier.dispose();
+    businessActionNotifier.dispose();
+    spellcheckSuggestionsNotifier.dispose();
+    ayuDbActionNotifier.dispose();
+    securityActionNotifier.dispose();
+    savePathPickedNotifier.dispose();
+    mediaSavedNotifier.dispose();
+    textFileLoadedNotifier.dispose();
+    textFileSavedNotifier.dispose();
     _config.saveSync();
     _jsonSub?.cancel();
     _mediaSub?.cancel();

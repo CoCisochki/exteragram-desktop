@@ -773,4 +773,129 @@ class ExteraPalette {
       danger: const Color(0xFFE6555E),
     );
   }
+
+  static ExteraPalette resolve(
+    ExteraThemeMode mode, {
+    int monetSeedIndex = 0,
+    Map<String, int> customColors = const <String, int>{},
+  }) {
+    final base = of(mode, monetSeedIndex: monetSeedIndex);
+    if (customColors.isEmpty) {
+      return base;
+    }
+
+    Color? colorFor(String key) {
+      final raw = customColors[key];
+      return raw != null ? Color(raw & 0xFFFFFFFF) : null;
+    }
+
+    final windowBg = colorFor('windowBg') ?? base.windowBg;
+    final brightness = colorFor('windowBg') != null
+        ? (windowBg.computeLuminance() < 0.45
+            ? Brightness.dark
+            : Brightness.light)
+        : base.brightness;
+    final isDarkResolved = brightness == Brightness.dark;
+    final chatCanvas = colorFor('chatBg') ?? base.chatCanvas;
+    final panelBg = colorFor('panelBg');
+    final glassSurface = colorFor('glassSurface');
+    final headerBg = panelBg ?? glassSurface ?? base.headerBg;
+    final composerBg = panelBg ?? glassSurface ?? base.composerBg;
+    final elevatedBg = panelBg ??
+        (glassSurface != null
+            ? Color.alphaBlend(glassSurface.withValues(alpha: 0.45), windowBg)
+            : base.elevatedBg);
+    final inBubble = colorFor('bubbleIn') ?? base.inBubble;
+    final outBubbleRaw = colorFor('bubbleOut');
+    final outBubble = outBubbleRaw ?? base.outBubble;
+    final textPrimary = colorFor('textPrimary') ?? base.textPrimary;
+    final textSecondary = colorFor('textSecondary') ?? base.textSecondary;
+    final accent = colorFor('accent') ?? base.accent;
+    final accentChanged = colorFor('accent') != null;
+
+    final outLuminance = outBubble.computeLuminance();
+    final outText = outBubbleRaw != null
+        ? (outLuminance > 0.48 ? const Color(0xFF1A1D21) : const Color(0xFFFAFAFA))
+        : base.outText;
+    final outTime = outBubbleRaw != null
+        ? outText.withValues(alpha: 0.72)
+        : base.outTime;
+    final serviceBg = glassSurface ?? base.serviceBg;
+    final serviceText = glassSurface != null
+        ? (serviceBg.computeLuminance() > 0.48
+            ? const Color(0xFF282B30)
+            : const Color(0xFFFFFFFF))
+        : base.serviceText;
+
+    return ExteraPalette(
+      mode: base.mode,
+      brightness: brightness,
+      windowBg: windowBg,
+      settingsCanvas: colorFor('windowBg') != null
+          ? (isDarkResolved
+              ? Color.lerp(windowBg, Colors.black, 0.28)!
+              : Color.lerp(windowBg, const Color(0xFFE9EDF2), 0.55)!)
+          : base.settingsCanvas,
+      settingsCard: colorFor('windowBg') != null ? windowBg : base.settingsCard,
+      railBg: colorFor('windowBg') != null
+          ? (isDarkResolved
+              ? Color.lerp(windowBg, Colors.black, 0.14)!
+              : Color.lerp(windowBg, const Color(0xFFEFF2F6), 0.65)!)
+          : base.railBg,
+      railActiveBg: panelBg ??
+          (accentChanged
+              ? accent.withValues(alpha: 0.16)
+              : base.railActiveBg),
+      headerBg: headerBg,
+      composerBg: composerBg,
+      searchBg: panelBg ?? base.searchBg,
+      cardBg: colorFor('windowBg') != null ? windowBg : base.cardBg,
+      elevatedBg: elevatedBg,
+      chatCanvas: chatCanvas,
+      wallpaperColors: colorFor('chatBg') != null
+          ? <Color>[
+              chatCanvas,
+              Color.lerp(chatCanvas, accent, 0.14)!,
+              Color.lerp(chatCanvas, windowBg, 0.35)!,
+              Color.lerp(chatCanvas, Colors.black, isDarkResolved ? 0.22 : 0.06)!,
+            ]
+          : base.wallpaperColors,
+      inBubble: inBubble,
+      outBubble: outBubble,
+      outBubbleGradientTop:
+          outBubbleRaw != null ? null : base.outBubbleGradientTop,
+      serviceBg: serviceBg,
+      serviceText: serviceText,
+      selectedRowSoft:
+          accentChanged ? accent.withValues(alpha: 0.14) : base.selectedRowSoft,
+      selectedRowSolid: accentChanged ? accent : base.selectedRowSolid,
+      hoverRow: base.hoverRow,
+      pinnedRow: base.pinnedRow,
+      divider: colorFor('windowBg') != null
+          ? (isDarkResolved
+              ? const Color(0x24FFFFFF)
+              : const Color(0x18000000))
+          : base.divider,
+      hairlineGlare: base.hairlineGlare,
+      textPrimary: textPrimary,
+      textSecondary: textSecondary,
+      textMuted: colorFor('textSecondary') != null
+          ? textSecondary.withValues(alpha: 0.78)
+          : base.textMuted,
+      inTime: colorFor('textSecondary') != null
+          ? textSecondary.withValues(alpha: 0.85)
+          : base.inTime,
+      outTime: outTime,
+      outCheck: outBubbleRaw != null ? outText.withValues(alpha: 0.88) : base.outCheck,
+      outText: outText,
+      inReplyLine: accentChanged ? accent : base.inReplyLine,
+      outReplyLine: outBubbleRaw != null ? outText : base.outReplyLine,
+      accent: accent,
+      accentSoft: accentChanged ? accent.withValues(alpha: 0.18) : base.accentSoft,
+      unreadBadge: accentChanged ? accent : base.unreadBadge,
+      mutedBadge: base.mutedBadge,
+      onlineDot: accentChanged ? accent : base.onlineDot,
+      danger: base.danger,
+    );
+  }
 }

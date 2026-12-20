@@ -10,11 +10,15 @@ class CsdWindowFrame extends StatelessWidget {
     required this.bridge,
     required this.palette,
     required this.child,
+    this.isMaximized = false,
+    this.cornerRadius = 10.0,
   });
 
   final NativeBridge bridge;
   final ExteraPalette palette;
   final Widget child;
+  final bool isMaximized;
+  final double cornerRadius;
 
   static const double _edgeThickness = 6.0;
   static const double _cornerSize = 12.0;
@@ -54,78 +58,88 @@ class CsdWindowFrame extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ColoredBox(
+    final radius = isMaximized ? 0.0 : cornerRadius;
+    final content = ColoredBox(
       color: palette.windowBg,
       child: Stack(
         fit: StackFit.expand,
         children: <Widget>[
           child,
-          _buildResizeZone(
-            edge: 1,
-            cursor: SystemMouseCursors.resizeUp,
-            top: 0,
-            left: _cornerSize,
-            right: _cornerSize,
-            height: _edgeThickness,
-          ),
-          _buildResizeZone(
-            edge: 6,
-            cursor: SystemMouseCursors.resizeDown,
-            bottom: 0,
-            left: _cornerSize,
-            right: _cornerSize,
-            height: _edgeThickness,
-          ),
-          _buildResizeZone(
-            edge: 3,
-            cursor: SystemMouseCursors.resizeLeft,
-            top: _cornerSize,
-            bottom: _cornerSize,
-            left: 0,
-            width: _edgeThickness,
-          ),
-          _buildResizeZone(
-            edge: 4,
-            cursor: SystemMouseCursors.resizeRight,
-            top: _cornerSize,
-            bottom: _cornerSize,
-            right: 0,
-            width: _edgeThickness,
-          ),
-          _buildResizeZone(
-            edge: 0,
-            cursor: SystemMouseCursors.resizeUpLeft,
-            top: 0,
-            left: 0,
-            width: _cornerSize,
-            height: _cornerSize,
-          ),
-          _buildResizeZone(
-            edge: 2,
-            cursor: SystemMouseCursors.resizeUpRight,
-            top: 0,
-            right: 0,
-            width: _cornerSize,
-            height: _cornerSize,
-          ),
-          _buildResizeZone(
-            edge: 5,
-            cursor: SystemMouseCursors.resizeDownLeft,
-            bottom: 0,
-            left: 0,
-            width: _cornerSize,
-            height: _cornerSize,
-          ),
-          _buildResizeZone(
-            edge: 7,
-            cursor: SystemMouseCursors.resizeDownRight,
-            bottom: 0,
-            right: 0,
-            width: _cornerSize,
-            height: _cornerSize,
-          ),
+          if (!isMaximized) ...<Widget>[
+            _buildResizeZone(
+              edge: 1,
+              cursor: SystemMouseCursors.resizeUp,
+              top: 0,
+              left: _cornerSize,
+              right: _cornerSize,
+              height: _edgeThickness,
+            ),
+            _buildResizeZone(
+              edge: 6,
+              cursor: SystemMouseCursors.resizeDown,
+              bottom: 0,
+              left: _cornerSize,
+              right: _cornerSize,
+              height: _edgeThickness,
+            ),
+            _buildResizeZone(
+              edge: 3,
+              cursor: SystemMouseCursors.resizeLeft,
+              top: _cornerSize,
+              bottom: _cornerSize,
+              left: 0,
+              width: _edgeThickness,
+            ),
+            _buildResizeZone(
+              edge: 4,
+              cursor: SystemMouseCursors.resizeRight,
+              top: _cornerSize,
+              bottom: _cornerSize,
+              right: 0,
+              width: _edgeThickness,
+            ),
+            _buildResizeZone(
+              edge: 0,
+              cursor: SystemMouseCursors.resizeUpLeft,
+              top: 0,
+              left: 0,
+              width: _cornerSize,
+              height: _cornerSize,
+            ),
+            _buildResizeZone(
+              edge: 2,
+              cursor: SystemMouseCursors.resizeUpRight,
+              top: 0,
+              right: 0,
+              width: _cornerSize,
+              height: _cornerSize,
+            ),
+            _buildResizeZone(
+              edge: 5,
+              cursor: SystemMouseCursors.resizeDownLeft,
+              bottom: 0,
+              left: 0,
+              width: _cornerSize,
+              height: _cornerSize,
+            ),
+            _buildResizeZone(
+              edge: 7,
+              cursor: SystemMouseCursors.resizeDownRight,
+              bottom: 0,
+              right: 0,
+              width: _cornerSize,
+              height: _cornerSize,
+            ),
+          ],
         ],
       ),
+    );
+    if (radius <= 0.0) {
+      return content;
+    }
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(radius),
+      child: content,
     );
   }
 }

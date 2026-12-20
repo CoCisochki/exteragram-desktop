@@ -25,6 +25,9 @@ void CoreBridgeController::SetAyuSettings(const std::string &jsonUtf8) {
 	s.dontSendTyping = o.value(u"dontSendTyping"_q).toBool(true);
 	s.dontSendOnline = o.value(u"dontSendOnline"_q).toBool(true);
 	s.offlineAfterSend = o.value(u"offlineAfterSend"_q).toBool(true);
+	s.dontReadStories = o.value(u"dontReadStories"_q).toBool(true);
+	s.dontIncrementViews = o.value(u"dontIncrementViews"_q).toBool(true);
+	s.streamerMode = o.value(u"streamerMode"_q).toBool(false);
 	FlutterBridge::AyuUpdateSettings(s);
 	if (_session) {
 		_session->updates().updateOnline(Core::App().lastNonIdleTime());
@@ -63,6 +66,136 @@ void CoreBridgeController::ClearAyuMediaCache() {
 	FlutterBridge::AyuClearMediaCache();
 	GetAyuStats();
 	ScheduleHistoryEmit();
+}
+
+void CoreBridgeController::AyuDbAction(const std::string &jsonUtf8) {
+	const auto doc = QJsonDocument::fromJson(
+		QByteArray::fromStdString(jsonUtf8));
+	if (!doc.isObject()) {
+		return;
+	}
+	const auto o = doc.object();
+	const auto action = o.value(u"action"_q).toString();
+	const uint64_t acctId = _session ? _session->userId().bare : 0ULL;
+
+	const auto parsePeerId = [](const QJsonValue &v) -> uint64_t {
+		if (v.isString()) {
+			bool ok = false;
+			const auto val = v.toString().trimmed().toULongLong(&ok);
+			return ok ? val : 0ULL;
+		}
+		const auto n = v.toInteger(0);
+		return n > 0 ? static_cast<uint64_t>(n) : 0ULL;
+	};
+	const auto emitPeerOverrides = [&] {
+		QJsonArray arr;
+		for (const auto &ov : FlutterBridge::AyuListPeerOverrides(acctId)) {
+			QJsonObject entry;
+			entry[u"peerId"_q] = QString::number(
+				static_cast<qulonglong>(ov.peerId));
+			if (_session) {
+				if (const auto peer = _session->data().peerLoaded(PeerId(ov.peerId))) {
+					entry[u"peerTitle"_q] = peer->name();
+				}
+			}
+			entry[u"hidden"_q] = ov.hidden;
+			entry[u"customTitle"_q] = QString::fromStdString(ov.customTitle);
+			arr.append(entry);
+		}
+		QJsonObject out;
+		out[u"overrides"_q] = arr;
+		PostJsonEvent("ayu_peer_overrides", ToUtf8Json(out));
+	};
+
+	if (action == u"load_settings"_q) {
+		const auto s = FlutterBridge::AyuGetSettings();
+		QJsonObject out;
+		out[u"saveDeletedMessages"_q] = s.saveDeletedMessages;
+		out[u"saveDeletedMedia"_q] = s.saveDeletedMedia;
+		out[u"mediaCacheAuto"_q] = s.mediaCacheAuto;
+		out[u"mediaCacheAutoGroups"_q] = s.mediaCacheAutoGroups;
+		out[u"mediaQuotaMb"_q] = s.mediaQuotaMb;
+		out[u"saveEditHistory"_q] = s.saveEditHistory;
+		out[u"ghostEnabled"_q] = s.ghostEnabled;
+		out[u"dontReadMessages"_q] = s.dontReadMessages;
+		out[u"readOnSendReply"_q] = s.readOnSendReply;
+		out[u"dontSendTyping"_q] = s.dontSendTyping;
+		out[u"dontSendOnline"_q] = s.dontSendOnline;
+		out[u"offlineAfterSend"_q] = s.offlineAfterSend;
+		out[u"dontReadStories"_q] = s.dontReadStories;
+		out[u"dontIncrementViews"_q] = s.dontIncrementViews;
+		out[u"streamerMode"_q] = s.streamerMode;
+		out[u"downloadBoostLevel"_q] = FlutterBridge::AyuDownloadBoostLevel();
+		PostJsonEvent("ayu_settings", ToUtf8Json(out));
+	} else if (action == u"vacuum"_q) {
+		const bool ok = FlutterBridge::AyuVacuum();
+		GetAyuStats();
+		QJsonObject res;
+		res[u"action"_q] = action;
+		res[u"ok"_q] = ok;
+		res[u"error"_q] = ok ? QString() : u"Database vacuum failed"_q;
+		PostJsonEvent("ayu_db_result", ToUtf8Json(res));
+	} else if (action == u"export"_q) {
+		const auto path = o.value(u"path"_q).toString().trimmed();
+		std::string err;
+		const bool ok = FlutterBridge::AyuExportDb(path.toStdString(), &err);
+		QJsonObject res;
+		res[u"action"_q] = action;
+		res[u"ok"_q] = ok;
+		res[u"path"_q] = path;
+		res[u"error"_q] = QString::fromStdString(err);
+		PostJsonEvent("ayu_db_result", ToUtf8Json(res));
+	} else if (action == u"clear_media_cache"_q) {
+		ClearAyuMediaCache();
+		QJsonObject res;
+		res[u"action"_q] = action;
+		res[u"ok"_q] = true;
+		PostJsonEvent("ayu_db_result", ToUtf8Json(res));
+	} else if (action == u"list_peer_overrides"_q) {
+		emitPeerOverrides();
+	} else if (action == u"set_peer_override"_q) {
+		const auto peerId = parsePeerId(o.value(u"peerId"_q));
+		if (peerId == 0) {
+			QJsonObject res;
+			res[u"action"_q] = action;
+			res[u"ok"_q] = false;
+			res[u"error"_q] = u"Invalid peerId"_q;
+			PostJsonEvent("ayu_db_result", ToUtf8Json(res));
+			return;
+		}
+		const bool hidden = o.value(u"hidden"_q).toBool(false);
+		const auto customTitle = o.value(u"customTitle"_q).toString().trimmed();
+		FlutterBridge::AyuSetPeerOverride(
+			acctId,
+			peerId,
+			hidden,
+			customTitle.toStdString());
+		ScheduleDialogsEmit();
+		emitPeerOverrides();
+		QJsonObject res;
+		res[u"action"_q] = action;
+		res[u"ok"_q] = true;
+		PostJsonEvent("ayu_db_result", ToUtf8Json(res));
+	} else if (action == u"clear_peer_override"_q) {
+		const auto peerId = parsePeerId(o.value(u"peerId"_q));
+		if (peerId != 0) {
+			FlutterBridge::AyuClearPeerOverride(acctId, peerId);
+			ScheduleDialogsEmit();
+		}
+		emitPeerOverrides();
+		QJsonObject res;
+		res[u"action"_q] = action;
+		res[u"ok"_q] = (peerId != 0);
+		PostJsonEvent("ayu_db_result", ToUtf8Json(res));
+	} else if (action == u"set_streamer_mode"_q) {
+		const bool enabled = o.value(u"enabled"_q).toBool(false);
+		FlutterBridge::AyuSetStreamerMode(enabled);
+		QJsonObject res;
+		res[u"action"_q] = action;
+		res[u"ok"_q] = true;
+		res[u"streamerMode"_q] = FlutterBridge::AyuIsStreamerMode();
+		PostJsonEvent("ayu_db_result", ToUtf8Json(res));
+	}
 }
 
 } // namespace FlutterBridge::detail
@@ -104,6 +237,14 @@ void DispatchClearAyuMediaCache() {
 	DispatchOnQtMain([] {
 		if (auto *c = TryController()) {
 			c->ClearAyuMediaCache();
+		}
+	});
+}
+
+void DispatchAyuDbAction(std::string jsonUtf8) {
+	DispatchOnQtMain([jsonUtf8 = std::move(jsonUtf8)] {
+		if (auto *c = TryController()) {
+			c->AyuDbAction(jsonUtf8);
 		}
 	});
 }

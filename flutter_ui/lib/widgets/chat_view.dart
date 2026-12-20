@@ -130,6 +130,7 @@ class _ChatViewState extends State<ChatView> {
   final Set<int> _translationBarDismissedPeers = <int>{};
   List<ChatMessage>? _memoServerPinnedRef;
   List<ChatMessage> _memoPinnedMessages = const <ChatMessage>[];
+  Map<String, dynamic>? _lastClipboardPastePayload;
 
   @override
   void initState() {
@@ -139,8 +140,32 @@ class _ChatViewState extends State<ChatView> {
     widget.store.addListener(_onStoreChanged);
     widget.store.closeEmojiPickerTick.addListener(_onCloseEmojiPickerTick);
     widget.store.jumpReadyNotifier.addListener(_onJumpReady);
+    widget.store.clipboardPasteNotifier.addListener(_onClipboardPaste);
     _lastObservedPeerId = widget.store.activePeerId;
     _syncEditingState(widget.store);
+  }
+
+  void _onClipboardPaste() {
+    if (!mounted) {
+      return;
+    }
+    final payload = widget.store.clipboardPasteNotifier.value;
+    if (payload == null || identical(payload, _lastClipboardPastePayload)) {
+      return;
+    }
+    _lastClipboardPastePayload = payload;
+    final kind = (payload['kind'] as String? ?? '').toLowerCase();
+    final rawPaths = payload['paths'] as List<dynamic>? ?? const <dynamic>[];
+    final paths = rawPaths
+        .whereType<String>()
+        .where((s) => s.trim().isNotEmpty)
+        .toList(growable: false);
+    if ((kind == 'files' || kind == 'image') && paths.isNotEmpty) {
+      widget.store.addPendingAttachments(paths);
+      setState(() => _attachmentPreviewOpen = true);
+    } else if (kind == 'none') {
+      widget.store.showToast('Clipboard has no files or images');
+    }
   }
 
   void _onJumpReady() {
@@ -264,9 +289,11 @@ class _ChatViewState extends State<ChatView> {
       oldWidget.store.removeListener(_onStoreChanged);
       oldWidget.store.closeEmojiPickerTick.removeListener(_onCloseEmojiPickerTick);
       oldWidget.store.jumpReadyNotifier.removeListener(_onJumpReady);
+      oldWidget.store.clipboardPasteNotifier.removeListener(_onClipboardPaste);
       widget.store.addListener(_onStoreChanged);
       widget.store.closeEmojiPickerTick.addListener(_onCloseEmojiPickerTick);
       widget.store.jumpReadyNotifier.addListener(_onJumpReady);
+      widget.store.clipboardPasteNotifier.addListener(_onClipboardPaste);
       _lastObservedPeerId = widget.store.activePeerId;
       _syncEditingState(widget.store);
     }
@@ -277,6 +304,7 @@ class _ChatViewState extends State<ChatView> {
     widget.store.removeListener(_onStoreChanged);
     widget.store.closeEmojiPickerTick.removeListener(_onCloseEmojiPickerTick);
     widget.store.jumpReadyNotifier.removeListener(_onJumpReady);
+    widget.store.clipboardPasteNotifier.removeListener(_onClipboardPaste);
     _initialHistoryTimer?.cancel();
     _highlightTimer?.cancel();
     _flushPendingDraft();
@@ -1335,11 +1363,13 @@ class _ChatViewState extends State<ChatView> {
     final targetId = messages[msgIndex].msgId;
     _flashHighlightMsg(targetId);
     final mountedCtx = _mountedMessageContexts[targetId];
+    final effectsEnabled = widget.store.coreSettings
+        .isAnimationEnabled(PowerSavingBits.chatEffects);
     if (mountedCtx != null && mountedCtx.mounted) {
       Scrollable.ensureVisible(
         mountedCtx,
         alignment: 0.5,
-        duration: const Duration(milliseconds: 180),
+        duration: Duration(milliseconds: effectsEnabled ? 180 : 0),
         curve: Curves.easeOutCubic,
       );
       return;
@@ -2124,12 +2154,21 @@ class _ChatViewState extends State<ChatView> {
           fit: StackFit.expand,
           children: <Widget>[
             Positioned.fill(
-              child: ChatWallpaper(
-                palette: p,
-                showPattern: config.showWallpaperPattern,
-                patternIntensity: config.wallpaperPatternIntensity,
-                presetId: config.wallpaperPresetId,
-                customWallpaperPath: config.customWallpaperPath,
+              child: Builder(
+                builder: (_) {
+                  final wp = _resolveWallpaperForPeer(
+                    config,
+                    store.coreSettings,
+                    store.activePeerId,
+                  );
+                  return ChatWallpaper(
+                    palette: p,
+                    showPattern: wp.showPattern,
+                    patternIntensity: wp.intensity,
+                    presetId: wp.presetId,
+                    customWallpaperPath: wp.customPath,
+                  );
+                },
               ),
             ),
             Column(
@@ -2377,7 +2416,9 @@ class _ChatViewState extends State<ChatView> {
         Positioned.fill(
           child: ChatWallpaper(
             palette: p,
-            showPattern: config.showWallpaperPattern,
+            showPattern: config.showWallpaperPattern &&
+                store.coreSettings
+                    .isAnimationEnabled(PowerSavingBits.chatBackground),
             patternIntensity: config.wallpaperPatternIntensity,
             presetId: config.wallpaperPresetId,
             customWallpaperPath: config.customWallpaperPath,
@@ -2418,6 +2459,7 @@ class _ChatViewState extends State<ChatView> {
                   palette: p,
                   visible: config.showWindowButtons &&
                       !(store.infoPanelOpen && store.peerInfo != null),
+                  isMaximized: store.isWindowMaximized,
                 ),
               ),
             ),
@@ -2753,6 +2795,13 @@ class _ChatHeaderChrome extends StatelessWidget {
           ),
         if (peerId != 0)
           const (
+            value: 'set_wallpaper',
+            label: 'Set Chat Wallpaper',
+            selected: false,
+            icon: 'palette',
+          ),
+        if (peerId != 0)
+          const (
             value: 'export_chat',
             label: 'Export Chat',
             selected: false,
@@ -2817,6 +2866,11 @@ class _ChatHeaderChrome extends StatelessWidget {
           showBoostsModal(buttonContext, store, peerId);
         }
         break;
+      case 'set_wallpaper':
+        if (peerId != 0) {
+          _showPerChatWallpaperDialog(buttonContext, store, peerId, peerTitle);
+        }
+        break;
       case 'export_chat':
         if (peerId != 0) {
           showChatExportModal(buttonContext, store, peerId, peerTitle);
@@ -2840,14 +2894,18 @@ class _ChatHeaderChrome extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
         if (config.showChatHeaderAvatar) ...<Widget>[
-          PeerAvatar(
-            size: avatarSize,
-            colorIndex: info.colorIndex,
-            initials: info.initials,
-            avatarCorners: config.avatarCorners,
-            store: store,
-            peerId: info.peerId,
-            hasAvatar: info.hasAvatar,
+          TickerMode(
+            enabled: store.coreSettings
+                .isAnimationEnabled(PowerSavingBits.chatUserpics),
+            child: PeerAvatar(
+              size: avatarSize,
+              colorIndex: info.colorIndex,
+              initials: info.initials,
+              avatarCorners: config.avatarCorners,
+              store: store,
+              peerId: info.peerId,
+              hasAvatar: info.hasAvatar,
+            ),
           ),
           SizedBox(width: compact ? 9 : 10),
         ],
@@ -2895,7 +2953,7 @@ class _ChatHeaderChrome extends StatelessWidget {
                       docId: info.emojiStatusDocId,
                       size: 16,
                       animate: store.coreSettings
-                          .isAnimationEnabled(PowerSavingBits.emojiChat),
+                          .isAnimationEnabled(PowerSavingBits.emojiStatus),
                     ),
                   ],
                   if (isMuted) ...<Widget>[
@@ -3001,6 +3059,7 @@ class _ChatHeaderChrome extends StatelessWidget {
             bridge: store.bridge,
             palette: p,
             visible: true,
+            isMaximized: store.isWindowMaximized,
           ),
         ],
       ],
@@ -3356,7 +3415,7 @@ class _ChatHeaderChrome extends StatelessWidget {
                                           size: 16,
                                           animate: store.coreSettings
                                               .isAnimationEnabled(
-                                                  PowerSavingBits.emojiChat),
+                                                  PowerSavingBits.emojiStatus),
                                         ),
                                       ],
                                       if (isMuted) ...<Widget>[
@@ -5139,9 +5198,11 @@ class _AlbumPhotoTile extends StatelessWidget {
       onForward: () => showForwardPickerDialog(context, store, message),
       onPin: () => store.pinMessage(message, unpin: isPinned),
       onReact: (emoji) => store.toggleReaction(message, emoji),
-      onTranslate: message.text.isNotEmpty
+      onTranslate: (store.coreSettings.translateButtonEnabled &&
+              message.text.isNotEmpty)
           ? () => store.translateMessage(message)
           : null,
+      onSaveToDownloads: () => saveMessageMediaWithPrompt(store, message),
       onEditHistory: message.editHistoryCount > 0
           ? () => showEditHistoryModal(context, store, message)
           : null,
@@ -6327,4 +6388,574 @@ Future<({int minDate, int maxDate, String label})?> _showSearchDatePickerDialog(
       );
     },
   );
+}
+
+({int presetId, String customPath, bool showPattern, double intensity})
+    _resolveWallpaperForPeer(
+  ExteraConfig config,
+  CoreSettingsState core,
+  int peerId,
+) {
+  final bgEffectsEnabled =
+      core.isAnimationEnabled(PowerSavingBits.chatBackground);
+  final raw = peerId != 0 ? config.perChatWallpapers[peerId] : null;
+  if (raw == null || raw.isEmpty) {
+    return (
+      presetId: config.wallpaperPresetId,
+      customPath: config.customWallpaperPath,
+      showPattern: config.showWallpaperPattern && bgEffectsEnabled,
+      intensity: config.wallpaperPatternIntensity,
+    );
+  }
+  final presetId = (raw['presetId'] as num?)?.toInt() ?? config.wallpaperPresetId;
+  final customPath =
+      (raw['customWallpaperPath'] as String?) ?? config.customWallpaperPath;
+  final showPattern =
+      (raw['showPattern'] as bool?) ?? config.showWallpaperPattern;
+  final intensity = (raw['patternIntensity'] as num?)?.toDouble() ??
+      config.wallpaperPatternIntensity;
+  return (
+    presetId: presetId,
+    customPath: customPath,
+    showPattern: showPattern && bgEffectsEnabled,
+    intensity: intensity.clamp(0.0, 1.0),
+  );
+}
+
+Future<void> _showPerChatWallpaperDialog(
+  BuildContext context,
+  ChatStore store,
+  int peerId,
+  String peerTitle,
+) {
+  return showDialog<void>(
+    context: context,
+    barrierColor: Colors.black54,
+    builder: (dialogCtx) => _PerChatWallpaperDialog(
+      store: store,
+      peerId: peerId,
+      peerTitle: peerTitle,
+    ),
+  );
+}
+
+class _PerChatWallpaperDialog extends StatefulWidget {
+  const _PerChatWallpaperDialog({
+    required this.store,
+    required this.peerId,
+    required this.peerTitle,
+  });
+
+  final ChatStore store;
+  final int peerId;
+  final String peerTitle;
+
+  @override
+  State<_PerChatWallpaperDialog> createState() =>
+      _PerChatWallpaperDialogState();
+}
+
+class _PerChatWallpaperDialogState extends State<_PerChatWallpaperDialog> {
+  late int _presetId;
+  late bool _showPattern;
+
+  @override
+  void initState() {
+    super.initState();
+    final cfg = widget.store.config;
+    final current = cfg.perChatWallpapers[widget.peerId];
+    _presetId = (current?['presetId'] as num?)?.toInt() ?? cfg.wallpaperPresetId;
+    _showPattern =
+        (current?['showPattern'] as bool?) ?? cfg.showWallpaperPattern;
+  }
+
+  void _applyOverride() {
+    widget.store.updateConfig((c) {
+      final next = Map<int, Map<String, dynamic>>.from(c.perChatWallpapers);
+      next[widget.peerId] = <String, dynamic>{
+        'presetId': _presetId,
+        'showPattern': _showPattern,
+      };
+      return c.copyWith(perChatWallpapers: next);
+    });
+    Navigator.of(context).pop();
+  }
+
+  void _resetToGlobal() {
+    widget.store.updateConfig((c) {
+      final next = Map<int, Map<String, dynamic>>.from(c.perChatWallpapers);
+      next.remove(widget.peerId);
+      return c.copyWith(perChatWallpapers: next);
+    });
+    Navigator.of(context).pop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.store.palette;
+    final cfg = widget.store.config;
+    final ff = ExteraTypography.fontFamily(cfg.fontMode);
+    final hasOverride = cfg.perChatWallpapers.containsKey(widget.peerId);
+
+    return ExteraDialogShell(
+      palette: p,
+      config: cfg,
+      title: 'Chat Wallpaper',
+      fontFamily: ff,
+      width: 440,
+      maxHeight: 540,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Text(
+              widget.peerTitle.isNotEmpty
+                  ? 'Custom wallpaper for ${widget.peerTitle}'
+                  : 'Custom chat wallpaper',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: p.textSecondary,
+                fontSize: 12.6,
+                fontFamily: ff,
+                fontFamilyFallback: ExteraTypography.fallbackChain,
+              ),
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              height: 126,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(14),
+                child: ChatWallpaper(
+                  palette: p,
+                  showPattern: _showPattern,
+                  patternIntensity: cfg.wallpaperPatternIntensity,
+                  presetId: _presetId,
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: <Widget>[
+                for (final preset in ExteraWallpaperPresets.presets)
+                  MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: GestureDetector(
+                      onTap: () => setState(() => _presetId = preset.id),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 7,
+                        ),
+                        decoration: BoxDecoration(
+                          color: _presetId == preset.id
+                              ? p.accentSoft
+                              : p.settingsCard,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: _presetId == preset.id
+                                ? p.accent
+                                : p.divider,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Container(
+                              width: 14,
+                              height: 14,
+                              decoration: BoxDecoration(
+                                color: preset.canvas ?? p.chatCanvas,
+                                shape: BoxShape.circle,
+                                border: Border.all(color: p.divider),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              preset.name,
+                              style: TextStyle(
+                                color: _presetId == preset.id
+                                    ? p.accent
+                                    : p.textPrimary,
+                                fontSize: 12.2,
+                                fontWeight: _presetId == preset.id
+                                    ? FontWeight.w600
+                                    : FontWeight.w400,
+                                fontFamily: ff,
+                                fontFamilyFallback:
+                                    ExteraTypography.fallbackChain,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: ff,
+              icon: 'palette',
+              title: 'Show Wallpaper Pattern',
+              switchValue: _showPattern,
+              md3Controls: cfg.md3Controls,
+              transitionMode: cfg.transitionMode,
+              onSwitchChanged: (v) => setState(() => _showPattern = v),
+            ),
+            const SizedBox(height: 14),
+            Row(
+              children: <Widget>[
+                if (hasOverride) ...<Widget>[
+                  Expanded(
+                    child: ExteraTonalButton(
+                      palette: p,
+                      fontFamily: ff,
+                      label: 'Use Global',
+                      onTap: _resetToGlobal,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                ],
+                Expanded(
+                  child: ExteraPrimaryButton(
+                    palette: p,
+                    fontFamily: ff,
+                    label: 'Apply Wallpaper',
+                    onTap: _applyOverride,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class PopoutChatPane extends StatefulWidget {
+  const PopoutChatPane({
+    super.key,
+    required this.store,
+    required this.peerId,
+  });
+
+  final ChatStore store;
+  final int peerId;
+
+  @override
+  State<PopoutChatPane> createState() => _PopoutChatPaneState();
+}
+
+class _PopoutChatPaneState extends State<PopoutChatPane> {
+  final TextEditingController _quickReplyController = TextEditingController();
+
+  @override
+  void dispose() {
+    _quickReplyController.dispose();
+    super.dispose();
+  }
+
+  void _sendQuickReply() {
+    final text = _quickReplyController.text.trim();
+    if (text.isEmpty || widget.peerId == 0) {
+      return;
+    }
+    widget.store.bridge.sendText(widget.peerId, text);
+    _quickReplyController.clear();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = widget.store;
+    final p = store.palette;
+    final cfg = store.config;
+    final ff = ExteraTypography.fontFamily(cfg.fontMode);
+    DialogItem? dialog;
+    for (final d in store.dialogs) {
+      if (d.peerId == widget.peerId) {
+        dialog = d;
+        break;
+      }
+    }
+    final title = dialog?.title.isNotEmpty == true
+        ? dialog!.title
+        : 'Chat ${widget.peerId}';
+    final wp = _resolveWallpaperForPeer(cfg, store.coreSettings, widget.peerId);
+
+    return Container(
+      decoration: BoxDecoration(
+        color: p.windowBg,
+        border: Border(left: BorderSide(color: p.divider)),
+      ),
+      child: Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          Positioned.fill(
+            child: ChatWallpaper(
+              palette: p,
+              showPattern: wp.showPattern,
+              patternIntensity: wp.intensity,
+              presetId: wp.presetId,
+              customWallpaperPath: wp.customPath,
+            ),
+          ),
+          Column(
+            children: <Widget>[
+              Container(
+                height: ExteraTokens.topBarHeight,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                decoration: BoxDecoration(
+                  color: p.headerBg.withValues(alpha: 0.92),
+                  border: Border(bottom: BorderSide(color: p.divider)),
+                ),
+                child: Row(
+                  children: <Widget>[
+                    if (dialog != null)
+                      TickerMode(
+                        enabled: store.coreSettings
+                            .isAnimationEnabled(PowerSavingBits.chatUserpics),
+                        child: PeerAvatar(
+                          size: 32,
+                          colorIndex: dialog.colorIndex,
+                          initials: dialog.initials,
+                          avatarCorners: cfg.avatarCorners,
+                          store: store,
+                          peerId: dialog.peerId,
+                          hasAvatar: dialog.hasAvatar,
+                        ),
+                      ),
+                    const SizedBox(width: 9),
+                    Expanded(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: p.textPrimary,
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                              fontFamily: ff,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                          Text(
+                            'Split Pane',
+                            style: TextStyle(
+                              color: p.accent,
+                              fontSize: 11.2,
+                              fontWeight: FontWeight.w500,
+                              fontFamily: ff,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Tooltip(
+                      message: 'Open in Main Pane',
+                      child: MouseRegion(
+                        cursor: SystemMouseCursors.click,
+                        child: GestureDetector(
+                          onTap: () {
+                            store.openChat(widget.peerId);
+                            store.closePopoutChat();
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.all(6),
+                            child: SolarIcon(
+                              'external',
+                              size: 16,
+                              color: p.iconPrimary,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    Tooltip(
+                      message: 'Close Split Pane',
+                      child: MouseRegion(
+                        cursor: SystemMouseCursors.click,
+                        child: GestureDetector(
+                          onTap: store.closePopoutChat,
+                          child: Padding(
+                            padding: const EdgeInsets.all(6),
+                            child: SolarIcon(
+                              'close',
+                              size: 16,
+                              color: p.iconSecondary,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.all(14),
+                  children: <Widget>[
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: p.inBubble.withValues(alpha: 0.92),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: p.divider),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Row(
+                            children: <Widget>[
+                              Text(
+                                'Latest Message',
+                                style: TextStyle(
+                                  color: p.accent,
+                                  fontSize: 11.8,
+                                  fontWeight: FontWeight.w600,
+                                  fontFamily: ff,
+                                  fontFamilyFallback:
+                                      ExteraTypography.fallbackChain,
+                                ),
+                              ),
+                              const Spacer(),
+                              if (dialog != null && dialog.unreadCount > 0)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 7,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: p.accent,
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: Text(
+                                    '${dialog.unreadCount} unread',
+                                    style: TextStyle(
+                                      color: p.onAccent,
+                                      fontSize: 10.8,
+                                      fontWeight: FontWeight.w600,
+                                      fontFamily: ff,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            (dialog?.lastPreview.isNotEmpty == true)
+                                ? dialog!.lastPreview
+                                : 'No recent message preview.',
+                            style: TextStyle(
+                              color: p.textPrimary,
+                              fontSize: 13.5,
+                              height: 1.4,
+                              fontFamily: ff,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: <Widget>[
+                        ExteraTonalButton(
+                          palette: p,
+                          fontFamily: ff,
+                          icon: 'chat_bubble',
+                          label: 'Open Chat',
+                          onTap: () {
+                            store.openChat(widget.peerId);
+                            store.closePopoutChat();
+                          },
+                        ),
+                        if (dialog != null)
+                          ExteraTonalButton(
+                            palette: p,
+                            fontFamily: ff,
+                            icon: dialog.isMuted ? 'unmute' : 'mute',
+                            label: dialog.isMuted ? 'Unmute' : 'Mute',
+                            onTap: () => store.setPeerMuted(
+                              widget.peerId,
+                              !dialog!.isMuted,
+                            ),
+                          ),
+                        if (dialog != null && dialog.unreadCount > 0)
+                          ExteraTonalButton(
+                            palette: p,
+                            fontFamily: ff,
+                            icon: 'check_double',
+                            label: 'Mark Read',
+                            onTap: () =>
+                                store.markPeerReadExplicit(widget.peerId),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+                decoration: BoxDecoration(
+                  color: p.composerBg.withValues(alpha: 0.94),
+                  border: Border(top: BorderSide(color: p.divider)),
+                ),
+                child: Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: ExteraTextField(
+                        controller: _quickReplyController,
+                        palette: p,
+                        hintText: 'Quick message...',
+                        fontFamily: ff,
+                        onSubmitted: (_) => _sendQuickReply(),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    MouseRegion(
+                      cursor: SystemMouseCursors.click,
+                      child: GestureDetector(
+                        onTap: _sendQuickReply,
+                        child: Container(
+                          width: 38,
+                          height: 38,
+                          decoration: BoxDecoration(
+                            color: p.accent,
+                            shape: BoxShape.circle,
+                          ),
+                          alignment: Alignment.center,
+                          child: SolarIcon(
+                            'send',
+                            size: 17,
+                            color: p.onAccent,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
 }

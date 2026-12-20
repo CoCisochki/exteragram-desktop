@@ -36,6 +36,13 @@ enum SettingsPageId {
   ayuPreferences,
   premium,
   stars,
+  websites,
+  passkeys,
+  business,
+  hotkeys,
+  spellcheckDictionaries,
+  themeEditor,
+  localHiddenChats,
 }
 
 SettingsPageId resolveSettingsPageId(String? initialPage) {
@@ -104,6 +111,27 @@ SettingsPageId resolveSettingsPageId(String? initialPage) {
     case 'stars':
     case 'credits':
       return SettingsPageId.stars;
+    case 'websites':
+    case 'connected_websites':
+      return SettingsPageId.websites;
+    case 'passkeys':
+      return SettingsPageId.passkeys;
+    case 'business':
+    case 'telegram_business':
+      return SettingsPageId.business;
+    case 'hotkeys':
+    case 'shortcuts':
+      return SettingsPageId.hotkeys;
+    case 'spellcheck':
+    case 'spellcheck_dictionaries':
+    case 'dictionaries':
+      return SettingsPageId.spellcheckDictionaries;
+    case 'theme_editor':
+    case 'attheme':
+      return SettingsPageId.themeEditor;
+    case 'local_hidden_chats':
+    case 'hidden_chats':
+      return SettingsPageId.localHiddenChats;
     default:
       return SettingsPageId.root;
   }
@@ -167,6 +195,20 @@ String settingsPageTitle(SettingsPageId id) {
       return 'Telegram Premium';
     case SettingsPageId.stars:
       return 'Telegram Stars';
+    case SettingsPageId.websites:
+      return 'Connected Websites';
+    case SettingsPageId.passkeys:
+      return 'Passkeys';
+    case SettingsPageId.business:
+      return 'Telegram Business';
+    case SettingsPageId.hotkeys:
+      return 'Keyboard Shortcuts';
+    case SettingsPageId.spellcheckDictionaries:
+      return 'Spellcheck Dictionaries';
+    case SettingsPageId.themeEditor:
+      return 'Theme Editor';
+    case SettingsPageId.localHiddenChats:
+      return 'Local Hidden & Renamed Chats';
   }
 }
 

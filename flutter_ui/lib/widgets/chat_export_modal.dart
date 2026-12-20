@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:io';
 import 'dart:ui' show FontFeature;
 
 import 'package:flutter/material.dart';
@@ -7,22 +9,46 @@ import '../kit/extera_kit.dart';
 import '../models/chat_models.dart';
 import '../state/chat_store.dart';
 import '../theme/extera_theme.dart';
+import '../utils/url_launcher.dart';
 import 'solar_icon.dart';
 
 const List<({String value, String label})> _kExportFormats =
     <({String value, String label})>[
-  (value: 'json', label: 'JSON'),
   (value: 'html', label: 'HTML'),
+  (value: 'json', label: 'JSON'),
+  (value: 'both', label: 'Both'),
 ];
 
-const List<({int value, String label})> _kExportLimits =
+const List<({int value, String label})> _kMediaSizeLimitsMb =
     <({int value, String label})>[
-  (value: 100, label: '100'),
-  (value: 500, label: '500'),
-  (value: 2000, label: '2000'),
-  (value: 5000, label: '5000'),
-  (value: 10000, label: '10000'),
+  (value: 10, label: '10 MB'),
+  (value: 50, label: '50 MB'),
+  (value: 100, label: '100 MB'),
+  (value: 500, label: '500 MB'),
+  (value: 2000, label: '2 GB'),
+  (value: 0, label: 'Unlimited'),
 ];
+
+abstract final class ChatExportModal {
+  static Future<void> show(
+    BuildContext context,
+    ChatStore store, {
+    int peerId = 0,
+    String peerTitle = '',
+    bool fullAccount = false,
+  }) {
+    return showDialog<void>(
+      context: context,
+      barrierColor: Colors.black54,
+      builder: (_) => _ChatExportDialog(
+        store: store,
+        peerId: peerId,
+        peerTitle: peerTitle,
+        fullAccount: fullAccount || peerId == 0,
+      ),
+    );
+  }
+}
 
 Future<void> showChatExportModal(
   BuildContext context,
@@ -30,14 +56,12 @@ Future<void> showChatExportModal(
   int peerId,
   String peerTitle,
 ) {
-  return showDialog<void>(
-    context: context,
-    barrierColor: Colors.black54,
-    builder: (_) => _ChatExportDialog(
-      store: store,
-      peerId: peerId,
-      peerTitle: peerTitle,
-    ),
+  return ChatExportModal.show(
+    context,
+    store,
+    peerId: peerId,
+    peerTitle: peerTitle,
+    fullAccount: peerId == 0,
   );
 }
 
@@ -46,45 +70,158 @@ class _ChatExportDialog extends StatefulWidget {
     required this.store,
     required this.peerId,
     required this.peerTitle,
+    required this.fullAccount,
   });
 
   final ChatStore store;
   final int peerId;
   final String peerTitle;
+  final bool fullAccount;
 
   @override
   State<_ChatExportDialog> createState() => _ChatExportDialogState();
 }
 
 class _ChatExportDialogState extends State<_ChatExportDialog> {
-  String _format = 'json';
-  int _limit = 2000;
+  late bool _fullAccount = widget.fullAccount;
+  String _format = 'html';
+  int _maxMediaMb = 100;
+
+  // Scope / type flags
+  bool _personalChats = true;
+  bool _privateGroups = true;
+  bool _privateChannels = false;
+  bool _publicGroups = false;
+  bool _publicChannels = false;
+  bool _botChats = false;
+
+  // Media flags
+  bool _mediaPhotos = true;
+  bool _mediaVideos = true;
+  bool _mediaVoice = true;
+  bool _mediaVideoMessages = true;
+  bool _mediaStickers = false;
+  bool _mediaGifs = false;
+  bool _mediaFiles = true;
+
+  final TextEditingController _fromDateController = TextEditingController();
+  final TextEditingController _toDateController = TextEditingController();
+  final TextEditingController _outputDirController = TextEditingController();
 
   @override
   void initState() {
     super.initState();
+    final home = Platform.environment['HOME'] ?? '';
+    if (home.isNotEmpty) {
+      _outputDirController.text = '$home/Downloads/Telegram Export';
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) {
         return;
       }
-      if (!widget.store.exportProgress.isRunning ||
-          widget.store.exportProgress.peerId == widget.peerId) {
-        widget.store.resetExportProgress();
+      if (!widget.store.dataExportProgress.isRunning) {
+        widget.store.exportAction(const <String, dynamic>{'action': 'status'});
       }
     });
   }
 
   @override
   void dispose() {
-    final prog = widget.store.exportProgress;
-    if (prog.isRunning && prog.peerId == widget.peerId) {
-      widget.store.cancelExportChat();
-    }
+    _fromDateController.dispose();
+    _toDateController.dispose();
+    _outputDirController.dispose();
     super.dispose();
   }
 
+  int _parseDateTimestamp(String raw, {required bool endOfDay}) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) {
+      return 0;
+    }
+    final dt = DateTime.tryParse(trimmed);
+    if (dt == null) {
+      return 0;
+    }
+    final adjusted = endOfDay
+        ? DateTime(dt.year, dt.month, dt.day, 23, 59, 59)
+        : DateTime(dt.year, dt.month, dt.day);
+    return adjusted.millisecondsSinceEpoch ~/ 1000;
+  }
+
+  void _applyDatePresetDays(int days) {
+    if (days <= 0) {
+      _fromDateController.clear();
+      _toDateController.clear();
+      setState(() {});
+      return;
+    }
+    final now = DateTime.now();
+    final from = now.subtract(Duration(days: days));
+    _fromDateController.text =
+        '${from.year.toString().padLeft(4, '0')}-${from.month.toString().padLeft(2, '0')}-${from.day.toString().padLeft(2, '0')}';
+    _toDateController.text =
+        '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    setState(() {});
+  }
+
   void _startExport() {
-    widget.store.exportChat(widget.peerId, _format, _limit);
+    final fullAccount = _fullAccount || widget.peerId == 0;
+    final fromTs = _parseDateTimestamp(
+      _fromDateController.text,
+      endOfDay: false,
+    );
+    final toTs = _parseDateTimestamp(
+      _toDateController.text,
+      endOfDay: true,
+    );
+    var typesMask = 0;
+    if (fullAccount) {
+      typesMask |= 0x001 | 0x002 | 0x004 | 0x008 | 0x010 | 0x800 | 0x1000;
+    }
+    if (_personalChats) typesMask |= 0x020;
+    if (_botChats) typesMask |= 0x040;
+    if (_privateGroups) typesMask |= 0x080;
+    if (_publicGroups) typesMask |= 0x100;
+    if (_privateChannels) typesMask |= 0x200;
+    if (_publicChannels) typesMask |= 0x400;
+
+    var mediaMask = 0;
+    if (_mediaPhotos) mediaMask |= 0x01;
+    if (_mediaVideos) mediaMask |= 0x02;
+    if (_mediaVoice) mediaMask |= 0x04;
+    if (_mediaVideoMessages) mediaMask |= 0x08;
+    if (_mediaStickers) mediaMask |= 0x10;
+    if (_mediaGifs) mediaMask |= 0x20;
+    if (_mediaFiles) mediaMask |= 0x40;
+
+    widget.store.exportAction(<String, dynamic>{
+      'action': 'start',
+      'fullAccount': fullAccount,
+      'peerId': fullAccount ? '0' : '${widget.peerId}',
+      'format': _format,
+      'path': _outputDirController.text.trim(),
+      'typesMask': typesMask,
+      'mediaMask': mediaMask,
+      'mediaSizeLimitMb': _maxMediaMb,
+      'fromDate': fromTs,
+      'tillDate': toTs,
+    });
+  }
+
+  String _formatBytes(int bytes) {
+    if (bytes <= 0) {
+      return '0 B';
+    }
+    if (bytes < 1024) {
+      return '$bytes B';
+    }
+    if (bytes < 1024 * 1024) {
+      return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    }
+    if (bytes < 1024 * 1024 * 1024) {
+      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+    }
+    return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
   }
 
   Future<void> _copyPath(String path) async {
@@ -95,15 +232,102 @@ class _ChatExportDialogState extends State<_ChatExportDialog> {
     widget.store.showToast('Path copied');
   }
 
+  Future<void> _openFolder(String outputPath) async {
+    final trimmed = outputPath.trim();
+    if (trimmed.isEmpty) {
+      return;
+    }
+    var target = trimmed;
+    final entityType = FileSystemEntity.typeSync(trimmed);
+    if (entityType == FileSystemEntityType.file) {
+      target = File(trimmed).parent.path;
+    } else if (entityType == FileSystemEntityType.notFound) {
+      final dir = Directory(trimmed);
+      if (!dir.existsSync()) {
+        target = dir.parent.path;
+      }
+    }
+    final ok = await openExternalUrl(target);
+    if (!ok) {
+      await _copyPath(target);
+    }
+  }
+
+  Widget _buildCheckboxChip({
+    required String label,
+    required bool checked,
+    required ValueChanged<bool> onChanged,
+    required ExteraPalette p,
+    required String fontFamily,
+  }) {
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => onChanged(!checked),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: checked
+                ? p.accentSoft
+                : (p.isDark
+                    ? Colors.white.withValues(alpha: 0.04)
+                    : Colors.black.withValues(alpha: 0.035)),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: checked ? p.accent.withValues(alpha: 0.55) : p.divider,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Container(
+                width: 15,
+                height: 15,
+                decoration: BoxDecoration(
+                  color: checked ? p.accent : Colors.transparent,
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(
+                    color: checked ? p.accent : p.textSecondary,
+                    width: 1.4,
+                  ),
+                ),
+                alignment: Alignment.center,
+                child: checked
+                    ? SolarIcon('check', size: 10, color: p.onAccent)
+                    : null,
+              ),
+              const SizedBox(width: 7),
+              Text(
+                label,
+                style: TextStyle(
+                  color: checked ? p.textPrimary : p.textSecondary,
+                  fontSize: 12.2,
+                  fontWeight: checked ? FontWeight.w500 : FontWeight.w400,
+                  fontFamily: fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildStatusSection(
     ChatStore store,
-    ChatExportProgress progress,
+    ExportProgressState progress,
     ExteraPalette p,
     String fontFamily,
     double cardRadius,
   ) {
     if (progress.isRunning) {
       final totalText = progress.total > 0 ? '${progress.total}' : '...';
+      final bytesInfo = progress.bytesTotal > 0
+          ? '${_formatBytes(progress.bytesDone)} / ${_formatBytes(progress.bytesTotal)}'
+          : (progress.bytesDone > 0 ? _formatBytes(progress.bytesDone) : '');
       return Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -119,7 +343,11 @@ class _ChatExportDialogState extends State<_ChatExportDialog> {
                 children: <Widget>[
                   Expanded(
                     child: Text(
-                      'Exporting messages...',
+                      progress.step.isNotEmpty
+                          ? progress.step
+                          : 'Exporting data...',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         color: p.textPrimary,
                         fontSize: 13.4,
@@ -130,11 +358,11 @@ class _ChatExportDialogState extends State<_ChatExportDialog> {
                     ),
                   ),
                   Text(
-                    '${progress.fetched} / $totalText',
+                    '${progress.done} / $totalText',
                     style: TextStyle(
                       color: p.accent,
                       fontSize: 13.0,
-                      fontWeight: FontWeight.w500,
+                      fontWeight: FontWeight.w600,
                       fontFeatures: const <FontFeature>[
                         FontFeature.tabularFigures(),
                       ],
@@ -144,6 +372,42 @@ class _ChatExportDialogState extends State<_ChatExportDialog> {
                   ),
                 ],
               ),
+              if (progress.currentItem.isNotEmpty ||
+                  bytesInfo.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 4),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Text(
+                        progress.currentItem,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: p.textSecondary,
+                          fontSize: 11.8,
+                          fontFamily: fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                    ),
+                    if (bytesInfo.isNotEmpty) ...<Widget>[
+                      const SizedBox(width: 8),
+                      Text(
+                        bytesInfo,
+                        style: TextStyle(
+                          color: p.textSecondary,
+                          fontSize: 11.6,
+                          fontFeatures: const <FontFeature>[
+                            FontFeature.tabularFigures(),
+                          ],
+                          fontFamily: fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ],
               const SizedBox(height: 10),
               ClipRRect(
                 borderRadius: BorderRadius.circular(5),
@@ -173,21 +437,47 @@ class _ChatExportDialogState extends State<_ChatExportDialog> {
             ],
           ),
           const SizedBox(height: 12),
-          ExteraDangerButton(
-            palette: p,
-            fontFamily: fontFamily,
-            icon: 'close',
-            label: 'Cancel',
-            onTap: store.cancelExportChat,
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: ExteraTonalButton(
+                  palette: p,
+                  fontFamily: fontFamily,
+                  icon: 'chevron_right',
+                  label: 'Skip File',
+                  onTap: progress.bytesRandomId.isEmpty
+                      ? null
+                      : () => store.exportAction(<String, dynamic>{
+                            'action': 'skip',
+                            'bytesRandomId': progress.bytesRandomId,
+                          }),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: ExteraDangerButton(
+                  palette: p,
+                  fontFamily: fontFamily,
+                  icon: 'close',
+                  label: 'Cancel',
+                  onTap: () => store.exportAction(
+                    const <String, dynamic>{'action': 'cancel'},
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
       );
     }
 
     if (progress.isDone) {
-      final countLabel = progress.fetched == 1
-          ? '1 message exported'
-          : '${progress.fetched} messages exported';
+      final path = progress.outputPath.isNotEmpty
+          ? progress.outputPath
+          : _outputDirController.text.trim();
+      final countLabel = progress.done > 0
+          ? '${progress.done} items exported'
+          : 'Export finished';
       return Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -228,23 +518,21 @@ class _ChatExportDialogState extends State<_ChatExportDialog> {
                             fontFamilyFallback: ExteraTypography.fallbackChain,
                           ),
                         ),
-                        if (progress.fetched > 0)
-                          Text(
-                            countLabel,
-                            style: TextStyle(
-                              color: p.textSecondary,
-                              fontSize: 12.2,
-                              fontFamily: fontFamily,
-                              fontFamilyFallback:
-                                  ExteraTypography.fallbackChain,
-                            ),
+                        Text(
+                          countLabel,
+                          style: TextStyle(
+                            color: p.textSecondary,
+                            fontSize: 12.2,
+                            fontFamily: fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
                           ),
+                        ),
                       ],
                     ),
                   ),
                 ],
               ),
-              if (progress.path.isNotEmpty) ...<Widget>[
+              if (path.isNotEmpty) ...<Widget>[
                 const SizedBox(height: 10),
                 Container(
                   padding: const EdgeInsets.symmetric(
@@ -258,7 +546,7 @@ class _ChatExportDialogState extends State<_ChatExportDialog> {
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: SelectableText(
-                    progress.path,
+                    path,
                     style: TextStyle(
                       color: p.textPrimary,
                       fontSize: 12.0,
@@ -272,13 +560,29 @@ class _ChatExportDialogState extends State<_ChatExportDialog> {
             ],
           ),
           const SizedBox(height: 12),
-          if (progress.path.isNotEmpty) ...<Widget>[
-            ExteraTonalButton(
-              palette: p,
-              fontFamily: fontFamily,
-              icon: 'copy',
-              label: 'Copy Path',
-              onTap: () => _copyPath(progress.path),
+          if (path.isNotEmpty) ...<Widget>[
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: ExteraTonalButton(
+                    palette: p,
+                    fontFamily: fontFamily,
+                    icon: 'folder',
+                    label: 'Open Folder',
+                    onTap: () => unawaited(_openFolder(path)),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: ExteraTonalButton(
+                    palette: p,
+                    fontFamily: fontFamily,
+                    icon: 'copy',
+                    label: 'Copy Path',
+                    onTap: () => unawaited(_copyPath(path)),
+                  ),
+                ),
+              ],
             ),
             const SizedBox(height: 8),
           ],
@@ -289,7 +593,9 @@ class _ChatExportDialogState extends State<_ChatExportDialog> {
                   palette: p,
                   fontFamily: fontFamily,
                   label: 'Export Again',
-                  onTap: store.resetExportProgress,
+                  onTap: () => store.exportAction(
+                    const <String, dynamic>{'action': 'reset'},
+                  ),
                 ),
               ),
               const SizedBox(width: 10),
@@ -375,142 +681,428 @@ class _ChatExportDialogState extends State<_ChatExportDialog> {
         final cfg = store.config;
         final fontFamily = ExteraTypography.fontFamily(cfg.fontMode);
         final cardRadius = cfg.sectionRadius.clamp(14.0, 22.0);
-        final rawProgress = store.exportProgress;
-        final progress = (rawProgress.peerId != 0 &&
-                rawProgress.peerId != widget.peerId)
-            ? const ChatExportProgress.idle()
-            : rawProgress;
+        final progress = store.dataExportProgress;
         final controlsLocked = progress.isRunning;
-        final displayTitle = widget.peerTitle.trim().isNotEmpty
-            ? widget.peerTitle.trim()
-            : 'Chat ${widget.peerId}';
+        final displayTitle = _fullAccount || widget.peerId == 0
+            ? 'Full Account'
+            : (widget.peerTitle.trim().isNotEmpty
+                ? widget.peerTitle.trim()
+                : 'Chat ${widget.peerId}');
 
         return ExteraDialogShell(
           palette: p,
           config: cfg,
-          title: 'Export Chat',
+          title: _fullAccount ? 'Export Telegram Data' : 'Export Chat',
           fontFamily: fontFamily,
-          width: 440,
-          maxHeight: 520,
+          width: 500,
+          maxHeight: 680,
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(16, 6, 16, 18),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
-                ExteraSectionCard(
-                  palette: p,
-                  margin: EdgeInsets.zero,
-                  radius: cardRadius,
-                  showDividers: false,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 12,
-                  ),
-                  children: <Widget>[
-                    Row(
+                IgnorePointer(
+                  ignoring: controlsLocked,
+                  child: AnimatedOpacity(
+                    duration: const Duration(milliseconds: 140),
+                    opacity: controlsLocked ? 0.55 : 1.0,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: <Widget>[
-                        Container(
-                          width: 34,
-                          height: 34,
-                          decoration: BoxDecoration(
-                            color: p.accentSoft,
-                            borderRadius: BorderRadius.circular(11),
-                          ),
-                          child: Center(
-                            child: SolarIcon(
-                              'save',
-                              size: 18,
-                              color: p.accent,
+                        ExteraSectionCard(
+                          palette: p,
+                          margin: EdgeInsets.zero,
+                          radius: cardRadius,
+                          showDividers: false,
+                          padding: const EdgeInsets.all(14),
+                          children: <Widget>[
+                            Row(
+                              children: <Widget>[
+                                Container(
+                                  width: 34,
+                                  height: 34,
+                                  decoration: BoxDecoration(
+                                    color: p.accentSoft,
+                                    borderRadius: BorderRadius.circular(11),
+                                  ),
+                                  child: Center(
+                                    child: SolarIcon(
+                                      'save',
+                                      size: 18,
+                                      color: p.accent,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: <Widget>[
+                                      Text(
+                                        'Scope',
+                                        style: TextStyle(
+                                          color: p.textSecondary,
+                                          fontSize: 11.8,
+                                          fontFamily: fontFamily,
+                                          fontFamilyFallback:
+                                              ExteraTypography.fallbackChain,
+                                        ),
+                                      ),
+                                      Text(
+                                        displayTitle,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: p.textPrimary,
+                                          fontSize: 14.5,
+                                          fontWeight: FontWeight.w600,
+                                          fontFamily: fontFamily,
+                                          fontFamilyFallback:
+                                              ExteraTypography.fallbackChain,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
                             ),
-                          ),
+                            if (widget.peerId != 0) ...<Widget>[
+                              const SizedBox(height: 10),
+                              ExteraPillSelector<bool>(
+                                palette: p,
+                                fontFamily: fontFamily,
+                                options: const <({bool value, String label})>[
+                                  (value: false, label: 'Current Chat'),
+                                  (value: true, label: 'Full Account'),
+                                ],
+                                value: _fullAccount,
+                                onChanged: (v) =>
+                                    setState(() => _fullAccount = v),
+                              ),
+                            ],
+                            const SizedBox(height: 14),
+                            Text(
+                              'Format',
+                              style: TextStyle(
+                                color: p.textSecondary,
+                                fontSize: 12.2,
+                                fontWeight: FontWeight.w500,
+                                fontFamily: fontFamily,
+                                fontFamilyFallback:
+                                    ExteraTypography.fallbackChain,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            ExteraPillSelector<String>(
+                              palette: p,
+                              fontFamily: fontFamily,
+                              options: _kExportFormats,
+                              value: _format,
+                              onChanged: (next) =>
+                                  setState(() => _format = next),
+                            ),
+                          ],
                         ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
+                        if (_fullAccount || widget.peerId == 0) ...<Widget>[
+                          const SizedBox(height: 12),
+                          ExteraSectionCard(
+                            palette: p,
+                            margin: EdgeInsets.zero,
+                            radius: cardRadius,
+                            showDividers: false,
+                            padding: const EdgeInsets.all(14),
                             children: <Widget>[
                               Text(
-                                'Target Chat',
+                                'Chat Types',
                                 style: TextStyle(
                                   color: p.textSecondary,
-                                  fontSize: 11.8,
-                                  fontFamily: fontFamily,
-                                  fontFamilyFallback:
-                                      ExteraTypography.fallbackChain,
-                                ),
-                              ),
-                              const SizedBox(height: 1),
-                              Text(
-                                displayTitle,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: p.textPrimary,
-                                  fontSize: 14.5,
+                                  fontSize: 12.2,
                                   fontWeight: FontWeight.w500,
                                   fontFamily: fontFamily,
                                   fontFamilyFallback:
                                       ExteraTypography.fallbackChain,
                                 ),
                               ),
+                              const SizedBox(height: 8),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: <Widget>[
+                                  _buildCheckboxChip(
+                                    label: 'Personal Chats',
+                                    checked: _personalChats,
+                                    onChanged: (v) =>
+                                        setState(() => _personalChats = v),
+                                    p: p,
+                                    fontFamily: fontFamily,
+                                  ),
+                                  _buildCheckboxChip(
+                                    label: 'Private Groups',
+                                    checked: _privateGroups,
+                                    onChanged: (v) =>
+                                        setState(() => _privateGroups = v),
+                                    p: p,
+                                    fontFamily: fontFamily,
+                                  ),
+                                  _buildCheckboxChip(
+                                    label: 'Private Channels',
+                                    checked: _privateChannels,
+                                    onChanged: (v) =>
+                                        setState(() => _privateChannels = v),
+                                    p: p,
+                                    fontFamily: fontFamily,
+                                  ),
+                                  _buildCheckboxChip(
+                                    label: 'Public Groups',
+                                    checked: _publicGroups,
+                                    onChanged: (v) =>
+                                        setState(() => _publicGroups = v),
+                                    p: p,
+                                    fontFamily: fontFamily,
+                                  ),
+                                  _buildCheckboxChip(
+                                    label: 'Public Channels',
+                                    checked: _publicChannels,
+                                    onChanged: (v) =>
+                                        setState(() => _publicChannels = v),
+                                    p: p,
+                                    fontFamily: fontFamily,
+                                  ),
+                                  _buildCheckboxChip(
+                                    label: 'Bot Chats',
+                                    checked: _botChats,
+                                    onChanged: (v) =>
+                                        setState(() => _botChats = v),
+                                    p: p,
+                                    fontFamily: fontFamily,
+                                  ),
+                                ],
+                              ),
                             ],
                           ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                IgnorePointer(
-                  ignoring: controlsLocked,
-                  child: AnimatedOpacity(
-                    duration: const Duration(milliseconds: 140),
-                    opacity: controlsLocked ? 0.55 : 1.0,
-                    child: ExteraSectionCard(
-                      palette: p,
-                      margin: EdgeInsets.zero,
-                      radius: cardRadius,
-                      showDividers: false,
-                      padding: const EdgeInsets.all(14),
-                      children: <Widget>[
-                        Text(
-                          'Format',
-                          style: TextStyle(
-                            color: p.textSecondary,
-                            fontSize: 12.2,
-                            fontWeight: FontWeight.w500,
-                            fontFamily: fontFamily,
-                            fontFamilyFallback: ExteraTypography.fallbackChain,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        ExteraPillSelector<String>(
+                        ],
+                        const SizedBox(height: 12),
+                        ExteraSectionCard(
                           palette: p,
-                          fontFamily: fontFamily,
-                          options: _kExportFormats,
-                          value: _format,
-                          onChanged: (next) => setState(() => _format = next),
+                          margin: EdgeInsets.zero,
+                          radius: cardRadius,
+                          showDividers: false,
+                          padding: const EdgeInsets.all(14),
+                          children: <Widget>[
+                            Text(
+                              'Media Export Settings',
+                              style: TextStyle(
+                                color: p.textSecondary,
+                                fontSize: 12.2,
+                                fontWeight: FontWeight.w500,
+                                fontFamily: fontFamily,
+                                fontFamilyFallback:
+                                    ExteraTypography.fallbackChain,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: <Widget>[
+                                _buildCheckboxChip(
+                                  label: 'Photos',
+                                  checked: _mediaPhotos,
+                                  onChanged: (v) =>
+                                      setState(() => _mediaPhotos = v),
+                                  p: p,
+                                  fontFamily: fontFamily,
+                                ),
+                                _buildCheckboxChip(
+                                  label: 'Videos',
+                                  checked: _mediaVideos,
+                                  onChanged: (v) =>
+                                      setState(() => _mediaVideos = v),
+                                  p: p,
+                                  fontFamily: fontFamily,
+                                ),
+                                _buildCheckboxChip(
+                                  label: 'Voice',
+                                  checked: _mediaVoice,
+                                  onChanged: (v) =>
+                                      setState(() => _mediaVoice = v),
+                                  p: p,
+                                  fontFamily: fontFamily,
+                                ),
+                                _buildCheckboxChip(
+                                  label: 'Video Messages',
+                                  checked: _mediaVideoMessages,
+                                  onChanged: (v) =>
+                                      setState(() => _mediaVideoMessages = v),
+                                  p: p,
+                                  fontFamily: fontFamily,
+                                ),
+                                _buildCheckboxChip(
+                                  label: 'Stickers',
+                                  checked: _mediaStickers,
+                                  onChanged: (v) =>
+                                      setState(() => _mediaStickers = v),
+                                  p: p,
+                                  fontFamily: fontFamily,
+                                ),
+                                _buildCheckboxChip(
+                                  label: 'GIFs',
+                                  checked: _mediaGifs,
+                                  onChanged: (v) =>
+                                      setState(() => _mediaGifs = v),
+                                  p: p,
+                                  fontFamily: fontFamily,
+                                ),
+                                _buildCheckboxChip(
+                                  label: 'Files',
+                                  checked: _mediaFiles,
+                                  onChanged: (v) =>
+                                      setState(() => _mediaFiles = v),
+                                  p: p,
+                                  fontFamily: fontFamily,
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 12),
+                            Text(
+                              'Size Limit',
+                              style: TextStyle(
+                                color: p.textSecondary,
+                                fontSize: 12.0,
+                                fontWeight: FontWeight.w500,
+                                fontFamily: fontFamily,
+                                fontFamilyFallback:
+                                    ExteraTypography.fallbackChain,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            ExteraPillSelector<int>(
+                              palette: p,
+                              fontFamily: fontFamily,
+                              options: _kMediaSizeLimitsMb,
+                              value: _maxMediaMb,
+                              onChanged: (v) =>
+                                  setState(() => _maxMediaMb = v),
+                            ),
+                          ],
                         ),
-                        const SizedBox(height: 14),
-                        Text(
-                          'Message Limit',
-                          style: TextStyle(
-                            color: p.textSecondary,
-                            fontSize: 12.2,
-                            fontWeight: FontWeight.w500,
-                            fontFamily: fontFamily,
-                            fontFamilyFallback: ExteraTypography.fallbackChain,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        ExteraPillSelector<int>(
+                        const SizedBox(height: 12),
+                        ExteraSectionCard(
                           palette: p,
-                          fontFamily: fontFamily,
-                          options: _kExportLimits,
-                          value: _limit,
-                          onChanged: (next) => setState(() => _limit = next),
+                          margin: EdgeInsets.zero,
+                          radius: cardRadius,
+                          showDividers: false,
+                          padding: const EdgeInsets.all(14),
+                          children: <Widget>[
+                            Row(
+                              children: <Widget>[
+                                Expanded(
+                                  child: Text(
+                                    'Date Range (Optional)',
+                                    style: TextStyle(
+                                      color: p.textSecondary,
+                                      fontSize: 12.2,
+                                      fontWeight: FontWeight.w500,
+                                      fontFamily: fontFamily,
+                                      fontFamilyFallback:
+                                          ExteraTypography.fallbackChain,
+                                    ),
+                                  ),
+                                ),
+                                MouseRegion(
+                                  cursor: SystemMouseCursors.click,
+                                  child: GestureDetector(
+                                    onTap: () => _applyDatePresetDays(0),
+                                    child: Text(
+                                      'All',
+                                      style: TextStyle(
+                                        color: p.accent,
+                                        fontSize: 11.8,
+                                        fontWeight: FontWeight.w600,
+                                        fontFamily: fontFamily,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                MouseRegion(
+                                  cursor: SystemMouseCursors.click,
+                                  child: GestureDetector(
+                                    onTap: () => _applyDatePresetDays(30),
+                                    child: Text(
+                                      '30d',
+                                      style: TextStyle(
+                                        color: p.accent,
+                                        fontSize: 11.8,
+                                        fontWeight: FontWeight.w600,
+                                        fontFamily: fontFamily,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                MouseRegion(
+                                  cursor: SystemMouseCursors.click,
+                                  child: GestureDetector(
+                                    onTap: () => _applyDatePresetDays(90),
+                                    child: Text(
+                                      '90d',
+                                      style: TextStyle(
+                                        color: p.accent,
+                                        fontSize: 11.8,
+                                        fontWeight: FontWeight.w600,
+                                        fontFamily: fontFamily,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            Row(
+                              children: <Widget>[
+                                Expanded(
+                                  child: ExteraTextField(
+                                    controller: _fromDateController,
+                                    palette: p,
+                                    hintText: 'From (YYYY-MM-DD)',
+                                    fontFamily: fontFamily,
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: ExteraTextField(
+                                    controller: _toDateController,
+                                    palette: p,
+                                    hintText: 'To (YYYY-MM-DD)',
+                                    fontFamily: fontFamily,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 12),
+                            Text(
+                              'Output Directory',
+                              style: TextStyle(
+                                color: p.textSecondary,
+                                fontSize: 12.2,
+                                fontWeight: FontWeight.w500,
+                                fontFamily: fontFamily,
+                                fontFamilyFallback:
+                                    ExteraTypography.fallbackChain,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            ExteraTextField(
+                              controller: _outputDirController,
+                              palette: p,
+                              prefixIcon: 'folder',
+                              hintText: 'Export folder path',
+                              fontFamily: fontFamily,
+                            ),
+                          ],
                         ),
                       ],
                     ),

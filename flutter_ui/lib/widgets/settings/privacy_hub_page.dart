@@ -53,6 +53,146 @@ class _PrivacyPageState extends State<PrivacyPage> {
     widget.store.loadPrivacyRules();
     widget.store.loadCloudPassword();
     widget.store.loadPasscodeState();
+    widget.store.loadWebsites();
+    widget.store.passkeysAction(const <String, dynamic>{'action': 'load'});
+    widget.store.sensitiveContentAction(0);
+    widget.store.globalPrivacyAction(const <String, dynamic>{'action': 'load'});
+  }
+
+  static const List<({String key, String label})> _giftTypes =
+      <({String key, String label})>[
+    (key: 'limited', label: 'Limited Gifts'),
+    (key: 'unlimited', label: 'Unlimited Gifts'),
+    (key: 'unique', label: 'Unique Gifts'),
+    (key: 'premium', label: 'Telegram Premium'),
+    (key: 'channels', label: 'Channel Gifts'),
+  ];
+
+  String _disallowedGiftsSummary(Map<String, bool> map) {
+    final blocked = <String>[];
+    for (final entry in _giftTypes) {
+      if (map[entry.key] == true) {
+        blocked.add(entry.label.replaceAll(' Gifts', ''));
+      }
+    }
+    if (blocked.isEmpty) {
+      return 'Allow All';
+    }
+    if (blocked.length == _giftTypes.length) {
+      return 'None Allowed';
+    }
+    return '${blocked.length} Blocked';
+  }
+
+  Future<void> _openDisallowedGiftsDialog() async {
+    final p = widget.palette;
+    final cfg = widget.config;
+    var current = Map<String, bool>.of(
+      widget.store.globalPrivacyState.disallowedGifts,
+    );
+    await showDialog<void>(
+      context: context,
+      barrierColor: Colors.black54,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => ExteraDialogShell(
+          palette: p,
+          config: cfg,
+          title: 'Disallowed Gift Types',
+          fontFamily: widget.fontFamily,
+          width: 400,
+          maxHeight: 460,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 6, 14, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                ExteraSectionCard(
+                  palette: p,
+                  margin: EdgeInsets.zero,
+                  radius: cfg.sectionRadius,
+                  dividerIndent: 16,
+                  children: <Widget>[
+                    for (final item in _giftTypes)
+                      ExteraSettingsRow(
+                        palette: p,
+                        fontFamily: widget.fontFamily,
+                        title: 'Disallow ${item.label}',
+                        switchValue: current[item.key] ?? false,
+                        md3Controls: cfg.md3Controls,
+                        transitionMode: cfg.transitionMode,
+                        onSwitchChanged: (v) {
+                          setModalState(() => current[item.key] = v);
+                        },
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: ExteraTonalButton(
+                        palette: p,
+                        fontFamily: widget.fontFamily,
+                        label: 'Cancel',
+                        onTap: () => Navigator.of(ctx).pop(),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: ExteraPrimaryButton(
+                        palette: p,
+                        fontFamily: widget.fontFamily,
+                        label: 'Save',
+                        onTap: () {
+                          var mask = 0;
+                          if (current['limited'] == true) mask |= 0x01;
+                          if (current['unlimited'] == true) mask |= 0x02;
+                          if (current['unique'] == true) mask |= 0x04;
+                          if (current['channels'] == true) mask |= 0x08;
+                          if (current['premium'] == true) mask |= 0x10;
+                          widget.store.globalPrivacyAction(<String, dynamic>{
+                            'action': 'set',
+                            'disallowedGiftsMask': mask,
+                          });
+                          Navigator.of(ctx).pop();
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _editMessagesFee(int currentStars) async {
+    final res = await showExteraTextInputDialog(
+      context,
+      palette: widget.palette,
+      config: widget.config,
+      fontFamily: widget.fontFamily,
+      title: 'Messages Fee (Stars)',
+      message: 'Charge Telegram Stars per message from non-contacts (0 to disable).',
+      initialValue: currentStars > 0 ? '$currentStars' : '',
+      hintText: '0',
+      confirmLabel: 'Save',
+    );
+    if (res == null || !mounted) {
+      return;
+    }
+    final parsed = int.tryParse(res.trim());
+    if (parsed == null || parsed < 0) {
+      widget.store.showToast('Enter a valid Stars amount');
+      return;
+    }
+    widget.store.globalPrivacyAction(<String, dynamic>{
+      'action': 'set',
+      'chargeStars': parsed,
+    });
   }
 
   String _ttlLabel(int sec) {
@@ -77,6 +217,10 @@ class _PrivacyPageState extends State<PrivacyPage> {
     final cfg = widget.config;
     final sessionsCount = widget.store.sessions.length;
     final blockedCount = widget.store.blockedTotal;
+    final websitesCount = widget.store.connectedWebsites.length;
+    final passkeysCount = widget.store.passkeysState.items.length;
+    final sensitive = widget.store.sensitiveContentState;
+    final gp = widget.store.globalPrivacyState;
     final ttlSec = widget.store.privacyTtl.historyTtlSec;
     final hasTwoStep = widget.store.cloudPassword.hasPassword;
     final hasPasscode = widget.store.passcodeState.hasPasscode;
@@ -139,6 +283,22 @@ class _PrivacyPageState extends State<PrivacyPage> {
                       size: 17, color: p.textSecondary),
               onTap: () => widget.onNavigate(SettingsPageId.sessions),
             ),
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: widget.fontFamily,
+              icon: 'link',
+              title: 'Connected Websites',
+              trailingText: websitesCount > 0 ? '$websitesCount' : 'None',
+              onTap: () => widget.onNavigate(SettingsPageId.websites),
+            ),
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: widget.fontFamily,
+              icon: 'two_step',
+              title: 'Passkeys',
+              trailingText: passkeysCount > 0 ? '$passkeysCount' : 'None',
+              onTap: () => widget.onNavigate(SettingsPageId.passkeys),
+            ),
           ],
         ),
         ExteraSectionCaption(
@@ -186,6 +346,113 @@ class _PrivacyPageState extends State<PrivacyPage> {
               md3Controls: cfg.md3Controls,
               transitionMode: cfg.transitionMode,
               onSwitchChanged: widget.store.setArchiveAndMute,
+            ),
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: widget.fontFamily,
+              icon: 'unmute',
+              title: 'Unarchive on New Message',
+              subtitle: 'Move unmuted archived chats back to the main list',
+              switchValue: gp.unarchiveOnNew != 0,
+              md3Controls: cfg.md3Controls,
+              transitionMode: cfg.transitionMode,
+              onSwitchChanged: (v) => widget.store.globalPrivacyAction(
+                <String, dynamic>{
+                  'action': 'set',
+                  'unarchiveOnNew': v ? 2 : 0,
+                },
+              ),
+            ),
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: widget.fontFamily,
+              icon: 'settings_premium',
+              title: 'Messages Require Premium',
+              subtitle: 'Only contacts and Premium users can message you first',
+              switchValue: gp.requirePremium,
+              md3Controls: cfg.md3Controls,
+              transitionMode: cfg.transitionMode,
+              onSwitchChanged: (v) => widget.store.globalPrivacyAction(
+                <String, dynamic>{
+                  'action': 'set',
+                  'requirePremium': v,
+                },
+              ),
+            ),
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: widget.fontFamily,
+              icon: 'settings_stars',
+              title: 'Messages Fee',
+              subtitle: 'Charge Stars per message from unknown users',
+              trailingText: gp.chargeStars > 0
+                  ? '${gp.chargeStars} Stars'
+                  : 'Off',
+              onTap: () => _editMessagesFee(gp.chargeStars),
+            ),
+          ],
+        ),
+        ExteraSectionHeader(
+          title: 'Global Privacy & Gifts',
+          palette: p,
+          fontFamily: widget.fontFamily,
+        ),
+        ExteraSectionCard(
+          palette: p,
+          radius: cfg.sectionRadius,
+          dividerIndent: 58,
+          children: <Widget>[
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: widget.fontFamily,
+              icon: 'eye_off',
+              title: 'Hide Read Time',
+              subtitle: 'Hide when you read messages from other users',
+              switchValue: gp.hideReadTime,
+              md3Controls: cfg.md3Controls,
+              transitionMode: cfg.transitionMode,
+              onSwitchChanged: (v) => widget.store.globalPrivacyAction(
+                <String, dynamic>{'action': 'set', 'hideReadTime': v},
+              ),
+            ),
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: widget.fontFamily,
+              icon: 'gift',
+              title: 'Disallowed Gift Types',
+              trailingText: _disallowedGiftsSummary(gp.disallowedGifts),
+              onTap: _openDisallowedGiftsDialog,
+            ),
+          ],
+        ),
+        ExteraSectionHeader(
+          title: 'Sensitive Content',
+          palette: p,
+          fontFamily: widget.fontFamily,
+        ),
+        ExteraSectionCard(
+          palette: p,
+          radius: cfg.sectionRadius,
+          dividerIndent: 58,
+          children: <Widget>[
+            AnimatedOpacity(
+              opacity: sensitive.canChange ? 1.0 : 0.52,
+              duration: const Duration(milliseconds: 140),
+              child: ExteraSettingsRow(
+                palette: p,
+                fontFamily: widget.fontFamily,
+                icon: 'eye',
+                title: 'Disable Filtering',
+                subtitle: sensitive.canChange
+                    ? 'Display sensitive media in public channels on all devices'
+                    : 'Not available for your account or region',
+                switchValue: sensitive.enabled,
+                md3Controls: cfg.md3Controls,
+                transitionMode: cfg.transitionMode,
+                onSwitchChanged: sensitive.canChange
+                    ? (v) => widget.store.sensitiveContentAction(1, enabled: v)
+                    : null,
+              ),
             ),
           ],
         ),

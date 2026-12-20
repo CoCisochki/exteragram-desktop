@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../kit/extera_kit.dart';
+import '../../models/chat_models.dart';
 import '../../state/chat_store.dart';
 import '../../state/extera_config.dart';
 import '../../theme/extera_theme.dart';
@@ -14,22 +15,92 @@ class AyuPreferencesPage extends StatefulWidget {
     required this.palette,
     required this.config,
     required this.fontFamily,
+    this.onNavigate,
   });
 
   final ChatStore store;
   final ExteraPalette palette;
   final ExteraConfig config;
   final String? fontFamily;
+  final ValueChanged<SettingsPageId>? onNavigate;
 
   @override
   State<AyuPreferencesPage> createState() => _AyuPreferencesPageState();
 }
 
 class _AyuPreferencesPageState extends State<AyuPreferencesPage> {
+  static int _exportPathSeq = 910000;
+  int _pendingExportReqId = 0;
+
   @override
   void initState() {
     super.initState();
     widget.store.requestAyuStats();
+    widget.store.ayuDbAction(
+      const <String, dynamic>{'action': 'list_peer_overrides'},
+    );
+    widget.store.savePathPickedNotifier.addListener(_onSavePathPicked);
+    widget.store.ayuDbActionNotifier.addListener(_onAyuDbResult);
+  }
+
+  @override
+  void didUpdateWidget(covariant AyuPreferencesPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.store != widget.store) {
+      oldWidget.store.savePathPickedNotifier.removeListener(_onSavePathPicked);
+      oldWidget.store.ayuDbActionNotifier.removeListener(_onAyuDbResult);
+      widget.store.savePathPickedNotifier.addListener(_onSavePathPicked);
+      widget.store.ayuDbActionNotifier.addListener(_onAyuDbResult);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.store.savePathPickedNotifier.removeListener(_onSavePathPicked);
+    widget.store.ayuDbActionNotifier.removeListener(_onAyuDbResult);
+    super.dispose();
+  }
+
+  void _onSavePathPicked() {
+    final res = widget.store.savePathPickedNotifier.value;
+    if (!mounted || res == null || _pendingExportReqId == 0) {
+      return;
+    }
+    final reqId = (res['requestId'] as num?)?.toInt() ?? 0;
+    if (reqId != _pendingExportReqId) {
+      return;
+    }
+    _pendingExportReqId = 0;
+    final path = (res['path'] as String? ?? '').trim();
+    if (path.isEmpty) {
+      return;
+    }
+    widget.store.ayuDbAction(<String, dynamic>{
+      'action': 'export',
+      'path': path,
+    });
+  }
+
+  void _onAyuDbResult() {
+    final res = widget.store.ayuDbActionNotifier.value;
+    if (!mounted || res == null) {
+      return;
+    }
+    if (!(res['ok'] as bool? ?? false)) {
+      return;
+    }
+    final action = res['action'] as String? ?? '';
+    if (action == 'vacuum') {
+      widget.store.showToast('Database optimized');
+    } else if (action == 'export') {
+      widget.store.showToast('AyuStore database exported');
+    }
+  }
+
+  void _exportAyuDb() {
+    final reqId = _exportPathSeq++;
+    _pendingExportReqId = reqId;
+    widget.store.pickSavePath(reqId, suggestedName: 'ayu_store.db');
   }
 
   Widget _switchRow({
@@ -193,6 +264,30 @@ class _AyuPreferencesPageState extends State<AyuPreferencesPage> {
                 value: cfg.ayuOfflineAfterSend,
                 onChanged: (v) => widget.store.updateConfig(
                   (c) => c.copyWith(ayuOfflineAfterSend: v),
+                ),
+              ),
+            ),
+            AnimatedOpacity(
+              opacity: cfg.ayuGhostEnabled ? 1.0 : 0.52,
+              duration: const Duration(milliseconds: 160),
+              child: _switchRow(
+                title: "Don't Read Stories",
+                subtitle: 'View stories without sending seen receipts',
+                value: cfg.ayuDontReadStories,
+                onChanged: (v) => widget.store.updateConfig(
+                  (c) => c.copyWith(ayuDontReadStories: v),
+                ),
+              ),
+            ),
+            AnimatedOpacity(
+              opacity: cfg.ayuGhostEnabled ? 1.0 : 0.52,
+              duration: const Duration(milliseconds: 160),
+              child: _switchRow(
+                title: "Don't Increment Views",
+                subtitle: 'Avoid incrementing channel post view counters',
+                value: cfg.ayuDontIncrementViews,
+                onChanged: (v) => widget.store.updateConfig(
+                  (c) => c.copyWith(ayuDontIncrementViews: v),
                 ),
               ),
             ),
@@ -377,9 +472,15 @@ class _AyuPreferencesPageState extends State<AyuPreferencesPage> {
               title: 'Streamer Mode',
               subtitle: 'Mask sensitive peer metadata during screen capture',
               value: cfg.ayuStreamerMode,
-              onChanged: (v) => widget.store.updateConfig(
-                (c) => c.copyWith(ayuStreamerMode: v),
-              ),
+              onChanged: (v) {
+                widget.store.updateConfig(
+                  (c) => c.copyWith(ayuStreamerMode: v),
+                );
+                widget.store.ayuDbAction(<String, dynamic>{
+                  'action': 'set_streamer_mode',
+                  'enabled': v,
+                });
+              },
             ),
             _switchRow(
               title: 'Hide Phone Number',
@@ -389,7 +490,182 @@ class _AyuPreferencesPageState extends State<AyuPreferencesPage> {
                 (c) => c.copyWith(hidePhoneNumber: v),
               ),
             ),
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: ff,
+              title: 'Local Hidden & Renamed Chats',
+              subtitle: 'Manage local per-chat hide and custom name overrides',
+              trailingText: widget.store.ayuPeerOverrides.isNotEmpty
+                  ? '${widget.store.ayuPeerOverrides.length}'
+                  : 'None',
+              onTap: widget.onNavigate == null
+                  ? null
+                  : () => widget.onNavigate!(SettingsPageId.localHiddenChats),
+            ),
           ],
+        ),
+        ExteraSectionHeader(
+          title: 'Database Maintenance',
+          palette: p,
+          fontFamily: ff,
+        ),
+        ExteraSectionCard(
+          palette: p,
+          radius: radius,
+          dividerIndent: 58.0,
+          children: <Widget>[
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: ff,
+              icon: 'storage',
+              iconColor: p.accent,
+              title: 'Optimize Database (VACUUM)',
+              subtitle: 'Compact SQLite storage and reclaim unused pages',
+              onTap: () => widget.store.ayuDbAction(
+                const <String, dynamic>{'action': 'vacuum'},
+              ),
+            ),
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: ff,
+              icon: 'save',
+              iconColor: p.accent,
+              title: 'Export AyuStore DB',
+              subtitle: 'Save a backup copy of your local history database',
+              onTap: _exportAyuDb,
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class LocalHiddenChatsPage extends StatefulWidget {
+  const LocalHiddenChatsPage({
+    super.key,
+    required this.store,
+    required this.palette,
+    required this.config,
+    required this.fontFamily,
+  });
+
+  final ChatStore store;
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final String? fontFamily;
+
+  @override
+  State<LocalHiddenChatsPage> createState() => _LocalHiddenChatsPageState();
+}
+
+class _LocalHiddenChatsPageState extends State<LocalHiddenChatsPage> {
+  @override
+  void initState() {
+    super.initState();
+    widget.store.ayuDbAction(
+      const <String, dynamic>{'action': 'list_peer_overrides'},
+    );
+  }
+
+  String _resolveTitle(AyuPeerOverrideItem item) {
+    if (item.customTitle.isNotEmpty) {
+      return item.customTitle;
+    }
+    if (item.peerTitle.isNotEmpty) {
+      return item.peerTitle;
+    }
+    for (final d in widget.store.dialogs) {
+      if (d.peerId == item.peerId && d.title.isNotEmpty) {
+        return d.title;
+      }
+    }
+    return 'Chat ${item.peerId}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final cfg = widget.config;
+    final ff = widget.fontFamily;
+    final overrides = widget.store.ayuPeerOverrides
+        .where((e) => e.peerId != 0)
+        .toList(growable: false);
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(0, 66, 0, 24),
+      children: <Widget>[
+        ExteraSectionHeader(
+          title: 'Local Overrides (${overrides.length})',
+          palette: p,
+          fontFamily: ff,
+        ),
+        ExteraSectionCard(
+          palette: p,
+          radius: cfg.sectionRadius,
+          dividerIndent: 58.0,
+          children: overrides.isEmpty
+              ? <Widget>[
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 18,
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        SolarIcon('eye_off', size: 20, color: p.textSecondary),
+                        const SizedBox(width: 12),
+                        Text(
+                          'No hidden or locally renamed chats.',
+                          style: TextStyle(
+                            color: p.textSecondary,
+                            fontSize: 13.8,
+                            fontFamily: ff,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ]
+              : <Widget>[
+                  for (final item in overrides)
+                    ExteraSettingsRow(
+                      palette: p,
+                      fontFamily: ff,
+                      leading: ExteraIconBadge(
+                        icon: 'eye_off',
+                        color: p.accent,
+                        palette: p,
+                        style: cfg.settingsIconStyle,
+                      ),
+                      title: _resolveTitle(item),
+                      subtitle: item.modeLabel.isNotEmpty
+                          ? 'ID ${item.peerId} · ${item.modeLabel}'
+                          : 'ID ${item.peerId}',
+                      trailing: ExteraTonalButton(
+                        palette: p,
+                        fontFamily: ff,
+                        label: 'Restore',
+                        height: 30,
+                        radius: 999,
+                        expanded: false,
+                        onTap: () {
+                          widget.store.ayuDbAction(<String, dynamic>{
+                            'action': 'clear_peer_override',
+                            'peerId': item.peerId.toString(),
+                          });
+                          widget.store.showToast('Chat override cleared');
+                        },
+                      ),
+                    ),
+                ],
+        ),
+        ExteraSectionCaption(
+          text:
+              'Restoring a chat clears its local hidden flag and custom display title.',
+          palette: p,
+          fontFamily: ff,
         ),
       ],
     );

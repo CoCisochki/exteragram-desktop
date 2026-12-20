@@ -609,6 +609,46 @@ TG_BRIDGE_EXPORT void tg_bridge_stars_subscriptions(const char *json_utf8);
 TG_BRIDGE_EXPORT void tg_bridge_payment_action(const char *json_utf8);
 TG_BRIDGE_EXPORT void tg_bridge_paid_reaction_action(const char *json_utf8);
 
+// Wave D: Instant View, full Export::Controller, rich clipboard paste,
+// save-to-path, text file I/O, storage/proxy/privacy/business/spellcheck/hotkeys/Ayu DB.
+TG_BRIDGE_EXPORT void tg_bridge_load_instant_view(
+	const char *url,
+	int64_t hash);
+TG_BRIDGE_EXPORT void tg_bridge_export_action(const char *json_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_paste_clipboard_rich(void);
+TG_BRIDGE_EXPORT void tg_bridge_storage_action(const char *json_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_proxy_action(const char *json_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_set_auto_lock(int32_t seconds);
+TG_BRIDGE_EXPORT void tg_bridge_cloud_password_extra(const char *json_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_load_websites(void);
+TG_BRIDGE_EXPORT void tg_bridge_terminate_website(
+	uint64_t hash,
+	int32_t block_bot);
+TG_BRIDGE_EXPORT void tg_bridge_sensitive_content(
+	int32_t action,
+	int32_t enabled);
+TG_BRIDGE_EXPORT void tg_bridge_global_privacy_action(const char *json_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_passkeys_action(const char *json_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_business_action(const char *json_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_spellcheck_action(const char *json_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_hotkeys_action(const char *json_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_ayu_db_action(const char *json_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_set_download_boost(int32_t level);
+TG_BRIDGE_EXPORT void tg_bridge_pick_save_path(
+	int64_t request_id,
+	const char *suggested_name);
+TG_BRIDGE_EXPORT void tg_bridge_save_media_to_path(
+	int64_t peer_id,
+	int64_t msg_id,
+	const char *dest_path);
+TG_BRIDGE_EXPORT void tg_bridge_read_text_file(
+	int64_t request_id,
+	const char *path);
+TG_BRIDGE_EXPORT void tg_bridge_write_text_file(
+	int64_t request_id,
+	const char *path,
+	const char *content);
+
 #ifdef __cplusplus
 } // extern "C"
 #endif

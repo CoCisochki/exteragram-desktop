@@ -17,6 +17,7 @@ import '../solar_icon.dart';
 import 'account_page.dart';
 import 'advanced_battery_pages.dart';
 import 'ayu_prefs_page.dart';
+import 'business_security_extra_pages.dart';
 import 'chat_settings_page.dart';
 import 'devices_page.dart';
 import 'extera_prefs_pages.dart';
@@ -500,6 +501,104 @@ const List<_SettingsSearchEntry> _kSettingsSearchIndex = <_SettingsSearchEntry>[
       'transactions',
     ],
   ),
+  _SettingsSearchEntry(
+    pageId: SettingsPageId.websites,
+    title: 'Connected Websites',
+    subtitle: 'Manage websites authorized with Telegram Login',
+    icon: 'link',
+    color: Color(0xFF34C759),
+    keywords: <String>[
+      'websites',
+      'connected websites',
+      'oauth',
+      'telegram login',
+      'bots',
+    ],
+  ),
+  _SettingsSearchEntry(
+    pageId: SettingsPageId.passkeys,
+    title: 'Passkeys',
+    subtitle: 'Manage hardware and platform passkeys',
+    icon: 'two_step',
+    color: Color(0xFF34C759),
+    keywords: <String>[
+      'passkeys',
+      'webauthn',
+      'fido',
+      'security',
+    ],
+  ),
+  _SettingsSearchEntry(
+    pageId: SettingsPageId.business,
+    title: 'Telegram Business',
+    subtitle: 'Work hours, location, greeting, away, quick replies, chatbots',
+    icon: 'settings_business',
+    color: Color(0xFF3B82F6),
+    keywords: <String>[
+      'business',
+      'telegram business',
+      'work hours',
+      'location',
+      'greeting',
+      'away',
+      'quick replies',
+      'chatbots',
+      'chat links',
+    ],
+  ),
+  _SettingsSearchEntry(
+    pageId: SettingsPageId.hotkeys,
+    title: 'Keyboard Shortcuts',
+    subtitle: 'View and customize global and chat hotkeys',
+    icon: 'code',
+    color: Color(0xFF5C7CFA),
+    keywords: <String>[
+      'hotkeys',
+      'shortcuts',
+      'keyboard',
+      'keybindings',
+    ],
+  ),
+  _SettingsSearchEntry(
+    pageId: SettingsPageId.spellcheckDictionaries,
+    title: 'Spellcheck Dictionaries',
+    subtitle: 'Download and toggle spellcheck languages',
+    icon: 'translate',
+    color: Color(0xFF20C997),
+    keywords: <String>[
+      'spellcheck',
+      'dictionaries',
+      'spelling',
+      'languages',
+    ],
+  ),
+  _SettingsSearchEntry(
+    pageId: SettingsPageId.themeEditor,
+    title: 'Theme Editor',
+    subtitle: 'Edit custom palette tokens and import/export .attheme',
+    icon: 'palette',
+    color: Color(0xFFE5484D),
+    keywords: <String>[
+      'theme editor',
+      'attheme',
+      'tdesktop-theme',
+      'custom theme',
+      'colors',
+    ],
+  ),
+  _SettingsSearchEntry(
+    pageId: SettingsPageId.localHiddenChats,
+    title: 'Local Hidden & Renamed Chats',
+    subtitle: 'Restore hidden chats and clear local title overrides',
+    icon: 'eye_off',
+    color: Color(0xFF7C5CFF),
+    keywords: <String>[
+      'hidden chats',
+      'renamed chats',
+      'peer overrides',
+      'ayugram',
+    ],
+  ),
 ];
 
 class ExteraSettingsShell extends StatefulWidget {
@@ -584,6 +683,14 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
     switch (page) {
       case SettingsPageId.ayuPreferences:
         widget.store.requestAyuStats();
+        widget.store.ayuDbAction(
+          const <String, dynamic>{'action': 'list_peer_overrides'},
+        );
+        break;
+      case SettingsPageId.localHiddenChats:
+        widget.store.ayuDbAction(
+          const <String, dynamic>{'action': 'list_peer_overrides'},
+        );
         break;
       case SettingsPageId.manageFolders:
         widget.store.loadFoldersDetail();
@@ -597,7 +704,28 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
           widget.store.loadPrivacyRules();
           widget.store.loadCloudPassword();
           widget.store.loadPasscodeState();
+          widget.store.loadWebsites();
+          widget.store.passkeysAction(const <String, dynamic>{'action': 'load'});
+          widget.store.sensitiveContentAction(0);
+          widget.store.globalPrivacyAction(
+            const <String, dynamic>{'action': 'load'},
+          );
         }
+        break;
+      case SettingsPageId.websites:
+        widget.store.loadWebsites();
+        break;
+      case SettingsPageId.passkeys:
+        widget.store.passkeysAction(const <String, dynamic>{'action': 'load'});
+        break;
+      case SettingsPageId.business:
+        widget.store.businessAction(const <String, dynamic>{'action': 'load'});
+        break;
+      case SettingsPageId.hotkeys:
+        widget.store.hotkeysAction(const <String, dynamic>{'action': 'load'});
+        break;
+      case SettingsPageId.spellcheckDictionaries:
+        widget.store.spellcheckAction(const <String, dynamic>{'action': 'load'});
         break;
       case SettingsPageId.privacyRuleEditor:
         widget.store.loadPrivacyRules();
@@ -623,6 +751,7 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
         break;
       case SettingsPageId.localStorage:
         widget.store.loadStorage();
+        widget.store.storageAction(const <String, dynamic>{'action': 'load'});
         widget.store.requestAyuStats();
         break;
       case SettingsPageId.language:
@@ -648,6 +777,7 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
       case SettingsPageId.exteraAppearance:
       case SettingsPageId.exteraChats:
       case SettingsPageId.exteraOther:
+      case SettingsPageId.themeEditor:
         break;
     }
   }
@@ -971,6 +1101,7 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
           fontFamily: fontFamily,
           onNavigate: _pushPage,
           onPickPhoto: _pickProfilePhoto,
+          onExportData: () => showFullAccountExportModal(context, store),
           scrollController: _rootScrollCtrl,
         );
       case SettingsPageId.myAccount:
@@ -1160,6 +1291,7 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
           palette: p,
           config: config,
           fontFamily: fontFamily,
+          onNavigate: _pushPage,
         );
       case SettingsPageId.premium:
         return TelegramPremiumPage(
@@ -1170,6 +1302,55 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
         );
       case SettingsPageId.stars:
         return TelegramStarsPage(
+          store: store,
+          palette: p,
+          config: config,
+          fontFamily: fontFamily,
+        );
+      case SettingsPageId.websites:
+        return WebsitesPage(
+          store: store,
+          palette: p,
+          config: config,
+          fontFamily: fontFamily,
+        );
+      case SettingsPageId.passkeys:
+        return PasskeysPage(
+          store: store,
+          palette: p,
+          config: config,
+          fontFamily: fontFamily,
+        );
+      case SettingsPageId.business:
+        return BusinessSettingsPage(
+          store: store,
+          palette: p,
+          config: config,
+          fontFamily: fontFamily,
+        );
+      case SettingsPageId.hotkeys:
+        return HotkeysSettingsPage(
+          store: store,
+          palette: p,
+          config: config,
+          fontFamily: fontFamily,
+        );
+      case SettingsPageId.spellcheckDictionaries:
+        return SpellcheckDictionariesPage(
+          store: store,
+          palette: p,
+          config: config,
+          fontFamily: fontFamily,
+        );
+      case SettingsPageId.themeEditor:
+        return ThemeEditorPage(
+          store: store,
+          palette: p,
+          config: config,
+          fontFamily: fontFamily,
+        );
+      case SettingsPageId.localHiddenChats:
+        return LocalHiddenChatsPage(
           store: store,
           palette: p,
           config: config,

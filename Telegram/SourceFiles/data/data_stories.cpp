@@ -30,6 +30,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/storage_account.h"
 #include "ui/layers/show.h"
 
+#ifdef TDESKTOP_WITH_FLUTTER
+#include "flutter_bridge/ayu_store.h"
+#endif // TDESKTOP_WITH_FLUTTER
+
 namespace Data {
 namespace {
 
@@ -1273,6 +1277,11 @@ void Stories::loadAround(FullStoryId id, StoriesContext context) {
 }
 
 void Stories::markAsRead(FullStoryId id, bool viewed) {
+#ifdef TDESKTOP_WITH_FLUTTER
+	if (FlutterBridge::AyuShouldSuppressStoryRead()) {
+		return;
+	}
+#endif // TDESKTOP_WITH_FLUTTER
 	if (id.peer == _owner->session().userPeerId()) {
 		setViewedSelfTill(id.story);
 		return;
@@ -1459,6 +1468,11 @@ void Stories::toggleHidden(
 void Stories::sendMarkAsReadRequest(
 		not_null<PeerData*> peer,
 		StoryId tillId) {
+#ifdef TDESKTOP_WITH_FLUTTER
+	if (FlutterBridge::AyuShouldSuppressStoryRead()) {
+		return;
+	}
+#endif // TDESKTOP_WITH_FLUTTER
 	const auto peerId = peer->id;
 	_markReadRequests.emplace(peerId);
 	const auto finish = [=] {
@@ -1500,6 +1514,12 @@ void Stories::sendMarkAsReadRequests() {
 }
 
 void Stories::sendIncrementViewsRequests() {
+#ifdef TDESKTOP_WITH_FLUTTER
+	if (FlutterBridge::AyuShouldSuppressStoryRead()) {
+		_incrementViewsPending.clear();
+		return;
+	}
+#endif // TDESKTOP_WITH_FLUTTER
 	if (_incrementViewsPending.empty()) {
 		return;
 	}

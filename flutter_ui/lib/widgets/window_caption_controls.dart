@@ -10,11 +10,13 @@ class WindowCaptionControls extends StatelessWidget {
     required this.bridge,
     required this.palette,
     this.visible = true,
+    this.isMaximized = false,
   });
 
   final NativeBridge bridge;
   final ExteraPalette palette;
   final bool visible;
+  final bool isMaximized;
 
   @override
   Widget build(BuildContext context) {
@@ -33,8 +35,8 @@ class WindowCaptionControls extends StatelessWidget {
         ),
         const SizedBox(width: 4),
         _CaptionButton(
-          tooltip: 'Maximize',
-          icon: 'maximize',
+          tooltip: isMaximized ? 'Restore' : 'Maximize',
+          icon: isMaximized ? 'copy' : 'maximize',
           palette: palette,
           onPressed: bridge.toggleMaximizeWindow,
         ),

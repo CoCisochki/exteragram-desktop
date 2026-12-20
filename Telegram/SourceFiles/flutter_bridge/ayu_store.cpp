@@ -26,6 +26,9 @@ std::string gDownloadCacheDir;
 AyuSettings gSettings{};
 std::unordered_set<uint64_t> gOneShotReadPeers;
 std::atomic<uint64_t> gCurrentAccountUserId{0};
+std::atomic<int> gDownloadBoostLevel{0};
+std::unordered_map<uint64_t, std::unordered_map<uint64_t, AyuPeerOverride>>
+	gPeerOverrides;
 
 int64_t NowUnixSeconds() {
 	using namespace std::chrono;
@@ -353,6 +356,40 @@ void AyuInit(const std::string &workDirUtf8) {
 	ExecSql(gDb,
 		"CREATE INDEX IF NOT EXISTS idx_deleted_peer_topic_msg "
 		"ON deleted_messages(peer_id, topic_id, msg_id);");
+	ExecSql(gDb,
+		"CREATE TABLE IF NOT EXISTS local_peer_overrides ("
+		"  account_user_id INTEGER NOT NULL DEFAULT 0,"
+		"  peer_id INTEGER NOT NULL,"
+		"  hidden INTEGER NOT NULL DEFAULT 0,"
+		"  custom_title TEXT NOT NULL DEFAULT '',"
+		"  PRIMARY KEY (account_user_id, peer_id)"
+		");");
+	gPeerOverrides.clear();
+	{
+		StmtGuard ovStmt;
+		if (sqlite3_prepare_v2(
+				gDb,
+				"SELECT account_user_id, peer_id, hidden, custom_title "
+				"FROM local_peer_overrides;",
+				-1,
+				&ovStmt.stmt,
+				nullptr) == SQLITE_OK) {
+			while (sqlite3_step(ovStmt.stmt) == SQLITE_ROW) {
+				AyuPeerOverride ov;
+				ov.accountUserId = static_cast<uint64_t>(
+					sqlite3_column_int64(ovStmt.stmt, 0));
+				ov.peerId = static_cast<uint64_t>(
+					sqlite3_column_int64(ovStmt.stmt, 1));
+				ov.hidden = sqlite3_column_int(ovStmt.stmt, 2) != 0;
+				if (const auto *s = sqlite3_column_text(ovStmt.stmt, 3)) {
+					ov.customTitle = reinterpret_cast<const char*>(s);
+				}
+				if (ov.peerId != 0 && (ov.hidden || !ov.customTitle.empty())) {
+					gPeerOverrides[ov.accountUserId][ov.peerId] = std::move(ov);
+				}
+			}
+		}
+	}
 }
 
 void AyuUpdateCurrentUserId(uint64_t userId) {
@@ -362,6 +399,7 @@ void AyuUpdateCurrentUserId(uint64_t userId) {
 void AyuShutdown() {
 	std::lock_guard<std::mutex> lock(gStoreMutex);
 	gOneShotReadPeers.clear();
+	gPeerOverrides.clear();
 	if (gDb) {
 		sqlite3_close(gDb);
 		gDb = nullptr;
@@ -437,6 +475,36 @@ bool AyuShouldSuppressOnline() {
 bool AyuShouldGoOfflineAfterSend() {
 	std::lock_guard<std::mutex> lock(gStoreMutex);
 	return gSettings.ghostEnabled && gSettings.offlineAfterSend;
+}
+
+bool AyuShouldSuppressStoryRead() {
+	std::lock_guard<std::mutex> lock(gStoreMutex);
+	return gSettings.ghostEnabled && gSettings.dontReadStories;
+}
+
+bool AyuShouldSuppressViews() {
+	std::lock_guard<std::mutex> lock(gStoreMutex);
+	return gSettings.ghostEnabled && gSettings.dontIncrementViews;
+}
+
+bool AyuIsStreamerMode() {
+	std::lock_guard<std::mutex> lock(gStoreMutex);
+	return gSettings.streamerMode;
+}
+
+void AyuSetStreamerMode(bool enabled) {
+	std::lock_guard<std::mutex> lock(gStoreMutex);
+	gSettings.streamerMode = enabled;
+}
+
+int AyuDownloadBoostLevel() {
+	return gDownloadBoostLevel.load(std::memory_order_acquire);
+}
+
+void AyuSetDownloadBoostLevel(int level) {
+	gDownloadBoostLevel.store(
+		std::clamp(level, 0, 2),
+		std::memory_order_release);
 }
 
 void AyuGrantOneShotRead(uint64_t peerIdRaw) {
@@ -851,6 +919,216 @@ void AyuClearMediaCache() {
 		ExecSql(gDb, "DELETE FROM media_blobs;");
 		ExecSql(gDb, "UPDATE deleted_messages SET media_blob_path = '';");
 	}
+}
+
+bool AyuVacuum() {
+	std::lock_guard<std::mutex> lock(gStoreMutex);
+	if (!gDb) {
+		return false;
+	}
+	return ExecSql(gDb, "VACUUM;");
+}
+
+bool AyuExportDb(const std::string &destPathUtf8, std::string *errorOut) {
+	if (destPathUtf8.empty()) {
+		if (errorOut) {
+			*errorOut = "Destination path is empty";
+		}
+		return false;
+	}
+	std::lock_guard<std::mutex> lock(gStoreMutex);
+	if (!gDb) {
+		if (errorOut) {
+			*errorOut = "Database is not initialized";
+		}
+		return false;
+	}
+	std::error_code ec;
+	const fs::path dstPath(destPathUtf8);
+	if (dstPath.has_parent_path()) {
+		fs::create_directories(dstPath.parent_path(), ec);
+	}
+	fs::remove(dstPath, ec);
+	sqlite3 *dstDb = nullptr;
+	if (sqlite3_open_v2(
+			destPathUtf8.c_str(),
+			&dstDb,
+			SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE,
+			nullptr) != SQLITE_OK) {
+		if (errorOut) {
+			*errorOut = dstDb ? sqlite3_errmsg(dstDb) : "Failed to open destination DB";
+		}
+		if (dstDb) {
+			sqlite3_close(dstDb);
+		}
+		return false;
+	}
+	sqlite3_backup *backup = sqlite3_backup_init(dstDb, "main", gDb, "main");
+	if (!backup) {
+		if (errorOut) {
+			*errorOut = sqlite3_errmsg(dstDb);
+		}
+		sqlite3_close(dstDb);
+		return false;
+	}
+	const int rc = sqlite3_backup_step(backup, -1);
+	sqlite3_backup_finish(backup);
+	const int closeRc = sqlite3_close(dstDb);
+	if (rc != SQLITE_DONE) {
+		if (errorOut) {
+			*errorOut = sqlite3_errstr(rc);
+		}
+		fs::remove(dstPath, ec);
+		return false;
+	}
+	if (closeRc != SQLITE_OK) {
+		if (errorOut) {
+			*errorOut = sqlite3_errstr(closeRc);
+		}
+		return false;
+	}
+	return true;
+}
+
+void AyuSetPeerOverride(
+		uint64_t accountUserId,
+		uint64_t peerId,
+		bool hidden,
+		const std::string &customTitle) {
+	if (peerId == 0) {
+		return;
+	}
+	if (!hidden && customTitle.empty()) {
+		AyuClearPeerOverride(accountUserId, peerId);
+		return;
+	}
+	std::lock_guard<std::mutex> lock(gStoreMutex);
+	const uint64_t acctId = (accountUserId != 0)
+		? accountUserId
+		: gCurrentAccountUserId.load(std::memory_order_acquire);
+	AyuPeerOverride ov;
+	ov.accountUserId = acctId;
+	ov.peerId = peerId;
+	ov.hidden = hidden;
+	ov.customTitle = customTitle;
+	gPeerOverrides[acctId][peerId] = ov;
+	if (!gDb) {
+		return;
+	}
+	StmtGuard stmt;
+	if (sqlite3_prepare_v2(
+			gDb,
+			"INSERT INTO local_peer_overrides(account_user_id, peer_id, hidden, custom_title) "
+			"VALUES(?1, ?2, ?3, ?4) "
+			"ON CONFLICT(account_user_id, peer_id) DO UPDATE SET "
+			"hidden = excluded.hidden, custom_title = excluded.custom_title;",
+			-1,
+			&stmt.stmt,
+			nullptr) == SQLITE_OK) {
+		sqlite3_bind_int64(stmt.stmt, 1, static_cast<int64_t>(acctId));
+		sqlite3_bind_int64(stmt.stmt, 2, static_cast<int64_t>(peerId));
+		sqlite3_bind_int(stmt.stmt, 3, hidden ? 1 : 0);
+		sqlite3_bind_text(
+			stmt.stmt,
+			4,
+			customTitle.c_str(),
+			static_cast<int>(customTitle.size()),
+			SQLITE_TRANSIENT);
+		sqlite3_step(stmt.stmt);
+	}
+}
+
+void AyuClearPeerOverride(uint64_t accountUserId, uint64_t peerId) {
+	if (peerId == 0) {
+		return;
+	}
+	std::lock_guard<std::mutex> lock(gStoreMutex);
+	const uint64_t acctId = (accountUserId != 0)
+		? accountUserId
+		: gCurrentAccountUserId.load(std::memory_order_acquire);
+	if (auto it = gPeerOverrides.find(acctId); it != gPeerOverrides.end()) {
+		it->second.erase(peerId);
+	}
+	if (!gDb) {
+		return;
+	}
+	StmtGuard stmt;
+	if (sqlite3_prepare_v2(
+			gDb,
+			"DELETE FROM local_peer_overrides WHERE account_user_id = ?1 AND peer_id = ?2;",
+			-1,
+			&stmt.stmt,
+			nullptr) == SQLITE_OK) {
+		sqlite3_bind_int64(stmt.stmt, 1, static_cast<int64_t>(acctId));
+		sqlite3_bind_int64(stmt.stmt, 2, static_cast<int64_t>(peerId));
+		sqlite3_step(stmt.stmt);
+	}
+}
+
+std::vector<AyuPeerOverride> AyuListPeerOverrides(uint64_t accountUserId) {
+	std::vector<AyuPeerOverride> out;
+	std::lock_guard<std::mutex> lock(gStoreMutex);
+	const uint64_t acctId = (accountUserId != 0)
+		? accountUserId
+		: gCurrentAccountUserId.load(std::memory_order_acquire);
+	auto collect = [&](uint64_t key) {
+		if (const auto it = gPeerOverrides.find(key); it != gPeerOverrides.end()) {
+			for (const auto &[pid, ov] : it->second) {
+				out.push_back(ov);
+			}
+		}
+	};
+	collect(acctId);
+	if (acctId != 0) {
+		collect(0);
+	}
+	return out;
+}
+
+bool AyuIsPeerHidden(uint64_t accountUserId, uint64_t peerId) {
+	if (peerId == 0) {
+		return false;
+	}
+	std::lock_guard<std::mutex> lock(gStoreMutex);
+	const uint64_t acctId = (accountUserId != 0)
+		? accountUserId
+		: gCurrentAccountUserId.load(std::memory_order_acquire);
+	if (const auto it = gPeerOverrides.find(acctId); it != gPeerOverrides.end()) {
+		if (const auto pit = it->second.find(peerId); pit != it->second.end()) {
+			return pit->second.hidden;
+		}
+	}
+	if (acctId != 0) {
+		if (const auto it = gPeerOverrides.find(0); it != gPeerOverrides.end()) {
+			if (const auto pit = it->second.find(peerId); pit != it->second.end()) {
+				return pit->second.hidden;
+			}
+		}
+	}
+	return false;
+}
+
+std::string AyuGetPeerCustomTitle(uint64_t accountUserId, uint64_t peerId) {
+	if (peerId == 0) {
+		return {};
+	}
+	std::lock_guard<std::mutex> lock(gStoreMutex);
+	const uint64_t acctId = (accountUserId != 0)
+		? accountUserId
+		: gCurrentAccountUserId.load(std::memory_order_acquire);
+	if (const auto it = gPeerOverrides.find(acctId); it != gPeerOverrides.end()) {
+		if (const auto pit = it->second.find(peerId); pit != it->second.end()) {
+			return pit->second.customTitle;
+		}
+	}
+	if (acctId != 0) {
+		if (const auto it = gPeerOverrides.find(0); it != gPeerOverrides.end()) {
+			if (const auto pit = it->second.find(peerId); pit != it->second.end()) {
+				return pit->second.customTitle;
+			}
+		}
+	}
+	return {};
 }
 
 } // namespace FlutterBridge

@@ -15,6 +15,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history_item.h"
 #include "main/main_session.h"
 
+#ifdef TDESKTOP_WITH_FLUTTER
+#include "flutter_bridge/ayu_store.h"
+#endif // TDESKTOP_WITH_FLUTTER
+
 namespace Api {
 namespace {
 
@@ -33,6 +37,11 @@ ViewsManager::ViewsManager(not_null<ApiWrap*> api)
 }
 
 void ViewsManager::scheduleIncrement(not_null<HistoryItem*> item) {
+#ifdef TDESKTOP_WITH_FLUTTER
+	if (FlutterBridge::AyuShouldSuppressViews()) {
+		return;
+	}
+#endif // TDESKTOP_WITH_FLUTTER
 	auto peer = item->history()->peer;
 	auto i = _incremented.find(peer);
 	if (i != _incremented.cend()) {
@@ -83,6 +92,12 @@ void ViewsManager::pollExtendedMedia(
 }
 
 void ViewsManager::viewsIncrement() {
+#ifdef TDESKTOP_WITH_FLUTTER
+	if (FlutterBridge::AyuShouldSuppressViews()) {
+		_toIncrement.clear();
+		return;
+	}
+#endif // TDESKTOP_WITH_FLUTTER
 	for (auto i = _toIncrement.begin(); i != _toIncrement.cend();) {
 		if (_incrementRequests.contains(i->first)) {
 			++i;

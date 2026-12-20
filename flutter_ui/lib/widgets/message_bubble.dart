@@ -27,11 +27,92 @@ import 'edit_history_modal.dart';
 import 'extera_settings_modal.dart';
 import 'forward_picker_dialog.dart';
 import 'glass_surface.dart';
+import 'instant_view_modal.dart';
 import 'message_context_menu.dart';
 import 'mini_app_launcher.dart';
 import 'peer_avatar.dart';
 import 'profile_modal.dart';
 import 'solar_icon.dart';
+
+const Set<String> _kBubbleDownloadableTypes = <String>{
+  'photo',
+  'video',
+  'video_note',
+  'round',
+  'gif',
+  'voice',
+  'audio',
+  'file',
+  'document',
+  'sticker',
+  'sticker_webp',
+  'sticker_tgs',
+  'sticker_webm',
+};
+
+String _suggestMediaFilename(ChatMessage msg) {
+  if (msg.fileName.trim().isNotEmpty) {
+    return msg.fileName.trim();
+  }
+  switch (msg.mediaType) {
+    case 'photo':
+      return 'photo_${msg.msgId}.jpg';
+    case 'video':
+    case 'video_note':
+    case 'round':
+      return 'video_${msg.msgId}.mp4';
+    case 'gif':
+      return 'animation_${msg.msgId}.mp4';
+    case 'voice':
+      return 'voice_${msg.msgId}.ogg';
+    case 'audio':
+      return 'audio_${msg.msgId}.mp3';
+    case 'sticker':
+    case 'sticker_webp':
+      return 'sticker_${msg.msgId}.webp';
+    case 'sticker_tgs':
+      return 'sticker_${msg.msgId}.tgs';
+    case 'sticker_webm':
+      return 'sticker_${msg.msgId}.webm';
+    default:
+      return 'file_${msg.msgId}';
+  }
+}
+
+void saveMessageMediaWithPrompt(ChatStore store, ChatMessage msg) {
+  if (msg.peerId == 0 || msg.msgId <= 0) {
+    return;
+  }
+  if (!store.coreSettings.askDownloadPath) {
+    store.saveMediaToDownloads(msg);
+    store.showToast('Saving to Downloads…');
+    return;
+  }
+  final reqId = DateTime.now().microsecondsSinceEpoch & 0x7FFFFFFF;
+  late final VoidCallback listener;
+  Timer? timeout;
+  listener = () {
+    final payload = store.savePathPickedNotifier.value;
+    if (payload == null) {
+      return;
+    }
+    final pickedId = (payload['requestId'] as num?)?.toInt() ?? -1;
+    if (pickedId != reqId) {
+      return;
+    }
+    store.savePathPickedNotifier.removeListener(listener);
+    timeout?.cancel();
+    final destPath = (payload['path'] as String? ?? '').trim();
+    if (destPath.isNotEmpty) {
+      store.saveMediaToPath(msg.peerId, msg.msgId, destPath);
+    }
+  };
+  timeout = Timer(const Duration(minutes: 5), () {
+    store.savePathPickedNotifier.removeListener(listener);
+  });
+  store.savePathPickedNotifier.addListener(listener);
+  store.pickSavePath(reqId, suggestedName: _suggestMediaFilename(msg));
+}
 
 class MessageBubble extends StatefulWidget {
   const MessageBubble({
@@ -119,6 +200,9 @@ class _MessageBubbleState extends State<MessageBubble> {
   int? _hoveredLinkEntityIndex;
   int _spoilerGeneration = 0;
   String _selectedText = '';
+  double _swipeOffset = 0.0;
+  bool _swipeDragging = false;
+  bool _swipeThresholdHit = false;
 
   static final LinkedHashMap<Object, double> _metaReserveCache =
       LinkedHashMap<Object, double>();
@@ -232,8 +316,12 @@ class _MessageBubbleState extends State<MessageBubble> {
       onForward: () => showForwardPickerDialog(context, widget.store, msg),
       onPin: () => widget.store.pinMessage(msg, unpin: isPinned),
       onReact: (emoji) => widget.store.toggleReaction(msg, emoji),
-      onTranslate: msg.text.isNotEmpty
+      onTranslate: (widget.store.coreSettings.translateButtonEnabled &&
+              msg.text.isNotEmpty)
           ? () => widget.store.translateMessage(msg)
+          : null,
+      onSaveToDownloads: _kBubbleDownloadableTypes.contains(msg.mediaType)
+          ? () => saveMessageMediaWithPrompt(widget.store, msg)
           : null,
       onEditHistory: msg.editHistoryCount > 0
           ? () => showEditHistoryModal(context, widget.store, msg)
@@ -793,10 +881,17 @@ class _MessageBubbleState extends State<MessageBubble> {
           : bubbleWithButtons,
     );
 
+    final Widget contentWithSwipe = _wrapSwipeAction(
+      config: config,
+      p: p,
+      msg: msg,
+      child: alignedContent,
+    );
+
     if (!widget.selected && !widget.selectionMode) {
       return Padding(
         padding: EdgeInsets.only(top: topPadding, bottom: bottomPadding),
-        child: alignedContent,
+        child: contentWithSwipe,
       );
     }
 
@@ -826,6 +921,102 @@ class _MessageBubbleState extends State<MessageBubble> {
             Expanded(child: alignedContent),
           ],
         ),
+      ),
+    );
+  }
+
+  static const double _kSwipeTriggerThreshold = 46.0;
+  static const double _kSwipeMaxOffset = 72.0;
+
+  Widget _wrapSwipeAction({
+    required ExteraConfig config,
+    required ExteraPalette p,
+    required ChatMessage msg,
+    required Widget child,
+  }) {
+    final action = config.swipeRightAction;
+    if (action == 'none' || widget.selectionMode || msg.isService) {
+      return child;
+    }
+    final isForward = action == 'forward';
+    final progress = (_swipeOffset.abs() / _kSwipeTriggerThreshold).clamp(0.0, 1.0);
+    final triggered = _swipeOffset.abs() >= _kSwipeTriggerThreshold;
+
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onHorizontalDragStart: (_) {
+        setState(() => _swipeDragging = true);
+      },
+      onHorizontalDragUpdate: (details) {
+        final next = (_swipeOffset + details.delta.dx * 0.85)
+            .clamp(-_kSwipeMaxOffset, 0.0);
+        if (next != _swipeOffset) {
+          final hit = next.abs() >= _kSwipeTriggerThreshold;
+          setState(() {
+            _swipeOffset = next;
+            _swipeThresholdHit = hit;
+          });
+        }
+      },
+      onHorizontalDragEnd: (_) {
+        final shouldFire =
+            _swipeThresholdHit || _swipeOffset.abs() >= _kSwipeTriggerThreshold;
+        setState(() {
+          _swipeDragging = false;
+          _swipeOffset = 0.0;
+          _swipeThresholdHit = false;
+        });
+        if (shouldFire) {
+          if (isForward) {
+            showForwardPickerDialog(context, widget.store, msg);
+          } else {
+            widget.onReply();
+          }
+        }
+      },
+      onHorizontalDragCancel: () {
+        setState(() {
+          _swipeDragging = false;
+          _swipeOffset = 0.0;
+          _swipeThresholdHit = false;
+        });
+      },
+      child: Stack(
+        alignment: Alignment.centerRight,
+        children: <Widget>[
+          if (_swipeOffset < -2.0)
+            Positioned(
+              right: 8,
+              child: Opacity(
+                opacity: progress,
+                child: Transform.scale(
+                  scale: 0.65 + 0.35 * progress,
+                  child: Container(
+                    width: 32,
+                    height: 32,
+                    decoration: BoxDecoration(
+                      color: triggered ? p.accent : p.serviceBg,
+                      shape: BoxShape.circle,
+                    ),
+                    alignment: Alignment.center,
+                    child: SolarIcon(
+                      isForward ? 'forward' : 'reply',
+                      size: 16,
+                      color: triggered ? p.onAccent : p.serviceText,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          AnimatedContainer(
+            duration: _swipeDragging
+                ? Duration.zero
+                : const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+            transform: Matrix4.translationValues(_swipeOffset, 0, 0),
+            child: child,
+          ),
+        ],
       ),
     );
   }
@@ -1409,14 +1600,84 @@ class _MessageBubbleState extends State<MessageBubble> {
                     10,
                     hasAnyReactions ? 4 : 6,
                   ),
-                  child: BubbleWebpagePreview(
-                    message: msg,
-                    palette: p,
-                    config: config,
-                    store: widget.store,
-                    textColor: textColor,
-                    isOut: isOut,
-                    forPreview: forPreview,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      BubbleWebpagePreview(
+                        message: msg,
+                        palette: p,
+                        config: config,
+                        store: widget.store,
+                        textColor: textColor,
+                        isOut: isOut,
+                        forPreview: forPreview,
+                      ),
+                      if (!forPreview &&
+                          msg.webPageHasIv &&
+                          msg.webpageUrl.isNotEmpty) ...<Widget>[
+                        const SizedBox(height: 5),
+                        SelectionContainer.disabled(
+                          child: MouseRegion(
+                            cursor: SystemMouseCursors.click,
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () => InstantViewModal.show(
+                                context,
+                                widget.store,
+                                msg.webpageUrl,
+                              ),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: (isOut
+                                          ? p.outReplyLine
+                                          : p.inReplyLine)
+                                      .withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: (isOut
+                                            ? p.outReplyLine
+                                            : p.inReplyLine)
+                                        .withValues(alpha: 0.35),
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: <Widget>[
+                                    SolarIcon(
+                                      'link',
+                                      size: 13,
+                                      color: isOut
+                                          ? p.outReplyLine
+                                          : p.inReplyLine,
+                                    ),
+                                    const SizedBox(width: 5),
+                                    Text(
+                                      'INSTANT VIEW',
+                                      style: TextStyle(
+                                        color: isOut
+                                            ? p.outReplyLine
+                                            : p.inReplyLine,
+                                        fontSize: 11.2,
+                                        fontWeight: FontWeight.w700,
+                                        letterSpacing: 0.5,
+                                        fontFamily: fontFamily,
+                                        fontFamilyFallback:
+                                            ExteraTypography.fallbackChain,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
               if (renderBottomFlowMeta)
@@ -1445,24 +1706,28 @@ class _MessageBubbleState extends State<MessageBubble> {
                   height: 28,
                 ),
               if (hasReactions)
-                BubbleReactionsRow(
-                  message: msg,
-                  palette: p,
-                  config: config,
-                  store: widget.store,
-                  textColor: textColor,
-                  isOut: isOut,
-                  isVisualOnly: isVisualOnly,
-                  metaReserveWidth: metaReserveWidth,
-                  forPreview: forPreview,
-                  padding: hasPaidReactions
-                      ? EdgeInsets.fromLTRB(
-                          10,
-                          isVisualOnly ? 6 : 4,
-                          isVisualOnly ? 10 : metaReserveWidth + 10,
-                          4,
-                        )
-                      : null,
+                TickerMode(
+                  enabled: widget.store.coreSettings
+                      .isAnimationEnabled(PowerSavingBits.emojiReactions),
+                  child: BubbleReactionsRow(
+                    message: msg,
+                    palette: p,
+                    config: config,
+                    store: widget.store,
+                    textColor: textColor,
+                    isOut: isOut,
+                    isVisualOnly: isVisualOnly,
+                    metaReserveWidth: metaReserveWidth,
+                    forPreview: forPreview,
+                    padding: hasPaidReactions
+                        ? EdgeInsets.fromLTRB(
+                            10,
+                            isVisualOnly ? 6 : 4,
+                            isVisualOnly ? 10 : metaReserveWidth + 10,
+                            4,
+                          )
+                        : null,
+                  ),
                 ),
               if (hasPaidReactions)
                 Padding(
@@ -2852,7 +3117,7 @@ class _MessageBubbleState extends State<MessageBubble> {
     }
     var coveredLen = 0;
     for (final e in msg.entities) {
-      if (e.type != 'custom_emoji' || (int.tryParse(e.data) ?? 0) <= 0) {
+      if (e.type != 'custom_emoji' || parseUint64Id(e.data) == 0) {
         return false;
       }
       coveredLen += e.length;
@@ -3180,8 +3445,7 @@ Future<void> _showStickerInfoDialog(
                       fontFamily: ff,
                       label: 'Save',
                       onTap: () {
-                        store.saveMediaToDownloads(msg);
-                        store.showToast('Saving sticker to Downloads…');
+                        saveMessageMediaWithPrompt(store, msg);
                         Navigator.of(dialogCtx).pop();
                       },
                     ),

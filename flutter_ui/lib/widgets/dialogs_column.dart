@@ -1606,6 +1606,9 @@ class _DialogRow extends StatefulWidget {
 
 class _DialogRowState extends State<_DialogRow> {
   bool _hovered = false;
+  double _swipeOffset = 0.0;
+  bool _swipeDragging = false;
+  bool _swipeThresholdHit = false;
 
   String _initialsFor(String name) {
     final trimmed = name.trim();
@@ -1637,6 +1640,11 @@ class _DialogRowState extends State<_DialogRow> {
           icon: 'chat_bubble',
           label: 'Open Chat',
           onTap: () => store.openChat(d.peerId),
+        ),
+        _DialogMenuAction(
+          icon: 'sidebar',
+          label: 'Open in Split Pane',
+          onTap: () => store.openPopoutChat(d.peerId),
         ),
         _DialogMenuAction(
           icon: 'profile',
@@ -1685,6 +1693,32 @@ class _DialogRowState extends State<_DialogRow> {
           onTap: () {
             Clipboard.setData(ClipboardData(text: idStr));
             store.showToast('Copied ID $idStr');
+          },
+        ),
+        _DialogMenuAction(
+          icon: 'edit',
+          label: 'Rename Locally',
+          onTap: () => _showRenameLocallyDialog(
+            context,
+            store,
+            d.peerId,
+            d.title,
+            p,
+            c,
+            ff,
+          ),
+        ),
+        _DialogMenuAction(
+          icon: 'eye_off',
+          label: 'Hide Locally',
+          onTap: () {
+            store.ayuDbAction(<String, dynamic>{
+              'action': 'set_peer_override',
+              'peerId': '${d.peerId}',
+              'hidden': true,
+              'customTitle': '',
+            });
+            store.showToast('Hidden locally');
           },
         ),
         _DialogMenuAction(
@@ -1973,45 +2007,39 @@ class _DialogRowState extends State<_DialogRow> {
     final ringColor = Color.alphaBlend(bg, p.windowBg);
     final dotColor = selectedSolid ? Colors.white : p.onlineDot;
 
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        onSecondaryTapDown: (details) =>
-            _openContextMenu(context, details.globalPosition),
-        child: Container(
-          margin: isSolid
-              ? EdgeInsets.zero
-              : const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-          padding: EdgeInsets.symmetric(
-            horizontal: isSolid ? 14 : 10,
-            vertical: c.useThreeLinesLayout ? 8 : 7,
-          ),
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius:
-                isSolid ? BorderRadius.zero : BorderRadius.circular(12),
-          ),
-          child: Row(
-            children: <Widget>[
-              SizedBox(
-                width: ExteraTokens.dialogAvatarSize,
-                height: ExteraTokens.dialogAvatarSize,
-                child: Stack(
-                  clipBehavior: Clip.none,
-                  children: <Widget>[
-                    PeerAvatar(
-                      size: ExteraTokens.dialogAvatarSize,
-                      colorIndex: d.colorIndex,
-                      initials: d.initials,
-                      store: widget.store,
-                      peerId: d.peerId,
-                      hasAvatar: d.hasAvatar,
-                      avatarCorners: c.avatarCorners,
-                    ),
+    final rowCard = Container(
+      margin: isSolid
+          ? EdgeInsets.zero
+          : const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+      padding: EdgeInsets.symmetric(
+        horizontal: isSolid ? 14 : 10,
+        vertical: c.useThreeLinesLayout ? 8 : 7,
+      ),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: isSolid ? BorderRadius.zero : BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: <Widget>[
+          SizedBox(
+            width: ExteraTokens.dialogAvatarSize,
+            height: ExteraTokens.dialogAvatarSize,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: <Widget>[
+                TickerMode(
+                  enabled: widget.store.coreSettings
+                      .isAnimationEnabled(PowerSavingBits.chatUserpics),
+                  child: PeerAvatar(
+                    size: ExteraTokens.dialogAvatarSize,
+                    colorIndex: d.colorIndex,
+                    initials: d.initials,
+                    store: widget.store,
+                    peerId: d.peerId,
+                    hasAvatar: d.hasAvatar,
+                    avatarCorners: c.avatarCorners,
+                  ),
+                ),
                     if (d.peerKind == 'user')
                       ValueListenableBuilder<
                           ({bool isOnline, String onlineText})>(
@@ -2109,7 +2137,7 @@ class _DialogRowState extends State<_DialogRow> {
                                   size: 15,
                                   animate: widget.store.coreSettings
                                       .isAnimationEnabled(
-                                          PowerSavingBits.emojiChat),
+                                          PowerSavingBits.emojiStatus),
                                 ),
                               ],
                               if (d.isMuted) ...<Widget>[
@@ -2207,10 +2235,252 @@ class _DialogRowState extends State<_DialogRow> {
               ),
             ],
           ),
+    );
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: _wrapChatSwipe(
+        context,
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          onSecondaryTapDown: (details) =>
+              _openContextMenu(context, details.globalPosition),
+          child: rowCard,
         ),
       ),
     );
   }
+
+  static const double _kSwipeTrigger = 56.0;
+  static const double _kSwipeMax = 88.0;
+
+  Widget _wrapChatSwipe(BuildContext context, Widget child) {
+    final action = widget.config.swipeChatAction;
+    if (action == 'none') {
+      return child;
+    }
+    final d = widget.dialog;
+    final store = widget.store;
+    final p = widget.palette;
+
+    final (icon, label, color) = switch (action) {
+      'mute' => (
+          d.isMuted ? 'unmute' : 'mute',
+          d.isMuted ? 'Unmute' : 'Mute',
+          p.accent,
+        ),
+      'pin' => (
+          d.isPinned ? 'unpin' : 'pin',
+          d.isPinned ? 'Unpin' : 'Pin',
+          p.accent,
+        ),
+      'read' => (
+          d.unreadCount > 0 ? 'check_double' : 'chat_bubble',
+          d.unreadCount > 0 ? 'Read' : 'Unread',
+          p.accent,
+        ),
+      _ => (
+          'archive',
+          d.isArchived ? 'Unarchive' : 'Archive',
+          p.accent,
+        ),
+    };
+
+    final progress = (_swipeOffset.abs() / _kSwipeTrigger).clamp(0.0, 1.0);
+    final triggered = _swipeOffset.abs() >= _kSwipeTrigger;
+
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onHorizontalDragStart: (_) => setState(() => _swipeDragging = true),
+      onHorizontalDragUpdate: (details) {
+        final next =
+            (_swipeOffset + details.delta.dx * 0.85).clamp(-_kSwipeMax, 0.0);
+        if (next != _swipeOffset) {
+          setState(() {
+            _swipeOffset = next;
+            _swipeThresholdHit = next.abs() >= _kSwipeTrigger;
+          });
+        }
+      },
+      onHorizontalDragEnd: (_) {
+        final shouldFire =
+            _swipeThresholdHit || _swipeOffset.abs() >= _kSwipeTrigger;
+        setState(() {
+          _swipeDragging = false;
+          _swipeOffset = 0.0;
+          _swipeThresholdHit = false;
+        });
+        if (!shouldFire) {
+          return;
+        }
+        switch (action) {
+          case 'mute':
+            store.setPeerMuted(d.peerId, !d.isMuted);
+            store.showToast(
+              d.isMuted ? 'Notifications enabled' : 'Notifications muted',
+            );
+            break;
+          case 'pin':
+            if (store.activeFolderKind == 2 && store.activeFilterId != 0) {
+              store.pinDialogInFolder(
+                d.peerId,
+                store.activeFilterId,
+                !d.isPinned,
+              );
+            } else {
+              store.pinDialog(d.peerId, !d.isPinned);
+            }
+            break;
+          case 'read':
+            store.markDialogUnread(d.peerId, d.unreadCount == 0);
+            break;
+          case 'archive':
+          default:
+            store.archiveDialog(d.peerId, !d.isArchived);
+            break;
+        }
+      },
+      onHorizontalDragCancel: () => setState(() {
+        _swipeDragging = false;
+        _swipeOffset = 0.0;
+        _swipeThresholdHit = false;
+      }),
+      child: Stack(
+        alignment: Alignment.centerRight,
+        children: <Widget>[
+          if (_swipeOffset < -2.0)
+            Positioned.fill(
+              child: Container(
+                margin: widget.config.selectedRowStyle ==
+                        SelectedRowStyle.telegramSolid
+                    ? EdgeInsets.zero
+                    : const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                padding: const EdgeInsets.only(right: 16),
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: triggered ? 0.24 : 0.12),
+                  borderRadius: widget.config.selectedRowStyle ==
+                          SelectedRowStyle.telegramSolid
+                      ? BorderRadius.zero
+                      : BorderRadius.circular(12),
+                ),
+                alignment: Alignment.centerRight,
+                child: Opacity(
+                  opacity: progress,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Text(
+                        label,
+                        style: TextStyle(
+                          color: color,
+                          fontSize: 11.8,
+                          fontWeight: FontWeight.w600,
+                          fontFamily: widget.fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      SolarIcon(icon, size: 16, color: color),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          AnimatedContainer(
+            duration: _swipeDragging
+                ? Duration.zero
+                : const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+            transform: Matrix4.translationValues(_swipeOffset, 0, 0),
+            child: child,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+Future<void> _showRenameLocallyDialog(
+  BuildContext context,
+  ChatStore store,
+  int peerId,
+  String currentTitle,
+  ExteraPalette p,
+  ExteraConfig c,
+  String ff,
+) async {
+  final controller = TextEditingController(text: currentTitle);
+  await showDialog<void>(
+    context: context,
+    barrierColor: Colors.black54,
+    builder: (dialogCtx) => ExteraDialogShell(
+      palette: p,
+      config: c,
+      title: 'Rename Locally',
+      fontFamily: ff,
+      width: 380,
+      maxHeight: 260,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            ExteraTextField(
+              controller: controller,
+              palette: p,
+              hintText: 'Local custom name',
+              autofocus: true,
+              fontFamily: ff,
+            ),
+            const SizedBox(height: 14),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: ExteraTonalButton(
+                    palette: p,
+                    fontFamily: ff,
+                    label: 'Reset',
+                    onTap: () {
+                      store.ayuDbAction(<String, dynamic>{
+                        'action': 'set_peer_override',
+                        'peerId': '$peerId',
+                        'customTitle': '',
+                        'hidden': false,
+                      });
+                      Navigator.of(dialogCtx).pop();
+                    },
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: ExteraPrimaryButton(
+                    palette: p,
+                    fontFamily: ff,
+                    label: 'Save',
+                    onTap: () {
+                      final next = controller.text.trim();
+                      store.ayuDbAction(<String, dynamic>{
+                        'action': 'set_peer_override',
+                        'peerId': '$peerId',
+                        'customTitle': next,
+                        'hidden': false,
+                      });
+                      Navigator.of(dialogCtx).pop();
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+  controller.dispose();
 }
 
 class _GlobalSearchRow extends StatefulWidget {
@@ -2262,6 +2532,32 @@ class _GlobalSearchRowState extends State<_GlobalSearchRow> {
           onTap: () {
             Clipboard.setData(ClipboardData(text: idStr));
             store.showToast('Copied ID $idStr');
+          },
+        ),
+        _DialogMenuAction(
+          icon: 'edit',
+          label: 'Rename Locally',
+          onTap: () => _showRenameLocallyDialog(
+            context,
+            store,
+            peer.peerId,
+            peer.title,
+            widget.palette,
+            widget.config,
+            widget.fontFamily,
+          ),
+        ),
+        _DialogMenuAction(
+          icon: 'eye_off',
+          label: 'Hide Locally',
+          onTap: () {
+            store.ayuDbAction(<String, dynamic>{
+              'action': 'set_peer_override',
+              'peerId': '${peer.peerId}',
+              'hidden': true,
+              'customTitle': '',
+            });
+            store.showToast('Hidden locally');
           },
         ),
       ],

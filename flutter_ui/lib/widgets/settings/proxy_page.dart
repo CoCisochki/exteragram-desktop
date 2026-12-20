@@ -131,12 +131,30 @@ class _ProxyPageState extends State<ProxyPage> {
             for (var i = 0; i < st.proxies.length; i++)
               _ProxyEntryRow(
                 proxy: st.proxies[i],
+                ping: widget.store.proxyPingResults[i],
                 selected: i == st.selectedIdx && st.mode == 'enabled',
                 palette: p,
                 fontFamily: widget.fontFamily,
                 onTap: () =>
                     widget.store.setProxyMode('enabled', selectedIdx: i),
+                onPing: () => widget.store.proxyAction(<String, dynamic>{
+                  'action': 'ping_one',
+                  'index': i,
+                }),
                 onDelete: () => _confirmDeleteProxy(i, st.proxies[i]),
+              ),
+            if (st.proxies.isNotEmpty)
+              ExteraSettingsRow(
+                palette: p,
+                fontFamily: widget.fontFamily,
+                icon: 'speed',
+                iconColor: p.accent,
+                title: 'Ping All',
+                subtitle: 'Check live latency for all saved servers',
+                titleColor: p.accent,
+                onTap: () => widget.store.proxyAction(
+                  const <String, dynamic>{'action': 'ping_all'},
+                ),
               ),
             ExteraSettingsRow(
               palette: p,
@@ -155,6 +173,69 @@ class _ProxyPageState extends State<ProxyPage> {
             palette: p,
             fontFamily: widget.fontFamily,
           ),
+        ExteraSectionHeader(
+          title: 'Proxy Options',
+          palette: p,
+          fontFamily: widget.fontFamily,
+        ),
+        ExteraSectionCard(
+          palette: p,
+          radius: cfg.sectionRadius,
+          dividerIndent: 16,
+          children: <Widget>[
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: widget.fontFamily,
+              title: 'Use IPv6',
+              subtitle: 'Attempt IPv6 connections through proxy servers',
+              switchValue: st.tryIPv6,
+              md3Controls: cfg.md3Controls,
+              transitionMode: cfg.transitionMode,
+              onSwitchChanged: (v) => widget.store.proxyAction(<String, dynamic>{
+                'action': 'set_prefs',
+                'tryIPv6': v,
+                'useProxyForCalls': st.useForCalls,
+                'proxyRotationEnabled': st.rotationEnabled,
+                if (st.rotationTimeout > 0)
+                  'proxyRotationTimeout': st.rotationTimeout,
+              }),
+            ),
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: widget.fontFamily,
+              title: 'Use Proxy for Calls',
+              subtitle: 'Route peer-to-peer voice and video calls via proxy',
+              switchValue: st.useForCalls,
+              md3Controls: cfg.md3Controls,
+              transitionMode: cfg.transitionMode,
+              onSwitchChanged: (v) => widget.store.proxyAction(<String, dynamic>{
+                'action': 'set_prefs',
+                'tryIPv6': st.tryIPv6,
+                'useProxyForCalls': v,
+                'proxyRotationEnabled': st.rotationEnabled,
+                if (st.rotationTimeout > 0)
+                  'proxyRotationTimeout': st.rotationTimeout,
+              }),
+            ),
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: widget.fontFamily,
+              title: 'Auto-Switch Best Proxy',
+              subtitle: 'Automatically fail over to the fastest reachable server',
+              switchValue: st.rotationEnabled,
+              md3Controls: cfg.md3Controls,
+              transitionMode: cfg.transitionMode,
+              onSwitchChanged: (v) => widget.store.proxyAction(<String, dynamic>{
+                'action': 'set_prefs',
+                'tryIPv6': st.tryIPv6,
+                'useProxyForCalls': st.useForCalls,
+                'proxyRotationEnabled': v,
+                if (st.rotationTimeout > 0)
+                  'proxyRotationTimeout': st.rotationTimeout,
+              }),
+            ),
+          ],
+        ),
       ],
     );
   }
@@ -163,19 +244,75 @@ class _ProxyPageState extends State<ProxyPage> {
 class _ProxyEntryRow extends StatelessWidget {
   const _ProxyEntryRow({
     required this.proxy,
+    required this.ping,
     required this.selected,
     required this.palette,
     required this.fontFamily,
     required this.onTap,
+    required this.onPing,
     required this.onDelete,
   });
 
   final ProxyEntryItem proxy;
+  final ProxyPingResult? ping;
   final bool selected;
   final ExteraPalette palette;
   final String? fontFamily;
   final VoidCallback onTap;
+  final VoidCallback onPing;
   final VoidCallback onDelete;
+
+  Widget? _buildPingBadge(ExteraPalette p) {
+    final res = ping;
+    if (res == null) {
+      return null;
+    }
+    late final String label;
+    late final Color fg;
+    if (res.checking) {
+      label = 'Checking...';
+      fg = p.textSecondary;
+    } else if (res.available && res.pingMs >= 0) {
+      label = '${res.pingMs} ms';
+      if (res.pingMs < 150) {
+        fg = const Color(0xFF34C759);
+      } else if (res.pingMs < 400) {
+        fg = const Color(0xFFF59E0B);
+      } else {
+        fg = p.danger;
+      }
+    } else {
+      label = res.error.isNotEmpty ? res.error : 'Unavailable';
+      fg = p.danger;
+    }
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: onPing,
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 110),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+          decoration: BoxDecoration(
+            color: fg.withValues(alpha: 0.14),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: fg,
+              fontSize: 11.0,
+              fontWeight: FontWeight.w600,
+              fontFamily: fontFamily,
+              fontFamilyFallback: ExteraTypography.fallbackChain,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -184,6 +321,7 @@ class _ProxyEntryRow extends StatelessWidget {
     final subtitle = proxy.user.isNotEmpty
         ? '$typeLabel · ${proxy.user}'
         : typeLabel;
+    final pingBadge = _buildPingBadge(p);
 
     return ExteraSettingsRow(
       palette: p,
@@ -196,6 +334,10 @@ class _ProxyEntryRow extends StatelessWidget {
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
+          if (pingBadge != null) ...<Widget>[
+            pingBadge,
+            const SizedBox(width: 6),
+          ],
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
             decoration: BoxDecoration(
@@ -215,7 +357,7 @@ class _ProxyEntryRow extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 6),
           _CompactIconButton(
             icon: 'delete',
             color: p.danger,

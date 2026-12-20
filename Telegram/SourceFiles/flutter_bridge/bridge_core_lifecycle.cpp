@@ -1,6 +1,7 @@
 #include "flutter_bridge/bridge_controller.h"
 
 #include "chat_helpers/stickers_gift_box_pack.h"
+#include "export/export_controller.h"
 #include "ui/widgets/fields/input_field.h"
 #include "window/window_controller.h"
 
@@ -520,6 +521,17 @@ void CoreBridgeController::Shutdown() {
 	_exportActive = false;
 	_exportGen++;
 	_exportTimer.cancel();
+	_exportLifetime.destroy();
+	if (_exportController) {
+		_exportController->cancelExportFast();
+		_exportController.reset();
+	}
+	if (_session && _ivReqId) {
+		_session->api().request(base::take(_ivReqId)).cancel();
+	}
+	_ivReqId = 0;
+	_ivLifetime.destroy();
+	FlutterBridge::ResetSettingsAndAuthBridgeState();
 	_premiumLifetime.destroy();
 	_creditsStatus.reset();
 	_creditsHistory.reset();
@@ -651,6 +663,17 @@ void CoreBridgeController::OnSessionChanged(Main::Session *session) {
 	_exportActive = false;
 	_exportGen++;
 	_exportTimer.cancel();
+	_exportLifetime.destroy();
+	if (_exportController) {
+		_exportController->cancelExportFast();
+		_exportController.reset();
+	}
+	if (_session && _ivReqId) {
+		_session->api().request(base::take(_ivReqId)).cancel();
+	}
+	_ivReqId = 0;
+	_ivLifetime.destroy();
+	FlutterBridge::ResetSettingsAndAuthBridgeState();
 	_premiumLifetime.destroy();
 	_creditsStatus.reset();
 	_creditsHistory.reset();
@@ -1401,6 +1424,158 @@ void DispatchSetArchiveAndMute(bool enabled) {
 	DispatchOnQtMain([enabled] {
 		if (auto *c = TryController()) {
 			c->SetArchiveAndMute(enabled);
+		}
+	});
+}
+
+uint64_t ActivePeerIdRaw() {
+	if (detail::gBridgeShuttingDown.load(std::memory_order_acquire)
+			|| !detail::gController) {
+		return 0;
+	}
+	return detail::gController->activePeerIdRaw();
+}
+
+bool ShouldHideHostOnClose() {
+	const auto mode = Core::App().settings().workMode();
+	return (mode == Core::Settings::WorkMode::WindowAndTray)
+		|| (mode == Core::Settings::WorkMode::TrayOnly);
+}
+
+void DispatchOpenChatTarget(
+		int64_t peerIdRaw,
+		int64_t topicRootId,
+		int64_t msgId) {
+	DispatchOnQtMain([peerIdRaw, topicRootId, msgId] {
+		if (auto *c = TryController()) {
+			if (topicRootId > 0) {
+				c->OpenForumTopic(peerIdRaw, topicRootId);
+			} else if (msgId > 0) {
+				c->JumpToMessage(peerIdRaw, msgId);
+			} else {
+				c->OpenChat(peerIdRaw);
+			}
+			QJsonObject out;
+			out[u"peerId"_q] = QString::number(
+				static_cast<qulonglong>(peerIdRaw));
+			out[u"topicRootId"_q] = QString::number(topicRootId);
+			out[u"msgId"_q] = QString::number(msgId);
+			PostJsonEvent("open_chat_target", detail::ToUtf8Json(out));
+		}
+	});
+}
+
+void DispatchStorageAction(std::string jsonUtf8) {
+	DispatchOnQtMain([jsonUtf8 = std::move(jsonUtf8)] {
+		if (auto *c = TryController()) {
+			c->StorageAction(jsonUtf8);
+		}
+	});
+}
+
+void DispatchProxyAction(std::string jsonUtf8) {
+	DispatchOnQtMain([jsonUtf8 = std::move(jsonUtf8)] {
+		if (auto *c = TryController()) {
+			c->ProxyAction(jsonUtf8);
+		}
+	});
+}
+
+void DispatchSetAutoLock(int32_t seconds) {
+	DispatchOnQtMain([seconds] {
+		if (auto *c = TryController()) {
+			c->SetAutoLock(seconds);
+		}
+	});
+}
+
+void DispatchCloudPasswordExtra(std::string jsonUtf8) {
+	DispatchOnQtMain([jsonUtf8 = std::move(jsonUtf8)] {
+		if (auto *c = TryController()) {
+			c->CloudPasswordExtra(jsonUtf8);
+		}
+	});
+}
+
+void DispatchLoadWebsites() {
+	DispatchOnQtMain([] {
+		if (auto *c = TryController()) {
+			c->LoadWebsites();
+		}
+	});
+}
+
+void DispatchTerminateWebsite(uint64_t hash, bool blockBot) {
+	DispatchOnQtMain([hash, blockBot] {
+		if (auto *c = TryController()) {
+			c->TerminateWebsite(hash, blockBot);
+		}
+	});
+}
+
+void DispatchSensitiveContentAction(int32_t action, bool enabled) {
+	DispatchOnQtMain([action, enabled] {
+		if (auto *c = TryController()) {
+			c->SensitiveContentAction(action, enabled);
+		}
+	});
+}
+
+void DispatchGlobalPrivacyAction(std::string jsonUtf8) {
+	DispatchOnQtMain([jsonUtf8 = std::move(jsonUtf8)] {
+		if (auto *c = TryController()) {
+			c->GlobalPrivacyAction(jsonUtf8);
+		}
+	});
+}
+
+void DispatchPasskeysAction(std::string jsonUtf8) {
+	DispatchOnQtMain([jsonUtf8 = std::move(jsonUtf8)] {
+		if (auto *c = TryController()) {
+			c->PasskeysAction(jsonUtf8);
+		}
+	});
+}
+
+void DispatchBusinessAction(std::string jsonUtf8) {
+	DispatchOnQtMain([jsonUtf8 = std::move(jsonUtf8)] {
+		if (auto *c = TryController()) {
+			c->BusinessAction(jsonUtf8);
+		}
+	});
+}
+
+void DispatchSpellcheckAction(std::string jsonUtf8) {
+	DispatchOnQtMain([jsonUtf8 = std::move(jsonUtf8)] {
+		if (auto *c = TryController()) {
+			c->SpellcheckAction(jsonUtf8);
+		}
+	});
+}
+
+void DispatchHotkeysAction(std::string jsonUtf8) {
+	DispatchOnQtMain([jsonUtf8 = std::move(jsonUtf8)] {
+		if (auto *c = TryController()) {
+			c->HotkeysAction(jsonUtf8);
+		}
+	});
+}
+
+void DispatchSetDownloadBoost(int32_t level) {
+	DispatchOnQtMain([level] {
+		if (auto *c = TryController()) {
+			c->SetDownloadBoost(level);
+		}
+	});
+}
+
+void DispatchSaveMediaToPath(
+		int64_t peerIdRaw,
+		int64_t msgId,
+		std::string destPathUtf8) {
+	DispatchOnQtMain([peerIdRaw, msgId, destPathUtf8 = std::move(destPathUtf8)] {
+		if (auto *c = TryController()) {
+			c->SaveMediaToPath(peerIdRaw, msgId, destPathUtf8);
 		}
 	});
 }

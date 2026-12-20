@@ -16,17 +16,39 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "mtproto/mtproto_auth_key.h"
 #include "mtproto/mtproto_response.h"
 
+#ifdef TDESKTOP_WITH_FLUTTER
+#include "flutter_bridge/ayu_store.h"
+#endif // TDESKTOP_WITH_FLUTTER
+
 namespace Storage {
 namespace {
 
 constexpr auto kKillSessionTimeout = 15 * crl::time(1000);
 constexpr auto kStartWaitedInSession = 4 * kDownloadPartSize;
-constexpr auto kMaxWaitedInSession = 16 * kDownloadPartSize;
 constexpr auto kStartSessionsCount = 1;
-constexpr auto kMaxSessionsCount = 8;
-constexpr auto kMaxTaskDataParts = 2 * kMaxSessionsCount
-	* (kMaxWaitedInSession / kDownloadPartSize);
 constexpr auto kMaxTrackedSessionRemoves = 64;
+
+[[nodiscard]] int MaxWaitedInSession() {
+#ifdef TDESKTOP_WITH_FLUTTER
+	switch (FlutterBridge::AyuDownloadBoostLevel()) {
+	case 1: return 24 * kDownloadPartSize;
+	case 2: return 32 * kDownloadPartSize;
+	default: break;
+	}
+#endif // TDESKTOP_WITH_FLUTTER
+	return 16 * kDownloadPartSize;
+}
+
+[[nodiscard]] int MaxSessionsCount() {
+#ifdef TDESKTOP_WITH_FLUTTER
+	switch (FlutterBridge::AyuDownloadBoostLevel()) {
+	case 1: return std::min(12, MTP::kMaxMediaDcCount);
+	case 2: return std::min(16, MTP::kMaxMediaDcCount);
+	default: break;
+	}
+#endif // TDESKTOP_WITH_FLUTTER
+	return 8;
+}
 constexpr auto kRetryAddSessionTimeout = 8 * crl::time(1000);
 constexpr auto kRetryAddSessionSuccesses = 3;
 constexpr auto kMaxTrackedSuccesses = kRetryAddSessionSuccesses
@@ -183,10 +205,11 @@ bool DownloadManagerMtproto::trySendNextPart(MTP::DcId dcId, Queue &queue) {
 	const auto &balanceData = _balanceData[dcId];
 	const auto &sessions = balanceData.sessions;
 	const auto bestIndex = [&] {
-		const auto proj = [](const DcSessionBalanceData &data) {
+		const auto maxWaited = MaxWaitedInSession();
+		const auto proj = [maxWaited](const DcSessionBalanceData &data) {
 			return (data.requested < data.maxWaitedAmount)
 				? data.requested
-				: kMaxWaitedInSession;
+				: maxWaited;
 		};
 		const auto j = ranges::min_element(sessions, ranges::less(), proj);
 		return (j->requested + kDownloadPartSize <= j->maxWaitedAmount)
@@ -263,11 +286,12 @@ void DownloadManagerMtproto::requestSucceeded(
 		});
 		return;
 	}
+	const auto maxWaited = MaxWaitedInSession();
 	if (amountAtRequestStart == data.maxWaitedAmount
-		&& data.maxWaitedAmount < kMaxWaitedInSession) {
+		&& data.maxWaitedAmount < maxWaited) {
 		data.maxWaitedAmount = std::min(
 			data.maxWaitedAmount + kDownloadPartSize,
-			kMaxWaitedInSession);
+			maxWaited);
 		DEBUG_LOG(("Download (%1,%2) increased max waited amount %3."
 			).arg(dcId
 			).arg(index
@@ -287,7 +311,7 @@ void DownloadManagerMtproto::requestSucceeded(
 	if (dc.timeouts > 0) {
 		--dc.timeouts;
 		return;
-	} else if (dc.sessions.size() == kMaxSessionsCount) {
+	} else if (dc.sessions.size() >= MaxSessionsCount()) {
 		return;
 	}
 	const auto now = crl::now();
@@ -354,9 +378,10 @@ void DownloadManagerMtproto::removeSession(MTP::DcId dcId) {
 	auto &session = dc.sessions.back();
 
 	// Make sure we don't send anything to that session while redirecting.
-	session.requested += kMaxWaitedInSession * kMaxSessionsCount;
+	const auto sentinel = MaxWaitedInSession() * MTP::kMaxMediaDcCount;
+	session.requested += sentinel;
 	queue.removeSession(index);
-	Assert(session.requested == kMaxWaitedInSession * kMaxSessionsCount);
+	Assert(session.requested == sentinel);
 
 	dc.sessions.pop_back();
 	// A part migrated here from another datacenter keeps the session alive.
@@ -428,7 +453,7 @@ bool DownloadManagerMtproto::killSessions(MTP::DcId dcId, bool retry) {
 	}
 	auto &instance = api().instance();
 	auto allRetired = true;
-	for (auto j = 0; j != kMaxSessionsCount; ++j) {
+	for (auto j = 0; j != MTP::kMaxMediaDcCount; ++j) {
 		if (!instance.killSessionIfIdle(MTP::downloadDcId(dcId, j))) {
 			allRetired = false;
 		}
@@ -504,7 +529,9 @@ bool DownloadMtprotoTask::readyToLoadPart() const {
 	const auto parts = int(_sentRequests.size())
 		- (_cdnHashesRequestId ? 1 : 0)
 		+ int(_cdnUncheckedParts.size());
-	if (parts >= kMaxTaskDataParts) {
+	const auto maxTaskDataParts = 2 * MaxSessionsCount()
+		* (MaxWaitedInSession() / kDownloadPartSize);
+	if (parts >= maxTaskDataParts) {
 		return false;
 	}
 	return !_resendOffsets.empty() || readyToRequest();

@@ -1111,6 +1111,7 @@ QJsonObject CoreBridgeController::SerializeMessage(
 	QString webpageDescription;
 	QString webPageThumbDocId = u"0"_q;
 	bool webPageHasPhoto = false;
+	bool webPageHasIv = false;
 	QString audioTitle;
 	QString audioPerformer;
 	qint64 audioDuration = 0;
@@ -1274,6 +1275,7 @@ QJsonObject CoreBridgeController::SerializeMessage(
 			if (wp->photo && !wp->photo->isNull()) {
 				webPageHasPhoto = true;
 			}
+			webPageHasIv = (wp->iv != nullptr);
 		}
 		if (const auto *tl = media->todolist()) {
 			if (mediaType == u"none"_q) {
@@ -1752,6 +1754,7 @@ QJsonObject CoreBridgeController::SerializeMessage(
 	mObj[u"webpageDescription"_q] = webpageDescription;
 	mObj[u"webPageThumbDocId"_q] = webPageThumbDocId;
 	mObj[u"webPageHasPhoto"_q] = webPageHasPhoto;
+	mObj[u"webPageHasIv"_q] = webPageHasIv;
 	mObj[u"docId"_q] = docIdStr;
 	mObj[u"audioTitle"_q] = audioTitle;
 	mObj[u"audioPerformer"_q] = audioPerformer;
