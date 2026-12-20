@@ -37,6 +37,7 @@ void DispatchPingOnQtMain(
 void ShutdownCoreBridge();
 void ResetWalletBridgeState();
 void ResetSettingsAndAuthBridgeState();
+void ResetDialogsFoldersBridgeState();
 
 void DispatchRequestInitialState();
 void DispatchSelectFolder(int32_t folderKind, int32_t filterId);

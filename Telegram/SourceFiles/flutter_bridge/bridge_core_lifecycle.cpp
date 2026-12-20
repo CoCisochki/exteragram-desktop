@@ -513,6 +513,9 @@ void CoreBridgeController::Shutdown() {
 	_flushMediaTimer.cancel();
 	_stickerRefreshTimer.cancel();
 	_authRefreshTimer.cancel();
+	_profilePeerLifetime.destroy();
+	_profilePeerId = PeerId();
+	_docById.clear();
 	InvalidateDocLocalPath(0);
 	_emittedDialogPeers.clear();
 	_lastEmittedPeerStatus.clear();
@@ -532,6 +535,7 @@ void CoreBridgeController::Shutdown() {
 	_ivReqId = 0;
 	_ivLifetime.destroy();
 	FlutterBridge::ResetSettingsAndAuthBridgeState();
+	FlutterBridge::ResetDialogsFoldersBridgeState();
 	_premiumLifetime.destroy();
 	_creditsStatus.reset();
 	_creditsHistory.reset();
@@ -578,6 +582,21 @@ void CoreBridgeController::Shutdown() {
 	_storyViewerDefaultW = 0;
 	_storyViewerDefaultH = 0;
 	_storyViewerLastStateMs = 0;
+	_videoViewerLifetime.destroy();
+	if (_videoViewer) {
+		_videoViewer->stop();
+		_videoViewer.reset();
+	}
+	_videoViewerPeerId = 0;
+	_videoViewerMsgId = 0;
+	_videoViewerDocId = 0;
+	_videoViewerFileName.clear();
+	_videoViewerCaption.clear();
+	_videoViewerLocalPath.clear();
+	_videoViewerDocDurationMs = 0;
+	_videoViewerDefaultW = 0;
+	_videoViewerDefaultH = 0;
+	_videoViewerLastStateMs = 0;
 	_statsLifetime.destroy();
 	_activeStats.reset();
 	_forumIconsLifetime.destroy();
@@ -631,6 +650,13 @@ void CoreBridgeController::Shutdown() {
 	_pendingGifQuery.clear();
 	_pendingGifOffset.clear();
 	_pendingGifPeerId = PeerId();
+	if (_session && _inlineBotReqId) {
+		_session->api().request(base::take(_inlineBotReqId)).cancel();
+	}
+	_inlineBotReqId = 0;
+	_inlineBotResults.clear();
+	_transcribeLifetime.destroy();
+	_transcribeSubscribedSession = nullptr;
 	_activeHistory = nullptr;
 	_commentReplies.reset();
 	_activePeerId = PeerId();
@@ -674,6 +700,7 @@ void CoreBridgeController::OnSessionChanged(Main::Session *session) {
 	_ivReqId = 0;
 	_ivLifetime.destroy();
 	FlutterBridge::ResetSettingsAndAuthBridgeState();
+	FlutterBridge::ResetDialogsFoldersBridgeState();
 	_premiumLifetime.destroy();
 	_creditsStatus.reset();
 	_creditsHistory.reset();

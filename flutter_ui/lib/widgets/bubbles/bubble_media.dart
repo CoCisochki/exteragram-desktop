@@ -1530,11 +1530,11 @@ class _BubbleDiceStickerState extends State<BubbleDiceSticker> {
     final fontFamily = ExteraTypography.fontFamily(config.fontMode);
     final emoji = msg.diceEmoji.isNotEmpty ? msg.diceEmoji : '🎲';
 
-    final multiDocIds = <int>[
-      for (final raw in msg.diceDocIds)
-        if ((int.tryParse(raw) ?? 0) > 0) int.parse(raw),
-    ];
-    final singleDocId = int.tryParse(msg.diceDocId) ?? 0;
+    final multiDocIds = msg.diceDocIds
+        .map(parseUint64Id)
+        .where((id) => id != 0)
+        .toList(growable: false);
+    final singleDocId = parseUint64Id(msg.diceDocId);
 
     final fallback = Center(
       child: Column(
@@ -1594,7 +1594,7 @@ class _BubbleDiceStickerState extends State<BubbleDiceSticker> {
             ),
         ],
       );
-    } else if (singleDocId > 0) {
+    } else if (singleDocId != 0) {
       stickerVisual = AnimatedMediaFrame(
         store: widget.store,
         streamKey:

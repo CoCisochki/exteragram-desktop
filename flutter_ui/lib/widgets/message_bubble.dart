@@ -2794,7 +2794,7 @@ class _MessageBubbleState extends State<MessageBubble> {
         if (e.offset <= start && (e.offset + e.length) >= end) {
           switch (e.type) {
             case 'custom_emoji':
-              customEmojiDocId = int.tryParse(e.data) ?? 0;
+              customEmojiDocId = parseUint64Id(e.data);
               break;
             case 'bold':
               weight = FontWeight.w700;
@@ -3186,7 +3186,7 @@ class _MessageBubbleState extends State<MessageBubble> {
                 for (final e in msg.entities)
                   AnimatedCustomEmoji(
                     store: widget.store,
-                    docId: int.tryParse(e.data) ?? 0,
+                    docId: parseUint64Id(e.data),
                     fallbackEmoji: (e.offset >= 0 &&
                             e.offset + e.length <= msg.text.length)
                         ? msg.text.substring(e.offset, e.offset + e.length)

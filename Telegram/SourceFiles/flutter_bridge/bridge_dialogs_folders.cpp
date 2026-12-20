@@ -1833,12 +1833,21 @@ void CoreBridgeController::LoadSavedSublists() {
 	EmitSavedSublists(_session);
 }
 
+void ResetDialogsFoldersBridgeStateImpl() {
+	gPendingFolderLinks.clear();
+	gSavedSublistsSubToken.reset();
+}
+
 } // namespace FlutterBridge::detail
 
 
 namespace FlutterBridge {
 
 using detail::TryController;
+
+void ResetDialogsFoldersBridgeState() {
+	detail::ResetDialogsFoldersBridgeStateImpl();
+}
 
 void DispatchSelectFolder(int32_t folderKind, int32_t filterId) {
 	DispatchOnQtMain([folderKind, filterId] {

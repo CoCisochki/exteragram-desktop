@@ -424,6 +424,7 @@ void ResetWalletBridgeFor(Wallet::Session *wallet) {
 	ws.pendingRefreshInFlight = false;
 	ws.pendingRefreshGen++;
 	ws.subscribedWallet = nullptr;
+	ws.guard.reset();
 }
 
 } // namespace

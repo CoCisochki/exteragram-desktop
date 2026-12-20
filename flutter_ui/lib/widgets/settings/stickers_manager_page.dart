@@ -156,7 +156,7 @@ class _StickersManagerPageState extends State<StickersManagerPage> {
             : Colors.black.withValues(alpha: 0.05),
         borderRadius: BorderRadius.circular(10),
       ),
-      child: set.thumbDocId > 0
+      child: set.thumbDocId != 0
           ? ValueListenableBuilder<int>(
               valueListenable: widget.store.docThumbByIdNotifier(set.thumbDocId),
               builder: (context, _, __) {
