@@ -28,6 +28,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_news_interests.h"
 #include "api/api_news_settings.h"
 #include "api/api_peer_colors.h"
+#ifdef TDESKTOP_WITH_FLUTTER
+#include "flutter_bridge/ayu_store.h"
+#endif // TDESKTOP_WITH_FLUTTER
 #include "api/api_peer_photo.h"
 #include "api/api_polls.h"
 #include "api/api_premium.h"
@@ -1553,6 +1556,11 @@ void ApiWrap::migrateFail(not_null<PeerData*> peer, const QString &error) {
 
 void ApiWrap::markContentsRead(
 		const base::flat_set<not_null<HistoryItem*>> &items) {
+#ifdef TDESKTOP_WITH_FLUTTER
+	if (FlutterBridge::AyuShouldSuppressRead()) {
+		return;
+	}
+#endif // TDESKTOP_WITH_FLUTTER
 	auto markedIds = QVector<MTPint>();
 	auto channelMarkedIds = base::flat_map<
 		not_null<ChannelData*>,
@@ -1584,6 +1592,11 @@ void ApiWrap::markContentsRead(
 }
 
 void ApiWrap::markContentsRead(not_null<HistoryItem*> item) {
+#ifdef TDESKTOP_WITH_FLUTTER
+	if (FlutterBridge::AyuShouldSuppressRead()) {
+		return;
+	}
+#endif // TDESKTOP_WITH_FLUTTER
 	if (!item->markContentsRead(true) || !item->isRegular()) {
 		return;
 	}

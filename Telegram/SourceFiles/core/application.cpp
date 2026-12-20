@@ -110,12 +110,15 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/accessible/ui_accessible_factory.h"
 #include "ui/boxes/confirm_box.h"
 #include "core/cached_webview_availability.h"
+#include "flutter_bridge/flutter_bridge_internal.h"
+#include "flutter_bridge/flutter_host.h"
 #include "test/test_agent.h"
 
 #include <QtCore/QStandardPaths>
 #include <QtCore/QMimeDatabase>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QScreen>
+#include <QtWidgets/QApplication>
 
 #include <ksandbox.h>
 
@@ -280,6 +283,7 @@ Application::~Application() {
 	_windowStack.clear();
 	setLastActiveWindow(nullptr);
 	_windowInSettings = _lastActivePrimaryWindow = nullptr;
+	FlutterBridge::ShutdownHost();
 	_closingAsyncWindows.clear();
 	_windows.clear();
 	_mediaView = nullptr;
@@ -458,18 +462,37 @@ void Application::run() {
 	startDomain();
 	startTray();
 
-	_lastActivePrimaryWindow->firstShow();
+	auto flutterHostStarted = false;
+	if (cNewUiMode()) {
+		flutterHostStarted = FlutterBridge::StartHost([] {
+			crl::on_main([] {
+				Core::Quit();
+			});
+		});
+		if (!flutterHostStarted) {
+			LOG(("FlutterBridge Error: failed to start host, falling back to legacy UI."));
+		}
+	}
+
+	if (!flutterHostStarted) {
+		_lastActivePrimaryWindow->firstShow();
+	} else {
+		// Prevent closing a fallback legacy QDialog from triggering QApplication::quit().
+		QApplication::setQuitOnLastWindowClosed(false);
+	}
 
 	startMediaView();
 
 	DEBUG_LOG(("Application Info: showing."));
-	_lastActivePrimaryWindow->finishFirstShow();
+	if (!flutterHostStarted) {
+		_lastActivePrimaryWindow->finishFirstShow();
 
-	if (!_lastActivePrimaryWindow->locked() && cStartToSettings()) {
-		_lastActivePrimaryWindow->showSettings();
+		if (!_lastActivePrimaryWindow->locked() && cStartToSettings()) {
+			_lastActivePrimaryWindow->showSettings();
+		}
+
+		_lastActivePrimaryWindow->updateIsActiveFocus();
 	}
-
-	_lastActivePrimaryWindow->updateIsActiveFocus();
 
 	for (const auto &error : Shortcuts::Errors()) {
 		LOG(("Shortcuts Error: %1").arg(error));
@@ -496,7 +519,9 @@ void Application::run() {
 
 	processCreatedWindow(_lastActivePrimaryWindow);
 
-	_savedWindows->startRestore();
+	if (!flutterHostStarted) {
+		_savedWindows->startRestore();
+	}
 
 	Test::Fire(u"launch_finished"_q);
 	Test::Start();
@@ -681,6 +706,9 @@ void Application::createTray() {
 }
 
 void Application::activate() {
+	if (cNewUiMode() && FlutterBridge::ActivateHost()) {
+		return;
+	}
 	for (const auto &window : _windowStack) {
 		if (window == _lastActiveWindow) {
 			break;
@@ -1595,7 +1623,14 @@ void Application::reseedWindowInSettings() {
 }
 
 bool Application::hasActiveWindow(not_null<Main::Session*> session) const {
-	if (Quitting() || !_lastActiveWindow) {
+	if (Quitting()) {
+		return false;
+#ifdef TDESKTOP_WITH_FLUTTER
+	} else if (FlutterBridge::IsHostWindowActive()
+			&& (session == maybePrimarySession())) {
+		return true;
+#endif // TDESKTOP_WITH_FLUTTER
+	} else if (!_lastActiveWindow) {
 		return false;
 	} else if (_calls->hasActivePanel(session)) {
 		return true;

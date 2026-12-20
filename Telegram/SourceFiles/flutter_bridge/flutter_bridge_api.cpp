@@ -1,0 +1,1070 @@
+#include "flutter_bridge/flutter_bridge_api.h"
+
+#include "flutter_bridge/flutter_bridge_internal.h"
+
+#include <atomic>
+#include <cstring>
+#include <utility>
+
+#include <dart_api_dl.h>
+
+namespace {
+
+std::atomic<Dart_Port_DL> gSendPort{ILLEGAL_PORT};
+std::atomic<bool> gDartApiReady{false};
+std::atomic<bool> gHostWindowActive{false};
+
+void PostPong(const FlutterBridge::PingReply &reply) {
+	if (!gDartApiReady.load(std::memory_order_acquire)) {
+		return;
+	}
+	const Dart_Port_DL port = gSendPort.load(std::memory_order_acquire);
+	if (port == ILLEGAL_PORT) {
+		return;
+	}
+
+	Dart_CObject eventType;
+	eventType.type = Dart_CObject_kInt64;
+	eventType.value.as_int64 = FlutterBridge::kEventPong;
+
+	Dart_CObject seq;
+	seq.type = Dart_CObject_kInt64;
+	seq.value.as_int64 = static_cast<int64_t>(reply.seq);
+
+	Dart_CObject clientTs;
+	clientTs.type = Dart_CObject_kInt64;
+	clientTs.value.as_int64 = reply.clientTsUs;
+
+	Dart_CObject qtTs;
+	qtTs.type = Dart_CObject_kInt64;
+	qtTs.value.as_int64 = reply.qtTsUs;
+
+	Dart_CObject onMain;
+	onMain.type = Dart_CObject_kBool;
+	onMain.value.as_bool = reply.onMainThread;
+
+	Dart_CObject qtVersion;
+	qtVersion.type = Dart_CObject_kString;
+	qtVersion.value.as_string = reply.qtVersion.c_str();
+
+	Dart_CObject platformName;
+	platformName.type = Dart_CObject_kString;
+	platformName.value.as_string = reply.platformName.c_str();
+
+	Dart_CObject *elements[] = {
+		&eventType,
+		&seq,
+		&clientTs,
+		&qtTs,
+		&onMain,
+		&qtVersion,
+		&platformName,
+	};
+
+	Dart_CObject array;
+	array.type = Dart_CObject_kArray;
+	array.value.as_array.length = static_cast<intptr_t>(
+		sizeof(elements) / sizeof(elements[0]));
+	array.value.as_array.values = elements;
+
+	Dart_PostCObject_DL(port, &array);
+}
+
+} // namespace
+
+namespace FlutterBridge {
+
+void PostJsonEvent(const std::string &kind, const std::string &jsonPayload) {
+	if (!gDartApiReady.load(std::memory_order_acquire)) {
+		return;
+	}
+	const Dart_Port_DL port = gSendPort.load(std::memory_order_acquire);
+	if (port == ILLEGAL_PORT) {
+		return;
+	}
+
+	Dart_CObject eventType;
+	eventType.type = Dart_CObject_kInt64;
+	eventType.value.as_int64 = kEventJson;
+
+	Dart_CObject kindObj;
+	kindObj.type = Dart_CObject_kString;
+	kindObj.value.as_string = kind.c_str();
+
+	Dart_CObject payloadObj;
+	payloadObj.type = Dart_CObject_kString;
+	payloadObj.value.as_string = jsonPayload.c_str();
+
+	Dart_CObject *elements[] = {
+		&eventType,
+		&kindObj,
+		&payloadObj,
+	};
+
+	Dart_CObject array;
+	array.type = Dart_CObject_kArray;
+	array.value.as_array.length = 3;
+	array.value.as_array.values = elements;
+
+	Dart_PostCObject_DL(port, &array);
+}
+
+void PostMediaBytesEvent(
+		const std::string &key,
+		const uint8_t *data,
+		size_t size) {
+	if (!data || size == 0) {
+		return;
+	}
+	if (!gDartApiReady.load(std::memory_order_acquire)) {
+		return;
+	}
+	const Dart_Port_DL port = gSendPort.load(std::memory_order_acquire);
+	if (port == ILLEGAL_PORT) {
+		return;
+	}
+
+	Dart_CObject eventType;
+	eventType.type = Dart_CObject_kInt64;
+	eventType.value.as_int64 = kEventMediaBytes;
+
+	Dart_CObject keyObj;
+	keyObj.type = Dart_CObject_kString;
+	keyObj.value.as_string = key.c_str();
+
+	Dart_CObject bytesObj;
+	bytesObj.type = Dart_CObject_kTypedData;
+	bytesObj.value.as_typed_data.type = Dart_TypedData_kUint8;
+	bytesObj.value.as_typed_data.length = static_cast<intptr_t>(size);
+	bytesObj.value.as_typed_data.values = data;
+
+	Dart_CObject *elements[] = {
+		&eventType,
+		&keyObj,
+		&bytesObj,
+	};
+
+	Dart_CObject array;
+	array.type = Dart_CObject_kArray;
+	array.value.as_array.length = 3;
+	array.value.as_array.values = elements;
+
+	// Dart_PostCObject_DL copies the typed data synchronously before returning.
+	Dart_PostCObject_DL(port, &array);
+}
+
+void ResetBridgePort() {
+	gSendPort.store(ILLEGAL_PORT, std::memory_order_release);
+	gDartApiReady.store(false, std::memory_order_release);
+}
+
+void SetHostWindowActive(bool active) {
+	const auto prev = gHostWindowActive.exchange(active, std::memory_order_acq_rel);
+	if (active && !prev) {
+		DispatchResumeCustomEmojis();
+	}
+}
+
+bool IsHostWindowActive() {
+	return gHostWindowActive.load(std::memory_order_acquire);
+}
+
+} // namespace FlutterBridge
+
+extern "C" {
+
+intptr_t tg_bridge_init_dart_api_dl(void *data) {
+	const intptr_t result = Dart_InitializeApiDL(data);
+	if (result == 0) {
+		gDartApiReady.store(true, std::memory_order_release);
+	}
+	return result;
+}
+
+void tg_bridge_register_port(int64_t send_port) {
+	gSendPort.store(
+		static_cast<Dart_Port_DL>(send_port),
+		std::memory_order_release);
+}
+
+void tg_bridge_unregister_port(void) {
+	gSendPort.store(ILLEGAL_PORT, std::memory_order_release);
+}
+
+void tg_bridge_ping(uint64_t seq, int64_t client_ts_us) {
+	FlutterBridge::DispatchPingOnQtMain(seq, client_ts_us, &PostPong);
+}
+
+void tg_bridge_window_start_drag(void) {
+	FlutterBridge::DispatchOnQtMain(&FlutterBridge::HostStartDrag);
+}
+
+void tg_bridge_window_start_resize(int32_t edge) {
+	FlutterBridge::DispatchOnQtMain([edge] {
+		FlutterBridge::HostStartResize(edge);
+	});
+}
+
+void tg_bridge_window_minimize(void) {
+	FlutterBridge::DispatchOnQtMain(&FlutterBridge::HostMinimize);
+}
+
+void tg_bridge_window_toggle_maximize(void) {
+	FlutterBridge::DispatchOnQtMain(&FlutterBridge::HostToggleMaximize);
+}
+
+void tg_bridge_window_close(void) {
+	FlutterBridge::DispatchOnQtMain(&FlutterBridge::HostClose);
+}
+
+void tg_bridge_request_initial_state(void) {
+	FlutterBridge::DispatchRequestInitialState();
+}
+
+void tg_bridge_select_folder(int32_t folder_kind, int32_t filter_id) {
+	FlutterBridge::DispatchSelectFolder(folder_kind, filter_id);
+}
+
+void tg_bridge_load_more_dialogs(void) {
+	FlutterBridge::DispatchLoadMoreDialogs();
+}
+
+void tg_bridge_set_dialog_search(const char *query_utf8) {
+	std::string query(query_utf8 ? query_utf8 : "");
+	FlutterBridge::DispatchSetDialogSearch(std::move(query));
+}
+
+void tg_bridge_open_chat(int64_t peer_id_raw) {
+	FlutterBridge::DispatchOpenChat(peer_id_raw);
+}
+
+void tg_bridge_load_older_messages(int64_t peer_id_raw) {
+	FlutterBridge::DispatchLoadOlderMessages(peer_id_raw);
+}
+
+void tg_bridge_mark_chat_read(int64_t peer_id_raw) {
+	FlutterBridge::DispatchMarkChatRead(peer_id_raw);
+}
+
+void tg_bridge_send_text(
+		int64_t peer_id_raw,
+		const char *text_utf8,
+		int64_t reply_to_msg_id) {
+	std::string text(text_utf8 ? text_utf8 : "");
+	FlutterBridge::DispatchSendText(peer_id_raw, std::move(text), reply_to_msg_id);
+}
+
+void tg_bridge_delete_message(
+		int64_t peer_id_raw,
+		int64_t msg_id,
+		int32_t revoke) {
+	FlutterBridge::DispatchDeleteMessage(peer_id_raw, msg_id, revoke != 0);
+}
+
+void tg_bridge_request_avatar(int64_t peer_id_raw, int32_t size_px) {
+	FlutterBridge::DispatchRequestAvatar(peer_id_raw, size_px);
+}
+
+void tg_bridge_request_photo(
+		int64_t peer_id_raw,
+		int64_t msg_id,
+		int32_t full_size) {
+	FlutterBridge::DispatchRequestPhoto(peer_id_raw, msg_id, full_size != 0);
+}
+
+void tg_bridge_set_core_setting(
+		const char *key_utf8,
+		const char *value_utf8) {
+	std::string key(key_utf8 ? key_utf8 : "");
+	std::string value(value_utf8 ? value_utf8 : "");
+	FlutterBridge::DispatchSetCoreSetting(std::move(key), std::move(value));
+}
+
+void tg_bridge_edit_message(
+		int64_t peer_id_raw,
+		int64_t msg_id,
+		const char *text_utf8) {
+	std::string text(text_utf8 ? text_utf8 : "");
+	FlutterBridge::DispatchEditMessage(peer_id_raw, msg_id, std::move(text));
+}
+
+void tg_bridge_forward_message(
+		int64_t from_peer_id_raw,
+		int64_t msg_id,
+		int64_t to_peer_id_raw) {
+	FlutterBridge::DispatchForwardMessage(from_peer_id_raw, msg_id, to_peer_id_raw);
+}
+
+void tg_bridge_pin_message(
+		int64_t peer_id_raw,
+		int64_t msg_id,
+		int32_t unpin,
+		int32_t silent) {
+	FlutterBridge::DispatchPinMessage(
+		peer_id_raw,
+		msg_id,
+		unpin != 0,
+		silent != 0);
+}
+
+void tg_bridge_toggle_reaction(
+		int64_t peer_id_raw,
+		int64_t msg_id,
+		const char *emoji_utf8) {
+	std::string emoji(emoji_utf8 ? emoji_utf8 : "");
+	FlutterBridge::DispatchToggleReaction(peer_id_raw, msg_id, std::move(emoji));
+}
+
+void tg_bridge_set_peer_muted(int64_t peer_id_raw, int32_t muted) {
+	FlutterBridge::DispatchSetPeerMuted(peer_id_raw, muted != 0);
+}
+
+void tg_bridge_pick_file(int64_t request_id, int32_t media_only) {
+	FlutterBridge::DispatchOnQtMain([request_id, mediaOnly = (media_only != 0)] {
+		FlutterBridge::HostPickFile(request_id, mediaOnly);
+	});
+}
+
+void tg_bridge_paste_clipboard_image(int64_t request_id) {
+	FlutterBridge::DispatchOnQtMain([request_id] {
+		FlutterBridge::HostPasteClipboardImage(request_id);
+	});
+}
+
+void tg_bridge_send_file(
+		int64_t peer_id_raw,
+		const char *path_utf8,
+		const char *caption_utf8,
+		int32_t as_photo,
+		int64_t reply_to_msg_id) {
+	std::string path(path_utf8 ? path_utf8 : "");
+	std::string caption(caption_utf8 ? caption_utf8 : "");
+	FlutterBridge::DispatchSendFile(
+		peer_id_raw,
+		std::move(path),
+		std::move(caption),
+		as_photo != 0,
+		reply_to_msg_id);
+}
+
+void tg_bridge_request_sticker(int64_t peer_id_raw, int64_t msg_id) {
+	FlutterBridge::DispatchRequestSticker(peer_id_raw, msg_id);
+}
+
+void tg_bridge_download_media(int64_t peer_id_raw, int64_t msg_id) {
+	FlutterBridge::DispatchDownloadMedia(peer_id_raw, msg_id);
+}
+
+void tg_bridge_save_media_to_downloads(int64_t peer_id_raw, int64_t msg_id) {
+	FlutterBridge::DispatchSaveMediaToDownloads(peer_id_raw, msg_id);
+}
+
+void tg_bridge_voice_play_pause(int64_t peer_id_raw, int64_t msg_id) {
+	FlutterBridge::DispatchVoicePlayPause(peer_id_raw, msg_id);
+}
+
+void tg_bridge_voice_seek(
+		int64_t peer_id_raw,
+		int64_t msg_id,
+		double progress01) {
+	FlutterBridge::DispatchVoiceSeek(peer_id_raw, msg_id, progress01);
+}
+
+void tg_bridge_global_search(const char *query_utf8) {
+	std::string query(query_utf8 ? query_utf8 : "");
+	FlutterBridge::DispatchGlobalSearch(std::move(query));
+}
+
+void tg_bridge_search_chat_messages(
+		int64_t peer_id_raw,
+		const char *query_utf8,
+		int64_t offset_id) {
+	std::string query(query_utf8 ? query_utf8 : "");
+	FlutterBridge::DispatchSearchChatMessages(
+		peer_id_raw,
+		std::move(query),
+		offset_id);
+}
+
+void tg_bridge_load_shared_media(
+		int64_t peer_id_raw,
+		const char *media_kind_utf8,
+		int64_t offset_id) {
+	std::string kind(media_kind_utf8 ? media_kind_utf8 : "");
+	FlutterBridge::DispatchLoadSharedMedia(peer_id_raw, std::move(kind), offset_id);
+}
+
+void tg_bridge_set_ayu_settings(const char *json_utf8) {
+	std::string json(json_utf8 ? json_utf8 : "");
+	FlutterBridge::DispatchSetAyuSettings(std::move(json));
+}
+
+void tg_bridge_get_edit_history(int64_t peer_id_raw, int64_t msg_id) {
+	FlutterBridge::DispatchGetEditHistory(peer_id_raw, msg_id);
+}
+
+void tg_bridge_get_ayu_stats(void) {
+	FlutterBridge::DispatchGetAyuStats();
+}
+
+void tg_bridge_clear_ayu_media_cache(void) {
+	FlutterBridge::DispatchClearAyuMediaCache();
+}
+
+void tg_bridge_mark_peer_read_explicit(int64_t peer_id_raw) {
+	FlutterBridge::DispatchMarkPeerReadExplicit(peer_id_raw);
+}
+
+void tg_bridge_send_typing(int64_t peer_id_raw) {
+	FlutterBridge::DispatchSendTyping(peer_id_raw);
+}
+
+void tg_bridge_load_stickers(void) {
+	FlutterBridge::DispatchLoadStickers();
+}
+
+void tg_bridge_request_doc_thumb(int64_t doc_id) {
+	FlutterBridge::DispatchRequestDocThumb(doc_id);
+}
+
+void tg_bridge_send_sticker(
+		int64_t peer_id_raw,
+		int64_t doc_id,
+		int64_t reply_to_msg_id) {
+	FlutterBridge::DispatchSendSticker(peer_id_raw, doc_id, reply_to_msg_id);
+}
+
+void tg_bridge_send_gif(
+		int64_t peer_id_raw,
+		int64_t doc_id,
+		int64_t reply_to_msg_id) {
+	FlutterBridge::DispatchSendGif(peer_id_raw, doc_id, reply_to_msg_id);
+}
+
+void tg_bridge_send_dice(
+		int64_t peer_id_raw,
+		const char *emoji_utf8,
+		int64_t reply_to_msg_id) {
+	std::string emoji(emoji_utf8 ? emoji_utf8 : "");
+	FlutterBridge::DispatchSendDice(
+		peer_id_raw,
+		std::move(emoji),
+		reply_to_msg_id);
+}
+
+void tg_bridge_start_media_stream(
+		const char *stream_key_utf8,
+		int64_t peer_id_raw,
+		int64_t msg_id,
+		int64_t doc_id,
+		int32_t target_size_px,
+		int32_t loop) {
+	std::string key(stream_key_utf8 ? stream_key_utf8 : "");
+	FlutterBridge::DispatchStartMediaStream(
+		std::move(key),
+		peer_id_raw,
+		msg_id,
+		doc_id,
+		target_size_px,
+		loop != 0);
+}
+
+void tg_bridge_stop_media_stream(const char *stream_key_utf8) {
+	std::string key(stream_key_utf8 ? stream_key_utf8 : "");
+	FlutterBridge::DispatchStopMediaStream(std::move(key));
+}
+
+void tg_bridge_request_custom_emoji(int64_t doc_id, int32_t size_px) {
+	FlutterBridge::DispatchRequestCustomEmoji(doc_id, size_px);
+}
+
+void tg_bridge_voice_record_start(int64_t peer_id_raw) {
+	FlutterBridge::DispatchVoiceRecordStart(peer_id_raw);
+}
+
+void tg_bridge_voice_record_stop(
+		int64_t peer_id_raw,
+		int64_t reply_to_msg_id,
+		int32_t send_now) {
+	FlutterBridge::DispatchVoiceRecordStop(
+		peer_id_raw,
+		reply_to_msg_id,
+		send_now != 0);
+}
+
+void tg_bridge_load_folders(void) {
+	FlutterBridge::DispatchLoadFolders();
+}
+
+void tg_bridge_save_folder(const char *json_utf8) {
+	FlutterBridge::DispatchSaveFolder(json_utf8 ? json_utf8 : "");
+}
+
+void tg_bridge_delete_folder(int32_t filter_id) {
+	FlutterBridge::DispatchDeleteFolder(filter_id);
+}
+
+void tg_bridge_update_profile(const char *json_utf8) {
+	FlutterBridge::DispatchUpdateProfile(json_utf8 ? json_utf8 : "");
+}
+
+void tg_bridge_load_contacts(void) {
+	FlutterBridge::DispatchLoadContacts();
+}
+
+void tg_bridge_create_group(const char *json_utf8) {
+	FlutterBridge::DispatchCreateGroup(json_utf8 ? json_utf8 : "");
+}
+
+void tg_bridge_create_channel(const char *json_utf8) {
+	FlutterBridge::DispatchCreateChannel(json_utf8 ? json_utf8 : "");
+}
+
+void tg_bridge_load_privacy(void) {
+	FlutterBridge::DispatchLoadPrivacy();
+}
+
+void tg_bridge_terminate_session(const char *hash_str_utf8) {
+	FlutterBridge::DispatchTerminateSession(
+		hash_str_utf8 ? hash_str_utf8 : "");
+}
+
+void tg_bridge_set_peer_blocked(int64_t peer_id_raw, int32_t blocked) {
+	FlutterBridge::DispatchSetPeerBlocked(peer_id_raw, blocked != 0);
+}
+
+void tg_bridge_set_global_ttl(
+		int32_t history_ttl_sec,
+		int32_t account_ttl_days) {
+	FlutterBridge::DispatchSetGlobalTtl(history_ttl_sec, account_ttl_days);
+}
+
+void tg_bridge_load_proxies(void) {
+	FlutterBridge::DispatchLoadProxies();
+}
+
+void tg_bridge_save_proxy(const char *json_utf8) {
+	FlutterBridge::DispatchSaveProxy(json_utf8 ? json_utf8 : "");
+}
+
+void tg_bridge_delete_proxy(int32_t index) {
+	FlutterBridge::DispatchDeleteProxy(index);
+}
+
+void tg_bridge_translate_message(
+		int64_t peer_id_raw,
+		int64_t msg_id,
+		const char *to_lang_utf8) {
+	FlutterBridge::DispatchTranslateMessage(
+		peer_id_raw,
+		msg_id,
+		to_lang_utf8 ? to_lang_utf8 : "");
+}
+
+void tg_bridge_load_accounts(void) {
+	FlutterBridge::DispatchLoadAccounts();
+}
+
+void tg_bridge_switch_account(int32_t index) {
+	FlutterBridge::DispatchSwitchAccount(index);
+}
+
+void tg_bridge_start_call(int64_t peer_id_raw, int32_t video) {
+	FlutterBridge::DispatchStartCall(peer_id_raw, video != 0);
+}
+
+void tg_bridge_call_action(const char *action_utf8) {
+	FlutterBridge::DispatchCallAction(action_utf8 ? action_utf8 : "");
+}
+
+void tg_bridge_load_storage(void) {
+	FlutterBridge::DispatchLoadStorage();
+}
+
+void tg_bridge_clear_storage(void) {
+	FlutterBridge::DispatchClearStorage();
+}
+
+void tg_bridge_load_languages(void) {
+	FlutterBridge::DispatchLoadLanguages();
+}
+
+void tg_bridge_set_language(const char *lang_id_utf8) {
+	FlutterBridge::DispatchSetLanguage(lang_id_utf8 ? lang_id_utf8 : "");
+}
+
+void tg_bridge_load_forum_topics(int64_t peer_id_raw) {
+	FlutterBridge::DispatchLoadForumTopics(peer_id_raw);
+}
+
+void tg_bridge_open_forum_topic(
+		int64_t peer_id_raw,
+		int64_t topic_root_id) {
+	FlutterBridge::DispatchOpenForumTopic(peer_id_raw, topic_root_id);
+}
+
+void tg_bridge_logout(void) {
+	FlutterBridge::DispatchLogout();
+}
+
+void tg_bridge_upload_profile_photo(const char *path_utf8) {
+	std::string path(path_utf8 ? path_utf8 : "");
+	FlutterBridge::DispatchUploadProfilePhoto(std::move(path));
+}
+
+void tg_bridge_clear_profile_photo(void) {
+	FlutterBridge::DispatchClearProfilePhoto();
+}
+
+void tg_bridge_load_notifications(void) {
+	FlutterBridge::DispatchLoadNotifications();
+}
+
+void tg_bridge_set_notification_setting(const char *json_utf8) {
+	std::string json(json_utf8 ? json_utf8 : "");
+	FlutterBridge::DispatchSetNotificationSetting(std::move(json));
+}
+
+void tg_bridge_load_experimental(void) {
+	FlutterBridge::DispatchLoadExperimental();
+}
+
+void tg_bridge_set_experimental(const char *id_utf8, int32_t value) {
+	std::string id(id_utf8 ? id_utf8 : "");
+	FlutterBridge::DispatchSetExperimental(std::move(id), value);
+}
+
+void tg_bridge_load_privacy_rules(void) {
+	FlutterBridge::DispatchLoadPrivacyRules();
+}
+
+void tg_bridge_set_privacy_rule(const char *json_utf8) {
+	FlutterBridge::DispatchSetPrivacyRule(json_utf8 ? json_utf8 : "");
+}
+
+void tg_bridge_load_cloud_password(void) {
+	FlutterBridge::DispatchLoadCloudPassword();
+}
+
+void tg_bridge_set_cloud_password(const char *json_utf8) {
+	FlutterBridge::DispatchSetCloudPassword(json_utf8 ? json_utf8 : "");
+}
+
+void tg_bridge_confirm_cloud_email(const char *code_utf8) {
+	FlutterBridge::DispatchConfirmCloudEmail(code_utf8 ? code_utf8 : "");
+}
+
+void tg_bridge_resend_cloud_email(void) {
+	FlutterBridge::DispatchResendCloudEmail();
+}
+
+void tg_bridge_reset_cloud_password(int32_t cancel) {
+	FlutterBridge::DispatchResetCloudPassword(cancel != 0);
+}
+
+void tg_bridge_load_passcode_state(void) {
+	FlutterBridge::DispatchLoadPasscodeState();
+}
+
+void tg_bridge_set_local_passcode(
+		const char *old_utf8,
+		const char *new_utf8) {
+	FlutterBridge::DispatchSetLocalPasscode(
+		old_utf8 ? old_utf8 : "",
+		new_utf8 ? new_utf8 : "");
+}
+
+void tg_bridge_lock_passcode(void) {
+	FlutterBridge::DispatchLockPasscode();
+}
+
+void tg_bridge_unlock_passcode(const char *passcode_utf8) {
+	FlutterBridge::DispatchUnlockPasscode(passcode_utf8 ? passcode_utf8 : "");
+}
+
+void tg_bridge_auth_start_qr(void) {
+	FlutterBridge::DispatchAuthStartQr();
+}
+
+void tg_bridge_auth_send_phone(const char *phone_utf8) {
+	FlutterBridge::DispatchAuthSendPhone(phone_utf8 ? phone_utf8 : "");
+}
+
+void tg_bridge_auth_send_code(const char *code_utf8) {
+	FlutterBridge::DispatchAuthSendCode(code_utf8 ? code_utf8 : "");
+}
+
+void tg_bridge_auth_resend_code(void) {
+	FlutterBridge::DispatchAuthResendCode();
+}
+
+void tg_bridge_auth_send_password(const char *password_utf8) {
+	FlutterBridge::DispatchAuthSendPassword(password_utf8 ? password_utf8 : "");
+}
+
+void tg_bridge_auth_cancel(void) {
+	FlutterBridge::DispatchAuthCancel();
+}
+
+void tg_bridge_load_sticker_manager(void) {
+	FlutterBridge::DispatchLoadStickerManager();
+}
+
+void tg_bridge_sticker_set_action(const char *json_utf8) {
+	FlutterBridge::DispatchStickerSetAction(json_utf8 ? json_utf8 : "");
+}
+
+void tg_bridge_add_contact(const char *json_utf8) {
+	FlutterBridge::DispatchAddContact(json_utf8 ? json_utf8 : "");
+}
+
+void tg_bridge_create_forum_topic(
+		int64_t peer_id_raw,
+		const char *title_utf8,
+		int32_t color_id,
+		int64_t icon_emoji_id) {
+	FlutterBridge::DispatchCreateForumTopic(
+		peer_id_raw,
+		title_utf8 ? title_utf8 : "",
+		color_id,
+		icon_emoji_id);
+}
+
+void tg_bridge_edit_forum_topic(
+		int64_t peer_id_raw,
+		int64_t root_id,
+		const char *json_utf8) {
+	FlutterBridge::DispatchEditForumTopic(
+		peer_id_raw,
+		root_id,
+		json_utf8 ? json_utf8 : "");
+}
+
+void tg_bridge_pin_forum_topic(
+		int64_t peer_id_raw,
+		int64_t root_id,
+		int32_t pinned) {
+	FlutterBridge::DispatchPinForumTopic(peer_id_raw, root_id, pinned != 0);
+}
+
+void tg_bridge_delete_forum_topic(int64_t peer_id_raw, int64_t root_id) {
+	FlutterBridge::DispatchDeleteForumTopic(peer_id_raw, root_id);
+}
+
+void tg_bridge_load_chat_admin(int64_t peer_id_raw) {
+	FlutterBridge::DispatchLoadChatAdmin(peer_id_raw);
+}
+
+void tg_bridge_update_chat_admin(const char *json_utf8) {
+	FlutterBridge::DispatchUpdateChatAdmin(json_utf8 ? json_utf8 : "");
+}
+
+void tg_bridge_load_chat_participants(
+		int64_t peer_id_raw,
+		const char *filter_utf8,
+		const char *query_utf8) {
+	FlutterBridge::DispatchLoadChatParticipants(
+		peer_id_raw,
+		filter_utf8 ? filter_utf8 : "recent",
+		query_utf8 ? query_utf8 : "");
+}
+
+void tg_bridge_create_poll(const char *json_utf8) {
+	FlutterBridge::DispatchCreatePoll(json_utf8 ? json_utf8 : "");
+}
+
+void tg_bridge_vote_poll(
+		int64_t peer_id_raw,
+		int64_t msg_id,
+		const char *options_json_utf8) {
+	FlutterBridge::DispatchVotePoll(
+		peer_id_raw,
+		msg_id,
+		options_json_utf8 ? options_json_utf8 : "[]");
+}
+
+void tg_bridge_close_poll(int64_t peer_id_raw, int64_t msg_id) {
+	FlutterBridge::DispatchClosePoll(peer_id_raw, msg_id);
+}
+
+void tg_bridge_reload_poll(int64_t peer_id_raw, int64_t msg_id) {
+	FlutterBridge::DispatchReloadPoll(peer_id_raw, msg_id);
+}
+
+void tg_bridge_load_scheduled(int64_t peer_id_raw) {
+	FlutterBridge::DispatchLoadScheduled(peer_id_raw);
+}
+
+void tg_bridge_send_scheduled_now(int64_t peer_id_raw, int64_t remote_msg_id) {
+	FlutterBridge::DispatchSendScheduledNow(peer_id_raw, remote_msg_id);
+}
+
+void tg_bridge_delete_scheduled(int64_t peer_id_raw, int64_t remote_msg_id) {
+	FlutterBridge::DispatchDeleteScheduled(peer_id_raw, remote_msg_id);
+}
+
+void tg_bridge_send_scheduled_text(
+		int64_t peer_id_raw,
+		const char *text_utf8,
+		int64_t schedule_date,
+		int64_t reply_to_msg_id) {
+	FlutterBridge::DispatchSendScheduledText(
+		peer_id_raw,
+		text_utf8 ? text_utf8 : "",
+		schedule_date,
+		reply_to_msg_id);
+}
+
+void tg_bridge_save_draft(
+		int64_t peer_id_raw,
+		const char *text_utf8,
+		int64_t reply_to_msg_id,
+		int64_t topic_root_id) {
+	FlutterBridge::DispatchSaveDraft(
+		peer_id_raw,
+		text_utf8 ? text_utf8 : "",
+		reply_to_msg_id,
+		topic_root_id);
+}
+
+void tg_bridge_load_stories(int32_t hidden) {
+	FlutterBridge::DispatchLoadStories(hidden != 0);
+}
+
+void tg_bridge_open_peer_stories(int64_t peer_id_raw) {
+	FlutterBridge::DispatchOpenPeerStories(peer_id_raw);
+}
+
+void tg_bridge_mark_story_read(int64_t peer_id_raw, int32_t story_id) {
+	FlutterBridge::DispatchMarkStoryRead(peer_id_raw, story_id);
+}
+
+void tg_bridge_react_story(
+		int64_t peer_id_raw,
+		int32_t story_id,
+		const char *emoji_utf8) {
+	FlutterBridge::DispatchReactStory(
+		peer_id_raw,
+		story_id,
+		emoji_utf8 ? emoji_utf8 : "");
+}
+
+void tg_bridge_request_story_media(int64_t peer_id_raw, int32_t story_id) {
+	FlutterBridge::DispatchRequestStoryMedia(peer_id_raw, story_id);
+}
+
+void tg_bridge_load_media_devices(void) {
+	FlutterBridge::DispatchLoadMediaDevices();
+}
+
+void tg_bridge_set_media_device(
+		const char *kind_utf8,
+		const char *device_id_utf8) {
+	FlutterBridge::DispatchSetMediaDevice(
+		kind_utf8 ? kind_utf8 : "",
+		device_id_utf8 ? device_id_utf8 : "");
+}
+
+void tg_bridge_call_toggle_camera(int32_t enabled) {
+	FlutterBridge::DispatchCallToggleCamera(enabled != 0);
+}
+
+void tg_bridge_call_set_volume(int32_t percent) {
+	FlutterBridge::DispatchCallSetVolume(percent);
+}
+
+void tg_bridge_join_group_call(int64_t peer_id_raw) {
+	FlutterBridge::DispatchJoinGroupCall(peer_id_raw);
+}
+
+void tg_bridge_group_call_action(const char *json_utf8) {
+	FlutterBridge::DispatchGroupCallAction(json_utf8 ? json_utf8 : "");
+}
+
+void tg_bridge_load_premium_stars(void) {
+	FlutterBridge::DispatchLoadPremiumStars();
+}
+
+void tg_bridge_load_star_gifts(int64_t peer_id_raw) {
+	FlutterBridge::DispatchLoadStarGifts(peer_id_raw);
+}
+
+void tg_bridge_load_boosts(int64_t peer_id_raw) {
+	FlutterBridge::DispatchLoadBoosts(peer_id_raw);
+}
+
+void tg_bridge_apply_boost(
+		int64_t peer_id_raw,
+		const char *slots_json_utf8) {
+	FlutterBridge::DispatchApplyBoost(
+		peer_id_raw,
+		slots_json_utf8 ? slots_json_utf8 : "[]");
+}
+
+void tg_bridge_global_search_tabbed(
+		const char *tab_utf8,
+		const char *query_utf8,
+		int32_t offset_rate,
+		int64_t offset_peer_id,
+		int64_t offset_id) {
+	FlutterBridge::DispatchGlobalSearchTabbed(
+		tab_utf8 ? tab_utf8 : "all",
+		query_utf8 ? query_utf8 : "",
+		offset_rate,
+		offset_peer_id,
+		offset_id);
+}
+
+void tg_bridge_export_chat(
+		int64_t peer_id_raw,
+		const char *format_utf8,
+		int32_t limit) {
+	FlutterBridge::DispatchExportChat(
+		peer_id_raw,
+		format_utf8 ? format_utf8 : "json",
+		limit);
+}
+
+void tg_bridge_cancel_export_chat(void) {
+	FlutterBridge::DispatchCancelExportChat();
+}
+
+void tg_bridge_open_webapp(
+		int64_t bot_peer_id,
+		int64_t chat_peer_id,
+		const char *url_utf8,
+		const char *start_param_utf8,
+		const char *theme_params_json_utf8) {
+	FlutterBridge::DispatchOpenWebApp(
+		bot_peer_id,
+		chat_peer_id,
+		url_utf8 ? url_utf8 : "",
+		start_param_utf8 ? start_param_utf8 : "",
+		theme_params_json_utf8 ? theme_params_json_utf8 : "{}");
+}
+
+void tg_bridge_open_main_webapp(
+		int64_t bot_peer_id,
+		int64_t chat_peer_id,
+		const char *start_param_utf8,
+		const char *theme_params_json_utf8) {
+	FlutterBridge::DispatchOpenMainWebApp(
+		bot_peer_id,
+		chat_peer_id,
+		start_param_utf8 ? start_param_utf8 : "",
+		theme_params_json_utf8 ? theme_params_json_utf8 : "{}");
+}
+
+void tg_bridge_send_text_entities(
+		int64_t peer_id_raw,
+		const char *text_utf8,
+		const char *entities_json_utf8,
+		int64_t reply_to_msg_id) {
+	std::string text(text_utf8 ? text_utf8 : "");
+	std::string entities(entities_json_utf8 ? entities_json_utf8 : "[]");
+	FlutterBridge::DispatchSendTextWithEntities(
+		peer_id_raw,
+		std::move(text),
+		std::move(entities),
+		reply_to_msg_id);
+}
+
+void tg_bridge_search_gifs(
+		const char *query_utf8,
+		const char *offset_utf8,
+		int64_t peer_id_raw) {
+	std::string query(query_utf8 ? query_utf8 : "");
+	std::string offset(offset_utf8 ? offset_utf8 : "");
+	FlutterBridge::DispatchSearchGifs(
+		std::move(query),
+		std::move(offset),
+		peer_id_raw);
+}
+
+void tg_bridge_send_inline_gif(
+		int64_t peer_id_raw,
+		const char *query_id_utf8,
+		const char *result_id_utf8,
+		int64_t reply_to_msg_id) {
+	std::string queryId(query_id_utf8 ? query_id_utf8 : "");
+	std::string resultId(result_id_utf8 ? result_id_utf8 : "");
+	FlutterBridge::DispatchSendInlineGif(
+		peer_id_raw,
+		std::move(queryId),
+		std::move(resultId),
+		reply_to_msg_id);
+}
+
+void tg_bridge_jump_to_message(int64_t peer_id_raw, int64_t msg_id) {
+	FlutterBridge::DispatchJumpToMessage(peer_id_raw, msg_id);
+}
+
+void tg_bridge_load_newer_messages(int64_t peer_id_raw) {
+	FlutterBridge::DispatchLoadNewerMessages(peer_id_raw);
+}
+
+void tg_bridge_load_pinned_messages(int64_t peer_id_raw) {
+	FlutterBridge::DispatchLoadPinnedMessages(peer_id_raw);
+}
+
+void tg_bridge_pin_dialog(int64_t peer_id_raw, int32_t pinned) {
+	FlutterBridge::DispatchPinDialog(peer_id_raw, pinned != 0);
+}
+
+void tg_bridge_archive_dialog(int64_t peer_id_raw, int32_t archived) {
+	FlutterBridge::DispatchArchiveDialog(peer_id_raw, archived != 0);
+}
+
+void tg_bridge_mark_dialog_unread(int64_t peer_id_raw, int32_t unread) {
+	FlutterBridge::DispatchMarkDialogUnread(peer_id_raw, unread != 0);
+}
+
+void tg_bridge_clear_chat_history(int64_t peer_id_raw, int32_t revoke) {
+	FlutterBridge::DispatchClearChatHistory(peer_id_raw, revoke != 0);
+}
+
+void tg_bridge_delete_or_leave_chat(int64_t peer_id_raw, int32_t revoke) {
+	FlutterBridge::DispatchDeleteOrLeaveChat(peer_id_raw, revoke != 0);
+}
+
+void tg_bridge_join_peer(int64_t peer_id_raw) {
+	FlutterBridge::DispatchJoinPeer(peer_id_raw);
+}
+
+void tg_bridge_resolve_username(const char *username_utf8) {
+	FlutterBridge::DispatchResolveUsername(username_utf8 ? username_utf8 : "");
+}
+
+void tg_bridge_press_callback_button(
+		int64_t peer_id_raw,
+		int64_t msg_id,
+		const char *data_b64_utf8) {
+	FlutterBridge::DispatchPressCallbackButton(
+		peer_id_raw,
+		msg_id,
+		data_b64_utf8 ? data_b64_utf8 : "");
+}
+
+void tg_bridge_open_discussion(
+		int64_t channel_peer_id_raw,
+		int64_t post_msg_id) {
+	FlutterBridge::DispatchOpenDiscussion(channel_peer_id_raw, post_msg_id);
+}
+
+void tg_bridge_send_album(
+		int64_t peer_id_raw,
+		const char *paths_json_utf8,
+		const char *caption_utf8,
+		int32_t as_photo,
+		int64_t reply_to_msg_id) {
+	std::string pathsJson(paths_json_utf8 ? paths_json_utf8 : "[]");
+	std::string caption(caption_utf8 ? caption_utf8 : "");
+	FlutterBridge::DispatchSendAlbum(
+		peer_id_raw,
+		std::move(pathsJson),
+		std::move(caption),
+		as_photo != 0,
+		reply_to_msg_id);
+}
+
+} // extern "C"

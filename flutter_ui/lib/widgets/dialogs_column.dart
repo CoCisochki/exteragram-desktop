@@ -1,0 +1,2825 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../kit/extera_kit.dart';
+import '../models/chat_models.dart';
+import '../state/chat_store.dart';
+import '../state/extera_config.dart';
+import '../theme/extera_theme.dart';
+import 'animated_custom_emoji.dart';
+import 'csd_window_frame.dart';
+import 'extera_m3_controls.dart';
+import 'forum_topics_pane.dart';
+import 'glass_surface.dart';
+import 'peer_avatar.dart';
+import 'settings/settings_routes.dart';
+import 'solar_icon.dart';
+import 'stories_rail.dart';
+
+class DialogsColumn extends StatefulWidget {
+  const DialogsColumn({
+    super.key,
+    required this.store,
+    this.width = 310.0,
+    this.showMenuButton = false,
+  });
+
+  final ChatStore store;
+  final double width;
+  final bool showMenuButton;
+
+  @override
+  State<DialogsColumn> createState() => _DialogsColumnState();
+}
+
+class _DialogsColumnState extends State<DialogsColumn> {
+  static const List<({String id, String label})> _kInColSearchTabs =
+      <({String id, String label})>[
+    (id: 'all', label: 'Chats'),
+    (id: 'media', label: 'Media'),
+    (id: 'links', label: 'Links'),
+    (id: 'files', label: 'Files'),
+    (id: 'music', label: 'Music'),
+    (id: 'voice', label: 'Voice'),
+  ];
+
+  final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocus = FocusNode();
+  final ScrollController _scrollController = ScrollController();
+  DateTime _lastLoadMoreAt = DateTime.fromMillisecondsSinceEpoch(0);
+  Timer? _tabSearchTimer;
+  bool _searchActive = false;
+  String _searchTab = 'all';
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollController.addListener(_onScroll);
+    _searchFocus.addListener(_onSearchFocusChanged);
+    widget.store.focusDialogsSearchTick.addListener(_onFocusDialogsSearchTick);
+    widget.store.clearDialogSearchTick.addListener(_onClearDialogSearchTick);
+    widget.store.openSearchQueryNotifier.addListener(_onOpenSearchQuery);
+  }
+
+  @override
+  void didUpdateWidget(covariant DialogsColumn oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.store != widget.store) {
+      oldWidget.store.focusDialogsSearchTick
+          .removeListener(_onFocusDialogsSearchTick);
+      oldWidget.store.clearDialogSearchTick
+          .removeListener(_onClearDialogSearchTick);
+      oldWidget.store.openSearchQueryNotifier.removeListener(_onOpenSearchQuery);
+      widget.store.focusDialogsSearchTick.addListener(_onFocusDialogsSearchTick);
+      widget.store.clearDialogSearchTick.addListener(_onClearDialogSearchTick);
+      widget.store.openSearchQueryNotifier.addListener(_onOpenSearchQuery);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.store.focusDialogsSearchTick
+        .removeListener(_onFocusDialogsSearchTick);
+    widget.store.clearDialogSearchTick.removeListener(_onClearDialogSearchTick);
+    widget.store.openSearchQueryNotifier.removeListener(_onOpenSearchQuery);
+    _tabSearchTimer?.cancel();
+    _scrollController.removeListener(_onScroll);
+    _scrollController.dispose();
+    _searchFocus.removeListener(_onSearchFocusChanged);
+    _searchFocus.dispose();
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  void _onSearchFocusChanged() {
+    if (!mounted) {
+      return;
+    }
+    if (_searchFocus.hasFocus && !_searchActive) {
+      setState(() => _searchActive = true);
+    }
+  }
+
+  void _onFocusDialogsSearchTick() {
+    if (!mounted) {
+      return;
+    }
+    if (widget.width < 110.0) {
+      widget.store.updateConfig((c) => c.copyWith(dialogsWidth: 310.0));
+    }
+    final storeQuery = widget.store.dialogSearch;
+    if (storeQuery.isNotEmpty && _searchController.text != storeQuery) {
+      _searchController.value = TextEditingValue(
+        text: storeQuery,
+        selection: TextSelection.collapsed(offset: storeQuery.length),
+      );
+    }
+    if (!_searchActive) {
+      setState(() => _searchActive = true);
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _searchFocus.requestFocus();
+      }
+    });
+  }
+
+  void _onOpenSearchQuery() {
+    if (!mounted) {
+      return;
+    }
+    final q = widget.store.openSearchQueryNotifier.value.query;
+    if (widget.width < 110.0) {
+      widget.store.updateConfig((c) => c.copyWith(dialogsWidth: 310.0));
+    }
+    _searchController.value = TextEditingValue(
+      text: q,
+      selection: TextSelection.collapsed(offset: q.length),
+    );
+    setState(() => _searchActive = true);
+    _scheduleTabbedSearch(_searchTab, q);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _searchFocus.requestFocus();
+      }
+    });
+  }
+
+  void _onClearDialogSearchTick() {
+    if (mounted) {
+      _exitSearch();
+    }
+  }
+
+  void _exitSearch() {
+    _tabSearchTimer?.cancel();
+    _searchController.clear();
+    _searchFocus.unfocus();
+    widget.store.setDialogSearch('');
+    widget.store.clearGlobalSearchTabbed();
+    setState(() {
+      _searchActive = false;
+      _searchTab = 'all';
+    });
+  }
+
+  void _onSearchTextChanged(String query) {
+    widget.store.setDialogSearch(query);
+    _scheduleTabbedSearch(_searchTab, query);
+  }
+
+  void _selectSearchTab(String tab) {
+    if (_searchTab == tab) {
+      return;
+    }
+    setState(() => _searchTab = tab);
+    _tabSearchTimer?.cancel();
+    final q = _searchController.text.trim();
+    if (q.length >= 2 || tab == 'all') {
+      widget.store.globalSearchTabbed(tab, q);
+    }
+  }
+
+  void _scheduleTabbedSearch(String tab, String query) {
+    _tabSearchTimer?.cancel();
+    final trimmed = query.trim();
+    if (trimmed.length < 2) {
+      widget.store.clearGlobalSearchTabbed();
+      return;
+    }
+    _tabSearchTimer = Timer(const Duration(milliseconds: 280), () {
+      if (mounted) {
+        widget.store.globalSearchTabbed(tab, trimmed);
+      }
+    });
+  }
+
+  void _onScroll() {
+    if (!_scrollController.hasClients) {
+      return;
+    }
+    final pos = _scrollController.position;
+    if (pos.pixels >= pos.maxScrollExtent - 280) {
+      final now = DateTime.now();
+      if (now.difference(_lastLoadMoreAt).inMilliseconds >= 400) {
+        _lastLoadMoreAt = now;
+        widget.store.loadMoreDialogs();
+      }
+    }
+  }
+
+  String _activeFilterTitle(ChatStore store) {
+    for (final f in store.folders) {
+      if (f.kind == store.activeFolderKind &&
+          f.filterId == store.activeFilterId) {
+        return f.title;
+      }
+    }
+    return 'Folder';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = widget.store;
+    final config = store.config;
+    final p = store.palette;
+    final connState = store.session.connectionState;
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final rowHeight = config.useThreeLinesLayout
+        ? ExteraTokens.dialogRowThreeLineHeight
+        : ExteraTokens.dialogRowTwoLineHeight;
+
+    final isCompact = widget.width < 110.0;
+    final inSearchMode =
+        !isCompact && (_searchActive || store.dialogSearch.trim().isNotEmpty);
+
+    final showArchiveBanner = !inSearchMode && store.activeFolderKind == 1;
+    final showFolderBanner = !inSearchMode &&
+        store.activeFolderKind == 2 &&
+        (widget.showMenuButton || store.dialogSearch.isNotEmpty);
+
+    if (isCompact) {
+      return _buildCompactColumn(
+        store: store,
+        config: config,
+        palette: p,
+        fontFamily: fontFamily,
+      );
+    }
+
+    return SelectionContainer.disabled(
+      child: Container(
+        width: widget.width,
+        decoration: BoxDecoration(
+          color: p.windowBg,
+          border: config.dividerStyle == DividerStyle.line
+              ? Border(right: BorderSide(color: p.divider))
+              : null,
+        ),
+        child: store.activeForumPeerId != 0
+            ? ForumTopicsPane(
+                store: store,
+                forumPeerId: store.activeForumPeerId,
+              )
+            : Column(
+          children: <Widget>[
+            if (!config.hideDialogsSearchBar || widget.showMenuButton)
+              WindowDragArea(
+                bridge: store.bridge,
+                child: SizedBox(
+                  height: ExteraTokens.topBarHeight,
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      widget.showMenuButton ? 6 : 12,
+                      0,
+                      12,
+                      0,
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        if (widget.showMenuButton) ...<Widget>[
+                          _HeaderIconButton(
+                            tooltip: 'Menu',
+                            icon: 'menu',
+                            palette: p,
+                            onTap: store.toggleDrawer,
+                          ),
+                          if (!config.hideDialogsSearchBar)
+                            const SizedBox(width: 4),
+                        ],
+                        if (!config.hideDialogsSearchBar)
+                          Expanded(
+                            child: Focus(
+                              onKeyEvent: (_, event) {
+                                if (event is KeyDownEvent &&
+                                    event.physicalKey ==
+                                        PhysicalKeyboardKey.escape) {
+                                  _exitSearch();
+                                  return KeyEventResult.handled;
+                                }
+                                return KeyEventResult.ignored;
+                              },
+                              child: ExteraSearchBar(
+                                controller: _searchController,
+                                focusNode: _searchFocus,
+                                palette: p,
+                                hintText: 'Search',
+                                fontFamily: fontFamily,
+                                onChanged: _onSearchTextChanged,
+                                onClear: _exitSearch,
+                              ),
+                            ),
+                          ),
+                        if (config.hideDialogsSearchBar) const Spacer(),
+                        if (inSearchMode &&
+                            _searchController.text.isEmpty &&
+                            !config.hideDialogsSearchBar) ...<Widget>[
+                          const SizedBox(width: 4),
+                          _HeaderIconButton(
+                            tooltip: 'Close search (Esc)',
+                            icon: 'close',
+                            palette: p,
+                            compact: true,
+                            onTap: _exitSearch,
+                          ),
+                        ],
+                        if (connState != 'connected') ...<Widget>[
+                          const SizedBox(width: 8),
+                          _ConnectionStatusPill(
+                            connectionState: connState,
+                            palette: p,
+                            fontFamily: fontFamily,
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            if (!inSearchMode && config.showStories) StoriesRail(store: store),
+            if (showArchiveBanner)
+              _FilterArchiveHeader(
+                palette: p,
+                fontFamily: fontFamily,
+                icon: 'archive',
+                title: 'Archived Chats',
+                count: store.archiveUnreadCount,
+                disableRounding: config.disableNumberRounding,
+                leadingBack: true,
+                onAction: () => store.selectFolder(0, 0),
+              )
+            else if (showFolderBanner)
+              _FilterArchiveHeader(
+                palette: p,
+                fontFamily: fontFamily,
+                icon: 'folder',
+                title: _activeFilterTitle(store),
+                count: 0,
+                disableRounding: config.disableNumberRounding,
+                leadingBack: false,
+                onAction: () => store.selectFolder(0, 0),
+              ),
+            Expanded(
+              child: inSearchMode
+                  ? _buildInColumnSearch(
+                      store: store,
+                      config: config,
+                      palette: p,
+                      fontFamily: fontFamily,
+                      rowHeight: rowHeight,
+                    )
+                  : _buildDialogList(
+                      store: store,
+                      config: config,
+                      palette: p,
+                      fontFamily: fontFamily,
+                      rowHeight: rowHeight,
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCompactColumn({
+    required ChatStore store,
+    required ExteraConfig config,
+    required ExteraPalette palette,
+    required String fontFamily,
+  }) {
+    final dialogs = store.dialogs;
+    return SelectionContainer.disabled(
+      child: Container(
+        width: widget.width.clamp(72.0, 109.9),
+        decoration: BoxDecoration(
+          color: palette.windowBg,
+          border: config.dividerStyle == DividerStyle.line
+              ? Border(right: BorderSide(color: palette.divider))
+              : null,
+        ),
+        child: Column(
+          children: <Widget>[
+            WindowDragArea(
+              bridge: store.bridge,
+              child: SizedBox(
+                height: ExteraTokens.topBarHeight,
+                child: Center(
+                  child: widget.showMenuButton
+                      ? _HeaderIconButton(
+                          tooltip: 'Menu',
+                          icon: 'menu',
+                          palette: palette,
+                          compact: true,
+                          onTap: store.toggleDrawer,
+                        )
+                      : _HeaderIconButton(
+                          tooltip: 'Expand & search',
+                          icon: 'search',
+                          palette: palette,
+                          compact: true,
+                          onTap: store.requestFocusDialogsSearch,
+                        ),
+                ),
+              ),
+            ),
+            Expanded(
+              child: ListView.builder(
+                controller: _scrollController,
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                itemCount: dialogs.length,
+                itemBuilder: (context, index) {
+                  final d = dialogs[index];
+                  final selected = d.peerId == store.activePeerId;
+                  return _CompactDialogTile(
+                    key: ValueKey<int>(d.peerId),
+                    store: store,
+                    dialog: d,
+                    palette: palette,
+                    config: config,
+                    fontFamily: fontFamily,
+                    selected: selected,
+                    onTap: () {
+                      if (d.isForum) {
+                        store.openForumPane(d.peerId);
+                      } else {
+                        store.openChat(d.peerId);
+                      }
+                    },
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildInColumnSearch({
+    required ChatStore store,
+    required ExteraConfig config,
+    required ExteraPalette palette,
+    required String fontFamily,
+    required double rowHeight,
+  }) {
+    final query = _searchController.text.trim();
+    final p = palette;
+
+    final tabsBar = SizedBox(
+      height: 36,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+        itemCount: _kInColSearchTabs.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 4),
+        itemBuilder: (context, index) {
+          final tab = _kInColSearchTabs[index];
+          final active = _searchTab == tab.id;
+          return GestureDetector(
+            onTap: () => _selectSearchTab(tab.id),
+            child: MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: Container(
+                height: 28,
+                padding: const EdgeInsets.symmetric(horizontal: 11),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: active ? p.accent : p.searchBg,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Text(
+                  tab.label,
+                  style: TextStyle(
+                    color: active ? Colors.white : p.textSecondary,
+                    fontSize: 12.2,
+                    fontWeight: FontWeight.w500,
+                    fontFamily: fontFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+
+    if (_searchTab != 'all') {
+      final items = store.globalSearchTabbedItems;
+      return Column(
+        children: <Widget>[
+          tabsBar,
+          Divider(
+            height: 1,
+            thickness: 0.75,
+            color: p.divider.withValues(alpha: 0.5),
+          ),
+          Expanded(
+            child: query.length < 2
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                      child: Text(
+                        'Type at least 2 characters to search $_searchTab',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: p.textSecondary,
+                          fontSize: 12.8,
+                          fontFamily: fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                    ),
+                  )
+                : (store.globalSearchLoading && items.isEmpty)
+                    ? Center(
+                        child: ExteraM3Loader(
+                          color: p.accent,
+                          size: 28,
+                          enabled: config.newLoadingStyle,
+                        ),
+                      )
+                    : items.isEmpty
+                        ? Center(
+                            child: Text(
+                              'No $_searchTab results',
+                              style: TextStyle(
+                                color: p.textSecondary,
+                                fontSize: 13.0,
+                                fontFamily: fontFamily,
+                                fontFamilyFallback:
+                                    ExteraTypography.fallbackChain,
+                              ),
+                            ),
+                          )
+                        : ListView.builder(
+                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            itemCount:
+                                items.length + (store.globalSearchHasMore ? 1 : 0),
+                            itemBuilder: (context, idx) {
+                              if (idx == items.length) {
+                                return _LoadMoreSearchRow(
+                                  palette: p,
+                                  fontFamily: fontFamily,
+                                  loading: store.globalSearchLoading,
+                                  onTap: () => store.globalSearchTabbed(
+                                    _searchTab,
+                                    query,
+                                    loadMore: true,
+                                  ),
+                                );
+                              }
+                              final item = items[idx];
+                              return _InColumnMessageResultRow(
+                                store: store,
+                                item: item,
+                                palette: p,
+                                config: config,
+                                fontFamily: fontFamily,
+                                onTap: () {
+                                  store.openChat(item.peerId);
+                                  store.jumpToMessage(item.peerId, item.msgId);
+                                  _exitSearch();
+                                },
+                              );
+                            },
+                          ),
+          ),
+        ],
+      );
+    }
+
+    final byId = <int, DialogItem>{
+      for (final d in store.dialogs) d.peerId: d,
+    };
+    final recentPeers = <DialogItem>[];
+    for (final pid in store.mruPeers) {
+      final d = byId[pid];
+      if (d != null) {
+        recentPeers.add(d);
+      }
+      if (recentPeers.length >= 10) {
+        break;
+      }
+    }
+    if (recentPeers.isEmpty) {
+      for (final d in store.dialogs) {
+        recentPeers.add(d);
+        if (recentPeers.length >= 10) {
+          break;
+        }
+      }
+    }
+
+    final localIds = store.dialogs.map((d) => d.peerId).toSet();
+    final globalPeers = query.length >= 2
+        ? store.globalSearchResults
+            .where((peer) => !localIds.contains(peer.peerId))
+            .toList(growable: false)
+        : const <GlobalSearchPeer>[];
+    final messageItems = query.length >= 2
+        ? store.globalSearchTabbedItems
+        : const <GlobalSearchMessageItem>[];
+
+    return Column(
+      children: <Widget>[
+        tabsBar,
+        Divider(
+          height: 1,
+          thickness: 0.75,
+          color: p.divider.withValues(alpha: 0.5),
+        ),
+        Expanded(
+          child: CustomScrollView(
+            controller: _scrollController,
+            slivers: <Widget>[
+              if (query.isEmpty && recentPeers.isNotEmpty) ...<Widget>[
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 8, 14, 4),
+                    child: Text(
+                      'RECENT',
+                      style: TextStyle(
+                        color: p.textMuted,
+                        fontSize: 11.0,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: 0.6,
+                        fontFamily: fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                  ),
+                ),
+                SliverToBoxAdapter(
+                  child: SizedBox(
+                    height: 76,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      itemCount: recentPeers.length,
+                      separatorBuilder: (_, __) => const SizedBox(width: 8),
+                      itemBuilder: (context, idx) {
+                        final rd = recentPeers[idx];
+                        return GestureDetector(
+                          onTap: () {
+                            if (rd.isForum) {
+                              store.openForumPane(rd.peerId);
+                            } else {
+                              store.openChat(rd.peerId);
+                            }
+                            _exitSearch();
+                          },
+                          child: MouseRegion(
+                            cursor: SystemMouseCursors.click,
+                            child: SizedBox(
+                              width: 56,
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: <Widget>[
+                                  PeerAvatar(
+                                    size: 44,
+                                    colorIndex: rd.colorIndex,
+                                    initials: rd.initials,
+                                    store: store,
+                                    peerId: rd.peerId,
+                                    hasAvatar: rd.hasAvatar,
+                                    avatarCorners: config.avatarCorners,
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    rd.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      color: p.textSecondary,
+                                      fontSize: 11.0,
+                                      fontFamily: fontFamily,
+                                      fontFamilyFallback:
+                                          ExteraTypography.fallbackChain,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+              ],
+              if (store.dialogs.isNotEmpty) ...<Widget>[
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 8, 14, 4),
+                    child: Text(
+                      query.isEmpty ? 'CHATS' : 'CHATS & CONTACTS',
+                      style: TextStyle(
+                        color: p.textMuted,
+                        fontSize: 11.0,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: 0.6,
+                        fontFamily: fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                  ),
+                ),
+                SliverFixedExtentList(
+                  itemExtent: rowHeight,
+                  delegate: SliverChildBuilderDelegate(
+                    (context, index) {
+                      final dialog = store.dialogs[index];
+                      return _DialogRow(
+                        key: ValueKey<int>(dialog.peerId),
+                        store: store,
+                        dialog: dialog,
+                        palette: palette,
+                        config: config,
+                        fontFamily: fontFamily,
+                        selected: dialog.peerId == store.activePeerId,
+                        onTap: () {
+                          if (dialog.isForum) {
+                            store.openForumPane(dialog.peerId);
+                          } else {
+                            store.openChat(dialog.peerId);
+                          }
+                          _exitSearch();
+                        },
+                      );
+                    },
+                    childCount: store.dialogs.length,
+                  ),
+                ),
+              ],
+              if (globalPeers.isNotEmpty) ...<Widget>[
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
+                    child: Text(
+                      'GLOBAL SEARCH',
+                      style: TextStyle(
+                        color: p.textMuted,
+                        fontSize: 11.0,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: 0.6,
+                        fontFamily: fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                  ),
+                ),
+                SliverFixedExtentList(
+                  itemExtent: ExteraTokens.dialogRowTwoLineHeight,
+                  delegate: SliverChildBuilderDelegate(
+                    (context, index) {
+                      final peer = globalPeers[index];
+                      return _GlobalSearchRow(
+                        key: ValueKey<int>(peer.peerId),
+                        store: store,
+                        peer: peer,
+                        palette: palette,
+                        config: config,
+                        fontFamily: fontFamily,
+                        selected: peer.peerId == store.activePeerId,
+                        onTap: () {
+                          store.openChat(peer.peerId);
+                          _exitSearch();
+                        },
+                      );
+                    },
+                    childCount: globalPeers.length,
+                  ),
+                ),
+              ],
+              if (messageItems.isNotEmpty ||
+                  (query.length >= 2 && store.globalSearchLoading)) ...<Widget>[
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
+                    child: Text(
+                      'MESSAGES',
+                      style: TextStyle(
+                        color: p.textMuted,
+                        fontSize: 11.0,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: 0.6,
+                        fontFamily: fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                  ),
+                ),
+                if (store.globalSearchLoading && messageItems.isEmpty)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      child: Center(
+                        child: ExteraM3Loader(
+                          color: p.accent,
+                          size: 24,
+                          enabled: config.newLoadingStyle,
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  SliverList(
+                    delegate: SliverChildBuilderDelegate(
+                      (context, idx) {
+                        if (idx == messageItems.length) {
+                          return _LoadMoreSearchRow(
+                            palette: p,
+                            fontFamily: fontFamily,
+                            loading: store.globalSearchLoading,
+                            onTap: () => store.globalSearchTabbed(
+                              'all',
+                              query,
+                              loadMore: true,
+                            ),
+                          );
+                        }
+                        final item = messageItems[idx];
+                        return _InColumnMessageResultRow(
+                          store: store,
+                          item: item,
+                          palette: p,
+                          config: config,
+                          fontFamily: fontFamily,
+                          onTap: () {
+                            store.openChat(item.peerId);
+                            store.jumpToMessage(item.peerId, item.msgId);
+                            _exitSearch();
+                          },
+                        );
+                      },
+                      childCount: messageItems.length +
+                          (store.globalSearchHasMore ? 1 : 0),
+                    ),
+                  ),
+              ],
+              const SliverPadding(padding: EdgeInsets.only(bottom: 8)),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDialogList({
+    required ChatStore store,
+    required ExteraConfig config,
+    required ExteraPalette palette,
+    required String fontFamily,
+    required double rowHeight,
+  }) {
+    final showGlobalSearch = store.dialogSearch.trim().length >= 2 &&
+        store.globalSearchResults.isNotEmpty;
+    final List<GlobalSearchPeer> globalPeers;
+    if (showGlobalSearch) {
+      final localIds = store.dialogs.map((d) => d.peerId).toSet();
+      globalPeers = store.globalSearchResults
+          .where((peer) => !localIds.contains(peer.peerId))
+          .toList(growable: false);
+    } else {
+      globalPeers = const <GlobalSearchPeer>[];
+    }
+
+    final showArchiveShortcut = widget.showMenuButton &&
+        store.activeFolderKind == 0 &&
+        store.dialogSearch.isEmpty &&
+        store.hasArchive &&
+        !config.hideArchiveFolder;
+
+    if (store.dialogs.isEmpty &&
+        globalPeers.isEmpty &&
+        !showArchiveShortcut) {
+      return Center(
+        child: Text(
+          store.dialogSearch.isEmpty ? 'No chats loaded' : 'No matching chats',
+          style: TextStyle(
+            color: palette.textSecondary,
+            fontSize: 13,
+            fontFamily: fontFamily,
+            fontFamilyFallback: ExteraTypography.fallbackChain,
+          ),
+        ),
+      );
+    }
+
+    return CustomScrollView(
+      controller: _scrollController,
+      slivers: <Widget>[
+        const SliverPadding(padding: EdgeInsets.only(top: 2)),
+        if (showArchiveShortcut)
+          SliverToBoxAdapter(
+            child: _ArchiveShortcutRow(
+              palette: palette,
+              config: config,
+              fontFamily: fontFamily,
+              unreadCount: store.archiveUnreadCount,
+              unmutedCount: store.archiveUnmutedCount,
+              onTap: () => store.selectFolder(1, 0),
+            ),
+          ),
+        if (store.dialogs.isNotEmpty)
+          SliverFixedExtentList(
+            itemExtent: rowHeight,
+            delegate: SliverChildBuilderDelegate(
+              (context, index) {
+                final dialog = store.dialogs[index];
+                return _DialogRow(
+                  key: ValueKey<int>(dialog.peerId),
+                  store: store,
+                  dialog: dialog,
+                  palette: palette,
+                  config: config,
+                  fontFamily: fontFamily,
+                  selected: dialog.peerId == store.activePeerId,
+                  onTap: () {
+                    if (dialog.isForum) {
+                      store.openForumPane(dialog.peerId);
+                    } else {
+                      store.openChat(dialog.peerId);
+                    }
+                  },
+                );
+              },
+              childCount: store.dialogs.length,
+            ),
+          ),
+        if (globalPeers.isNotEmpty) ...<Widget>[
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+              child: Text(
+                'GLOBAL SEARCH',
+                style: TextStyle(
+                  color: palette.textMuted,
+                  fontSize: 11.0,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 0.6,
+                  fontFamily: fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+            ),
+          ),
+          SliverFixedExtentList(
+            itemExtent: ExteraTokens.dialogRowTwoLineHeight,
+            delegate: SliverChildBuilderDelegate(
+              (context, index) {
+                final peer = globalPeers[index];
+                return _GlobalSearchRow(
+                  key: ValueKey<int>(peer.peerId),
+                  store: store,
+                  peer: peer,
+                  palette: palette,
+                  config: config,
+                  fontFamily: fontFamily,
+                  selected: peer.peerId == store.activePeerId,
+                  onTap: () {
+                    store.openChat(peer.peerId);
+                    _searchController.clear();
+                    store.setDialogSearch('');
+                  },
+                );
+              },
+              childCount: globalPeers.length,
+            ),
+          ),
+        ],
+        const SliverPadding(padding: EdgeInsets.only(bottom: 4)),
+      ],
+    );
+  }
+}
+
+class _FilterArchiveHeader extends StatefulWidget {
+  const _FilterArchiveHeader({
+    required this.palette,
+    required this.fontFamily,
+    required this.icon,
+    required this.title,
+    required this.count,
+    required this.disableRounding,
+    required this.leadingBack,
+    required this.onAction,
+  });
+
+  final ExteraPalette palette;
+  final String fontFamily;
+  final String icon;
+  final String title;
+  final int count;
+  final bool disableRounding;
+  final bool leadingBack;
+  final VoidCallback onAction;
+
+  @override
+  State<_FilterArchiveHeader> createState() => _FilterArchiveHeaderState();
+}
+
+class _FilterArchiveHeaderState extends State<_FilterArchiveHeader> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 0, 10, 4),
+      child: Container(
+        height: 34,
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        decoration: BoxDecoration(
+          color: p.searchBg.withValues(alpha: p.isDark ? 0.58 : 0.72),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          children: <Widget>[
+            if (widget.leadingBack) ...<Widget>[
+              MouseRegion(
+                cursor: SystemMouseCursors.click,
+                onEnter: (_) => setState(() => _hovered = true),
+                onExit: (_) => setState(() => _hovered = false),
+                child: Tooltip(
+                  message: 'Back to All Chats',
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: widget.onAction,
+                    child: Container(
+                      width: 26,
+                      height: 26,
+                      decoration: BoxDecoration(
+                        color: _hovered ? p.hoverRow : Colors.transparent,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      alignment: Alignment.center,
+                      child: SolarIcon(
+                        'back',
+                        size: 16,
+                        color: p.textSecondary,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+            ] else
+              const SizedBox(width: 4),
+            SolarIcon(widget.icon, size: 15, color: p.accent),
+            const SizedBox(width: 7),
+            Expanded(
+              child: Text(
+                widget.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: p.textPrimary,
+                  fontSize: 12.8,
+                  fontWeight: FontWeight.w500,
+                  fontFamily: widget.fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+            ),
+            if (widget.count > 0) ...<Widget>[
+              const SizedBox(width: 6),
+              Container(
+                height: 18,
+                constraints: const BoxConstraints(minWidth: 18),
+                padding: const EdgeInsets.symmetric(horizontal: 5.5),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: p.mutedBadge,
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Text(
+                  _formatUnreadCount(widget.count, widget.disableRounding),
+                  textHeightBehavior: const TextHeightBehavior(
+                    applyHeightToFirstAscent: false,
+                    applyHeightToLastDescent: false,
+                  ),
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w500,
+                    fontFamily: widget.fontFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+              ),
+            ],
+            if (!widget.leadingBack) ...<Widget>[
+              const SizedBox(width: 4),
+              MouseRegion(
+                cursor: SystemMouseCursors.click,
+                onEnter: (_) => setState(() => _hovered = true),
+                onExit: (_) => setState(() => _hovered = false),
+                child: Tooltip(
+                  message: 'Show All Chats',
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: widget.onAction,
+                    child: Container(
+                      width: 24,
+                      height: 24,
+                      decoration: BoxDecoration(
+                        color: _hovered ? p.hoverRow : Colors.transparent,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      alignment: Alignment.center,
+                      child: SolarIcon(
+                        'close',
+                        size: 13.5,
+                        color: p.textSecondary,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ArchiveShortcutRow extends StatefulWidget {
+  const _ArchiveShortcutRow({
+    required this.palette,
+    required this.config,
+    required this.fontFamily,
+    required this.unreadCount,
+    required this.unmutedCount,
+    required this.onTap,
+  });
+
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final String fontFamily;
+  final int unreadCount;
+  final int unmutedCount;
+  final VoidCallback onTap;
+
+  @override
+  State<_ArchiveShortcutRow> createState() => _ArchiveShortcutRowState();
+}
+
+class _ArchiveShortcutRowState extends State<_ArchiveShortcutRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final c = widget.config;
+    final isSolid = c.selectedRowStyle == SelectedRowStyle.telegramSolid;
+    final badgeCount = c.tabCounterMode == TabCounterMode.hidden
+        ? 0
+        : (c.tabCounterMode == TabCounterMode.unmuted
+            ? widget.unmutedCount
+            : widget.unreadCount);
+    final badgeColor =
+        widget.unmutedCount > 0 ? p.unreadBadge : p.mutedBadge;
+    final radius = c.avatarCorners.clamp(0.0, 20.0);
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 100),
+          curve: Curves.easeOut,
+          height: 54,
+          margin: isSolid
+              ? EdgeInsets.zero
+              : const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+          padding: EdgeInsets.symmetric(horizontal: isSolid ? 14 : 10),
+          decoration: BoxDecoration(
+            color: _hovered ? p.hoverRow : Colors.transparent,
+            borderRadius:
+                isSolid ? BorderRadius.zero : BorderRadius.circular(12),
+          ),
+          child: Row(
+            children: <Widget>[
+              SizedBox(
+                width: ExteraTokens.dialogAvatarSize,
+                child: Center(
+                  child: Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: p.mutedBadge.withValues(alpha: 0.85),
+                      borderRadius: BorderRadius.circular(radius),
+                    ),
+                    alignment: Alignment.center,
+                    child: const SolarIcon(
+                      'archive',
+                      size: 20,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  'Archived Chats',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: p.textPrimary,
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w500,
+                    fontFamily: widget.fontFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+              ),
+              if (badgeCount > 0) ...<Widget>[
+                const SizedBox(width: 8),
+                Container(
+                  height: 20,
+                  constraints: const BoxConstraints(minWidth: 20),
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: badgeColor,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    _formatUnreadCount(badgeCount, c.disableNumberRounding),
+                    textHeightBehavior: const TextHeightBehavior(
+                      applyHeightToFirstAscent: false,
+                      applyHeightToLastDescent: false,
+                    ),
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w500,
+                      fontFamily: widget.fontFamily,
+                      fontFamilyFallback: ExteraTypography.fallbackChain,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _HeaderIconButton extends StatefulWidget {
+  const _HeaderIconButton({
+    required this.tooltip,
+    required this.icon,
+    required this.palette,
+    required this.onTap,
+    this.compact = false,
+  });
+
+  final String tooltip;
+  final String icon;
+  final ExteraPalette palette;
+  final VoidCallback onTap;
+  final bool compact;
+
+  @override
+  State<_HeaderIconButton> createState() => _HeaderIconButtonState();
+}
+
+class _HeaderIconButtonState extends State<_HeaderIconButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final boxSize = widget.compact ? 34.0 : 40.0;
+    final iconSize = widget.compact ? 19.0 : 22.0;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: Tooltip(
+        message: widget.tooltip,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            curve: Curves.easeOut,
+            width: boxSize,
+            height: boxSize,
+            decoration: BoxDecoration(
+              color: _hovered ? p.hoverRow : Colors.transparent,
+              borderRadius: BorderRadius.circular(widget.compact ? 10 : 12),
+            ),
+            alignment: Alignment.center,
+            child: SolarIcon(
+              widget.icon,
+              size: iconSize,
+              color: _hovered ? p.textPrimary : p.textSecondary,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ConnectionStatusPill extends StatelessWidget {
+  const _ConnectionStatusPill({
+    required this.connectionState,
+    required this.palette,
+    required this.fontFamily,
+  });
+
+  final String connectionState;
+  final ExteraPalette palette;
+  final String fontFamily;
+
+  @override
+  Widget build(BuildContext context) {
+    final (label, dotColor) = switch (connectionState) {
+      'connecting' => ('Connecting', palette.accent),
+      'waiting' => ('Waiting', palette.danger),
+      'disconnected' => ('Offline', palette.danger),
+      _ => (connectionState, palette.textMuted),
+    };
+
+    return Tooltip(
+      message: label,
+      child: Container(
+        height: 26,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        decoration: BoxDecoration(
+          color: palette.searchBg,
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Container(
+              width: 6,
+              height: 6,
+              decoration: BoxDecoration(
+                color: dotColor,
+                shape: BoxShape.circle,
+              ),
+            ),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              style: TextStyle(
+                color: palette.textSecondary,
+                fontSize: 11,
+                fontWeight: FontWeight.w500,
+                fontFamily: fontFamily,
+                fontFamilyFallback: ExteraTypography.fallbackChain,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+String? _peerKindIcon(String peerKind) {
+  switch (peerKind) {
+    case 'bot':
+      return 'list_bot';
+    case 'channel':
+      return 'list_channel';
+    case 'group':
+      return 'list_group';
+    default:
+      return null;
+  }
+}
+
+String _formatUnreadCount(int count, bool disableRounding) {
+  if (!disableRounding && count > 9999) {
+    if (count >= 1000000) {
+      final millions = (count / 1000000.0).toStringAsFixed(1);
+      final trimmed = millions.endsWith('.0')
+          ? millions.substring(0, millions.length - 2)
+          : millions;
+      return '${trimmed}M';
+    }
+    final thousands = (count / 1000.0).toStringAsFixed(1);
+    final trimmed = thousands.endsWith('.0')
+        ? thousands.substring(0, thousands.length - 2)
+        : thousands;
+    return '${trimmed}K';
+  }
+  return '$count';
+}
+
+String _formatDialogDate(int unixSec) {
+  if (unixSec <= 0) {
+    return '';
+  }
+  final dt = DateTime.fromMillisecondsSinceEpoch(unixSec * 1000).toLocal();
+  final now = DateTime.now();
+  if (dt.year == now.year && dt.month == now.month && dt.day == now.day) {
+    final hh = dt.hour.toString().padLeft(2, '0');
+    final mm = dt.minute.toString().padLeft(2, '0');
+    return '$hh:$mm';
+  }
+  final todayStart = DateTime(now.year, now.month, now.day);
+  final dateStart = DateTime(dt.year, dt.month, dt.day);
+  final daysAgo = todayStart.difference(dateStart).inDays;
+  if (daysAgo > 0 && daysAgo < 7) {
+    const weekdays = <String>[
+      'Mon',
+      'Tue',
+      'Wed',
+      'Thu',
+      'Fri',
+      'Sat',
+      'Sun',
+    ];
+    return weekdays[dt.weekday - 1];
+  }
+  final dd = dt.day.toString().padLeft(2, '0');
+  final mo = dt.month.toString().padLeft(2, '0');
+  return '$dd.$mo';
+}
+
+/// Formats tdesktop packed 64-bit PeerId (`data_peer_id.h`) for clipboard copy.
+String _formatPeerIdForCopy(int peerId, ShowIdMode mode) {
+  const int bareMask = 0xFFFFFFFFFFFF;
+  final bare = peerId & bareMask;
+  if (bare == 0) {
+    return '$peerId';
+  }
+  final shift = (peerId >> 48) & 0xFF;
+  if (mode == ShowIdMode.botApi) {
+    if (shift == 2) {
+      return '-100$bare';
+    }
+    if (shift == 1) {
+      return '-$bare';
+    }
+  }
+  return '$bare';
+}
+
+class _LiveTypingPreview extends StatefulWidget {
+  const _LiveTypingPreview({
+    required this.text,
+    required this.color,
+    required this.fontFamily,
+  });
+
+  final String text;
+  final Color color;
+  final String fontFamily;
+
+  @override
+  State<_LiveTypingPreview> createState() => _LiveTypingPreviewState();
+}
+
+class _LiveTypingPreviewState extends State<_LiveTypingPreview>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1050),
+  )..repeat();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cleaned = widget.text.endsWith('...')
+        ? widget.text.substring(0, widget.text.length - 3)
+        : widget.text;
+    return Row(
+      children: <Widget>[
+        RepaintBoundary(
+          child: AnimatedBuilder(
+            animation: _controller,
+            builder: (context, _) {
+              final t = _controller.value;
+              return Row(
+                mainAxisSize: MainAxisSize.min,
+                children: List<Widget>.generate(3, (i) {
+                  final phase = ((t - i * 0.18) % 1.0 + 1.0) % 1.0;
+                  final pulse = phase < 0.5
+                      ? Curves.easeOut.transform(phase * 2.0)
+                      : Curves.easeIn.transform((1.0 - phase) * 2.0);
+                  final opacity = 0.35 + 0.65 * pulse;
+                  final scale = 0.78 + 0.28 * pulse;
+                  return Padding(
+                    padding: EdgeInsets.only(right: i < 2 ? 2.5 : 5.5),
+                    child: Transform.scale(
+                      scale: scale,
+                      child: Container(
+                        width: 4.5,
+                        height: 4.5,
+                        decoration: BoxDecoration(
+                          color: widget.color.withValues(alpha: opacity),
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                    ),
+                  );
+                }),
+              );
+            },
+          ),
+        ),
+        Expanded(
+          child: Text(
+            '$cleaned...',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: widget.color,
+              fontSize: 13.2,
+              fontWeight: FontWeight.w500,
+              height: 1.26,
+              fontFamily: widget.fontFamily,
+              fontFamilyFallback: ExteraTypography.fallbackChain,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _DialogRow extends StatefulWidget {
+  const _DialogRow({
+    super.key,
+    required this.store,
+    required this.dialog,
+    required this.palette,
+    required this.config,
+    required this.fontFamily,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final ChatStore store;
+  final DialogItem dialog;
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final String fontFamily;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  State<_DialogRow> createState() => _DialogRowState();
+}
+
+class _DialogRowState extends State<_DialogRow> {
+  bool _hovered = false;
+
+  String _initialsFor(String name) {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) {
+      return '?';
+    }
+    return String.fromCharCode(trimmed.runes.first).toUpperCase();
+  }
+
+  void _openContextMenu(BuildContext context, Offset globalPos) {
+    final d = widget.dialog;
+    final store = widget.store;
+    final p = widget.palette;
+    final c = widget.config;
+    final ff = widget.fontFamily;
+    final idStr = _formatPeerIdForCopy(d.peerId, c.showIdMode);
+    final isArchived = store.activeFolderKind == 1;
+    final leaveLabel = d.peerKind == 'channel'
+        ? 'Leave Channel'
+        : (d.peerKind == 'group' ? 'Leave Group' : 'Delete Chat');
+    _showDialogContextMenu(
+      context: context,
+      anchorGlobal: globalPos,
+      palette: p,
+      config: c,
+      fontFamily: ff,
+      actions: <_DialogMenuAction>[
+        _DialogMenuAction(
+          icon: 'chat_bubble',
+          label: 'Open Chat',
+          onTap: () => store.openChat(d.peerId),
+        ),
+        _DialogMenuAction(
+          icon: d.isPinned ? 'unpin' : 'pin',
+          label: d.isPinned ? 'Unpin' : 'Pin',
+          onTap: () => store.pinDialog(d.peerId, !d.isPinned),
+        ),
+        _DialogMenuAction(
+          icon: 'archive',
+          label: isArchived ? 'Unarchive' : 'Archive',
+          onTap: () => store.archiveDialog(d.peerId, !isArchived),
+        ),
+        _DialogMenuAction(
+          icon: d.unreadCount > 0 ? 'check_double' : 'chat_bubble',
+          label: d.unreadCount > 0 ? 'Mark as Read' : 'Mark as Unread',
+          onTap: () => store.markDialogUnread(d.peerId, d.unreadCount == 0),
+        ),
+        _DialogMenuAction(
+          icon: d.isMuted ? 'unmute' : 'mute',
+          label: d.isMuted ? 'Unmute' : 'Mute',
+          onTap: () => store.setPeerMuted(d.peerId, !d.isMuted),
+        ),
+        _DialogMenuAction(
+          icon: 'copy',
+          label: 'Copy Peer ID',
+          onTap: () {
+            Clipboard.setData(ClipboardData(text: idStr));
+            store.showToast('Copied ID $idStr');
+          },
+        ),
+        _DialogMenuAction(
+          icon: 'delete',
+          label: 'Clear History',
+          destructive: true,
+          onTap: () async {
+            final ok = await showExteraConfirmDialog(
+              context,
+              palette: p,
+              config: c,
+              fontFamily: ff,
+              title: 'Clear History',
+              message: 'Clear all messages in "${d.title}"?',
+              confirmLabel: 'Clear',
+              destructive: true,
+            );
+            if (ok) {
+              store.clearChatHistory(d.peerId);
+            }
+          },
+        ),
+        _DialogMenuAction(
+          icon: 'delete',
+          label: leaveLabel,
+          destructive: true,
+          onTap: () async {
+            final ok = await showExteraConfirmDialog(
+              context,
+              palette: p,
+              config: c,
+              fontFamily: ff,
+              title: leaveLabel,
+              message: d.peerKind == 'user'
+                  ? 'Delete conversation with "${d.title}"?'
+                  : 'Leave "${d.title}"?',
+              confirmLabel: d.peerKind == 'user' ? 'Delete' : 'Leave',
+              destructive: true,
+            );
+            if (ok) {
+              store.deleteOrLeaveChat(d.peerId);
+            }
+          },
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final d = widget.dialog;
+    final p = widget.palette;
+    final c = widget.config;
+    final kindIcon = c.showChatTypeIcons ? _peerKindIcon(d.peerKind) : null;
+    final showInlineBotIcon = d.peerKind == 'bot' && !c.showChatTypeIcons;
+    final isSolid = c.selectedRowStyle == SelectedRowStyle.telegramSolid;
+    final selectedSolid = widget.selected && isSolid;
+
+    final bg = widget.selected
+        ? (isSolid ? p.selectedRowSolid : p.selectedRowSoft)
+        : (_hovered ? p.hoverRow : Colors.transparent);
+
+    final titleColor = selectedSolid ? Colors.white : p.textPrimary;
+    final previewColor =
+        selectedSolid ? Colors.white.withValues(alpha: 0.90) : p.textSecondary;
+    final senderColor = selectedSolid ? Colors.white : p.textPrimary;
+    final bool hasUnmutedUnread = d.unreadCount > 0 && !d.isMuted;
+    final Color metaColor;
+    final FontWeight timeWeight;
+    if (selectedSolid) {
+      metaColor = Colors.white.withValues(alpha: 0.88);
+      timeWeight = d.unreadCount > 0 ? FontWeight.w500 : FontWeight.w400;
+    } else if (d.unreadCount > 0) {
+      metaColor = hasUnmutedUnread ? p.accent : p.textMuted;
+      timeWeight = FontWeight.w500;
+    } else {
+      metaColor = p.textMuted;
+      timeWeight = FontWeight.w400;
+    }
+    final kindIconColor =
+        selectedSolid ? Colors.white.withValues(alpha: 0.92) : p.textSecondary;
+    final checkColor =
+        selectedSolid ? Colors.white : (d.lastRead ? p.accent : p.textMuted);
+
+    final previewMaxLines = c.useThreeLinesLayout ? 2 : 1;
+    final hasSender = d.lastSenderName.isNotEmpty;
+    final previewText = c.ayuStreamerMode
+        ? widget.store.redactForStreamer(
+            d.lastPreview,
+            fallback: 'Message hidden',
+          )
+        : d.lastPreview;
+
+    Widget buildStaticPreview() {
+      if (hasSender && c.senderMiniAvatars) {
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Padding(
+              padding: const EdgeInsets.only(top: 1),
+              child: PeerAvatar(
+                size: 18,
+                colorIndex: d.lastSenderColorIndex,
+                initials: _initialsFor(d.lastSenderName),
+                store: widget.store,
+                peerId: d.lastSenderId,
+                hasAvatar: d.lastSenderHasAvatar,
+                avatarCorners: c.avatarCorners,
+              ),
+            ),
+            const SizedBox(width: 5),
+            Expanded(
+              child: Text.rich(
+                TextSpan(
+                  children: <InlineSpan>[
+                    TextSpan(
+                      text: '${d.lastSenderName}: ',
+                      style: TextStyle(
+                        color: senderColor,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    TextSpan(text: previewText),
+                  ],
+                ),
+                maxLines: previewMaxLines,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: previewColor,
+                  fontSize: 13.2,
+                  height: 1.26,
+                  fontFamily: widget.fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+            ),
+          ],
+        );
+      } else if (hasSender) {
+        return Text.rich(
+          TextSpan(
+            children: <InlineSpan>[
+              TextSpan(
+                text: '${d.lastSenderName}: ',
+                style: TextStyle(
+                  color: senderColor,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              TextSpan(text: previewText),
+            ],
+          ),
+          maxLines: previewMaxLines,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: previewColor,
+            fontSize: 13.2,
+            height: 1.26,
+            fontFamily: widget.fontFamily,
+            fontFamilyFallback: ExteraTypography.fallbackChain,
+          ),
+        );
+      }
+      return Text(
+        previewText,
+        maxLines: previewMaxLines,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          color: previewColor,
+          fontSize: 13.2,
+          height: 1.26,
+          fontFamily: widget.fontFamily,
+          fontFamilyFallback: ExteraTypography.fallbackChain,
+        ),
+      );
+    }
+
+    final Widget previewWidget = ValueListenableBuilder<String>(
+      valueListenable: widget.store.typingNotifier(d.peerId),
+      builder: (context, liveTyping, staticChild) {
+        final effectiveTyping =
+            widget.store.typingFor(d.peerId, fallback: d.typingText).trim();
+        if (effectiveTyping.isNotEmpty) {
+          return _LiveTypingPreview(
+            text: effectiveTyping,
+            color: selectedSolid ? Colors.white : p.accent,
+            fontFamily: widget.fontFamily,
+          );
+        }
+        return staticChild!;
+      },
+      child: buildStaticPreview(),
+    );
+
+    final formattedTime = _formatDialogDate(d.lastDate);
+    final Widget timeWidget = Text(
+      formattedTime,
+      style: TextStyle(
+        color: metaColor,
+        fontSize: 11.5,
+        fontWeight: timeWeight,
+        fontFamily: widget.fontFamily,
+        fontFamilyFallback: ExteraTypography.fallbackChain,
+      ),
+    );
+
+    final Widget trailingTimeCluster = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        if (d.lastOut) ...<Widget>[
+          SolarIcon(
+            d.lastRead ? 'check_double' : 'check_single',
+            size: 13,
+            color: checkColor,
+          ),
+          const SizedBox(width: 3),
+        ],
+        if (d.isPinned)
+          Container(
+            height: 17,
+            padding: const EdgeInsets.symmetric(horizontal: 5),
+            decoration: BoxDecoration(
+              color: metaColor.withValues(alpha: 0.11),
+              borderRadius: BorderRadius.circular(8.5),
+            ),
+            alignment: Alignment.center,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                SolarIcon(
+                  'list_pin',
+                  size: 11.5,
+                  color: metaColor,
+                ),
+                if (formattedTime.isNotEmpty) ...<Widget>[
+                  const SizedBox(width: 3),
+                  timeWidget,
+                ],
+              ],
+            ),
+          )
+        else
+          timeWidget,
+      ],
+    );
+
+    // Hug the avatar corner smoothly from square (-1.5px) to full circle (+0.5px).
+    final cornerFraction =
+        c.avatarCorners.clamp(0.0, ExteraTokens.dialogAvatarSize / 2) /
+            (ExteraTokens.dialogAvatarSize / 2);
+    final dotOffset = -1.5 + 2.0 * cornerFraction;
+    final ringColor = Color.alphaBlend(bg, p.windowBg);
+    final dotColor = selectedSolid ? Colors.white : p.onlineDot;
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        onSecondaryTapDown: (details) =>
+            _openContextMenu(context, details.globalPosition),
+        child: Container(
+          margin: isSolid
+              ? EdgeInsets.zero
+              : const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+          padding: EdgeInsets.symmetric(
+            horizontal: isSolid ? 14 : 10,
+            vertical: c.useThreeLinesLayout ? 8 : 7,
+          ),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius:
+                isSolid ? BorderRadius.zero : BorderRadius.circular(12),
+          ),
+          child: Row(
+            children: <Widget>[
+              SizedBox(
+                width: ExteraTokens.dialogAvatarSize,
+                height: ExteraTokens.dialogAvatarSize,
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: <Widget>[
+                    PeerAvatar(
+                      size: ExteraTokens.dialogAvatarSize,
+                      colorIndex: d.colorIndex,
+                      initials: d.initials,
+                      store: widget.store,
+                      peerId: d.peerId,
+                      hasAvatar: d.hasAvatar,
+                      avatarCorners: c.avatarCorners,
+                    ),
+                    if (d.peerKind == 'user')
+                      ValueListenableBuilder<
+                          ({bool isOnline, String onlineText})>(
+                        valueListenable: widget.store.onlineNotifier(d.peerId),
+                        builder: (context, onlineState, _) {
+                          final isOnline = widget.store.isPeerOnline(
+                            d.peerId,
+                            fallback: d.isOnline,
+                          );
+                          if (!isOnline) {
+                            return const SizedBox.shrink();
+                          }
+                          return Positioned(
+                            right: dotOffset,
+                            bottom: dotOffset,
+                            child: Container(
+                              width: 14,
+                              height: 14,
+                              decoration: BoxDecoration(
+                                color: ringColor,
+                                shape: BoxShape.circle,
+                              ),
+                              alignment: Alignment.center,
+                              child: Container(
+                                width: 10,
+                                height: 10,
+                                decoration: BoxDecoration(
+                                  color: dotColor,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Row(
+                            children: <Widget>[
+                              if (kindIcon != null) ...<Widget>[
+                                SolarIcon(
+                                  kindIcon,
+                                  size: 15,
+                                  color: kindIconColor,
+                                ),
+                                const SizedBox(width: 4),
+                              ],
+                              Flexible(
+                                child: Text(
+                                  d.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: titleColor,
+                                    fontSize: 14.5,
+                                    fontWeight: FontWeight.w500,
+                                    fontFamily: widget.fontFamily,
+                                    fontFamilyFallback:
+                                        ExteraTypography.fallbackChain,
+                                  ),
+                                ),
+                              ),
+                              if (showInlineBotIcon) ...<Widget>[
+                                const SizedBox(width: 4),
+                                SolarIcon(
+                                  'bot',
+                                  size: 13.5,
+                                  color: kindIconColor,
+                                ),
+                              ],
+                              if (d.isVerified) ...<Widget>[
+                                const SizedBox(width: 4),
+                                SolarIcon(
+                                  'verified',
+                                  size: 14,
+                                  color:
+                                      selectedSolid ? Colors.white : p.accent,
+                                ),
+                              ],
+                              if (d.emojiStatusDocId > 0) ...<Widget>[
+                                const SizedBox(width: 4),
+                                AnimatedCustomEmoji(
+                                  store: widget.store,
+                                  docId: d.emojiStatusDocId,
+                                  size: 15,
+                                  animate: widget.store.coreSettings
+                                      .isAnimationEnabled(
+                                          PowerSavingBits.emojiChat),
+                                ),
+                              ],
+                              if (d.isMuted) ...<Widget>[
+                                const SizedBox(width: 4),
+                                SolarIcon(
+                                  'list_mute',
+                                  size: 12.5,
+                                  color: metaColor,
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        trailingTimeCluster,
+                      ],
+                    ),
+                    SizedBox(height: c.useThreeLinesLayout ? 4 : 5),
+                    Row(
+                      crossAxisAlignment: c.useThreeLinesLayout
+                          ? CrossAxisAlignment.start
+                          : CrossAxisAlignment.center,
+                      children: <Widget>[
+                        Expanded(child: previewWidget),
+                        if (d.unreadMentions > 0) ...<Widget>[
+                          const SizedBox(width: 6),
+                          Container(
+                            width: 20,
+                            height: 20,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: selectedSolid ? Colors.white : p.accent,
+                              shape: BoxShape.circle,
+                            ),
+                            child: Text(
+                              '@',
+                              textHeightBehavior: const TextHeightBehavior(
+                                applyHeightToFirstAscent: false,
+                                applyHeightToLastDescent: false,
+                              ),
+                              style: TextStyle(
+                                color: selectedSolid
+                                    ? p.selectedRowSolid
+                                    : Colors.white,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                fontFamily: widget.fontFamily,
+                                fontFamilyFallback:
+                                    ExteraTypography.fallbackChain,
+                              ),
+                            ),
+                          ),
+                        ],
+                        if (d.unreadCount > 0) ...<Widget>[
+                          const SizedBox(width: 6),
+                          Container(
+                            height: 20,
+                            constraints: const BoxConstraints(minWidth: 20),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6.5,
+                            ),
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: selectedSolid
+                                  ? Colors.white
+                                  : (d.isMuted ? p.mutedBadge : p.unreadBadge),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(
+                              _formatUnreadCount(
+                                d.unreadCount,
+                                c.disableNumberRounding,
+                              ),
+                              textHeightBehavior: const TextHeightBehavior(
+                                applyHeightToFirstAscent: false,
+                                applyHeightToLastDescent: false,
+                              ),
+                              style: TextStyle(
+                                color: selectedSolid
+                                    ? p.selectedRowSolid
+                                    : Colors.white,
+                                fontSize: 11.8,
+                                fontWeight: FontWeight.w500,
+                                fontFamily: widget.fontFamily,
+                                fontFamilyFallback:
+                                    ExteraTypography.fallbackChain,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _GlobalSearchRow extends StatefulWidget {
+  const _GlobalSearchRow({
+    super.key,
+    required this.store,
+    required this.peer,
+    required this.palette,
+    required this.config,
+    required this.fontFamily,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final ChatStore store;
+  final GlobalSearchPeer peer;
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final String fontFamily;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  State<_GlobalSearchRow> createState() => _GlobalSearchRowState();
+}
+
+class _GlobalSearchRowState extends State<_GlobalSearchRow> {
+  bool _hovered = false;
+
+  void _openContextMenu(BuildContext context, Offset globalPos) {
+    final peer = widget.peer;
+    final store = widget.store;
+    final idStr = _formatPeerIdForCopy(peer.peerId, widget.config.showIdMode);
+    _showDialogContextMenu(
+      context: context,
+      anchorGlobal: globalPos,
+      palette: widget.palette,
+      config: widget.config,
+      fontFamily: widget.fontFamily,
+      actions: <_DialogMenuAction>[
+        _DialogMenuAction(
+          icon: 'chat_bubble',
+          label: 'Open Chat',
+          onTap: widget.onTap,
+        ),
+        _DialogMenuAction(
+          icon: 'copy',
+          label: 'Copy Peer ID',
+          onTap: () {
+            Clipboard.setData(ClipboardData(text: idStr));
+            store.showToast('Copied ID $idStr');
+          },
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final peer = widget.peer;
+    final p = widget.palette;
+    final c = widget.config;
+    final kindIcon = c.showChatTypeIcons ? _peerKindIcon(peer.peerKind) : null;
+    final showInlineBotIcon = peer.peerKind == 'bot' && !c.showChatTypeIcons;
+    final isSolid = c.selectedRowStyle == SelectedRowStyle.telegramSolid;
+    final selectedSolid = widget.selected && isSolid;
+
+    final bg = widget.selected
+        ? (isSolid ? p.selectedRowSolid : p.selectedRowSoft)
+        : (_hovered ? p.hoverRow : Colors.transparent);
+
+    final titleColor = selectedSolid ? Colors.white : p.textPrimary;
+    final previewColor =
+        selectedSolid ? Colors.white.withValues(alpha: 0.90) : p.textSecondary;
+    final kindIconColor =
+        selectedSolid ? Colors.white.withValues(alpha: 0.92) : p.textSecondary;
+    final rawUsername = peer.username.isNotEmpty
+        ? (peer.username.startsWith('@') ? peer.username : '@${peer.username}')
+        : '';
+    final maskedUsername = rawUsername.isNotEmpty && c.ayuStreamerMode
+        ? widget.store.redactForStreamer(
+            rawUsername,
+            fallback: 'Streamer Mode',
+          )
+        : rawUsername;
+    final subtitle = maskedUsername.isNotEmpty
+        ? maskedUsername
+        : switch (peer.peerKind) {
+            'channel' => 'Channel',
+            'group' => 'Group',
+            'bot' => 'Bot',
+            _ => 'User',
+          };
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        onSecondaryTapDown: (details) =>
+            _openContextMenu(context, details.globalPosition),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 100),
+          curve: Curves.easeOut,
+          margin: isSolid
+              ? EdgeInsets.zero
+              : const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+          padding: EdgeInsets.symmetric(
+            horizontal: isSolid ? 14 : 10,
+            vertical: 7,
+          ),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius:
+                isSolid ? BorderRadius.zero : BorderRadius.circular(12),
+          ),
+          child: Row(
+            children: <Widget>[
+              PeerAvatar(
+                size: ExteraTokens.dialogAvatarSize,
+                colorIndex: peer.colorIndex,
+                initials: peer.initials,
+                store: widget.store,
+                peerId: peer.peerId,
+                hasAvatar: peer.hasAvatar,
+                avatarCorners: c.avatarCorners,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Row(
+                      children: <Widget>[
+                        if (kindIcon != null) ...<Widget>[
+                          SolarIcon(
+                            kindIcon,
+                            size: 15,
+                            color: kindIconColor,
+                          ),
+                          const SizedBox(width: 4),
+                        ],
+                        Flexible(
+                          child: Text(
+                            peer.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: titleColor,
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w500,
+                              fontFamily: widget.fontFamily,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                        ),
+                        if (showInlineBotIcon) ...<Widget>[
+                          const SizedBox(width: 4),
+                          SolarIcon(
+                            'bot',
+                            size: 13.5,
+                            color: kindIconColor,
+                          ),
+                        ],
+                        if (peer.isVerified) ...<Widget>[
+                          const SizedBox(width: 4),
+                          SolarIcon(
+                            'verified',
+                            size: 14,
+                            color: selectedSolid ? Colors.white : p.accent,
+                          ),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 5),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: previewColor,
+                        fontSize: 13.2,
+                        height: 1.26,
+                        fontFamily: widget.fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DialogMenuAction {
+  const _DialogMenuAction({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.destructive = false,
+  });
+
+  final String icon;
+  final String label;
+  final VoidCallback onTap;
+  final bool destructive;
+}
+
+Future<void> _showDialogContextMenu({
+  required BuildContext context,
+  required Offset anchorGlobal,
+  required ExteraPalette palette,
+  required ExteraConfig config,
+  required String fontFamily,
+  required List<_DialogMenuAction> actions,
+}) {
+  const double menuWidth = 204.0;
+  const double itemHeight = 36.0;
+  final effectiveStyle = switch (config.messageMenuStyle) {
+    MessageMenuStyle.defaultSolid => GlassSurfaceStyle.solid,
+    MessageMenuStyle.frosted => GlassSurfaceStyle.frosted,
+    MessageMenuStyle.glass => config.glassSurfaceStyle == GlassSurfaceStyle.solid
+        ? GlassSurfaceStyle.frosted
+        : config.glassSurfaceStyle,
+  };
+  final isGlass = config.messageMenuStyle == MessageMenuStyle.glass;
+  final radius = isGlass ? 20.0 : 14.0;
+  final outlineStyle = isGlass
+      ? config.glassOutlineStyle
+      : GlassOutlineStyle.hidden;
+
+  return showGeneralDialog<void>(
+    context: context,
+    barrierDismissible: true,
+    barrierLabel: 'Dismiss dialog menu',
+    barrierColor: Colors.transparent,
+    transitionDuration: const Duration(milliseconds: 165),
+    pageBuilder: (ctx, _, __) {
+      final screen = MediaQuery.sizeOf(ctx);
+      final menuHeight = actions.length * itemHeight + 12.0;
+      final openLeft = anchorGlobal.dx + menuWidth + 12.0 > screen.width;
+      final openUp = anchorGlobal.dy + menuHeight + 12.0 > screen.height;
+      final rawLeft =
+          openLeft ? anchorGlobal.dx - menuWidth : anchorGlobal.dx;
+      final rawTop = openUp ? anchorGlobal.dy - menuHeight : anchorGlobal.dy;
+      final left = rawLeft
+          .clamp(12.0, math.max(12.0, screen.width - menuWidth - 12.0))
+          .toDouble();
+      final top = rawTop
+          .clamp(12.0, math.max(12.0, screen.height - menuHeight - 12.0))
+          .toDouble();
+      final scaleOrigin = Alignment(openLeft ? 1.0 : -1.0, openUp ? 1.0 : -1.0);
+
+      return Material(
+        type: MaterialType.transparency,
+        child: Stack(
+          children: <Widget>[
+            Positioned.fill(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => Navigator.of(ctx).pop(),
+                onSecondaryTap: () => Navigator.of(ctx).pop(),
+              ),
+            ),
+            Positioned(
+              left: left,
+              top: top,
+              width: menuWidth,
+              child: TweenAnimationBuilder<double>(
+                tween: Tween<double>(begin: 0.93, end: 1.0),
+                duration: const Duration(milliseconds: 175),
+                curve: Material3Tokens.curveFor(config.transitionMode),
+                builder: (_, scale, child) => Transform.scale(
+                  scale: scale,
+                  alignment: scaleOrigin,
+                  child: child,
+                ),
+                child: GlassSurface(
+                  palette: palette,
+                  baseColor: palette.elevatedBg,
+                  surfaceStyle: effectiveStyle,
+                  outlineStyle: outlineStyle,
+                  borderRadius: BorderRadius.circular(radius),
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      for (final action in actions)
+                        _DialogContextMenuRow(
+                          palette: palette,
+                          fontFamily: fontFamily,
+                          icon: action.icon,
+                          label: action.label,
+                          isPillHover: isGlass,
+                          destructive: action.destructive,
+                          onTap: () {
+                            Navigator.of(ctx).pop();
+                            action.onTap();
+                          },
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    },
+    transitionBuilder: (_, anim, __, child) {
+      return FadeTransition(
+        opacity: CurvedAnimation(parent: anim, curve: Curves.easeOutCubic),
+        child: child,
+      );
+    },
+  );
+}
+
+class _DialogContextMenuRow extends StatefulWidget {
+  const _DialogContextMenuRow({
+    required this.palette,
+    required this.fontFamily,
+    required this.icon,
+    required this.label,
+    required this.isPillHover,
+    required this.onTap,
+    this.destructive = false,
+  });
+
+  final ExteraPalette palette;
+  final String fontFamily;
+  final String icon;
+  final String label;
+  final bool isPillHover;
+  final VoidCallback onTap;
+  final bool destructive;
+
+  @override
+  State<_DialogContextMenuRow> createState() => _DialogContextMenuRowState();
+}
+
+class _DialogContextMenuRowState extends State<_DialogContextMenuRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: Container(
+          height: 36,
+          margin: const EdgeInsets.symmetric(horizontal: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 11),
+          decoration: BoxDecoration(
+            color: _hovered ? p.hoverRow : Colors.transparent,
+            borderRadius:
+                BorderRadius.circular(widget.isPillHover ? 100.0 : 10.0),
+          ),
+          child: Row(
+            children: <Widget>[
+              SolarIcon(
+                widget.icon,
+                size: 16.5,
+                color: widget.destructive
+                    ? p.danger
+                    : (_hovered ? p.textPrimary : p.textSecondary),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  widget.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: widget.destructive ? p.danger : p.textPrimary,
+                    fontSize: 13.3,
+                    fontWeight: FontWeight.w500,
+                    fontFamily: widget.fontFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CompactDialogTile extends StatefulWidget {
+  const _CompactDialogTile({
+    super.key,
+    required this.store,
+    required this.dialog,
+    required this.palette,
+    required this.config,
+    required this.fontFamily,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final ChatStore store;
+  final DialogItem dialog;
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final String fontFamily;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  State<_CompactDialogTile> createState() => _CompactDialogTileState();
+}
+
+class _CompactDialogTileState extends State<_CompactDialogTile> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final d = widget.dialog;
+    final p = widget.palette;
+    final c = widget.config;
+    final badgeCount = d.unreadCount > 0 ? d.unreadCount : d.unreadMentions;
+    final badgeText = badgeCount > 99 ? '99+' : '$badgeCount';
+    final badgeColor = d.isMuted ? p.mutedBadge : p.unreadBadge;
+    final bg = widget.selected
+        ? p.selectedRowSoft
+        : (_hovered ? p.hoverRow : Colors.transparent);
+
+    return Tooltip(
+      message: badgeCount > 0 ? '${d.title} ($badgeCount)' : d.title,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: Container(
+            height: 58,
+            margin: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            alignment: Alignment.center,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: <Widget>[
+                PeerAvatar(
+                  size: 44,
+                  colorIndex: d.colorIndex,
+                  initials: d.initials,
+                  store: widget.store,
+                  peerId: d.peerId,
+                  hasAvatar: d.hasAvatar,
+                  avatarCorners: c.avatarCorners,
+                ),
+                if (badgeCount > 0)
+                  Positioned(
+                    right: -4,
+                    top: -2,
+                    child: Container(
+                      height: 17,
+                      constraints: const BoxConstraints(minWidth: 17),
+                      padding: const EdgeInsets.symmetric(horizontal: 4.5),
+                      decoration: BoxDecoration(
+                        color: badgeColor,
+                        borderRadius: BorderRadius.circular(8.5),
+                        border: Border.all(color: p.windowBg, width: 1.5),
+                      ),
+                      alignment: Alignment.center,
+                      child: Text(
+                        badgeText,
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w600,
+                          height: 1.0,
+                          fontFamily: widget.fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _InColumnMessageResultRow extends StatefulWidget {
+  const _InColumnMessageResultRow({
+    required this.store,
+    required this.item,
+    required this.palette,
+    required this.config,
+    required this.fontFamily,
+    required this.onTap,
+  });
+
+  final ChatStore store;
+  final GlobalSearchMessageItem item;
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final String fontFamily;
+  final VoidCallback onTap;
+
+  @override
+  State<_InColumnMessageResultRow> createState() =>
+      _InColumnMessageResultRowState();
+}
+
+class _InColumnMessageResultRowState extends State<_InColumnMessageResultRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final item = widget.item;
+    final snippet = item.text.replaceAll('\n', ' ').trim();
+    final dateStr = item.date > 0 ? _formatDialogDate(item.date) : '';
+    final preview = snippet.isNotEmpty
+        ? snippet
+        : (item.mediaType.isNotEmpty && item.mediaType != 'none'
+            ? item.mediaType
+            : 'Message');
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: Container(
+          margin: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(
+            color: _hovered ? p.hoverRow : Colors.transparent,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Row(
+            children: <Widget>[
+              PeerAvatar(
+                size: 40,
+                colorIndex: item.colorIndex,
+                initials: item.initials,
+                store: widget.store,
+                peerId: item.peerId,
+                hasAvatar: item.hasAvatar,
+                avatarCorners: widget.config.avatarCorners,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Text(
+                            item.peerTitle.isNotEmpty
+                                ? item.peerTitle
+                                : 'Chat ${item.peerId}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: p.textPrimary,
+                              fontSize: 13.8,
+                              fontWeight: FontWeight.w500,
+                              fontFamily: widget.fontFamily,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                        ),
+                        if (dateStr.isNotEmpty) ...<Widget>[
+                          const SizedBox(width: 6),
+                          Text(
+                            dateStr,
+                            style: TextStyle(
+                              color: p.textMuted,
+                              fontSize: 11.2,
+                              fontFamily: widget.fontFamily,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      item.senderName.isNotEmpty &&
+                              item.senderName != item.peerTitle
+                          ? '${item.senderName}: $preview'
+                          : preview,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: p.textSecondary,
+                        fontSize: 12.6,
+                        fontFamily: widget.fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LoadMoreSearchRow extends StatelessWidget {
+  const _LoadMoreSearchRow({
+    required this.palette,
+    required this.fontFamily,
+    required this.loading,
+    required this.onTap,
+  });
+
+  final ExteraPalette palette;
+  final String fontFamily;
+  final bool loading;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          onTap: loading ? null : onTap,
+          child: Container(
+            height: 34,
+            decoration: BoxDecoration(
+              color: palette.searchBg,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            alignment: Alignment.center,
+            child: loading
+                ? ExteraM3Loader(color: palette.accent, size: 18)
+                : Text(
+                    'Load more results',
+                    style: TextStyle(
+                      color: palette.accent,
+                      fontSize: 12.6,
+                      fontWeight: FontWeight.w500,
+                      fontFamily: fontFamily,
+                      fontFamilyFallback: ExteraTypography.fallbackChain,
+                    ),
+                  ),
+          ),
+        ),
+      ),
+    );
+  }
+}

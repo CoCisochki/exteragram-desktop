@@ -33,6 +33,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/notify/data_notify_settings.h"
 #include "data/stickers/data_stickers.h"
 #include "data/data_ai_compose_tones.h"
+#ifdef TDESKTOP_WITH_FLUTTER
+#include "flutter_bridge/ayu_hooks_qt.h"
+#include "flutter_bridge/ayu_store.h"
+#endif // TDESKTOP_WITH_FLUTTER
 #include "data/data_bot_app.h"
 #include "data/data_changes.h"
 #include "data/data_channel.h"
@@ -3170,12 +3174,45 @@ void Session::updateEditedMessage(const MTPMessage &data) {
 	if (existing->isLocalUpdateMedia() && data.type() == mtpc_message) {
 		updateExistingMessage(data.c_message());
 	}
+#ifdef TDESKTOP_WITH_FLUTTER
+	const auto prevText = existing->originalText().text;
+	const auto *prevEdited = existing->Get<HistoryMessageEdited>();
+	const TimeId prevEditDate = prevEdited ? prevEdited->date : 0;
+	QString prevMediaLabel;
+	if (const auto *m = existing->media()) {
+		if (m->photo()) {
+			prevMediaLabel = u"Photo"_q;
+		} else if (const auto *d = m->document()) {
+			prevMediaLabel = d->filename().isEmpty()
+				? u"Media"_q
+				: d->filename();
+		}
+	}
+	const auto isRegularEdit = (data.type() == mtpc_message)
+		&& !data.c_message().is_edit_hide()
+		&& !existing->isLocal();
+#endif // TDESKTOP_WITH_FLUTTER
 	data.match([](const MTPDmessageEmpty &) {
 	}, [&](const MTPDmessageService &data) {
 		existing->applyEdition(data);
 	}, [&](const auto &data) {
 		existing->applyEdition(HistoryMessageEdition(_session, data));
 	});
+#ifdef TDESKTOP_WITH_FLUTTER
+	if (isRegularEdit && FlutterBridge::AyuShouldSaveEditHistory()) {
+		const auto *nowEdited = existing->Get<HistoryMessageEdited>();
+		const TimeId nowEditDate = nowEdited ? nowEdited->date : 0;
+		if (nowEditDate != prevEditDate
+			|| existing->originalText().text != prevText) {
+			FlutterBridge::AyuSnapshotPreEdit(
+				existing->history()->peer->id.value,
+				existing->id.bare,
+				nowEditDate ? nowEditDate : existing->date(),
+				prevText,
+				prevMediaLabel);
+		}
+	}
+#endif // TDESKTOP_WITH_FLUTTER
 }
 
 void Session::processMessages(
@@ -3318,6 +3355,13 @@ void Session::checkTTLs() {
 		expired.insert(expired.end(), items.begin(), items.end());
 	}
 	if (!expired.empty()) {
+#ifdef TDESKTOP_WITH_FLUTTER
+		if (FlutterBridge::AyuShouldSaveDeletedMessages()) {
+			for (const auto &item : expired) {
+				FlutterBridge::AyuSnapshotDeletedItem(item);
+			}
+		}
+#endif // TDESKTOP_WITH_FLUTTER
 		notifyItemsAboutToBeDestroyed(expired);
 		for (const auto &item : expired) {
 			item->destroy();
@@ -3461,6 +3505,13 @@ void Session::processMessagesDeleted(
 		}
 	}
 	if (!toDestroy.empty()) {
+#ifdef TDESKTOP_WITH_FLUTTER
+		if (FlutterBridge::AyuShouldSaveDeletedMessages()) {
+			for (const auto &item : toDestroy) {
+				FlutterBridge::AyuSnapshotDeletedItem(item);
+			}
+		}
+#endif // TDESKTOP_WITH_FLUTTER
 		notifyItemsAboutToBeDestroyed(toDestroy);
 		for (const auto &item : toDestroy) {
 			item->destroy();
@@ -3485,6 +3536,13 @@ void Session::processNonChannelMessagesDeleted(const QVector<MTPint> &data) {
 		}
 	}
 	if (!toDestroy.empty()) {
+#ifdef TDESKTOP_WITH_FLUTTER
+		if (FlutterBridge::AyuShouldSaveDeletedMessages()) {
+			for (const auto &item : toDestroy) {
+				FlutterBridge::AyuSnapshotDeletedItem(item);
+			}
+		}
+#endif // TDESKTOP_WITH_FLUTTER
 		notifyItemsAboutToBeDestroyed(toDestroy);
 		for (const auto &item : toDestroy) {
 			item->destroy();

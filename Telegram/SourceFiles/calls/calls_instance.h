@@ -95,6 +95,7 @@ public:
 		std::shared_ptr<Ui::Show> show,
 		not_null<PeerData*> peer,
 		StartGroupCallArgs args);
+	void startOrJoinGroupCallHeadless(not_null<PeerData*> peer);
 	void startOrJoinConferenceCall(StartConferenceInfo args);
 	void startedConferenceReady(
 		not_null<GroupCall*> call,

@@ -1,0 +1,121 @@
+part of '../chat_store.dart';
+
+extension ChatStoreEcosystem on ChatStore {
+  void loadPremiumStars() => bridge.loadPremiumStars();
+
+  void loadStarGifts({int peerId = 0}) {
+    final target = peerId != 0 ? peerId : _session.selfId;
+    bridge.loadStarGifts(target);
+  }
+
+  void loadBoosts(int peerId) {
+    if (peerId != 0) {
+      bridge.loadBoosts(peerId);
+    }
+  }
+
+  void applyBoost(int peerId, List<int> slots) {
+    if (peerId != 0 && slots.isNotEmpty) {
+      bridge.applyBoost(peerId, slots);
+    }
+  }
+
+  void globalSearchTabbed(
+    String tab,
+    String query, {
+    bool loadMore = false,
+  }) {
+    final trimmed = query.trim();
+    if (tab == 'all' && trimmed.isEmpty) {
+      _globalSearchTab = tab;
+      _globalSearchQuery = trimmed;
+      _globalSearchTabbedItems = const <GlobalSearchMessageItem>[];
+      _globalSearchLoading = false;
+      _globalSearchHasMore = false;
+      _globalSearchError = '';
+      _notify();
+      return;
+    }
+    if (!loadMore) {
+      _globalSearchTab = tab;
+      _globalSearchQuery = trimmed;
+      _globalSearchTabbedItems = const <GlobalSearchMessageItem>[];
+      _globalSearchNextRate = 0;
+      _globalSearchNextPeerId = 0;
+      _globalSearchNextMsgId = 0;
+      _globalSearchHasMore = false;
+      _globalSearchError = '';
+      _globalSearchLoading = true;
+      _notify();
+      bridge.globalSearchTabbed(tab, trimmed);
+      return;
+    }
+    if (!_globalSearchHasMore || _globalSearchLoading) {
+      return;
+    }
+    _globalSearchLoading = true;
+    _notify();
+    bridge.globalSearchTabbed(
+      _globalSearchTab,
+      _globalSearchQuery,
+      offsetRate: _globalSearchNextRate,
+      offsetPeerId: _globalSearchNextPeerId,
+      offsetId: _globalSearchNextMsgId,
+    );
+  }
+
+  void clearGlobalSearchTabbed() {
+    _globalSearchTab = 'all';
+    _globalSearchQuery = '';
+    _globalSearchTabbedItems = const <GlobalSearchMessageItem>[];
+    _globalSearchLoading = false;
+    _globalSearchHasMore = false;
+    _globalSearchNextRate = 0;
+    _globalSearchNextPeerId = 0;
+    _globalSearchNextMsgId = 0;
+    _globalSearchError = '';
+    _notify();
+  }
+
+  void exportChat(int peerId, String format, int limit) {
+    if (peerId == 0) {
+      return;
+    }
+    _exportProgress = ChatExportProgress(
+      peerId: peerId,
+      state: 'running',
+      fetched: 0,
+      total: limit,
+    );
+    _notify();
+    bridge.exportChat(peerId, format, limit);
+  }
+
+  void cancelExportChat() {
+    bridge.cancelExportChat();
+  }
+
+  void resetExportProgress() {
+    _exportProgress = const ChatExportProgress.idle();
+    _notify();
+  }
+
+  void openWebApp({
+    required int botPeerId,
+    required int chatPeerId,
+    String url = '',
+    String startParam = '',
+    required String themeParamsJson,
+  }) {
+    bridge.openWebApp(botPeerId, chatPeerId, url, startParam, themeParamsJson);
+  }
+
+  void openMainWebApp({
+    required int botPeerId,
+    required int chatPeerId,
+    String startParam = '',
+    required String themeParamsJson,
+  }) {
+    bridge.openMainWebApp(botPeerId, chatPeerId, startParam, themeParamsJson);
+  }
+}

@@ -7,6 +7,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "window/notifications_manager.h"
 
+#ifdef TDESKTOP_WITH_FLUTTER
+#include "flutter_bridge/flutter_bridge_internal.h"
+#include "flutter_bridge/flutter_host.h"
+#endif // TDESKTOP_WITH_FLUTTER
+#include "settings.h"
+
 #include "api/api_reactions_notify_settings.h"
 #include "api/api_updates.h"
 #include "apiwrap.h"
@@ -1627,6 +1633,14 @@ Window::SessionController *Manager::openNotificationMessage(
 			separateId,
 			itemId)->sessionController()
 		: history->session().tryResolveWindow();
+#ifdef TDESKTOP_WITH_FLUTTER
+	if (cNewUiMode() && !separate && !openSeparated) {
+		FlutterBridge::ActivateHost();
+		FlutterBridge::DispatchOpenChat(
+			static_cast<int64_t>(history->peer->id.value));
+		return window;
+	}
+#endif // TDESKTOP_WITH_FLUTTER
 	if (window) {
 		window->widget()->showFromTray();
 		if (topic) {

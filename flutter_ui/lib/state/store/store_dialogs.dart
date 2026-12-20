@@ -1,0 +1,340 @@
+part of '../chat_store.dart';
+
+extension ChatStoreDialogs on ChatStore {
+  void selectFolder(int kind, int filterId) {
+    _activeFolderKind = kind;
+    _activeFilterId = filterId;
+    _activeForumPeerId = 0;
+    bridge.selectFolder(kind, filterId);
+    _notify();
+  }
+
+  void setDialogSearch(String query) {
+    _dialogSearch = query;
+    bridge.setDialogSearch(query);
+    searchGlobalDebounced(query);
+    _notify();
+  }
+
+  void loadMoreDialogs() {
+    bridge.loadMoreDialogs();
+  }
+
+  void openChat(int peerId) {
+    if (peerId == 0) {
+      return;
+    }
+    _mruPeers.remove(peerId);
+    _mruPeers.insert(0, peerId);
+    if (_mruPeers.length > 32) {
+      _mruPeers.removeLast();
+    }
+    final suppressRead =
+        _config.ayuGhostEnabled && _config.ayuDontReadMessages;
+    if (_activePeerId == peerId && _activeTopicRootId == 0) {
+      if (!suppressRead) {
+        bridge.markChatRead(peerId);
+      }
+      return;
+    }
+    _activePeerId = peerId;
+    _activeTopicRootId = 0;
+    _activeTopicTitle = '';
+    _activeTopicColorId = 0;
+    _messages = const <ChatMessage>[];
+    _hasMoreOlder = false;
+    _replyingTo = null;
+    _editingMessage = null;
+    _activeDraftText = '';
+    _activeDraftReplyId = 0;
+    _draftPendingForActiveThread = true;
+    _hasMoreNewer = false;
+    _replyKeyboard = const <List<String>>[];
+    _pendingAttachments.clear();
+    _lastTypingSent = null;
+    _peerInfo = null;
+    _inChatSearchOpen = false;
+    _inChatSearchQuery = '';
+    _chatSearchResults = const <ChatMessage>[];
+    bridge.openChat(peerId);
+    bridge.loadPinnedMessages(peerId);
+    if (!suppressRead) {
+      bridge.markChatRead(peerId);
+    }
+    if (_infoPanelOpen) {
+      loadSharedMedia(peerId, 'photos');
+    }
+    _notify();
+  }
+
+  void openForumPane(int peerId) {
+    if (peerId == 0) {
+      return;
+    }
+    _activeForumPeerId = peerId;
+    bridge.loadForumTopics(peerId);
+    _notify();
+  }
+
+  void closeForumPane() {
+    if (_activeForumPeerId != 0) {
+      _activeForumPeerId = 0;
+      _notify();
+    }
+  }
+
+  void openForumTopic(int peerId, ForumTopicItem topic) {
+    if (peerId == 0) {
+      return;
+    }
+    _mruPeers.remove(peerId);
+    _mruPeers.insert(0, peerId);
+    if (_mruPeers.length > 32) {
+      _mruPeers.removeLast();
+    }
+    _activePeerId = peerId;
+    _activeTopicRootId = topic.rootId;
+    _activeTopicTitle = topic.title;
+    _activeTopicColorId = topic.colorId;
+    _messages = const <ChatMessage>[];
+    _hasMoreOlder = false;
+    _replyingTo = null;
+    _editingMessage = null;
+    _activeDraftText = '';
+    _activeDraftReplyId = 0;
+    _draftPendingForActiveThread = true;
+    _hasMoreNewer = false;
+    _replyKeyboard = const <List<String>>[];
+    _pendingAttachments.clear();
+    _lastTypingSent = null;
+    _inChatSearchOpen = false;
+    _inChatSearchQuery = '';
+    _chatSearchResults = const <ChatMessage>[];
+    bridge.openForumTopic(peerId, topic.rootId);
+    bridge.loadPinnedMessages(peerId);
+    if (_infoPanelOpen) {
+      loadSharedMedia(peerId, 'photos');
+    }
+    _notify();
+  }
+
+  void openForumAllMessages(int peerId) {
+    if (peerId == 0) {
+      return;
+    }
+    _activePeerId = peerId;
+    _activeTopicRootId = 0;
+    _activeTopicTitle = '';
+    _activeTopicColorId = 0;
+    _messages = const <ChatMessage>[];
+    _hasMoreOlder = false;
+    _hasMoreNewer = false;
+    _replyKeyboard = const <List<String>>[];
+    _activeDraftText = '';
+    _activeDraftReplyId = 0;
+    _draftPendingForActiveThread = true;
+    bridge.openForumTopic(peerId, 0);
+    _notify();
+  }
+
+  void openSavedMessages() {
+    if (_session.selfId != 0) {
+      openChat(_session.selfId);
+    }
+  }
+
+  void closeActiveChat() {
+    if (_activePeerId == 0) {
+      return;
+    }
+    _activePeerId = 0;
+    _activeTopicRootId = 0;
+    _activeTopicTitle = '';
+    _activeTopicColorId = 0;
+    _messages = const <ChatMessage>[];
+    _hasMoreOlder = false;
+    _hasMoreNewer = false;
+    _replyKeyboard = const <List<String>>[];
+    _replyingTo = null;
+    _editingMessage = null;
+    _activeDraftText = '';
+    _activeDraftReplyId = 0;
+    _draftPendingForActiveThread = false;
+    _pendingAttachments.clear();
+    _peerInfo = null;
+    _inChatSearchOpen = false;
+    _inChatSearchQuery = '';
+    _chatSearchResults = const <ChatMessage>[];
+    bridge.openChat(0);
+    _notify();
+  }
+
+  void switchRelativeDialog(int delta) {
+    if (_dialogs.isEmpty || delta == 0) {
+      return;
+    }
+    final idx = _dialogs.indexWhere((d) => d.peerId == _activePeerId);
+    final int nextIdx;
+    if (idx < 0) {
+      nextIdx = delta > 0 ? 0 : _dialogs.length - 1;
+    } else {
+      nextIdx = (idx + delta).clamp(0, _dialogs.length - 1);
+    }
+    if (nextIdx == idx) {
+      return;
+    }
+    final target = _dialogs[nextIdx];
+    if (target.isForum) {
+      openForumPane(target.peerId);
+    } else {
+      openChat(target.peerId);
+    }
+  }
+
+  void switchFolderBySlot(int slotIndex) {
+    if (slotIndex < 0) {
+      return;
+    }
+    final visible = <FolderItem>[];
+    for (final f in _folders) {
+      if (f.kind == 1) {
+        continue;
+      }
+      if (f.kind == 0 && _config.hideAllChats) {
+        continue;
+      }
+      visible.add(f);
+    }
+    if (_hasArchive && (!_config.hideArchiveFolder || _activeFolderKind == 1)) {
+      visible.add(
+        const FolderItem(
+          kind: 1,
+          filterId: 0,
+          title: 'Archive',
+          icon: 'archive',
+          unreadCount: 0,
+          unmutedUnreadCount: 0,
+          mutedUnreadCount: 0,
+        ),
+      );
+    }
+    if (slotIndex < visible.length) {
+      final f = visible[slotIndex];
+      selectFolder(f.kind, f.filterId);
+    }
+  }
+
+  void requestFocusDialogsSearch() {
+    focusDialogsSearchTick.value++;
+  }
+
+  void requestClearDialogSearch() {
+    clearDialogSearchTick.value++;
+  }
+
+  void requestCloseEmojiPicker() {
+    closeEmojiPickerTick.value++;
+  }
+
+  void setEmojiPickerOpen(bool open) {
+    if (emojiPickerOpenNotifier.value != open) {
+      emojiPickerOpenNotifier.value = open;
+    }
+  }
+
+  void searchGlobalDebounced(String query) {
+    _globalSearchTimer?.cancel();
+    if (query.trim().length < 2) {
+      _globalSearchResults = const <GlobalSearchPeer>[];
+      _notify();
+      return;
+    }
+    _globalSearchTimer = Timer(const Duration(milliseconds: 280), () {
+      bridge.globalSearch(query.trim());
+    });
+  }
+
+  void loadFoldersDetail() => bridge.loadFolders();
+
+  void saveFolder({
+    int id = 0,
+    required String title,
+    String icon = '',
+    bool contacts = false,
+    bool nonContacts = false,
+    bool groups = false,
+    bool channels = false,
+    bool bots = false,
+    bool excludeMuted = false,
+    bool excludeRead = false,
+    bool excludeArchived = false,
+  }) {
+    bridge.saveFolder(<String, dynamic>{
+      'id': id,
+      'title': title,
+      'icon': icon,
+      'contacts': contacts,
+      'nonContacts': nonContacts,
+      'groups': groups,
+      'channels': channels,
+      'bots': bots,
+      'excludeMuted': excludeMuted,
+      'excludeRead': excludeRead,
+      'excludeArchived': excludeArchived,
+    });
+  }
+
+  void deleteFolder(int filterId) => bridge.deleteFolder(filterId);
+
+  void pinDialog(int peerId, bool pinned) {
+    if (peerId == 0) return;
+    bridge.pinDialog(peerId, pinned);
+    showToast(pinned ? 'Chat pinned' : 'Chat unpinned');
+  }
+
+  void archiveDialog(int peerId, bool archived) {
+    if (peerId == 0) return;
+    bridge.archiveDialog(peerId, archived);
+    showToast(archived ? 'Chat archived' : 'Chat unarchived');
+  }
+
+  void markDialogUnread(int peerId, bool unread) {
+    if (peerId == 0) return;
+    bridge.markDialogUnread(peerId, unread);
+  }
+
+  void clearChatHistory(int peerId, {bool revoke = false}) {
+    if (peerId == 0) return;
+    bridge.clearChatHistory(peerId, revoke: revoke);
+    showToast('History cleared');
+  }
+
+  void deleteOrLeaveChat(int peerId, {bool revoke = false}) {
+    if (peerId == 0) return;
+    if (_activePeerId == peerId) {
+      closeActiveChat();
+    }
+    bridge.deleteOrLeaveChat(peerId, revoke: revoke);
+    showToast('Chat removed');
+  }
+
+  void joinPeer(int peerId) {
+    if (peerId == 0) return;
+    bridge.joinPeer(peerId);
+    showToast('Joining chat...');
+  }
+
+  void resolveUsername(String username) {
+    final cleaned = username.trim();
+    if (cleaned.isEmpty) return;
+    bridge.resolveUsername(cleaned);
+  }
+
+  void openSearchWithQuery(String query) {
+    final q = query.trim();
+    setDialogSearch(q);
+    final prev = openSearchQueryNotifier.value;
+    openSearchQueryNotifier.value = (query: q, seq: prev.seq + 1);
+    requestFocusDialogsSearch();
+  }
+}

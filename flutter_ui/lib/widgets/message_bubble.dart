@@ -1,0 +1,2597 @@
+import 'dart:async';
+import 'dart:collection';
+import 'dart:math' as math;
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../data/apple_emoji_catalog.dart';
+import '../models/chat_models.dart';
+import '../state/chat_store.dart';
+import '../state/extera_config.dart';
+import '../theme/extera_theme.dart';
+import '../utils/url_launcher.dart';
+import 'animated_custom_emoji.dart';
+import 'animated_media_frame.dart';
+import 'apple_emoji_atlas.dart';
+import 'bubbles/bubble_media.dart';
+import 'bubbles/bubble_meta.dart';
+import 'bubbles/bubble_rich_cards.dart';
+import 'bubbles/inline_meta_layout.dart';
+import 'bubbles/poll_bubble.dart';
+import 'edit_history_modal.dart';
+import 'forward_picker_dialog.dart';
+import 'glass_surface.dart';
+import 'message_context_menu.dart';
+import 'mini_app_launcher.dart';
+import 'peer_avatar.dart';
+import 'solar_icon.dart';
+
+class MessageBubble extends StatefulWidget {
+  const MessageBubble({
+    super.key,
+    required this.message,
+    required this.isFirstInGroup,
+    required this.isLastInGroup,
+    required this.isGroup,
+    required this.palette,
+    required this.store,
+    required this.onReply,
+    required this.onOpenPhoto,
+    this.searchHighlight = '',
+    this.selected = false,
+    this.selectionMode = false,
+    this.onToggleSelect,
+    this.onJumpToReply,
+    this.onSwitchInline,
+  });
+
+  final ChatMessage message;
+  final bool isFirstInGroup;
+  final bool isLastInGroup;
+  final bool isGroup;
+  final ExteraPalette palette;
+  final ChatStore store;
+  final VoidCallback onReply;
+  final VoidCallback onOpenPhoto;
+  final String searchHighlight;
+  final bool selected;
+  final bool selectionMode;
+  final VoidCallback? onToggleSelect;
+  final ValueChanged<int>? onJumpToReply;
+  final ValueChanged<String>? onSwitchInline;
+
+  @override
+  State<MessageBubble> createState() => _MessageBubbleState();
+}
+
+sealed class _MessageSegment {
+  const _MessageSegment(this.start, this.end);
+
+  final int start;
+  final int end;
+}
+
+class _TextSegment extends _MessageSegment {
+  const _TextSegment(super.start, super.end);
+}
+
+class _BlockquoteSegment extends _MessageSegment {
+  const _BlockquoteSegment(
+    super.start,
+    super.end, {
+    required this.entityIndex,
+    required this.expandable,
+  });
+
+  final int entityIndex;
+  final bool expandable;
+}
+
+class _CodeBlockSegment extends _MessageSegment {
+  const _CodeBlockSegment(
+    super.start,
+    super.end, {
+    required this.entityIndex,
+    required this.language,
+  });
+
+  final int entityIndex;
+  final String language;
+}
+
+class _MessageBubbleState extends State<MessageBubble> {
+  static const double _kInnerGroupedRadius = 5.0;
+
+  final GlobalKey _bubbleKey = GlobalKey();
+  final Set<int> _revealedSpoilers = <int>{};
+  final Set<int> _expandedBlockquotes = <int>{};
+  final Set<int> _copiedCodeBlocks = <int>{};
+  final Map<int, Timer> _copyResetTimers = <int, Timer>{};
+  final List<TapGestureRecognizer> _textRecognizers =
+      <TapGestureRecognizer>[];
+  int? _hoveredLinkEntityIndex;
+  int _spoilerGeneration = 0;
+
+  static final LinkedHashMap<Object, double> _metaReserveCache =
+      LinkedHashMap<Object, double>();
+
+  int _segPeerId = 0;
+  int _segMsgId = 0;
+  String? _segText;
+  int _segEditDate = -1;
+  int _segEntitiesLen = -1;
+  List<_MessageSegment> _cachedSegments = const <_MessageSegment>[];
+
+  Object? _spanCacheKey;
+  final Map<String, TextSpan> _cachedSliceSpans = <String, TextSpan>{};
+
+  @override
+  void didUpdateWidget(covariant MessageBubble oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.message.msgId != widget.message.msgId ||
+        oldWidget.message.peerId != widget.message.peerId) {
+      _hoveredLinkEntityIndex = null;
+      _revealedSpoilers.clear();
+      _spoilerGeneration++;
+      _expandedBlockquotes.clear();
+      _copiedCodeBlocks.clear();
+      _cancelCopyTimers();
+      _invalidateSpanCache();
+    }
+  }
+
+  void _invalidateSpanCache() {
+    _spanCacheKey = null;
+    _cachedSliceSpans.clear();
+    _disposeRecognizers();
+  }
+
+  @override
+  void dispose() {
+    _cachedSliceSpans.clear();
+    _disposeRecognizers();
+    _cancelCopyTimers();
+    super.dispose();
+  }
+
+  void _disposeRecognizers() {
+    for (final recognizer in _textRecognizers) {
+      recognizer.dispose();
+    }
+    _textRecognizers.clear();
+  }
+
+  void _cancelCopyTimers() {
+    for (final timer in _copyResetTimers.values) {
+      timer.cancel();
+    }
+    _copyResetTimers.clear();
+  }
+
+  String _initialsFor(String name) {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) {
+      return '?';
+    }
+    final parts = trimmed.split(RegExp(r'\s+'));
+    final first = String.fromCharCode(parts.first.runes.first);
+    if (parts.length >= 2 && parts[1].isNotEmpty) {
+      final second = String.fromCharCode(parts[1].runes.first);
+      return '$first$second'.toUpperCase();
+    }
+    return first.toUpperCase();
+  }
+
+  void _handleDoubleTap(ExteraConfig config) {
+    if (widget.selectionMode) {
+      widget.onToggleSelect?.call();
+      return;
+    }
+    final msg = widget.message;
+    switch (config.doubleTapAction) {
+      case DoubleTapAction.reply:
+        widget.onReply();
+        break;
+      case DoubleTapAction.copy:
+        if (msg.text.isNotEmpty) {
+          Clipboard.setData(ClipboardData(text: msg.text));
+        }
+        break;
+      case DoubleTapAction.delete:
+        widget.store.deleteMessage(msg, revoke: false);
+        break;
+      case DoubleTapAction.reactions:
+        widget.store.toggleReaction(msg, '👍');
+        break;
+    }
+  }
+
+  void _openContextMenuAt(Offset globalPosition, ExteraConfig config) {
+    final msg = widget.message;
+    if (msg.isService || !(ModalRoute.of(context)?.isCurrent ?? true)) {
+      return;
+    }
+    Rect? bubbleRect;
+    final renderObj = _bubbleKey.currentContext?.findRenderObject();
+    if (renderObj is RenderBox && renderObj.hasSize) {
+      final origin = renderObj.localToGlobal(Offset.zero);
+      bubbleRect = origin & renderObj.size;
+    }
+
+    showMessageContextMenu(
+      context: context,
+      globalPosition: globalPosition,
+      bubbleRect: bubbleRect,
+      bubblePreview: _buildBubbleCore(config, forPreview: true),
+      message: msg,
+      store: widget.store,
+      onReply: widget.onReply,
+      onEdit: msg.isOut && !msg.isService
+          ? () => widget.store.setEditingMessage(msg)
+          : null,
+      onForward: () => showForwardPickerDialog(context, widget.store, msg),
+      onPin: () => widget.store.pinMessage(msg),
+      onReact: (emoji) => widget.store.toggleReaction(msg, emoji),
+      onTranslate: msg.text.isNotEmpty
+          ? () => widget.store.translateMessage(msg)
+          : null,
+      onEditHistory: msg.editHistoryCount > 0
+          ? () => showEditHistoryModal(context, widget.store, msg)
+          : null,
+    );
+  }
+
+  BorderRadius _bubbleBorderRadius(
+    ExteraConfig config,
+    bool isOut,
+    bool hasTail,
+  ) {
+    final outerValue = config.bubbleRadius;
+    final joinedValue = math.min(_kInnerGroupedRadius, outerValue);
+    final outer = Radius.circular(outerValue);
+    final joined = Radius.circular(joinedValue);
+    final senderBottom = hasTail
+        ? Radius.zero
+        : (widget.isLastInGroup ? outer : joined);
+
+    if (isOut) {
+      return BorderRadius.only(
+        topLeft: outer,
+        bottomLeft: outer,
+        topRight: widget.isFirstInGroup ? outer : joined,
+        bottomRight: senderBottom,
+      );
+    }
+    return BorderRadius.only(
+      topRight: outer,
+      bottomRight: outer,
+      topLeft: widget.isFirstInGroup ? outer : joined,
+      bottomLeft: senderBottom,
+    );
+  }
+
+  double _computeMetaReserveWidth(
+    ExteraConfig config,
+    ChatMessage msg,
+  ) {
+    final timeStr = formatBubbleTime(msg.date, config.formatTimeWithSeconds);
+    final hasHistory = msg.editHistoryCount > 0;
+    final hasEdit = msg.editDate > 0;
+    final cacheKey = (
+      config.fontMode,
+      config.formatTimeWithSeconds,
+      config.replaceEditedWithIcon,
+      config.disableNumberRounding,
+      msg.isOut,
+      msg.isDeletedLocally,
+      hasHistory,
+      hasEdit,
+      timeStr.length,
+      msg.viewsCount,
+      msg.postAuthor.length,
+    );
+    final cached = _metaReserveCache[cacheKey];
+    if (cached != null) {
+      return cached;
+    }
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final metaStyle = TextStyle(
+      fontSize: 11.2,
+      fontWeight: FontWeight.w500,
+      fontFamily: fontFamily,
+      fontFamilyFallback: ExteraTypography.fallbackChain,
+    );
+    final timePainter = TextPainter(
+      text: TextSpan(text: timeStr, style: metaStyle),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout();
+
+    var width = timePainter.width + 8.0;
+    if (msg.isOut) {
+      width += 17.5;
+    }
+    if (msg.isDeletedLocally) {
+      width += 56.0;
+    }
+    if (hasHistory) {
+      width += 30.0;
+    }
+    if (msg.viewsCount > 0) {
+      final vStr = formatCompactViews(
+        msg.viewsCount,
+        config.disableNumberRounding,
+      );
+      final vp = TextPainter(
+        text: TextSpan(text: vStr, style: metaStyle),
+        textDirection: TextDirection.ltr,
+        maxLines: 1,
+      )..layout();
+      width += vp.width + 19.5;
+    }
+    if (msg.postAuthor.isNotEmpty) {
+      width += math.min(96.0, msg.postAuthor.length * 6.5 + 8.0);
+    }
+    if (hasEdit) {
+      if (config.replaceEditedWithIcon) {
+        width += 15.0;
+      } else {
+        final editPainter = TextPainter(
+          text: TextSpan(text: 'edited', style: metaStyle),
+          textDirection: TextDirection.ltr,
+          maxLines: 1,
+        )..layout();
+        width += editPainter.width + 4.0;
+      }
+    }
+    final result = width.ceilToDouble();
+    while (_metaReserveCache.length >= 128) {
+      _metaReserveCache.remove(_metaReserveCache.keys.first);
+    }
+    _metaReserveCache[cacheKey] = result;
+    return result;
+  }
+
+  double? _measureLastLineIntrinsicWidth(
+    String textSlice,
+    TextStyle textStyle,
+  ) {
+    final nl = textSlice.lastIndexOf('\n');
+    if (nl < 0) {
+      return null;
+    }
+    final lastLine = textSlice.substring(nl + 1);
+    if (lastLine.isEmpty) {
+      return 0.0;
+    }
+    final painter = TextPainter(
+      text: TextSpan(text: lastLine, style: textStyle),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout();
+    return painter.width;
+  }
+
+  List<_MessageSegment> _segmentMessage(ChatMessage msg) {
+    final text = msg.text;
+    if (text.isEmpty) {
+      return const <_MessageSegment>[];
+    }
+
+    final candidates = <({
+      int entityIndex,
+      int start,
+      int end,
+      String kind,
+      String data,
+    })>[];
+
+    for (var i = 0; i < msg.entities.length; i++) {
+      final e = msg.entities[i];
+      final start = e.offset.clamp(0, text.length);
+      final end = (e.offset + e.length).clamp(0, text.length);
+      if (end <= start) {
+        continue;
+      }
+      if (e.type == 'blockquote' || e.type == 'expandable_blockquote') {
+        candidates.add((
+          entityIndex: i,
+          start: start,
+          end: end,
+          kind: e.type,
+          data: e.data,
+        ));
+      } else if (e.type == 'pre' ||
+          (e.type == 'code' && text.substring(start, end).contains('\n'))) {
+        candidates.add((
+          entityIndex: i,
+          start: start,
+          end: end,
+          kind: 'pre',
+          data: e.data,
+        ));
+      }
+    }
+
+    if (candidates.isEmpty) {
+      final trimmedEnd = _trimTrailingNewlinesEnd(text, 0, text.length);
+      if (trimmedEnd <= 0) {
+        return <_MessageSegment>[_TextSegment(0, text.length)];
+      }
+      return <_MessageSegment>[_TextSegment(0, trimmedEnd)];
+    }
+
+    candidates.sort((a, b) {
+      final byStart = a.start.compareTo(b.start);
+      if (byStart != 0) {
+        return byStart;
+      }
+      return b.end.compareTo(a.end);
+    });
+
+    final blocks = <({
+      int entityIndex,
+      int start,
+      int end,
+      String kind,
+      String data,
+    })>[];
+    var occupiedEnd = 0;
+    for (final c in candidates) {
+      if (c.start >= occupiedEnd) {
+        blocks.add(c);
+        occupiedEnd = c.end;
+      }
+    }
+
+    final segments = <_MessageSegment>[];
+    var cursor = 0;
+    for (var i = 0; i < blocks.length; i++) {
+      final b = blocks[i];
+      if (b.start > cursor) {
+        var segStart = cursor;
+        var segEnd = b.start;
+        if (i > 0) {
+          segStart = _trimSingleLeadingNewline(text, segStart, segEnd);
+        }
+        segEnd = _trimSingleTrailingNewline(text, segStart, segEnd);
+        if (segEnd > segStart) {
+          segments.add(_TextSegment(segStart, segEnd));
+        }
+      }
+
+      var bStart = b.start;
+      var bEnd = b.end;
+      if (b.kind == 'pre') {
+        bStart = _trimSingleLeadingNewline(text, bStart, bEnd);
+        bEnd = _trimSingleTrailingNewline(text, bStart, bEnd);
+        if (bEnd > bStart) {
+          segments.add(
+            _CodeBlockSegment(
+              bStart,
+              bEnd,
+              entityIndex: b.entityIndex,
+              language: b.data,
+            ),
+          );
+        }
+      } else {
+        bEnd = _trimSingleTrailingNewline(text, bStart, bEnd);
+        if (bEnd > bStart) {
+          segments.add(
+            _BlockquoteSegment(
+              bStart,
+              bEnd,
+              entityIndex: b.entityIndex,
+              expandable: b.kind == 'expandable_blockquote' ||
+                  b.data == '1' ||
+                  b.data == 'collapsed',
+            ),
+          );
+        }
+      }
+      cursor = b.end;
+    }
+
+    if (cursor < text.length) {
+      final segStart = _trimSingleLeadingNewline(text, cursor, text.length);
+      final segEnd = _trimTrailingNewlinesEnd(text, segStart, text.length);
+      if (segEnd > segStart) {
+        segments.add(_TextSegment(segStart, segEnd));
+      }
+    }
+
+    if (segments.isEmpty) {
+      return <_MessageSegment>[_TextSegment(0, text.length)];
+    }
+    return segments;
+  }
+
+  int _trimSingleLeadingNewline(String text, int start, int end) {
+    var s = start;
+    if (s < end && text.codeUnitAt(s) == 0x0D) {
+      s++;
+    }
+    if (s < end && text.codeUnitAt(s) == 0x0A) {
+      s++;
+    }
+    return s;
+  }
+
+  int _trimSingleTrailingNewline(String text, int start, int end) {
+    var e = end;
+    if (e > start && text.codeUnitAt(e - 1) == 0x0A) {
+      e--;
+    }
+    if (e > start && text.codeUnitAt(e - 1) == 0x0D) {
+      e--;
+    }
+    return e;
+  }
+
+  int _trimTrailingNewlinesEnd(String text, int start, int end) {
+    var e = end;
+    while (e > start) {
+      final code = text.codeUnitAt(e - 1);
+      if (code == 0x0A || code == 0x0D) {
+        e--;
+      } else {
+        break;
+      }
+    }
+    return e;
+  }
+
+  Widget _buildServicePill(ChatMessage msg, ExteraPalette p, ExteraConfig config) {
+    final isSolid = config.glassSurfaceStyle == GlassSurfaceStyle.solid;
+    final radius = BorderRadius.circular(999);
+    final bgColor = isSolid
+        ? p.serviceBg
+        : p.serviceBg.withValues(alpha: p.isDark ? 0.78 : 0.84);
+
+    final Widget pill = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+      color: bgColor,
+      child: Text(
+        msg.text,
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          color: p.serviceText,
+          fontSize: 12,
+          fontWeight: FontWeight.w500,
+          fontFamily: ExteraTypography.fontFamily(config.fontMode),
+          fontFamilyFallback: ExteraTypography.fallbackChain,
+        ),
+      ),
+    );
+
+    return SelectionContainer.disabled(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Center(
+          child: ClipRRect(
+            borderRadius: radius,
+            child: CustomPaint(
+              foregroundPainter: GlassRimPainter(
+                borderRadius: radius,
+                outlineStyle: config.glassOutlineStyle,
+                isDark: p.isDark,
+                topWidth: 0.5,
+                bottomWidth: 0.45,
+              ),
+              child: IntrinsicWidth(child: pill),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSelectionIndicator(ExteraPalette p, ExteraConfig config) {
+    final animDuration = Material3Tokens.durationFor(
+      config.transitionMode,
+      springMs: 180,
+      standardMs: 120,
+    );
+    return SelectionContainer.disabled(
+      child: Padding(
+        padding: const EdgeInsets.only(right: 10),
+        child: AnimatedContainer(
+          duration: animDuration,
+          curve: Material3Tokens.curveFor(config.transitionMode),
+          width: 20,
+          height: 20,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: widget.selected ? p.accent : Colors.transparent,
+            border: Border.all(
+              color: widget.selected
+                  ? p.accent
+                  : p.textSecondary.withValues(alpha: 0.55),
+              width: 1.6,
+            ),
+          ),
+          child: widget.selected
+              ? const SolarIcon('check', size: 12, color: Colors.white)
+              : null,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final msg = widget.message;
+    final p = widget.palette;
+    final config = widget.store.config;
+
+    if (msg.isService) {
+      return _buildServicePill(msg, p, config);
+    }
+
+    final isOut = msg.isOut;
+    final bubbleCore = KeyedSubtree(
+      key: _bubbleKey,
+      child: Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: (event) {
+          if (event.kind == PointerDeviceKind.mouse &&
+              (event.buttons & kSecondaryMouseButton) != 0) {
+            _openContextMenuAt(event.position, config);
+          }
+        },
+        child: GestureDetector(
+          onTap: widget.selectionMode ? widget.onToggleSelect : null,
+          onDoubleTap: () => _handleDoubleTap(config),
+          child: _buildBubbleCore(config, forPreview: false),
+        ),
+      ),
+    );
+
+    // 1.7px gap between consecutive same-sender bubbles; 6.0px between senders.
+    final topPadding = widget.isFirstInGroup ? 3.0 : 0.85;
+    final bottomPadding = widget.isLastInGroup ? 3.0 : 0.85;
+
+    final forceLeft = config.desktopLeftAlign &&
+        MediaQuery.sizeOf(context).width > 960;
+    final alignRight = isOut && !forceLeft;
+    final Widget bubbleWithButtons;
+    if (msg.inlineButtons.isNotEmpty) {
+      final tailsEnabled = !config.removeMessageTail;
+      final isVisualMedia = msg.mediaType == 'photo' ||
+          msg.mediaType == 'gif' ||
+          msg.mediaType == 'video';
+      final visualSize = isVisualMedia
+          ? computeVisualMediaSize(msg.mediaWidth, msg.mediaHeight)
+          : null;
+      final photoPad = config.photoBorder ? 2.0 : 0.0;
+      final stripWidth = visualSize != null
+          ? math.min(340.0, visualSize.width + (photoPad * 2))
+          : math.min(320.0, ExteraTokens.maxBubbleWidth);
+      bubbleWithButtons = Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment:
+            alignRight ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+        children: <Widget>[
+          bubbleCore,
+          Padding(
+            padding: EdgeInsets.only(
+              top: 4,
+              left: tailsEnabled && !isOut ? 8.0 : 0.0,
+              right: tailsEnabled && isOut ? 8.0 : 0.0,
+            ),
+            child: InlineButtonsStrip(
+              rows: msg.inlineButtons,
+              store: widget.store,
+              chatPeerId: msg.peerId,
+              botPeerId: msg.viaBotId != 0
+                  ? msg.viaBotId
+                  : (msg.fromId != 0 ? msg.fromId : msg.peerId),
+              msgId: msg.msgId,
+              palette: p,
+              bubbleWidth: stripWidth,
+              fontFamily: ExteraTypography.fontFamily(config.fontMode),
+              onSwitchInline: widget.onSwitchInline,
+            ),
+          ),
+        ],
+      );
+    } else {
+      bubbleWithButtons = bubbleCore;
+    }
+
+    final Widget alignedContent = Align(
+      alignment: alignRight ? Alignment.centerRight : Alignment.centerLeft,
+      child: widget.isGroup && !isOut
+          ? Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: <Widget>[
+                SelectionContainer.disabled(
+                  child: SizedBox(
+                    width: 38,
+                    child: widget.isLastInGroup
+                        ? Align(
+                            alignment: Alignment.bottomLeft,
+                            child: PeerAvatar(
+                              size: 32,
+                              colorIndex: msg.fromColorIndex,
+                              initials: _initialsFor(msg.fromName),
+                              store: widget.store,
+                              peerId: msg.fromId,
+                              hasAvatar: msg.fromHasAvatar,
+                              avatarCorners: config.avatarCorners,
+                            ),
+                          )
+                        : null,
+                  ),
+                ),
+                Flexible(child: bubbleWithButtons),
+              ],
+            )
+          : bubbleWithButtons,
+    );
+
+    if (!widget.selected && !widget.selectionMode) {
+      return Padding(
+        padding: EdgeInsets.only(top: topPadding, bottom: bottomPadding),
+        child: alignedContent,
+      );
+    }
+
+    final animDuration = Material3Tokens.durationFor(
+      config.transitionMode,
+      springMs: 180,
+      standardMs: 120,
+    );
+
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onTap: widget.selectionMode ? widget.onToggleSelect : null,
+      child: AnimatedContainer(
+        duration: animDuration,
+        curve: Material3Tokens.curveFor(config.transitionMode),
+        padding: EdgeInsets.fromLTRB(6, topPadding, 6, bottomPadding),
+        decoration: BoxDecoration(
+          color: widget.selected
+              ? p.accent.withValues(alpha: p.isDark ? 0.16 : 0.12)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: <Widget>[
+            _buildSelectionIndicator(p, config),
+            Expanded(child: alignedContent),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _wrapDeletedOpacity(ChatMessage msg, Widget child) {
+    if (!msg.isDeletedLocally) {
+      return child;
+    }
+    return Opacity(
+      opacity: 0.82,
+      child: child,
+    );
+  }
+
+  Widget _buildBubbleCore(ExteraConfig config, {required bool forPreview}) {
+    final msg = widget.message;
+    if (msg.isSticker) {
+      return _wrapDeletedOpacity(
+        msg,
+        _buildStickerBlock(msg, config, forPreview: forPreview),
+      );
+    }
+    final isVideoNote =
+        msg.mediaType == 'video_note' || msg.mediaType == 'round';
+    if (isVideoNote && msg.text.isEmpty) {
+      return _wrapDeletedOpacity(
+        msg,
+        _buildVideoNoteBlock(msg, config, forPreview: forPreview),
+      );
+    }
+
+    final p = widget.palette;
+    final core = widget.store.coreSettings;
+    final isOut = msg.isOut;
+    final textColor = isOut ? p.outText : p.textPrimary;
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final isPhoto = msg.mediaType == 'photo';
+    final isGif = msg.mediaType == 'gif';
+    final isVideo = msg.mediaType == 'video';
+    final isVisualMedia = isPhoto || isGif || isVideo;
+    final hasWebpage =
+        msg.webpageTitle.isNotEmpty || msg.webpageSite.isNotEmpty;
+    final translatedText = forPreview
+        ? null
+        : widget.store.translatedTextFor(msg.peerId, msg.msgId);
+    final hasTranslation =
+        translatedText != null && translatedText.isNotEmpty;
+    final hasText = msg.text.isNotEmpty;
+    final hasReactions = msg.reactions.isNotEmpty;
+    final hasOtherMedia = !isVisualMedia && msg.mediaType != 'none';
+    final isVisualOnly =
+        isVisualMedia && !hasText && !hasWebpage && !hasTranslation;
+    final showSenderName = widget.isGroup &&
+        !isOut &&
+        widget.isFirstInGroup &&
+        msg.fromName.isNotEmpty;
+    final showTopicPill = widget.store.activeTopicRootId == 0 &&
+        msg.topicTitle.isNotEmpty &&
+        !isOut;
+    final hasForward = msg.fwdFromName.isNotEmpty;
+    final hasReply = msg.replyToMsgId > 0;
+    final hasCommentsFooter =
+        !forPreview && msg.hasComments && widget.store.activeTopicRootId == 0;
+    final hasHeaderAbove =
+        showSenderName || showTopicPill || hasForward || hasReply;
+
+    if (!forPreview &&
+        core.largeEmoji &&
+        !isVisualMedia &&
+        !hasOtherMedia &&
+        !hasWebpage &&
+        !hasTranslation &&
+        !hasReply &&
+        !hasReactions) {
+      if (_isPureCustomEmoji(msg)) {
+        return _wrapDeletedOpacity(
+          msg,
+          _buildCustomEmojiBlock(msg, p, config, showSenderName: showSenderName),
+        );
+      }
+      if (msg.entities.isEmpty && _isPureLargeEmoji(msg.text)) {
+        return _wrapDeletedOpacity(
+          msg,
+          _buildLargeEmojiBlock(msg, p, config, showSenderName: showSenderName),
+        );
+      }
+    }
+
+    final showOverlayTimeInBubble = !isVisualOnly;
+    final tailsEnabled = !config.removeMessageTail;
+    final hasTail = tailsEnabled &&
+        widget.isLastInGroup &&
+        !(isVisualOnly && !config.photoBorder);
+
+    final metaReserveWidth = _computeMetaReserveWidth(config, msg);
+    final bubbleRadius = _bubbleBorderRadius(config, isOut, hasTail);
+    final visualSize = isVisualMedia
+        ? computeVisualMediaSize(msg.mediaWidth, msg.mediaHeight)
+        : null;
+    final photoPad = config.photoBorder ? 2.0 : 0.0;
+    final maxContainerWidth = visualSize != null
+        ? math.min(340.0, visualSize.width + (photoPad * 2))
+        : (config.wideChat ? 760.0 : ExteraTokens.maxBubbleWidth);
+    final maxInnerWidth = maxContainerWidth - 20.0;
+
+    final segments = hasText ? _getOrSegmentMessage(msg) : const <_MessageSegment>[];
+    final lastSegmentIsText =
+        segments.isNotEmpty && segments.last is _TextSegment;
+
+    final inlineMetaWidget = BubbleInlineMeta(
+      message: msg,
+      palette: p,
+      config: config,
+      store: widget.store,
+      forPreview: forPreview,
+    );
+
+    // Inline meta inside BubbleTextWithMeta avoids orphan timestamp wrapping.
+    final embedMetaInTranslation = showOverlayTimeInBubble &&
+        hasTranslation &&
+        !hasWebpage &&
+        !hasReactions;
+    final embedMetaInLastText = showOverlayTimeInBubble &&
+        hasText &&
+        !hasTranslation &&
+        !hasWebpage &&
+        !hasReactions &&
+        lastSegmentIsText;
+    final renderBottomFlowMeta = showOverlayTimeInBubble &&
+        !embedMetaInTranslation &&
+        !embedMetaInLastText &&
+        !hasReactions &&
+        (hasWebpage || (hasText && !lastSegmentIsText));
+    final usePositionedOverlayMeta = showOverlayTimeInBubble &&
+        !embedMetaInTranslation &&
+        !embedMetaInLastText &&
+        !renderBottomFlowMeta;
+
+    final lightIncomingBorder = !isOut && !p.isDark;
+    final showOuterBorder = lightIncomingBorder &&
+        !(isVisualOnly && !config.photoBorder && !hasHeaderAbove);
+
+    final Widget bodyStack = Stack(
+      children: <Widget>[
+        IntrinsicWidth(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              if (hasHeaderAbove)
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    10,
+                    7,
+                    10,
+                    (isVisualMedia ||
+                            hasOtherMedia ||
+                            hasText ||
+                            hasTranslation ||
+                            hasWebpage)
+                        ? 5
+                        : 6,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      if (showSenderName)
+                        SelectionContainer.disabled(
+                          child: Padding(
+                            padding:
+                                EdgeInsets.only(bottom: hasReply ? 4 : 0),
+                            child: Text(
+                              msg.fromName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: ExteraTokens.peerColor(
+                                  msg.fromColorIndex,
+                                ),
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                fontFamily: fontFamily,
+                                fontFamilyFallback:
+                                    ExteraTypography.fallbackChain,
+                              ),
+                            ),
+                          ),
+                        ),
+                      if (showTopicPill)
+                        SelectionContainer.disabled(
+                          child: Padding(
+                            padding: EdgeInsets.only(
+                              top: showSenderName ? 3 : 0,
+                              bottom: hasReply ? 4 : 1,
+                            ),
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: p.accent.withValues(alpha: 0.16),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  '# ${msg.topicTitle}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: p.accent,
+                                    fontSize: 11.2,
+                                    fontWeight: FontWeight.w500,
+                                    fontFamily: fontFamily,
+                                    fontFamilyFallback:
+                                        ExteraTypography.fallbackChain,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      if (hasForward)
+                        SelectionContainer.disabled(
+                          child: Padding(
+                            padding:
+                                EdgeInsets.only(bottom: hasReply ? 4 : 2),
+                            child: MouseRegion(
+                              cursor: (!forPreview && msg.fwdFromPeerId != 0)
+                                  ? SystemMouseCursors.click
+                                  : MouseCursor.defer,
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: (!forPreview && msg.fwdFromPeerId != 0)
+                                    ? () => widget.store
+                                        .openChat(msg.fwdFromPeerId)
+                                    : null,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: <Widget>[
+                                    SolarIcon(
+                                      'forward',
+                                      size: 12,
+                                      color: isOut
+                                          ? Colors.white
+                                              .withValues(alpha: 0.85)
+                                          : p.accent,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Flexible(
+                                      child: Text(
+                                        'Forwarded from ${msg.fwdFromName}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: isOut
+                                              ? Colors.white
+                                                  .withValues(alpha: 0.9)
+                                              : p.accent,
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w500,
+                                          fontFamily: fontFamily,
+                                          fontFamilyFallback:
+                                              ExteraTypography.fallbackChain,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      if (hasReply)
+                        BubbleReplyQuote(
+                          message: msg,
+                          palette: p,
+                          config: config,
+                          store: widget.store,
+                          textColor: textColor,
+                          isOut: isOut,
+                          forPreview: forPreview,
+                          onTap: widget.onJumpToReply != null
+                              ? () => widget.onJumpToReply!(msg.replyToMsgId)
+                              : null,
+                        ),
+                    ],
+                  ),
+                ),
+              if (isVisualMedia && visualSize != null)
+                BubbleVisualMediaFrame(
+                  message: msg,
+                  palette: p,
+                  config: config,
+                  store: widget.store,
+                  textColor: textColor,
+                  isOut: isOut,
+                  visualSize: visualSize,
+                  photoPad: photoPad,
+                  bubbleRadius: bubbleRadius,
+                  hasHeaderAbove: hasHeaderAbove,
+                  hasFooterBelow: hasText ||
+                      hasTranslation ||
+                      hasWebpage ||
+                      hasReactions ||
+                      hasCommentsFooter,
+                  showTimePill: isVisualOnly,
+                  forPreview: forPreview,
+                  onOpenPhoto: widget.onOpenPhoto,
+                )
+              else if (hasOtherMedia)
+                _buildStructuredMediaBlock(
+                  msg: msg,
+                  p: p,
+                  config: config,
+                  textColor: textColor,
+                  isOut: isOut,
+                  hasHeaderAbove: hasHeaderAbove,
+                  hasFooterBelow: hasText ||
+                      hasTranslation ||
+                      hasWebpage ||
+                      hasReactions ||
+                      hasCommentsFooter,
+                  metaReserveWidth: metaReserveWidth,
+                  forPreview: forPreview,
+                ),
+              if (hasText)
+                Padding(
+                  padding: isVisualMedia
+                      ? EdgeInsets.fromLTRB(
+                          10,
+                          6,
+                          10,
+                          (hasTranslation || hasWebpage || hasReactions)
+                              ? 5
+                              : 6,
+                        )
+                      : EdgeInsets.fromLTRB(
+                          10,
+                          (hasHeaderAbove || hasOtherMedia) ? 0 : 7,
+                          10,
+                          (hasTranslation || hasWebpage || hasReactions)
+                              ? 5
+                              : 6,
+                        ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      for (var i = 0; i < segments.length; i++) ...<Widget>[
+                        if (i > 0) const SizedBox(height: 5),
+                        _buildSegmentWidget(
+                          msg: msg,
+                          segment: segments[i],
+                          p: p,
+                          config: config,
+                          textColor: textColor,
+                          isOut: isOut,
+                          maxInnerWidth: maxInnerWidth,
+                          inlineMeta: (embedMetaInLastText &&
+                                  i == segments.length - 1 &&
+                                  segments[i] is _TextSegment)
+                              ? inlineMetaWidget
+                              : null,
+                          forPreview: forPreview,
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              if (hasTranslation)
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    10,
+                    hasText ? 1 : 6,
+                    10,
+                    (hasWebpage || hasReactions) ? 5 : 6,
+                  ),
+                  child: BubbleTranslationCard(
+                    translatedText: translatedText,
+                    palette: p,
+                    config: config,
+                    textColor: textColor,
+                    isOut: isOut,
+                    onClear: () => widget.store.clearTranslation(
+                      msg.peerId,
+                      msg.msgId,
+                    ),
+                    inlineMeta:
+                        embedMetaInTranslation ? inlineMetaWidget : null,
+                  ),
+                ),
+              if (hasWebpage)
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    10,
+                    (hasHeaderAbove ||
+                            isVisualMedia ||
+                            hasOtherMedia ||
+                            hasText ||
+                            hasTranslation)
+                        ? 2
+                        : 7,
+                    10,
+                    hasReactions ? 4 : 6,
+                  ),
+                  child: BubbleWebpagePreview(
+                    message: msg,
+                    palette: p,
+                    config: config,
+                    store: widget.store,
+                    textColor: textColor,
+                    isOut: isOut,
+                    forPreview: forPreview,
+                  ),
+                ),
+              if (renderBottomFlowMeta)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 0, 10, 5),
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: inlineMetaWidget,
+                  ),
+                ),
+              if (!hasHeaderAbove &&
+                  !isVisualMedia &&
+                  !hasOtherMedia &&
+                  !hasText &&
+                  !hasTranslation &&
+                  !hasWebpage &&
+                  !hasReactions)
+                SizedBox(
+                  width: metaReserveWidth + 20,
+                  height: 28,
+                ),
+              if (hasReactions)
+                BubbleReactionsRow(
+                  message: msg,
+                  palette: p,
+                  config: config,
+                  store: widget.store,
+                  textColor: textColor,
+                  isOut: isOut,
+                  isVisualOnly: isVisualOnly,
+                  metaReserveWidth: metaReserveWidth,
+                  forPreview: forPreview,
+                ),
+            ],
+          ),
+        ),
+        if (usePositionedOverlayMeta)
+          Positioned(
+            right: 10,
+            bottom: 5,
+            child: inlineMetaWidget,
+          ),
+      ],
+    );
+
+    final Widget? commentsFooter = hasCommentsFooter
+        ? SelectionContainer.disabled(
+            child: MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => widget.store.openDiscussion(msg),
+                child: Container(
+                  padding: const EdgeInsets.fromLTRB(10, 7, 10, 8),
+                  decoration: BoxDecoration(
+                    border: Border(
+                      top: BorderSide(
+                        color: (isOut ? Colors.white : p.divider)
+                            .withValues(alpha: isOut ? 0.16 : 0.7),
+                        width: 0.75,
+                      ),
+                    ),
+                  ),
+                  child: Row(
+                    children: <Widget>[
+                      SolarIcon(
+                        'chat_bubble',
+                        size: 14,
+                        color: isOut
+                            ? Colors.white.withValues(alpha: 0.9)
+                            : p.accent,
+                      ),
+                      const SizedBox(width: 7),
+                      Expanded(
+                        child: Text(
+                          msg.repliesCount > 0
+                              ? '${msg.repliesCount} Comments'
+                              : 'Leave a comment',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: isOut
+                                ? Colors.white.withValues(alpha: 0.95)
+                                : p.accent,
+                            fontSize: 12.8,
+                            fontWeight: FontWeight.w600,
+                            fontFamily: fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      SolarIcon(
+                        'chevron_right',
+                        size: 14,
+                        color: isOut
+                            ? Colors.white.withValues(alpha: 0.7)
+                            : p.accent,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          )
+        : null;
+
+    final bubbleContainer = Container(
+      constraints: BoxConstraints(maxWidth: maxContainerWidth),
+      decoration: BoxDecoration(
+        color: isOut && p.outBubbleGradientTop != null
+            ? null
+            : (isOut ? p.outBubble : p.inBubble),
+        gradient: isOut && p.outBubbleGradientTop != null
+            ? LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: <Color>[p.outBubbleGradientTop!, p.outBubble],
+              )
+            : null,
+        borderRadius: bubbleRadius,
+        border: showOuterBorder
+            ? Border.all(color: p.divider, width: 0.75)
+            : null,
+      ),
+      child: commentsFooter == null
+          ? bodyStack
+          : IntrinsicWidth(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  bodyStack,
+                  commentsFooter,
+                ],
+              ),
+            ),
+    );
+
+    if (!tailsEnabled) {
+      return _wrapDeletedOpacity(msg, bubbleContainer);
+    }
+
+    return _wrapDeletedOpacity(
+      msg,
+      Stack(
+        clipBehavior: Clip.none,
+        children: <Widget>[
+          Padding(
+            padding: EdgeInsets.only(
+              left: isOut ? 0.0 : 8.0,
+              right: isOut ? 8.0 : 0.0,
+            ),
+            child: bubbleContainer,
+          ),
+          if (hasTail)
+            Positioned(
+              bottom: 0,
+              right: isOut ? 0.0 : null,
+              left: isOut ? null : 0.0,
+              child: CustomPaint(
+                size: const Size(13, 20),
+                painter: BubbleTailPainter(
+                  color: isOut ? p.outBubble : p.inBubble,
+                  borderColor: showOuterBorder ? p.divider : null,
+                  borderWidth: showOuterBorder ? 0.75 : 0.0,
+                  isOut: isOut,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSegmentWidget({
+    required ChatMessage msg,
+    required _MessageSegment segment,
+    required ExteraPalette p,
+    required ExteraConfig config,
+    required Color textColor,
+    required bool isOut,
+    required double maxInnerWidth,
+    required Widget? inlineMeta,
+    required bool forPreview,
+  }) {
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    switch (segment) {
+      case _TextSegment():
+        final textStyle = TextStyle(
+          color: textColor,
+          fontSize: config.messageFontSize,
+          height: 1.26,
+          fontFamily: fontFamily,
+          fontFamilyFallback: ExteraTypography.fallbackChain,
+        );
+        final richText = Text.rich(
+          _buildFormattedTextSpan(
+            msg,
+            p,
+            config,
+            textColor,
+            isOut,
+            rangeStart: segment.start,
+            rangeEnd: segment.end,
+            forPreview: forPreview,
+          ),
+          style: textStyle,
+        );
+        if (inlineMeta == null) {
+          return richText;
+        }
+        final slice = msg.text.substring(
+          segment.start.clamp(0, msg.text.length),
+          segment.end.clamp(0, msg.text.length),
+        );
+        return BubbleTextWithMeta(
+          text: richText,
+          meta: inlineMeta,
+          lastLineIntrinsicWidth:
+              _measureLastLineIntrinsicWidth(slice, textStyle),
+        );
+      case _BlockquoteSegment():
+        return BubbleBlockquoteCard(
+          quoteText: msg.text.substring(segment.start, segment.end),
+          formattedSpan: _buildFormattedTextSpan(
+            msg,
+            p,
+            config,
+            textColor,
+            isOut,
+            rangeStart: segment.start,
+            rangeEnd: segment.end,
+            forPreview: forPreview,
+          ),
+          expandable: segment.expandable,
+          isExpanded: _expandedBlockquotes.contains(segment.entityIndex),
+          palette: p,
+          config: config,
+          textColor: textColor,
+          isOut: isOut,
+          maxInnerWidth: maxInnerWidth,
+          forPreview: forPreview,
+          onToggleExpand: () {
+            setState(() {
+              if (!_expandedBlockquotes.add(segment.entityIndex)) {
+                _expandedBlockquotes.remove(segment.entityIndex);
+              }
+            });
+          },
+        );
+      case _CodeBlockSegment():
+        final codeText = msg.text.substring(segment.start, segment.end);
+        return BubbleCodeBlockCard(
+          codeText: codeText,
+          language: segment.language,
+          isCopied: _copiedCodeBlocks.contains(segment.entityIndex),
+          palette: p,
+          config: config,
+          forPreview: forPreview,
+          onCopy: () {
+            Clipboard.setData(ClipboardData(text: codeText));
+            _copyResetTimers[segment.entityIndex]?.cancel();
+            setState(() {
+              _copiedCodeBlocks.add(segment.entityIndex);
+            });
+            _copyResetTimers[segment.entityIndex] = Timer(
+              const Duration(seconds: 2),
+              () {
+                if (!mounted) {
+                  return;
+                }
+                setState(() {
+                  _copiedCodeBlocks.remove(segment.entityIndex);
+                });
+              },
+            );
+          },
+        );
+    }
+  }
+
+  Widget _buildStructuredMediaBlock({
+    required ChatMessage msg,
+    required ExteraPalette p,
+    required ExteraConfig config,
+    required Color textColor,
+    required bool isOut,
+    required bool hasHeaderAbove,
+    required bool hasFooterBelow,
+    required double metaReserveWidth,
+    required bool forPreview,
+  }) {
+    final isVideoNote =
+        msg.mediaType == 'video_note' || msg.mediaType == 'round';
+    if (isVideoNote) {
+      return Padding(
+        padding: EdgeInsets.fromLTRB(
+          10,
+          hasHeaderAbove ? 2 : 8,
+          10,
+          hasFooterBelow ? 6 : 8,
+        ),
+        child: BubbleVideoNoteCircle(
+          message: msg,
+          palette: p,
+          config: config,
+          store: widget.store,
+          forPreview: forPreview,
+        ),
+      );
+    }
+    if (msg.mediaType == 'poll' && msg.poll != null) {
+      return Padding(
+        padding: EdgeInsets.fromLTRB(
+          10,
+          hasHeaderAbove ? 2 : 8,
+          10,
+          hasFooterBelow ? 6 : 8,
+        ),
+        child: PollBubble(
+          store: widget.store,
+          message: msg,
+          poll: msg.poll!,
+          palette: p,
+          config: config,
+          fontFamily: ExteraTypography.fontFamily(config.fontMode),
+          isOut: isOut,
+        ),
+      );
+    }
+    if (msg.mediaType == 'voice') {
+      return Padding(
+        padding: EdgeInsets.fromLTRB(
+          10,
+          hasHeaderAbove ? 0 : 7,
+          10,
+          hasFooterBelow ? 5 : 7,
+        ),
+        child: BubbleVoiceMessage(
+          message: msg,
+          palette: p,
+          config: config,
+          store: widget.store,
+          textColor: textColor,
+          isOut: isOut,
+          reserveBottomRightMeta: !hasFooterBelow,
+          metaReserveWidth: metaReserveWidth,
+          forPreview: forPreview,
+        ),
+      );
+    }
+    if (msg.mediaType == 'contact') {
+      return Padding(
+        padding: EdgeInsets.fromLTRB(
+          10,
+          hasHeaderAbove ? 0 : 7,
+          10,
+          hasFooterBelow ? 5 : 18,
+        ),
+        child: BubbleContactCard(
+          message: msg,
+          palette: p,
+          config: config,
+          store: widget.store,
+          textColor: textColor,
+          isOut: isOut,
+          forPreview: forPreview,
+        ),
+      );
+    }
+    if (msg.mediaType == 'location') {
+      return Padding(
+        padding: EdgeInsets.fromLTRB(
+          10,
+          hasHeaderAbove ? 0 : 7,
+          10,
+          hasFooterBelow ? 5 : 18,
+        ),
+        child: BubbleLocationCard(
+          message: msg,
+          palette: p,
+          config: config,
+          store: widget.store,
+          textColor: textColor,
+          isOut: isOut,
+          forPreview: forPreview,
+        ),
+      );
+    }
+    if (msg.mediaType == 'call') {
+      return Padding(
+        padding: EdgeInsets.fromLTRB(
+          10,
+          hasHeaderAbove ? 0 : 7,
+          10,
+          hasFooterBelow ? 5 : 18,
+        ),
+        child: BubbleCallCard(
+          message: msg,
+          palette: p,
+          config: config,
+          store: widget.store,
+          textColor: textColor,
+          isOut: isOut,
+          forPreview: forPreview,
+        ),
+      );
+    }
+    if (msg.mediaType == 'document') {
+      return Padding(
+        padding: EdgeInsets.fromLTRB(
+          10,
+          hasHeaderAbove ? 0 : 7,
+          10,
+          hasFooterBelow ? 5 : 7,
+        ),
+        child: BubbleDocumentCard(
+          message: msg,
+          palette: p,
+          config: config,
+          store: widget.store,
+          textColor: textColor,
+          isOut: isOut,
+          reserveBottomRightMeta: !hasFooterBelow,
+          metaReserveWidth: metaReserveWidth,
+          forPreview: forPreview,
+        ),
+      );
+    }
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        10,
+        hasHeaderAbove ? 0 : 7,
+        !hasFooterBelow ? metaReserveWidth + 10 : 10,
+        hasFooterBelow ? 5 : 7,
+      ),
+      child: BubbleMediaChip(
+        message: msg,
+        palette: p,
+        config: config,
+        textColor: textColor,
+        isOut: isOut,
+      ),
+    );
+  }
+
+  Widget _buildStandaloneHeader({
+    required ChatMessage msg,
+    required ExteraPalette p,
+    required ExteraConfig config,
+    required double maxWidth,
+    required bool forPreview,
+  }) {
+    final isOut = msg.isOut;
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final showSenderName = widget.isGroup &&
+        !isOut &&
+        widget.isFirstInGroup &&
+        msg.fromName.isNotEmpty;
+    final hasReply = msg.replyToMsgId > 0;
+    return Container(
+      constraints: BoxConstraints(maxWidth: maxWidth),
+      margin: const EdgeInsets.only(bottom: 4),
+      padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
+      decoration: BoxDecoration(
+        color: isOut ? p.outBubble : p.inBubble,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: IntrinsicWidth(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            if (showSenderName)
+              Padding(
+                padding: EdgeInsets.only(bottom: hasReply ? 4 : 0),
+                child: Text(
+                  msg.fromName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: ExteraTokens.peerColor(msg.fromColorIndex),
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    fontFamily: fontFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+              ),
+            if (hasReply)
+              BubbleReplyQuote(
+                message: msg,
+                palette: p,
+                config: config,
+                store: widget.store,
+                textColor: isOut ? p.outText : p.textPrimary,
+                isOut: isOut,
+                forPreview: forPreview,
+                onTap: widget.onJumpToReply != null
+                    ? () => widget.onJumpToReply!(msg.replyToMsgId)
+                    : null,
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStickerBlock(
+    ChatMessage msg,
+    ExteraConfig config, {
+    required bool forPreview,
+  }) {
+    final p = widget.palette;
+    final isOut = msg.isOut;
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final stickerSize = (110.0 + config.stickerSize * 6.5).clamp(136.0, 240.0);
+    final isBubbleShape = config.stickerShape == StickerShape.bubble;
+    final cornerRadius = switch (config.stickerShape) {
+      StickerShape.sharp => 0.0,
+      StickerShape.rounded => 16.0,
+      StickerShape.bubble => math.max(8.0, config.bubbleRadius - 3.0),
+    };
+
+    final showSenderName = widget.isGroup &&
+        !isOut &&
+        widget.isFirstInGroup &&
+        msg.fromName.isNotEmpty;
+    final showTopicPill = widget.store.activeTopicRootId == 0 &&
+        msg.topicTitle.isNotEmpty &&
+        !isOut;
+    final hasForward = msg.fwdFromName.isNotEmpty;
+    final hasReply = msg.replyToMsgId > 0;
+    final hasHeaderAbove =
+        showSenderName || showTopicPill || hasForward || hasReply;
+    final hasReactions = msg.reactions.isNotEmpty;
+
+    final core = widget.store.coreSettings;
+    final isAnimatedSticker =
+        msg.mediaType == 'sticker_tgs' || msg.mediaType == 'sticker_webm';
+    final animateSticker = isAnimatedSticker &&
+        !forPreview &&
+        core.isAnimationEnabled(PowerSavingBits.stickersChat);
+    final cachePx = math.max(
+        64, (stickerSize * MediaQuery.devicePixelRatioOf(context)).round());
+
+    final stickerImage = ClipRRect(
+      borderRadius: BorderRadius.circular(cornerRadius),
+      child: SizedBox(
+        width: stickerSize,
+        height: stickerSize,
+        child: ValueListenableBuilder<int>(
+          valueListenable: widget.store.docThumbNotifier(msg.peerId, msg.msgId),
+          builder: (context, _, __) {
+            final stickerBytes =
+                widget.store.docThumbFor(msg.peerId, msg.msgId);
+            if (animateSticker) {
+              return AnimatedMediaFrame(
+                store: widget.store,
+                streamKey: 'msg:${msg.peerId}:${msg.msgId}',
+                peerId: msg.peerId,
+                msgId: msg.msgId,
+                targetSize: stickerSize.round(),
+                loop: core.loopAnimatedStickers,
+                enabled: true,
+                fallbackBytes: stickerBytes,
+                width: stickerSize,
+                height: stickerSize,
+                fit: BoxFit.contain,
+                placeholder: Container(
+                  color: (isOut ? p.outBubble : p.elevatedBg)
+                      .withValues(alpha: 0.34),
+                  padding: const EdgeInsets.all(10),
+                  child: Center(
+                    child: SolarIcon(
+                      'sticker',
+                      size: (stickerSize * 0.28).clamp(26.0, 44.0),
+                      color: p.textSecondary,
+                    ),
+                  ),
+                ),
+              );
+            }
+            if (stickerBytes != null) {
+              return Image.memory(
+                stickerBytes,
+                width: stickerSize,
+                height: stickerSize,
+                cacheWidth: cachePx,
+                cacheHeight: cachePx,
+                fit: BoxFit.contain,
+                gaplessPlayback: true,
+              );
+            }
+            return Container(
+              color:
+                  (isOut ? p.outBubble : p.elevatedBg).withValues(alpha: 0.34),
+              padding: const EdgeInsets.all(10),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: <Widget>[
+                  SolarIcon(
+                    'sticker',
+                    size: (stickerSize * 0.28).clamp(26.0, 44.0),
+                    color: p.textSecondary,
+                  ),
+                  if (msg.mediaLabel.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 6),
+                    Text(
+                      msg.mediaLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: p.textSecondary,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w500,
+                        fontFamily: fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+
+    final timePill = BubbleMediaTimePill(
+      message: msg,
+      config: config,
+      store: widget.store,
+      forPreview: forPreview,
+    );
+
+    final Widget stickerTile;
+    if (isBubbleShape) {
+      final hasTail = !config.removeMessageTail && widget.isLastInGroup;
+      final bubbleRadius = _bubbleBorderRadius(config, isOut, hasTail);
+      final showOuterBorder = !isOut && !p.isDark;
+      stickerTile = Container(
+        padding: const EdgeInsets.all(6),
+        decoration: BoxDecoration(
+          color: isOut && p.outBubbleGradientTop != null
+              ? null
+              : (isOut ? p.outBubble : p.inBubble),
+          gradient: isOut && p.outBubbleGradientTop != null
+              ? LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: <Color>[p.outBubbleGradientTop!, p.outBubble],
+                )
+              : null,
+          borderRadius: bubbleRadius,
+          border: showOuterBorder
+              ? Border.all(color: p.divider, width: 0.75)
+              : null,
+        ),
+        child: Stack(
+          children: <Widget>[
+            stickerImage,
+            if (config.stickerTimeMode == StickerTimeMode.standard)
+              Positioned(right: 4, bottom: 4, child: timePill),
+          ],
+        ),
+      );
+    } else {
+      stickerTile = Stack(
+        children: <Widget>[
+          stickerImage,
+          if (config.stickerTimeMode == StickerTimeMode.standard)
+            Positioned(right: 6, bottom: 6, child: timePill),
+        ],
+      );
+    }
+
+    final Widget content;
+    if (config.stickerTimeMode == StickerTimeMode.side) {
+      final sidePill = Padding(
+        padding: EdgeInsets.only(
+          left: isOut ? 0 : 6,
+          right: isOut ? 6 : 0,
+        ),
+        child: timePill,
+      );
+      content = Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: isOut
+            ? <Widget>[sidePill, stickerTile]
+            : <Widget>[stickerTile, sidePill],
+      );
+    } else {
+      content = stickerTile;
+    }
+
+    return SelectionContainer.disabled(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment:
+            isOut ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+        children: <Widget>[
+          if (hasHeaderAbove)
+            _buildStandaloneHeader(
+              msg: msg,
+              p: p,
+              config: config,
+              maxWidth: stickerSize + 48,
+              forPreview: forPreview,
+            ),
+          content,
+          if (hasReactions)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Container(
+                constraints: BoxConstraints(maxWidth: stickerSize + 48),
+                decoration: BoxDecoration(
+                  color: isOut ? p.outBubble : p.inBubble,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: BubbleReactionsRow(
+                  message: msg,
+                  palette: p,
+                  config: config,
+                  store: widget.store,
+                  textColor: isOut ? p.outText : p.textPrimary,
+                  isOut: isOut,
+                  isVisualOnly: true,
+                  metaReserveWidth: 0,
+                  forPreview: forPreview,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildVideoNoteBlock(
+    ChatMessage msg,
+    ExteraConfig config, {
+    required bool forPreview,
+  }) {
+    final p = widget.palette;
+    final isOut = msg.isOut;
+    final showSenderName = widget.isGroup &&
+        !isOut &&
+        widget.isFirstInGroup &&
+        msg.fromName.isNotEmpty;
+    final showTopicPill = widget.store.activeTopicRootId == 0 &&
+        msg.topicTitle.isNotEmpty &&
+        !isOut;
+    final hasForward = msg.fwdFromName.isNotEmpty;
+    final hasReply = msg.replyToMsgId > 0;
+    final hasHeaderAbove =
+        showSenderName || showTopicPill || hasForward || hasReply;
+    final hasReactions = msg.reactions.isNotEmpty;
+
+    return SelectionContainer.disabled(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment:
+            isOut ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+        children: <Widget>[
+          if (hasHeaderAbove)
+            _buildStandaloneHeader(
+              msg: msg,
+              p: p,
+              config: config,
+              maxWidth: 248,
+              forPreview: forPreview,
+            ),
+          SizedBox(
+            width: 200,
+            height: 200,
+            child: Stack(
+              children: <Widget>[
+                BubbleVideoNoteCircle(
+                  message: msg,
+                  palette: p,
+                  config: config,
+                  store: widget.store,
+                  forPreview: forPreview,
+                ),
+                Positioned(
+                  right: 2,
+                  bottom: 2,
+                  child: BubbleMediaTimePill(
+                    message: msg,
+                    config: config,
+                    store: widget.store,
+                    forPreview: forPreview,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (hasReactions)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Container(
+                constraints: const BoxConstraints(maxWidth: 248),
+                decoration: BoxDecoration(
+                  color: isOut ? p.outBubble : p.inBubble,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: BubbleReactionsRow(
+                  message: msg,
+                  palette: p,
+                  config: config,
+                  store: widget.store,
+                  textColor: isOut ? p.outText : p.textPrimary,
+                  isOut: isOut,
+                  isVisualOnly: true,
+                  metaReserveWidth: 0,
+                  forPreview: forPreview,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  TextSpan _buildFormattedTextSpan(
+    ChatMessage msg,
+    ExteraPalette p,
+    ExteraConfig config,
+    Color baseColor,
+    bool isOut, {
+    required int rangeStart,
+    required int rangeEnd,
+    required bool forPreview,
+  }) {
+    final text = msg.text;
+    final safeStart = rangeStart.clamp(0, text.length);
+    final safeEnd = rangeEnd.clamp(safeStart, text.length);
+    final spanKey = (
+      msg.peerId,
+      msg.msgId,
+      text,
+      msg.editDate,
+      msg.entities.length,
+      forPreview,
+      widget.searchHighlight,
+      config.fontMode,
+      config.messageFontSize,
+      isOut,
+      baseColor.toARGB32(),
+      p.accent.toARGB32(),
+      _hoveredLinkEntityIndex,
+      _spoilerGeneration,
+      widget.store.coreSettings.powerSavingFlags,
+    );
+    if (_spanCacheKey != spanKey) {
+      _cachedSliceSpans.clear();
+      _disposeRecognizers();
+      _spanCacheKey = spanKey;
+    }
+    final sliceKey = '$safeStart:$safeEnd';
+    final cachedSpan = _cachedSliceSpans[sliceKey];
+    if (cachedSpan != null) {
+      return cachedSpan;
+    }
+    final defaultFamily = ExteraTypography.fontFamily(config.fontMode);
+    final cuts = <int>{safeStart, safeEnd};
+
+    for (final e in msg.entities) {
+      final start = e.offset.clamp(safeStart, safeEnd);
+      final end = (e.offset + e.length).clamp(safeStart, safeEnd);
+      if (end > start) {
+        cuts.add(start);
+        cuts.add(end);
+      }
+    }
+
+    final highlightRanges = <({int start, int end})>[];
+    final query = widget.searchHighlight.trim();
+    if (query.isNotEmpty) {
+      final lowerSlice = text.substring(safeStart, safeEnd).toLowerCase();
+      final lowerQuery = query.toLowerCase();
+      var searchFrom = 0;
+      while (searchFrom < lowerSlice.length) {
+        final matchIdx = lowerSlice.indexOf(lowerQuery, searchFrom);
+        if (matchIdx < 0) {
+          break;
+        }
+        final absStart = safeStart + matchIdx;
+        final absEnd = absStart + lowerQuery.length;
+        highlightRanges.add((start: absStart, end: absEnd));
+        cuts.add(absStart);
+        cuts.add(absEnd);
+        searchFrom = matchIdx + lowerQuery.length;
+      }
+    }
+
+    final sortedCuts = cuts.toList()..sort();
+    final spans = <InlineSpan>[];
+
+    for (var i = 0; i < sortedCuts.length - 1; i++) {
+      final start = sortedCuts[i];
+      final end = sortedCuts[i + 1];
+      if (end <= start) {
+        continue;
+      }
+
+      var weight = FontWeight.normal;
+      var fontStyle = FontStyle.normal;
+      final decorations = <TextDecoration>[];
+      var color = baseColor;
+      String? fontFamily;
+      double? fontSize;
+      double? height;
+      Color? bgColor;
+      int? spoilerId;
+      var hiddenSpoiler = false;
+      int? customEmojiDocId;
+      int? linkEntityIndex;
+      String linkTarget = '';
+      String interactiveKind = '';
+      String interactiveToken = '';
+
+      for (var ei = 0; ei < msg.entities.length; ei++) {
+        final e = msg.entities[ei];
+        if (e.offset <= start && (e.offset + e.length) >= end) {
+          switch (e.type) {
+            case 'custom_emoji':
+              customEmojiDocId = int.tryParse(e.data) ?? 0;
+              break;
+            case 'bold':
+              weight = FontWeight.w700;
+              break;
+            case 'italic':
+              fontStyle = FontStyle.italic;
+              break;
+            case 'underline':
+              decorations.add(TextDecoration.underline);
+              break;
+            case 'strike':
+              decorations.add(TextDecoration.lineThrough);
+              break;
+            case 'code':
+              fontFamily = ExteraTypography.monoFamily;
+              fontSize = (config.messageFontSize - 0.8).clamp(11.0, 18.0);
+              bgColor = baseColor.withValues(alpha: 0.12);
+              break;
+            case 'pre':
+              fontFamily = ExteraTypography.monoFamily;
+              fontSize = (config.messageFontSize - 1.0).clamp(11.0, 18.0);
+              height = 1.42;
+              bgColor = baseColor.withValues(alpha: 0.14);
+              break;
+            case 'url':
+            case 'custom_url':
+            case 'text_url':
+              color = isOut ? const Color(0xFFBFE6FF) : p.accent;
+              linkEntityIndex = ei;
+              final eStart = e.offset.clamp(0, text.length);
+              final eEnd = (e.offset + e.length).clamp(eStart, text.length);
+              linkTarget =
+                  e.data.isNotEmpty ? e.data : text.substring(eStart, eEnd);
+              break;
+            case 'mention':
+            case 'hashtag':
+            case 'bot_command':
+              color = isOut ? const Color(0xFFBFE6FF) : p.accent;
+              linkEntityIndex = ei;
+              interactiveKind = e.type;
+              final eStart = e.offset.clamp(0, text.length);
+              final eEnd = (e.offset + e.length).clamp(eStart, text.length);
+              interactiveToken = text.substring(eStart, eEnd).trim();
+              break;
+            case 'cashtag':
+            case 'email':
+            case 'phone':
+              color = isOut ? const Color(0xFFBFE6FF) : p.accent;
+              break;
+            case 'spoiler':
+              spoilerId = ei;
+              if (!_revealedSpoilers.contains(ei)) {
+                hiddenSpoiler = true;
+                bgColor = baseColor.withValues(alpha: 0.25);
+                color = Colors.transparent;
+              }
+              break;
+          }
+        }
+      }
+
+      if (!hiddenSpoiler &&
+          linkEntityIndex != null &&
+          !forPreview &&
+          _hoveredLinkEntityIndex == linkEntityIndex) {
+        decorations.add(TextDecoration.underline);
+      }
+
+      if (!hiddenSpoiler && highlightRanges.isNotEmpty) {
+        for (final r in highlightRanges) {
+          if (r.start <= start && r.end >= end) {
+            bgColor = p.accent.withValues(alpha: 0.35);
+            break;
+          }
+        }
+      }
+
+      TapGestureRecognizer? recognizer;
+      if (!forPreview) {
+        if (spoilerId != null && hiddenSpoiler) {
+          final capturedId = spoilerId;
+          recognizer = TapGestureRecognizer()
+            ..onTap = () {
+              setState(() {
+                _revealedSpoilers.add(capturedId);
+                _spoilerGeneration++;
+              });
+            };
+          _textRecognizers.add(recognizer);
+        } else if (linkEntityIndex != null && interactiveKind.isNotEmpty) {
+          final kind = interactiveKind;
+          final token = interactiveToken;
+          recognizer = TapGestureRecognizer()
+            ..onTap = () {
+              if (token.isEmpty) {
+                return;
+              }
+              if (kind == 'mention') {
+                widget.store.resolveUsername(token);
+              } else if (kind == 'hashtag') {
+                widget.store.openSearchWithQuery(token);
+              } else if (kind == 'bot_command') {
+                widget.store.sendText(token);
+              }
+            };
+          _textRecognizers.add(recognizer);
+        } else if (linkEntityIndex != null) {
+          final capturedUrl = linkTarget;
+          recognizer = TapGestureRecognizer()
+            ..onTap = () => _handleUrlTap(capturedUrl);
+          _textRecognizers.add(recognizer);
+        } else if (spoilerId != null) {
+          final capturedId = spoilerId;
+          recognizer = TapGestureRecognizer()
+            ..onTap = () {
+              setState(() {
+                _revealedSpoilers.remove(capturedId);
+                _spoilerGeneration++;
+              });
+            };
+          _textRecognizers.add(recognizer);
+        }
+      }
+
+      final activeLinkIdx =
+          (!forPreview && !hiddenSpoiler) ? linkEntityIndex : null;
+
+      if (customEmojiDocId != null && customEmojiDocId > 0 && !hiddenSpoiler) {
+        final ceSize = (config.messageFontSize * 1.32).clamp(16.0, 28.0);
+        spans.add(
+          WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: BubbleCustomEmojiInline(
+              store: widget.store,
+              docId: customEmojiDocId,
+              fallbackText: text.substring(start, end),
+              size: ceSize,
+              animate: !forPreview &&
+                  widget.store.coreSettings.isAnimationEnabled(
+                    PowerSavingBits.emojiChat,
+                  ),
+              style: TextStyle(
+                fontSize: fontSize ?? config.messageFontSize,
+                fontFamily: fontFamily ?? defaultFamily,
+                fontFamilyFallback: ExteraTypography.fallbackChain,
+                color: color,
+              ),
+            ),
+          ),
+        );
+        continue;
+      }
+
+      if (hiddenSpoiler && spoilerId != null && !forPreview) {
+        final capturedId = spoilerId;
+        spans.add(
+          WidgetSpan(
+            alignment: PlaceholderAlignment.baseline,
+            baseline: TextBaseline.alphabetic,
+            child: BubbleSpoilerParticlesBox(
+              text: text.substring(start, end),
+              style: TextStyle(
+                fontWeight: weight,
+                fontStyle: fontStyle,
+                color: baseColor,
+                fontSize: fontSize ?? config.messageFontSize,
+                height: height ?? 1.27,
+                fontFamily: fontFamily ?? defaultFamily,
+                fontFamilyFallback: ExteraTypography.fallbackChain,
+              ),
+              particleColor: baseColor.withValues(alpha: 0.72),
+              animate: widget.store.coreSettings.isAnimationEnabled(
+                PowerSavingBits.chatSpoiler,
+              ),
+              onReveal: () {
+                setState(() {
+                  _revealedSpoilers.add(capturedId);
+                  _spoilerGeneration++;
+                });
+              },
+            ),
+          ),
+        );
+        continue;
+      }
+
+      spans.add(
+        TextSpan(
+          text: text.substring(start, end),
+          recognizer: recognizer,
+          mouseCursor: activeLinkIdx != null ? SystemMouseCursors.click : null,
+          onEnter: activeLinkIdx != null
+              ? (_) {
+                  if (_hoveredLinkEntityIndex != activeLinkIdx) {
+                    setState(() => _hoveredLinkEntityIndex = activeLinkIdx);
+                  }
+                }
+              : null,
+          onExit: activeLinkIdx != null
+              ? (_) {
+                  if (_hoveredLinkEntityIndex == activeLinkIdx) {
+                    setState(() => _hoveredLinkEntityIndex = null);
+                  }
+                }
+              : null,
+          style: TextStyle(
+            fontWeight: weight,
+            fontStyle: fontStyle,
+            decoration: decorations.isEmpty
+                ? null
+                : TextDecoration.combine(decorations),
+            color: color,
+            fontSize: fontSize,
+            height: height,
+            fontFamily: fontFamily ?? defaultFamily,
+            fontFamilyFallback: ExteraTypography.fallbackChain,
+            backgroundColor: bgColor,
+          ),
+        ),
+      );
+    }
+
+    final builtSpan = TextSpan(children: spans);
+    _cachedSliceSpans[sliceKey] = builtSpan;
+    return builtSpan;
+  }
+
+  void _handleUrlTap(String rawUrl) {
+    final trimmed = rawUrl.trim();
+    if (trimmed.isEmpty) {
+      return;
+    }
+    final uri = Uri.tryParse(trimmed);
+    if (uri != null) {
+      if (uri.scheme == 'tg' && uri.host == 'resolve') {
+        final domain = uri.queryParameters['domain']?.trim() ?? '';
+        if (domain.isNotEmpty && uri.queryParameters['post'] == null) {
+          widget.store.resolveUsername('@$domain');
+          return;
+        }
+      }
+      final host = uri.host.toLowerCase();
+      if (host == 't.me' || host == 'telegram.me') {
+        final segs = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+        const reserved = <String>{
+          'joinchat',
+          'addstickers',
+          'addemoji',
+          'addtheme',
+          'addlist',
+          's',
+          'c',
+          'iv',
+          'share',
+          'proxy',
+          'socks',
+          'bg',
+          'login',
+          'contact',
+        };
+        if (segs.length == 1 &&
+            !segs.first.startsWith('+') &&
+            !reserved.contains(segs.first.toLowerCase())) {
+          widget.store.resolveUsername('@${segs.first}');
+          return;
+        }
+      }
+    }
+    unawaited(
+      openExternalUrl(trimmed).then((ok) {
+        if (!ok) {
+          Clipboard.setData(ClipboardData(text: trimmed));
+          widget.store.showToast('Link copied');
+        }
+      }),
+    );
+  }
+
+  List<_MessageSegment> _getOrSegmentMessage(ChatMessage msg) {
+    if (_segPeerId == msg.peerId &&
+        _segMsgId == msg.msgId &&
+        _segText == msg.text &&
+        _segEditDate == msg.editDate &&
+        _segEntitiesLen == msg.entities.length) {
+      return _cachedSegments;
+    }
+    _segPeerId = msg.peerId;
+    _segMsgId = msg.msgId;
+    _segText = msg.text;
+    _segEditDate = msg.editDate;
+    _segEntitiesLen = msg.entities.length;
+    _cachedSegments = _segmentMessage(msg);
+    return _cachedSegments;
+  }
+
+  static bool _isPureCustomEmoji(ChatMessage msg) {
+    if (msg.entities.isEmpty || msg.entities.length > 3) {
+      return false;
+    }
+    var coveredLen = 0;
+    for (final e in msg.entities) {
+      if (e.type != 'custom_emoji' || (int.tryParse(e.data) ?? 0) <= 0) {
+        return false;
+      }
+      coveredLen += e.length;
+    }
+    final nonSpace = msg.text.replaceAll(RegExp(r'\s+'), '');
+    return nonSpace.length <= coveredLen;
+  }
+
+  Widget _buildCustomEmojiBlock(
+    ChatMessage msg,
+    ExteraPalette p,
+    ExteraConfig config, {
+    required bool showSenderName,
+  }) {
+    final isOut = msg.isOut;
+    final count = msg.entities.length.clamp(1, 3);
+    final emojiSize = switch (count) {
+      1 => 48.0,
+      2 => 40.0,
+      _ => 34.0,
+    };
+    final animateCe = widget.store.coreSettings
+        .isAnimationEnabled(PowerSavingBits.emojiChat);
+    return SelectionContainer.disabled(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment:
+            isOut ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+        children: <Widget>[
+          if (showSenderName)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4, left: 4, right: 4),
+              child: Text(
+                msg.fromName,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: ExteraTokens.peerColor(msg.fromColorIndex),
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  fontFamily: ExteraTypography.fontFamily(config.fontMode),
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+            ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+            child: Wrap(
+              spacing: 4,
+              children: <Widget>[
+                for (final e in msg.entities)
+                  AnimatedCustomEmoji(
+                    store: widget.store,
+                    docId: int.tryParse(e.data) ?? 0,
+                    fallbackEmoji: (e.offset >= 0 &&
+                            e.offset + e.length <= msg.text.length)
+                        ? msg.text.substring(e.offset, e.offset + e.length)
+                        : '',
+                    size: emojiSize,
+                    animate: animateCe,
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 3),
+          BubbleMediaTimePill(
+            message: msg,
+            config: config,
+            store: widget.store,
+            forPreview: false,
+          ),
+        ],
+      ),
+    );
+  }
+
+  static bool _isPureLargeEmoji(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty || trimmed.length > 36) {
+      return false;
+    }
+    var count = 0;
+    for (final cluster in trimmed.characters) {
+      if (cluster.trim().isEmpty) {
+        continue;
+      }
+      final key = normalizeAppleEmojiKey(cluster);
+      if (kAppleEmojiIndex.containsKey(key)) {
+        count++;
+        if (count > 3) {
+          return false;
+        }
+        continue;
+      }
+      final hasEmojiRune = cluster.runes.any(
+        (r) =>
+            (r >= 0x1F300 && r <= 0x1FAFF) ||
+            (r >= 0x2600 && r <= 0x27BF),
+      );
+      if (!hasEmojiRune) {
+        return false;
+      }
+      count++;
+      if (count > 3) {
+        return false;
+      }
+    }
+    return count >= 1 && count <= 3;
+  }
+
+  Widget _buildLargeEmojiBlock(
+    ChatMessage msg,
+    ExteraPalette p,
+    ExteraConfig config, {
+    required bool showSenderName,
+  }) {
+    final isOut = msg.isOut;
+    final clusters = msg.text
+        .trim()
+        .characters
+        .where((c) => c.trim().isNotEmpty)
+        .toList(growable: false);
+    final count = clusters.length.clamp(1, 3);
+    final emojiSize = switch (count) {
+      1 => 44.0,
+      2 => 38.0,
+      _ => 32.0,
+    };
+    return SelectionContainer.disabled(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment:
+            isOut ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+        children: <Widget>[
+          if (showSenderName)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4, left: 4, right: 4),
+              child: Text(
+                msg.fromName,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: ExteraTokens.peerColor(msg.fromColorIndex),
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  fontFamily: ExteraTypography.fontFamily(config.fontMode),
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+            ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+            child: Wrap(
+              spacing: 4,
+              children: <Widget>[
+                for (final c in clusters)
+                  AppleEmojiGlyph(
+                    emoji: c,
+                    size: emojiSize,
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 3),
+          BubbleMediaTimePill(
+            message: msg,
+            config: config,
+            store: widget.store,
+            forPreview: false,
+          ),
+        ],
+      ),
+    );
+  }
+}

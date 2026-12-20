@@ -1,0 +1,1607 @@
+import 'dart:async';
+import 'dart:collection';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
+
+import '../bridge/native_bridge.dart';
+import '../kit/extera_kit.dart';
+import '../models/chat_models.dart';
+import '../theme/extera_theme.dart';
+import '../utils/url_launcher.dart';
+import 'extera_config.dart';
+
+part 'store/store_dialogs.dart';
+part 'store/store_messages.dart';
+part 'store/store_media.dart';
+part 'store/store_settings.dart';
+part 'store/store_social.dart';
+part 'store/store_calls_stories.dart';
+part 'store/store_ecosystem.dart';
+
+class ChatStore extends ChangeNotifier {
+  ChatStore(this.bridge)
+      : _config = ExteraConfig.loadSync(),
+        dialogsWidthNotifier = ValueNotifier<double>(310.0) {
+    dialogsWidthNotifier.value = _config.dialogsWidth;
+    ExteraSectionHeader.separatedHeaders = _config.sectionsSeparatedHeaders;
+    if (ExteraPalette.of(_config.themeMode).isDark) {
+      _lastDarkTheme = _config.themeMode;
+    }
+    _jsonSub = bridge.jsonStream.listen(_onJsonEvent);
+    _mediaSub = bridge.mediaStream.listen(_onMediaEvent);
+    _rebuildRegexCache();
+    _syncAyuSettingsToBridge();
+    bridge.requestInitialState();
+    bridge.getAyuStats();
+  }
+
+  static const int _maxAvatarCache = 300;
+  static const int _maxPhotoCache = 60;
+
+  // Coarse slice ticks avoid rebuilding the root MaterialApp and sibling panes.
+  final ValueNotifier<int> shellTick = ValueNotifier<int>(0);
+  final ValueNotifier<int> dialogsTick = ValueNotifier<int>(0);
+  final ValueNotifier<int> messagesTick = ValueNotifier<int>(0);
+  final ValueNotifier<int> composerTick = ValueNotifier<int>(0);
+  final ValueNotifier<int> peerInfoTick = ValueNotifier<int>(0);
+  final ValueNotifier<double> dialogsWidthNotifier;
+  final ValueNotifier<VoiceRecordState> voiceRecordNotifier =
+      ValueNotifier<VoiceRecordState>(const VoiceRecordState.idle());
+  final ValueNotifier<VoicePlaybackState?> voicePlaybackNotifier =
+      ValueNotifier<VoicePlaybackState?>(null);
+
+  final List<int> _mruPeers = <int>[];
+  List<int> get mruPeers => List<int>.unmodifiable(_mruPeers);
+  final ValueNotifier<int> focusDialogsSearchTick = ValueNotifier<int>(0);
+  final ValueNotifier<int> clearDialogSearchTick = ValueNotifier<int>(0);
+  final ValueNotifier<int> closeEmojiPickerTick = ValueNotifier<int>(0);
+  final ValueNotifier<bool> emojiPickerOpenNotifier =
+      ValueNotifier<bool>(false);
+  final ValueNotifier<({int peerId, int msgId, int seq})> jumpReadyNotifier =
+      ValueNotifier<({int peerId, int msgId, int seq})>(
+          (peerId: 0, msgId: 0, seq: 0));
+  final ValueNotifier<({String query, int seq})> openSearchQueryNotifier =
+      ValueNotifier<({String query, int seq})>((query: '', seq: 0));
+
+  final Map<int, ValueNotifier<int>> _avatarNotifiers =
+      <int, ValueNotifier<int>>{};
+  final Map<String, ValueNotifier<int>> _photoNotifiers =
+      <String, ValueNotifier<int>>{};
+  final Map<String, ValueNotifier<int>> _docThumbNotifiers =
+      <String, ValueNotifier<int>>{};
+  final Map<int, ValueNotifier<int>> _docThumbByIdNotifiers =
+      <int, ValueNotifier<int>>{};
+  final Map<int, ValueNotifier<int>> _customEmojiImageNotifiers =
+      <int, ValueNotifier<int>>{};
+  final Map<String, ValueNotifier<int>> _streamImageNotifiers =
+      <String, ValueNotifier<int>>{};
+  final Map<String, ValueNotifier<int>> _storyMediaNotifiers =
+      <String, ValueNotifier<int>>{};
+  final Map<int, ValueNotifier<String>> _typingNotifiers =
+      <int, ValueNotifier<String>>{};
+  final Map<int, ValueNotifier<({bool isOnline, String onlineText})>>
+      _onlineNotifiers =
+      <int, ValueNotifier<({bool isOnline, String onlineText})>>{};
+
+  ValueListenable<int> avatarNotifier(int peerId) =>
+      _avatarNotifiers.putIfAbsent(peerId, () => ValueNotifier<int>(0));
+
+  ValueListenable<int> photoNotifier(int peerId, int msgId) =>
+      _photoNotifiers.putIfAbsent('$peerId:$msgId', () => ValueNotifier<int>(0));
+
+  ValueListenable<int> docThumbNotifier(int peerId, int msgId) =>
+      _docThumbNotifiers.putIfAbsent(
+          '$peerId:$msgId', () => ValueNotifier<int>(0));
+
+  ValueListenable<int> docThumbByIdNotifier(int docId) =>
+      _docThumbByIdNotifiers.putIfAbsent(docId, () => ValueNotifier<int>(0));
+
+  ValueListenable<int> customEmojiNotifier(int docId) =>
+      _customEmojiImageNotifiers.putIfAbsent(docId, () => ValueNotifier<int>(0));
+
+  ValueListenable<int> streamFrameNotifier(String streamKey) =>
+      _streamImageNotifiers.putIfAbsent(streamKey, () => ValueNotifier<int>(0));
+
+  ValueListenable<int> storyMediaNotifier(int peerId, int storyId) =>
+      _storyMediaNotifiers.putIfAbsent(
+          '$peerId:$storyId', () => ValueNotifier<int>(0));
+
+  ValueListenable<String> typingNotifier(int peerId) =>
+      _typingNotifiers.putIfAbsent(
+          peerId, () => ValueNotifier<String>(_peerTyping[peerId] ?? ''));
+
+  ValueListenable<({bool isOnline, String onlineText})> onlineNotifier(
+          int peerId) =>
+      _onlineNotifiers.putIfAbsent(
+        peerId,
+        () => ValueNotifier<({bool isOnline, String onlineText})>((
+          isOnline: _peerOnline[peerId] ?? false,
+          onlineText: _peerOnlineText[peerId] ?? '',
+        )),
+      );
+
+  final NativeBridge bridge;
+  StreamSubscription<BridgeJsonEvent>? _jsonSub;
+  StreamSubscription<BridgeMediaEvent>? _mediaSub;
+  Timer? _saveTimer;
+
+  ExteraConfig _config;
+  ExteraConfig get config => _config;
+  ExteraThemeMode get lastDarkTheme => _lastDarkTheme;
+  ExteraThemeMode _lastDarkTheme = ExteraThemeMode.darkBlue;
+
+  ExteraPalette get palette => ExteraPalette.of(
+        _config.themeMode,
+        monetSeedIndex: _config.monetSeedIndex,
+      );
+
+  SessionState _session = const SessionState.initial();
+  SessionState get session => _session;
+
+  CoreSettingsState _coreSettings = const CoreSettingsState.defaults();
+  CoreSettingsState get coreSettings => _coreSettings;
+
+  List<FolderItem> _folders = const <FolderItem>[];
+  List<FolderItem> get folders => _folders;
+
+  bool _hasArchive = false;
+  bool get hasArchive => _hasArchive;
+
+  int _archiveUnreadCount = 0;
+  int get archiveUnreadCount => _archiveUnreadCount;
+
+  int _archiveUnmutedCount = 0;
+  int get archiveUnmutedCount => _archiveUnmutedCount;
+
+  int _activeFolderKind = 0;
+  int get activeFolderKind => _activeFolderKind;
+
+  int _activeFilterId = 0;
+  int get activeFilterId => _activeFilterId;
+
+  String _dialogSearch = '';
+  String get dialogSearch => _dialogSearch;
+
+  List<DialogItem> _dialogs = const <DialogItem>[];
+  List<DialogItem> get dialogs => _dialogs;
+
+  int _activePeerId = 0;
+  int get activePeerId => _activePeerId;
+
+  int _activeForumPeerId = 0;
+  int get activeForumPeerId => _activeForumPeerId;
+
+  int _activeTopicRootId = 0;
+  int get activeTopicRootId => _activeTopicRootId;
+
+  String _activeTopicTitle = '';
+  String get activeTopicTitle => _activeTopicTitle;
+
+  int _activeTopicColorId = 0;
+  int get activeTopicColorId => _activeTopicColorId;
+
+  final Map<int, List<ForumTopicItem>> _forumTopics =
+      <int, List<ForumTopicItem>>{};
+  List<ForumTopicItem> forumTopicsFor(int peerId) =>
+      _forumTopics[peerId] ?? const <ForumTopicItem>[];
+
+  List<ChatMessage> _messages = const <ChatMessage>[];
+  List<ChatMessage> get messages => _messages;
+
+  bool _hasMoreOlder = false;
+  bool get hasMoreOlder => _hasMoreOlder;
+
+  bool _hasMoreNewer = false;
+  bool get hasMoreNewer => _hasMoreNewer;
+
+  List<List<String>> _replyKeyboard = const <List<String>>[];
+  List<List<String>> get replyKeyboard => _replyKeyboard;
+
+  final Map<int, List<ChatMessage>> _pinnedMessagesByPeer =
+      <int, List<ChatMessage>>{};
+  List<ChatMessage> pinnedMessagesFor(int peerId) =>
+      _pinnedMessagesByPeer[peerId] ?? const <ChatMessage>[];
+
+  PeerInfo? _peerInfo;
+  PeerInfo? get peerInfo => _peerInfo;
+
+  ChatMessage? _replyingTo;
+  ChatMessage? get replyingTo => _replyingTo;
+
+  ChatMessage? _editingMessage;
+  ChatMessage? get editingMessage => _editingMessage;
+
+  VoicePlaybackState? _voicePlayback;
+  VoicePlaybackState? get voicePlayback => _voicePlayback;
+
+  final Map<int, bool> _peerOnline = <int, bool>{};
+  final Map<int, String> _peerOnlineText = <int, String>{};
+  final Map<int, String> _peerTyping = <int, String>{};
+
+  bool isPeerOnline(int peerId, {bool fallback = false}) =>
+      _peerOnline[peerId] ?? fallback;
+
+  String onlineTextFor(int peerId, {String fallback = ''}) =>
+      _peerOnlineText[peerId] ?? fallback;
+
+  String typingFor(int peerId, {String fallback = ''}) =>
+      _peerTyping[peerId] ?? fallback;
+
+  List<GlobalSearchPeer> _globalSearchResults = const <GlobalSearchPeer>[];
+  List<GlobalSearchPeer> get globalSearchResults => _globalSearchResults;
+
+  List<ChatMessage> _chatSearchResults = const <ChatMessage>[];
+  List<ChatMessage> get chatSearchResults => _chatSearchResults;
+
+  final Map<String, List<ChatMessage>> _sharedMedia =
+      <String, List<ChatMessage>>{};
+  List<ChatMessage> sharedMediaFor(int peerId, String kind) =>
+      _sharedMedia['$peerId:$kind'] ?? const <ChatMessage>[];
+
+  String? _toastMessage;
+  String? get toastMessage => _toastMessage;
+  Timer? _toastTimer;
+  Timer? _globalSearchTimer;
+  DateTime? _lastTypingSent;
+  int _nextPickReqId = 1;
+
+  final List<String> _pendingAttachments = <String>[];
+  List<String> get pendingAttachments =>
+      List<String>.unmodifiable(_pendingAttachments);
+
+  bool _dragHoverActive = false;
+  bool get dragHoverActive => _dragHoverActive;
+
+  bool _infoPanelOpen = false;
+  bool get infoPanelOpen => _infoPanelOpen;
+
+  bool _drawerOpen = false;
+  bool get drawerOpen => _drawerOpen;
+
+  bool _inChatSearchOpen = false;
+  bool get inChatSearchOpen => _inChatSearchOpen;
+
+  String _inChatSearchQuery = '';
+  String get inChatSearchQuery => _inChatSearchQuery;
+
+  final LinkedHashMap<int, Uint8List> _avatarBytes =
+      LinkedHashMap<int, Uint8List>();
+  final Set<int> _requestedAvatars = <int>{};
+
+  final LinkedHashMap<String, Uint8List> _photoBytes =
+      LinkedHashMap<String, Uint8List>();
+  final Set<String> _requestedThumbPhotos = <String>{};
+  final Set<String> _requestedFullPhotos = <String>{};
+
+  final LinkedHashMap<String, Uint8List> _docThumbBytes =
+      LinkedHashMap<String, Uint8List>();
+  final Set<String> _requestedDocThumbs = <String>{};
+
+  final LinkedHashMap<int, Uint8List> _docIdThumbs =
+      LinkedHashMap<int, Uint8List>();
+  final Set<int> _requestedDocIds = <int>{};
+
+  final LinkedHashMap<int, Uint8List> _customEmojiPngs =
+      LinkedHashMap<int, Uint8List>();
+  final LinkedHashMap<int, ui.Image> _customEmojiFrames =
+      LinkedHashMap<int, ui.Image>();
+  final Set<int> _decodingCustomEmojiFrames = <int>{};
+  final Set<int> _requestedCustomEmojis = <int>{};
+  bool _disposed = false;
+
+  final Map<String, ui.Image> _streamFrames = <String, ui.Image>{};
+  final Map<String, int> _streamRefCounts = <String, int>{};
+  final Set<String> _decodingStreamFrames = <String>{};
+
+  List<StickerSetItem> _stickerSets = const <StickerSetItem>[];
+  List<StickerSetItem> get stickerSets => _stickerSets;
+
+  List<SavedGifItem> _savedGifs = const <SavedGifItem>[];
+  List<SavedGifItem> get savedGifs => _savedGifs;
+
+  List<CustomEmojiSetItem> _customEmojiSets = const <CustomEmojiSetItem>[];
+  List<CustomEmojiSetItem> get customEmojiSets => _customEmojiSets;
+
+  List<String> _gifTrendingEmojis = const <String>[
+    '👍',
+    '😘',
+    '😍',
+    '😡',
+    '🥳',
+    '😂',
+    '😮',
+    '🙄',
+    '😎',
+    '👎',
+  ];
+  List<String> get gifTrendingEmojis => _gifTrendingEmojis;
+
+  String _gifSearchQuery = '';
+  String get gifSearchQuery => _gifSearchQuery;
+  String _gifSearchQueryId = '';
+  String get gifSearchQueryId => _gifSearchQueryId;
+  String _gifSearchNextOffset = '';
+  String get gifSearchNextOffset => _gifSearchNextOffset;
+  bool _gifSearchLoading = false;
+  bool get gifSearchLoading => _gifSearchLoading;
+  bool _gifSearchAppending = false;
+  List<InlineGifResultItem> _gifSearchResults = const <InlineGifResultItem>[];
+  List<InlineGifResultItem> get gifSearchResults => _gifSearchResults;
+
+  VoiceRecordState _voiceRecord = const VoiceRecordState.idle();
+  VoiceRecordState get voiceRecord => _voiceRecord;
+
+  List<ChatFolderDetail> _foldersDetail = const <ChatFolderDetail>[];
+  List<ChatFolderDetail> get foldersDetail => _foldersDetail;
+
+  List<ContactPeerItem> _contacts = const <ContactPeerItem>[];
+  List<ContactPeerItem> get contacts => _contacts;
+
+  List<SessionEntryItem> _sessions = const <SessionEntryItem>[];
+  List<SessionEntryItem> get sessions => _sessions;
+
+  List<BlockedPeerItem> _blockedPeers = const <BlockedPeerItem>[];
+  List<BlockedPeerItem> get blockedPeers => _blockedPeers;
+
+  int _blockedTotal = 0;
+  int get blockedTotal =>
+      _blockedTotal > _blockedPeers.length ? _blockedTotal : _blockedPeers.length;
+
+  PrivacyTtlState _privacyTtl = const PrivacyTtlState.defaults();
+  PrivacyTtlState get privacyTtl => _privacyTtl;
+
+  ProxiesState _proxies = const ProxiesState.initial();
+  ProxiesState get proxies => _proxies;
+
+  List<AccountEntryItem> _accounts = const <AccountEntryItem>[];
+  List<AccountEntryItem> get accounts => _accounts;
+
+  CallStateInfo _callState = const CallStateInfo.inactive();
+  CallStateInfo get callState => _callState;
+
+  StorageStatsInfo _storageStats = const StorageStatsInfo.zero();
+  StorageStatsInfo get storageStats => _storageStats;
+
+  List<LanguageItem> _languages = const <LanguageItem>[];
+  List<LanguageItem> get languages => _languages;
+
+  String _currentLanguageId = 'en';
+  String get currentLanguageId => _currentLanguageId;
+
+  NotificationsState _notificationsState = const NotificationsState.defaults();
+  NotificationsState get notificationsState => _notificationsState;
+
+  List<ExperimentalOptionItem> _experimentalOptions =
+      const <ExperimentalOptionItem>[];
+  List<ExperimentalOptionItem> get experimentalOptions => _experimentalOptions;
+
+  bool _experimentalChanged = false;
+  bool get experimentalChanged => _experimentalChanged;
+
+  Map<String, PrivacyRuleState> _privacyRules =
+      const <String, PrivacyRuleState>{};
+  Map<String, PrivacyRuleState> get privacyRules => _privacyRules;
+  PrivacyRuleState privacyRuleFor(String key) =>
+      _privacyRules[key] ?? PrivacyRuleState.defaultFor(key);
+
+  CloudPasswordInfo _cloudPassword = const CloudPasswordInfo.initial();
+  CloudPasswordInfo get cloudPassword => _cloudPassword;
+
+  CloudPasswordResult? _lastCloudPasswordResult;
+  CloudPasswordResult? get lastCloudPasswordResult => _lastCloudPasswordResult;
+  int _cloudPasswordResultSeq = 0;
+
+  LocalPasscodeState _passcodeState = const LocalPasscodeState.initial();
+  LocalPasscodeState get passcodeState => _passcodeState;
+
+  PasscodeResult? _lastPasscodeResult;
+  PasscodeResult? get lastPasscodeResult => _lastPasscodeResult;
+  int _passcodeResultSeq = 0;
+
+  NativeAuthState _nativeAuth = const NativeAuthState.initial();
+  NativeAuthState get nativeAuth => _nativeAuth;
+
+  bool _addingAccount = false;
+  bool get addingAccount => _addingAccount;
+
+  StickerManagerState _stickerManager = const StickerManagerState.empty();
+  StickerManagerState get stickerManager => _stickerManager;
+
+  String? _lastAddContactError;
+  String? get lastAddContactError => _lastAddContactError;
+  int _addContactSeq = 0;
+  int get addContactSeq => _addContactSeq;
+  bool _lastAddContactOk = false;
+  bool get lastAddContactOk => _lastAddContactOk;
+
+  String _activeDraftText = '';
+  String get activeDraftText => _activeDraftText;
+
+  int _activeDraftReplyId = 0;
+  int get activeDraftReplyId => _activeDraftReplyId;
+
+  int _draftSyncSeq = 0;
+  int get draftSyncSeq => _draftSyncSeq;
+
+  bool _draftPendingForActiveThread = false;
+  bool get draftPendingForActiveThread => _draftPendingForActiveThread;
+
+  ChatAdminState? _chatAdmin;
+  ChatAdminState? get chatAdmin => _chatAdmin;
+
+  final Map<String, List<ChatParticipantItem>> _chatParticipants =
+      <String, List<ChatParticipantItem>>{};
+  List<ChatParticipantItem> chatParticipantsFor(int peerId, String filter) =>
+      _chatParticipants['$peerId:$filter'] ?? const <ChatParticipantItem>[];
+
+  final Map<int, List<ScheduledMessageItem>> _scheduledMessages =
+      <int, List<ScheduledMessageItem>>{};
+  List<ScheduledMessageItem> scheduledFor(int peerId) =>
+      _scheduledMessages[peerId] ?? const <ScheduledMessageItem>[];
+
+  List<StorySourceItem> _storySources = const <StorySourceItem>[];
+  List<StorySourceItem> get storySources => _storySources;
+
+  final Map<int, List<StoryItem>> _peerStories = <int, List<StoryItem>>{};
+  List<StoryItem> peerStoriesFor(int peerId) =>
+      _peerStories[peerId] ?? const <StoryItem>[];
+
+  final Map<String, Uint8List> _storyMediaBytes = <String, Uint8List>{};
+  final Set<String> _requestedStoryMedia = <String>{};
+  Uint8List? storyMediaFor(int peerId, int storyId) {
+    final key = '$peerId:$storyId';
+    final hit = _storyMediaBytes[key];
+    if (hit != null) {
+      return hit;
+    }
+    if (_requestedStoryMedia.add(key)) {
+      bridge.requestStoryMedia(peerId, storyId);
+    }
+    return null;
+  }
+
+  GroupCallStateInfo _groupCallState = const GroupCallStateInfo.inactive();
+  GroupCallStateInfo get groupCallState => _groupCallState;
+
+  MediaDevicesState _mediaDevices = const MediaDevicesState.empty();
+  MediaDevicesState get mediaDevices => _mediaDevices;
+
+  PremiumStarsState _premiumStars = const PremiumStarsState.empty();
+  PremiumStarsState get premiumStars => _premiumStars;
+
+  final Map<int, List<StarGiftItem>> _starGifts = <int, List<StarGiftItem>>{};
+  List<StarGiftItem> starGiftsFor(int peerId) =>
+      _starGifts[peerId] ?? const <StarGiftItem>[];
+
+  final Map<int, BoostsState> _boostsByPeer = <int, BoostsState>{};
+  BoostsState? boostsFor(int peerId) => _boostsByPeer[peerId];
+
+  String _globalSearchTab = 'all';
+  String get globalSearchTab => _globalSearchTab;
+  String _globalSearchQuery = '';
+  String get globalSearchQuery => _globalSearchQuery;
+  List<GlobalSearchMessageItem> _globalSearchTabbedItems =
+      const <GlobalSearchMessageItem>[];
+  List<GlobalSearchMessageItem> get globalSearchTabbedItems =>
+      _globalSearchTabbedItems;
+  bool _globalSearchLoading = false;
+  bool get globalSearchLoading => _globalSearchLoading;
+  bool _globalSearchHasMore = false;
+  bool get globalSearchHasMore => _globalSearchHasMore;
+  int _globalSearchNextRate = 0;
+  int _globalSearchNextPeerId = 0;
+  int _globalSearchNextMsgId = 0;
+  String _globalSearchError = '';
+  String get globalSearchError => _globalSearchError;
+
+  ChatExportProgress _exportProgress = const ChatExportProgress.idle();
+  ChatExportProgress get exportProgress => _exportProgress;
+
+  final Map<String, String> _translatedMessages = <String, String>{};
+  String? translatedTextFor(int peerId, int msgId) =>
+      _translatedMessages['$peerId:$msgId'];
+
+  AyuStats _ayuStats = const AyuStats.empty();
+  AyuStats get ayuStats => _ayuStats;
+
+  final Map<String, List<EditHistoryEntry>> _editHistory =
+      <String, List<EditHistoryEntry>>{};
+  List<EditHistoryEntry> editHistoryFor(int peerId, int msgId) =>
+      _editHistory['$peerId:$msgId'] ?? const <EditHistoryEntry>[];
+
+  List<RegExp> _compiledFilters = const <RegExp>[];
+  bool _showFilteredMessages = false;
+  bool get showFilteredMessages => _showFilteredMessages;
+
+  List<ChatMessage> get visibleMessages {
+    if (_showFilteredMessages || _compiledFilters.isEmpty) {
+      return _messages;
+    }
+    return _messages.where((m) => !_matchesFilter(m)).toList(growable: false);
+  }
+
+  int get hiddenFilteredCount {
+    if (_compiledFilters.isEmpty) {
+      return 0;
+    }
+    var count = 0;
+    for (final m in _messages) {
+      if (_matchesFilter(m)) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  bool _matchesFilter(ChatMessage m) {
+    if (m.isService || m.isOut || m.text.isEmpty) {
+      return false;
+    }
+    for (final re in _compiledFilters) {
+      if (re.hasMatch(m.text)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  void _notify() {
+    dialogsTick.value++;
+    messagesTick.value++;
+    composerTick.value++;
+    peerInfoTick.value++;
+    notifyListeners();
+  }
+
+  void _notifyShell() {
+    shellTick.value++;
+    _notify();
+  }
+
+  void _notifyDialogs() {
+    dialogsTick.value++;
+    notifyListeners();
+  }
+
+  void _notifyMessages() {
+    messagesTick.value++;
+    notifyListeners();
+  }
+
+  void _notifyComposer() {
+    composerTick.value++;
+    notifyListeners();
+  }
+
+  void _notifyPeerInfo() {
+    peerInfoTick.value++;
+    notifyListeners();
+  }
+
+  void _rebuildRegexCache() {
+    final next = <RegExp>[];
+    for (final raw in _config.ayuRegexFilters) {
+      final trimmed = raw.trim();
+      if (trimmed.isEmpty) {
+        continue;
+      }
+      try {
+        next.add(RegExp(trimmed, caseSensitive: false, multiLine: true));
+      } catch (_) {}
+    }
+    _compiledFilters = List<RegExp>.unmodifiable(next);
+  }
+
+  void _syncAyuSettingsToBridge() {
+    bridge.setAyuSettings(<String, dynamic>{
+      'saveDeletedMessages': _config.ayuSaveDeletedMessages,
+      'saveDeletedMedia': _config.ayuSaveDeletedMedia,
+      'mediaCacheAuto': _config.ayuMediaCacheAuto,
+      'mediaCacheAutoGroups': _config.ayuMediaCacheAutoGroups,
+      'mediaQuotaMb': _config.ayuMediaQuotaMb,
+      'saveEditHistory': _config.ayuSaveEditHistory,
+      'ghostEnabled': _config.ayuGhostEnabled,
+      'dontReadMessages': _config.ayuDontReadMessages,
+      'readOnSendReply': _config.ayuReadOnSendReply,
+      'dontSendTyping': _config.ayuDontSendTyping,
+      'dontSendOnline': _config.ayuDontSendOnline,
+      'offlineAfterSend': _config.ayuOfflineAfterSend,
+    });
+  }
+
+  void _deferImageDispose(ui.Image? image) {
+    if (image == null) {
+      return;
+    }
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      image.dispose();
+    });
+  }
+
+  void _scheduleConfigSave() {
+    _saveTimer?.cancel();
+    _saveTimer = Timer(const Duration(milliseconds: 250), () {
+      _config.saveSync();
+    });
+  }
+
+  void _onJsonEvent(BridgeJsonEvent event) {
+    switch (event.kind) {
+      case 'session_state':
+        final next = SessionState.fromJson(event.payload);
+        if (!next.authorized) {
+          _folders = const <FolderItem>[];
+          _hasArchive = false;
+          _archiveUnreadCount = 0;
+          _archiveUnmutedCount = 0;
+          _dialogs = const <DialogItem>[];
+          _messages = const <ChatMessage>[];
+          _hasMoreOlder = false;
+          _hasMoreNewer = false;
+          _replyKeyboard = const <List<String>>[];
+          _pinnedMessagesByPeer.clear();
+          _mruPeers.clear();
+          _activePeerId = 0;
+          _peerInfo = null;
+          _replyingTo = null;
+          _editingMessage = null;
+          _voicePlayback = null;
+          _peerOnline.clear();
+          _peerOnlineText.clear();
+          _peerTyping.clear();
+          _globalSearchResults = const <GlobalSearchPeer>[];
+          _chatSearchResults = const <ChatMessage>[];
+          _sharedMedia.clear();
+          _drawerOpen = false;
+          _inChatSearchOpen = false;
+          _inChatSearchQuery = '';
+          _avatarBytes.clear();
+          _requestedAvatars.clear();
+          _photoBytes.clear();
+          _requestedThumbPhotos.clear();
+          _requestedFullPhotos.clear();
+          _docThumbBytes.clear();
+          _requestedDocThumbs.clear();
+          final staleCustomImgs = _customEmojiFrames.values.toList();
+          _customEmojiFrames.clear();
+          for (final img in staleCustomImgs) {
+            _deferImageDispose(img);
+          }
+          _customEmojiPngs.clear();
+          _requestedCustomEmojis.clear();
+          _decodingCustomEmojiFrames.clear();
+          _customEmojiSets = const <CustomEmojiSetItem>[];
+          _gifSearchQuery = '';
+          _gifSearchQueryId = '';
+          _gifSearchNextOffset = '';
+          _gifSearchLoading = false;
+          _gifSearchAppending = false;
+          _gifSearchResults = const <InlineGifResultItem>[];
+          _premiumStars = const PremiumStarsState.empty();
+          _starGifts.clear();
+          _boostsByPeer.clear();
+          _globalSearchTab = 'all';
+          _globalSearchQuery = '';
+          _globalSearchTabbedItems = const <GlobalSearchMessageItem>[];
+          _globalSearchLoading = false;
+          _globalSearchHasMore = false;
+          _globalSearchNextRate = 0;
+          _globalSearchNextPeerId = 0;
+          _globalSearchNextMsgId = 0;
+          _globalSearchError = '';
+          _exportProgress = const ChatExportProgress.idle();
+        }
+        _session = next;
+        if (next.authorized) {
+          _addingAccount = false;
+          _nativeAuth = const NativeAuthState(step: 'authorized');
+          bridge.loadPasscodeState();
+        }
+        _notifyShell();
+        break;
+      case 'core_settings':
+        _coreSettings = CoreSettingsState.fromJson(event.payload);
+        _notifyShell();
+        break;
+      case 'folders_list':
+        _activeFolderKind = event.payload['activeKind'] as int? ?? 0;
+        _activeFilterId = event.payload['activeFilterId'] as int? ?? 0;
+        _hasArchive = event.payload['hasArchive'] as bool? ?? false;
+        _archiveUnreadCount = event.payload['archiveUnreadCount'] as int? ?? 0;
+        _archiveUnmutedCount = event.payload['archiveUnmutedCount'] as int? ?? 0;
+        final raw = event.payload['folders'] as List<dynamic>? ?? const [];
+        _folders = raw
+            .map((e) => FolderItem.fromJson(e as Map<String, dynamic>))
+            .toList(growable: false);
+        _notifyShell();
+        break;
+      case 'dialogs_snapshot':
+        final raw = event.payload['dialogs'] as List<dynamic>? ?? const [];
+        _dialogs = raw
+            .map((e) => DialogItem.fromJson(e as Map<String, dynamic>))
+            .toList(growable: false);
+        _notifyDialogs();
+        break;
+      case 'chat_activated':
+        final nextPeerId =
+            int.tryParse(event.payload['peerId'] as String? ?? '0') ?? 0;
+        final nextTopicId =
+            int.tryParse(event.payload['topicRootId'] as String? ?? '0') ?? 0;
+        if (nextPeerId != 0) {
+          _mruPeers.remove(nextPeerId);
+          _mruPeers.insert(0, nextPeerId);
+          if (_mruPeers.length > 32) {
+            _mruPeers.removeLast();
+          }
+          _activePeerId = nextPeerId;
+          _activeTopicRootId = nextTopicId;
+          _activeTopicTitle = '';
+          _activeTopicColorId = 0;
+          _messages = const <ChatMessage>[];
+          _hasMoreOlder = false;
+          _hasMoreNewer = false;
+          _replyKeyboard = const <List<String>>[];
+          _replyingTo = null;
+          _editingMessage = null;
+          _activeDraftText = '';
+          _activeDraftReplyId = 0;
+          _draftPendingForActiveThread = true;
+          _pendingAttachments.clear();
+          _lastTypingSent = null;
+          _peerInfo = null;
+          _inChatSearchOpen = false;
+          _inChatSearchQuery = '';
+          _chatSearchResults = const <ChatMessage>[];
+          _notify();
+        }
+        break;
+      case 'history_slice':
+        final peerId =
+            int.tryParse(event.payload['peerId'] as String? ?? '0') ?? 0;
+        if (peerId != _activePeerId) {
+          return;
+        }
+        _activeTopicRootId =
+            int.tryParse(event.payload['topicRootId'] as String? ?? '0') ?? 0;
+        _activeTopicTitle = event.payload['topicTitle'] as String? ?? '';
+        _activeTopicColorId = event.payload['topicColorId'] as int? ?? 0;
+        _activeDraftText = event.payload['draftText'] as String? ?? '';
+        _activeDraftReplyId =
+            int.tryParse(event.payload['draftReplyId'] as String? ?? '0') ?? 0;
+        _draftPendingForActiveThread = false;
+        _draftSyncSeq++;
+        _hasMoreOlder = event.payload['hasMoreOlder'] as bool? ?? false;
+        _hasMoreNewer = event.payload['hasMoreNewer'] as bool? ?? false;
+        final rawRk = event.payload['replyKeyboard'] as List<dynamic>? ?? const [];
+        _replyKeyboard = rawRk
+            .whereType<List<dynamic>>()
+            .map((row) => row
+                .map((c) => c.toString())
+                .where((c) => c.isNotEmpty)
+                .toList(growable: false))
+            .where((row) => row.isNotEmpty)
+            .toList(growable: false);
+        final raw = event.payload['messages'] as List<dynamic>? ?? const [];
+        _messages = raw
+            .map((e) => ChatMessage.fromJson(e as Map<String, dynamic>))
+            .toList(growable: false);
+        messagesTick.value++;
+        composerTick.value++;
+        notifyListeners();
+        break;
+      case 'pinned_messages':
+        final peerId =
+            int.tryParse(event.payload['peerId'] as String? ?? '0') ?? 0;
+        if (peerId != 0) {
+          final raw = event.payload['messages'] as List<dynamic>? ?? const [];
+          _pinnedMessagesByPeer[peerId] = raw
+              .whereType<Map<String, dynamic>>()
+              .map(ChatMessage.fromJson)
+              .toList(growable: false);
+          _notifyMessages();
+        }
+        break;
+      case 'jump_ready':
+        final peerId =
+            int.tryParse(event.payload['peerId'] as String? ?? '0') ?? 0;
+        final msgId =
+            int.tryParse(event.payload['msgId'] as String? ?? '0') ?? 0;
+        if (peerId != 0 && msgId > 0) {
+          final prev = jumpReadyNotifier.value;
+          jumpReadyNotifier.value =
+              (peerId: peerId, msgId: msgId, seq: prev.seq + 1);
+        }
+        break;
+      case 'bot_callback_answer':
+        final msg = event.payload['message'] as String? ?? '';
+        final url = event.payload['url'] as String? ?? '';
+        if (url.isNotEmpty) {
+          openExternalUrl(url);
+        }
+        if (msg.isNotEmpty) {
+          showToast(msg);
+        }
+        break;
+      case 'forum_topics':
+        final peerId =
+            int.tryParse(event.payload['peerId'] as String? ?? '0') ?? 0;
+        if (peerId != 0) {
+          final raw = event.payload['topics'] as List<dynamic>? ?? const [];
+          _forumTopics[peerId] = raw
+              .whereType<Map<String, dynamic>>()
+              .map(ForumTopicItem.fromJson)
+              .toList(growable: false);
+          _notifyDialogs();
+        }
+        break;
+      case 'peer_info':
+        final peerId =
+            int.tryParse(event.payload['peerId'] as String? ?? '0') ?? 0;
+        if (peerId == 0) {
+          _peerInfo = null;
+        } else if (peerId == _activePeerId) {
+          _peerInfo = PeerInfo.fromJson(event.payload);
+          _peerOnline[peerId] = _peerInfo!.isOnline;
+          _onlineNotifiers[peerId]?.value = (
+            isOnline: _peerInfo!.isOnline,
+            onlineText: _peerOnlineText[peerId] ?? _peerInfo!.subtitle,
+          );
+        }
+        messagesTick.value++;
+        _notifyPeerInfo();
+        break;
+      case 'peer_status':
+        final peerId =
+            int.tryParse(event.payload['peerId'] as String? ?? '0') ?? 0;
+        if (peerId != 0) {
+          final isOnline = event.payload['isOnline'] as bool? ?? false;
+          final onlineText = event.payload['onlineText'] as String? ?? '';
+          if (_peerOnline[peerId] != isOnline ||
+              _peerOnlineText[peerId] != onlineText) {
+            _peerOnline[peerId] = isOnline;
+            _peerOnlineText[peerId] = onlineText;
+            _onlineNotifiers[peerId]?.value = (
+              isOnline: isOnline,
+              onlineText: onlineText,
+            );
+          }
+        }
+        break;
+      case 'typing_update':
+        final peerId =
+            int.tryParse(event.payload['peerId'] as String? ?? '0') ?? 0;
+        if (peerId != 0) {
+          final typingText = event.payload['typingText'] as String? ?? '';
+          if (_peerTyping[peerId] != typingText) {
+            _peerTyping[peerId] = typingText;
+            _typingNotifiers[peerId]?.value = typingText;
+          }
+        }
+        break;
+      case 'voice_playback':
+        _voicePlayback = VoicePlaybackState.fromJson(event.payload);
+        voicePlaybackNotifier.value = _voicePlayback;
+        break;
+      case 'file_picked':
+      case 'files_dropped':
+        // Non-composer modal pickers (e.g. profile photo) reserve requestId >= 900000.
+        if (event.kind == 'file_picked') {
+          final reqId = (event.payload['requestId'] as num?)?.toInt() ?? 0;
+          if (reqId >= 900000) {
+            break;
+          }
+        }
+        final rawPaths = event.payload['paths'] as List<dynamic>? ?? const [];
+        final paths = rawPaths.whereType<String>().toList(growable: false);
+        if (paths.isNotEmpty) {
+          addPendingAttachments(paths);
+        }
+        break;
+      case 'drag_hover':
+        final active = event.payload['active'] as bool? ?? false;
+        if (_dragHoverActive != active) {
+          _dragHoverActive = active;
+          _notifyShell();
+        }
+        break;
+      case 'clipboard_image':
+        final path = event.payload['path'] as String? ?? '';
+        if (path.isNotEmpty) {
+          addPendingAttachments(<String>[path]);
+        } else {
+          showToast('No image found in clipboard');
+        }
+        break;
+      case 'media_saved':
+        final savedPath = event.payload['path'] as String? ?? '';
+        if (savedPath.isNotEmpty) {
+          showToast('Saved to Downloads');
+        }
+        break;
+      case 'global_search_results':
+        final raw = event.payload['results'] as List<dynamic>? ?? const [];
+        _globalSearchResults = raw
+            .map((e) => GlobalSearchPeer.fromJson(e as Map<String, dynamic>))
+            .toList(growable: false);
+        _notifyDialogs();
+        break;
+      case 'chat_search_results':
+        final peerId =
+            int.tryParse(event.payload['peerId'] as String? ?? '0') ?? 0;
+        if (peerId == _activePeerId) {
+          final raw = event.payload['messages'] as List<dynamic>? ?? const [];
+          _chatSearchResults = raw
+              .map((e) => ChatMessage.fromJson(e as Map<String, dynamic>))
+              .toList(growable: false);
+          _notifyMessages();
+        }
+        break;
+      case 'shared_media':
+        final peerId =
+            int.tryParse(event.payload['peerId'] as String? ?? '0') ?? 0;
+        final kind = event.payload['kind'] as String? ?? 'photos';
+        if (peerId != 0) {
+          final raw = event.payload['messages'] as List<dynamic>? ?? const [];
+          final parsed = raw
+              .map((e) => ChatMessage.fromJson(e as Map<String, dynamic>))
+              .toList(growable: false);
+          final key = '$peerId:$kind';
+          final existing = _sharedMedia[key];
+          if (parsed.isEmpty && existing != null && existing.isNotEmpty) {
+            break;
+          }
+          _sharedMedia[key] = parsed;
+          _notifyPeerInfo();
+        }
+        break;
+      case 'edit_history':
+        final peerId =
+            int.tryParse(event.payload['peerId'] as String? ?? '0') ?? 0;
+        final msgId =
+            int.tryParse(event.payload['msgId'] as String? ?? '0') ?? 0;
+        if (peerId != 0 && msgId > 0) {
+          final raw = event.payload['entries'] as List<dynamic>? ?? const [];
+          _editHistory['$peerId:$msgId'] = raw
+              .map((e) => EditHistoryEntry.fromJson(e as Map<String, dynamic>))
+              .toList(growable: false);
+          _notifyMessages();
+        }
+        break;
+      case 'ayu_stats':
+        _ayuStats = AyuStats.fromJson(event.payload);
+        notifyListeners();
+        break;
+      case 'sticker_sets':
+        final rawSets = event.payload['sets'] as List<dynamic>? ?? const [];
+        _stickerSets = rawSets
+            .whereType<Map<String, dynamic>>()
+            .map(StickerSetItem.fromJson)
+            .toList(growable: false);
+        _notifyComposer();
+        break;
+      case 'saved_gifs':
+        final rawGifs = event.payload['gifs'] as List<dynamic>? ?? const [];
+        _savedGifs = rawGifs
+            .whereType<Map<String, dynamic>>()
+            .map(SavedGifItem.fromJson)
+            .toList(growable: false);
+        _notifyComposer();
+        break;
+      case 'custom_emoji_sets':
+        final rawSets = event.payload['sets'] as List<dynamic>? ?? const [];
+        _customEmojiSets = rawSets
+            .whereType<Map<String, dynamic>>()
+            .map(CustomEmojiSetItem.fromJson)
+            .toList(growable: false);
+        _notifyComposer();
+        break;
+      case 'gif_trending_emojis':
+        final raw = event.payload['emojis'] as List<dynamic>? ?? const [];
+        final parsed = raw
+            .map((e) => e.toString())
+            .where((e) => e.isNotEmpty)
+            .toList(growable: false);
+        if (parsed.isNotEmpty) {
+          _gifTrendingEmojis = parsed;
+          _notifyComposer();
+        }
+        break;
+      case 'gif_search_results':
+        final q = event.payload['query'] as String? ?? '';
+        if (q == _gifSearchQuery || q.isEmpty) {
+          _gifSearchLoading = false;
+          final wasAppending = _gifSearchAppending;
+          _gifSearchAppending = false;
+          final qid = event.payload['queryId'] as String? ?? '';
+          final nextOff = event.payload['nextOffset'] as String? ?? '';
+          final raw = event.payload['results'] as List<dynamic>? ?? const [];
+          final parsed = raw
+              .whereType<Map<String, dynamic>>()
+              .map(InlineGifResultItem.fromJson)
+              .where((g) => g.docId > 0)
+              .toList(growable: false);
+          if (wasAppending &&
+              parsed.isNotEmpty &&
+              _gifSearchResults.isNotEmpty) {
+            final seen = _gifSearchResults.map((e) => e.id).toSet();
+            _gifSearchResults = <InlineGifResultItem>[
+              ..._gifSearchResults,
+              ...parsed.where((e) => !seen.contains(e.id)),
+            ];
+          } else {
+            _gifSearchResults = parsed;
+          }
+          _gifSearchQueryId = qid;
+          _gifSearchNextOffset = nextOff;
+          _notifyComposer();
+        }
+        break;
+      case 'voice_record_level':
+        final st = VoiceRecordState.fromJson(event.payload);
+        _voiceRecord = st;
+        voiceRecordNotifier.value = st;
+        if (st.error.isNotEmpty) {
+          showToast(st.error);
+        }
+        break;
+      case 'folders_detail':
+        final raw = event.payload['folders'] as List<dynamic>? ?? const [];
+        _foldersDetail = raw
+            .whereType<Map<String, dynamic>>()
+            .map(ChatFolderDetail.fromJson)
+            .toList(growable: false);
+        notifyListeners();
+        break;
+      case 'profile_updated':
+        if (event.payload['ok'] as bool? ?? false) {
+          showToast('Profile updated');
+        } else {
+          final err = event.payload['error'] as String? ?? 'Update failed';
+          showToast(err);
+        }
+        break;
+      case 'contacts_list':
+        final raw = event.payload['contacts'] as List<dynamic>? ?? const [];
+        _contacts = raw
+            .whereType<Map<String, dynamic>>()
+            .map(ContactPeerItem.fromJson)
+            .toList(growable: false);
+        notifyListeners();
+        break;
+      case 'chat_created':
+        if (!(event.payload['ok'] as bool? ?? false)) {
+          final err = event.payload['error'] as String? ?? 'Failed to create';
+          showToast(err);
+        } else {
+          showToast('Chat created');
+        }
+        break;
+      case 'sessions_list':
+        final raw = event.payload['sessions'] as List<dynamic>? ?? const [];
+        _sessions = raw
+            .whereType<Map<String, dynamic>>()
+            .map(SessionEntryItem.fromJson)
+            .toList(growable: false);
+        notifyListeners();
+        break;
+      case 'blocked_list':
+        final raw = event.payload['peers'] as List<dynamic>? ?? const [];
+        _blockedPeers = raw
+            .whereType<Map<String, dynamic>>()
+            .map(BlockedPeerItem.fromJson)
+            .toList(growable: false);
+        _blockedTotal =
+            (event.payload['total'] as num?)?.toInt() ?? _blockedPeers.length;
+        notifyListeners();
+        break;
+      case 'privacy_ttl':
+        _privacyTtl = PrivacyTtlState.fromJson(event.payload);
+        notifyListeners();
+        break;
+      case 'proxies_state':
+        _proxies = ProxiesState.fromJson(event.payload);
+        notifyListeners();
+        break;
+      case 'message_translated':
+        final peerId =
+            int.tryParse(event.payload['peerId'] as String? ?? '0') ?? 0;
+        final msgId =
+            int.tryParse(event.payload['msgId'] as String? ?? '0') ?? 0;
+        final err = event.payload['error'] as String? ?? '';
+        if (err.isNotEmpty) {
+          showToast('Translation failed: $err');
+        } else if (peerId != 0 && msgId > 0) {
+          final txt = event.payload['text'] as String? ?? '';
+          if (txt.isNotEmpty) {
+            _translatedMessages['$peerId:$msgId'] = txt;
+            _notifyMessages();
+          }
+        }
+        break;
+      case 'accounts_list':
+        final raw = event.payload['accounts'] as List<dynamic>? ?? const [];
+        _accounts = raw
+            .whereType<Map<String, dynamic>>()
+            .map(AccountEntryItem.fromJson)
+            .toList(growable: false);
+        _notifyShell();
+        break;
+      case 'call_state':
+        _callState = CallStateInfo.fromJson(event.payload);
+        _notifyShell();
+        break;
+      case 'storage_stats':
+        _storageStats = StorageStatsInfo.fromJson(event.payload);
+        notifyListeners();
+        break;
+      case 'languages_list':
+        _currentLanguageId = event.payload['currentId'] as String? ?? 'en';
+        final raw = event.payload['languages'] as List<dynamic>? ?? const [];
+        _languages = raw
+            .whereType<Map<String, dynamic>>()
+            .map(LanguageItem.fromJson)
+            .toList(growable: false);
+        notifyListeners();
+        break;
+      case 'notifications_state':
+        _notificationsState = NotificationsState.fromJson(event.payload);
+        notifyListeners();
+        break;
+      case 'experimental_options':
+        _experimentalChanged = event.payload['changed'] as bool? ?? false;
+        final raw = event.payload['options'] as List<dynamic>? ?? const [];
+        _experimentalOptions = raw
+            .whereType<Map<String, dynamic>>()
+            .map(ExperimentalOptionItem.fromJson)
+            .toList(growable: false);
+        notifyListeners();
+        break;
+      case 'profile_photo_updated':
+        if (event.payload['ok'] as bool? ?? false) {
+          final selfId = _session.selfId;
+          if (selfId != 0) {
+            _avatarBytes.remove(selfId);
+            _requestedAvatars.remove(selfId);
+          }
+          showToast('Profile photo updated');
+          notifyListeners();
+        } else {
+          final err =
+              event.payload['error'] as String? ?? 'Photo update failed';
+          showToast(err);
+        }
+        break;
+      case 'privacy_rules':
+        final raw = event.payload['rules'] as Map<String, dynamic>? ?? const {};
+        final parsed = <String, PrivacyRuleState>{};
+        raw.forEach((k, v) {
+          if (v is Map<String, dynamic>) {
+            parsed[k] = PrivacyRuleState.fromJson(v);
+          }
+        });
+        _privacyRules = Map<String, PrivacyRuleState>.unmodifiable(parsed);
+        notifyListeners();
+        break;
+      case 'cloud_password_state':
+        _cloudPassword = CloudPasswordInfo.fromJson(event.payload);
+        notifyListeners();
+        break;
+      case 'cloud_password_result':
+        _cloudPasswordResultSeq++;
+        _lastCloudPasswordResult = CloudPasswordResult.fromJson(
+          event.payload,
+          _cloudPasswordResultSeq,
+        );
+        if (_lastCloudPasswordResult!.ok) {
+          bridge.loadCloudPassword();
+        } else if (_lastCloudPasswordResult!.error.isNotEmpty) {
+          showToast(_lastCloudPasswordResult!.error);
+        }
+        notifyListeners();
+        break;
+      case 'passcode_state':
+        _passcodeState = LocalPasscodeState.fromJson(event.payload);
+        _notifyShell();
+        break;
+      case 'passcode_result':
+        _passcodeResultSeq++;
+        _lastPasscodeResult = PasscodeResult.fromJson(
+          event.payload,
+          _passcodeResultSeq,
+        );
+        if (!_lastPasscodeResult!.ok &&
+            _lastPasscodeResult!.error.isNotEmpty) {
+          showToast(_lastPasscodeResult!.error);
+        }
+        _notifyShell();
+        break;
+      case 'auth_state':
+        _nativeAuth = NativeAuthState.fromJson(event.payload);
+        if (_nativeAuth.step == 'authorized') {
+          _addingAccount = false;
+        }
+        _notifyShell();
+        break;
+      case 'sticker_manager':
+        _stickerManager = StickerManagerState.fromJson(event.payload);
+        notifyListeners();
+        break;
+      case 'sticker_set_result':
+        if (!(event.payload['ok'] as bool? ?? false)) {
+          final err =
+              event.payload['error'] as String? ?? 'Sticker pack action failed';
+          showToast(err);
+        }
+        break;
+      case 'contact_added':
+        _addContactSeq++;
+        _lastAddContactOk = event.payload['ok'] as bool? ?? false;
+        _lastAddContactError = event.payload['error'] as String?;
+        if (_lastAddContactOk) {
+          showToast('Contact added');
+        } else if ((_lastAddContactError ?? '').isNotEmpty) {
+          showToast(_lastAddContactError!);
+        }
+        notifyListeners();
+        break;
+      case 'chat_admin_state':
+        _chatAdmin = ChatAdminState.fromJson(event.payload);
+        notifyListeners();
+        break;
+      case 'chat_participants':
+        final pid =
+            int.tryParse(event.payload['peerId'] as String? ?? '0') ?? 0;
+        final filter = event.payload['filter'] as String? ?? 'recent';
+        final raw = event.payload['participants'] as List<dynamic>? ?? const [];
+        _chatParticipants['$pid:$filter'] = raw
+            .whereType<Map<String, dynamic>>()
+            .map(ChatParticipantItem.fromJson)
+            .toList(growable: false);
+        notifyListeners();
+        break;
+      case 'scheduled_messages':
+        final pid =
+            int.tryParse(event.payload['peerId'] as String? ?? '0') ?? 0;
+        final raw = event.payload['messages'] as List<dynamic>? ?? const [];
+        _scheduledMessages[pid] = raw
+            .whereType<Map<String, dynamic>>()
+            .map(ScheduledMessageItem.fromJson)
+            .toList(growable: false);
+        notifyListeners();
+        break;
+      case 'stories_sources':
+        final raw = event.payload['sources'] as List<dynamic>? ?? const [];
+        _storySources = raw
+            .whereType<Map<String, dynamic>>()
+            .map(StorySourceItem.fromJson)
+            .toList(growable: false);
+        _notifyDialogs();
+        break;
+      case 'peer_stories':
+        final pid =
+            int.tryParse(event.payload['peerId'] as String? ?? '0') ?? 0;
+        final raw = event.payload['stories'] as List<dynamic>? ?? const [];
+        _peerStories[pid] = raw
+            .whereType<Map<String, dynamic>>()
+            .map(StoryItem.fromJson)
+            .toList(growable: false);
+        notifyListeners();
+        break;
+      case 'group_call_state':
+        _groupCallState = GroupCallStateInfo.fromJson(event.payload);
+        _notifyShell();
+        break;
+      case 'media_devices_state':
+        _mediaDevices = MediaDevicesState.fromJson(event.payload);
+        notifyListeners();
+        break;
+      case 'wave4_action_result':
+        final ok = event.payload['ok'] as bool? ?? false;
+        final err = event.payload['error'] as String? ?? '';
+        if (!ok && err.isNotEmpty) {
+          showToast(err);
+        }
+        break;
+      case 'premium_stars_state':
+        _premiumStars = PremiumStarsState.fromJson(event.payload);
+        notifyListeners();
+        break;
+      case 'star_gifts':
+        final pid =
+            int.tryParse(event.payload['peerId'] as String? ?? '0') ?? 0;
+        final raw = event.payload['gifts'] as List<dynamic>? ?? const [];
+        _starGifts[pid] = raw
+            .whereType<Map<String, dynamic>>()
+            .map(StarGiftItem.fromJson)
+            .toList(growable: false);
+        notifyListeners();
+        break;
+      case 'boosts_state':
+        final bs = BoostsState.fromJson(event.payload);
+        if (bs.peerId != 0) {
+          _boostsByPeer[bs.peerId] = bs;
+          notifyListeners();
+        }
+        break;
+      case 'global_search_tabbed_results':
+        final tab = event.payload['tab'] as String? ?? 'all';
+        final query = event.payload['query'] as String? ?? '';
+        final append = event.payload['append'] as bool? ?? false;
+        if (tab != _globalSearchTab || query.trim() != _globalSearchQuery.trim()) {
+          return;
+        }
+        final raw = event.payload['items'] as List<dynamic>? ?? const [];
+        final parsed = raw
+            .whereType<Map<String, dynamic>>()
+            .map(GlobalSearchMessageItem.fromJson)
+            .toList(growable: false);
+        _globalSearchLoading = false;
+        _globalSearchHasMore = event.payload['hasMore'] as bool? ?? false;
+        _globalSearchNextRate =
+            (event.payload['nextRate'] as num?)?.toInt() ?? 0;
+        _globalSearchNextPeerId =
+            int.tryParse(event.payload['nextOffsetPeerId'] as String? ?? '0') ??
+                0;
+        _globalSearchNextMsgId =
+            int.tryParse(event.payload['nextOffsetId'] as String? ?? '0') ?? 0;
+        _globalSearchError = event.payload['error'] as String? ?? '';
+        if (append) {
+          _globalSearchTabbedItems = <GlobalSearchMessageItem>[
+            ..._globalSearchTabbedItems,
+            ...parsed,
+          ];
+        } else {
+          _globalSearchTabbedItems = parsed;
+        }
+        _notifyDialogs();
+        break;
+      case 'chat_export_progress':
+        _exportProgress = ChatExportProgress.fromJson(event.payload);
+        notifyListeners();
+        break;
+      case 'wave5_action_result':
+        final ok = event.payload['ok'] as bool? ?? false;
+        final err = event.payload['error'] as String? ?? '';
+        final action = event.payload['action'] as String? ?? '';
+        if (ok && action == 'apply_boost') {
+          showToast('Boost applied');
+        } else if (!ok && err.isNotEmpty) {
+          showToast(err);
+        }
+        break;
+    }
+  }
+
+  void _onMediaEvent(BridgeMediaEvent event) {
+    if (event.key.startsWith('avatar:')) {
+      final peerId = int.tryParse(event.key.substring(7)) ?? 0;
+      if (peerId == 0) {
+        return;
+      }
+      _avatarBytes.remove(peerId);
+      while (_avatarBytes.length >= _maxAvatarCache) {
+        final evicted = _avatarBytes.keys.first;
+        _avatarBytes.remove(evicted);
+        _requestedAvatars.remove(evicted);
+      }
+      _avatarBytes[peerId] = event.bytes;
+      _avatarNotifiers[peerId]?.value++;
+    } else if (event.key.startsWith('photo:')) {
+      final key = event.key.substring(6);
+      _photoBytes.remove(key);
+      while (_photoBytes.length >= _maxPhotoCache) {
+        final evicted = _photoBytes.keys.first;
+        _photoBytes.remove(evicted);
+        _requestedThumbPhotos.remove(evicted);
+        _requestedFullPhotos.remove(evicted);
+      }
+      _photoBytes[key] = event.bytes;
+      _photoNotifiers[key]?.value++;
+    } else if (event.key.startsWith('doc:')) {
+      final key = event.key.substring(4);
+      _docThumbBytes.remove(key);
+      while (_docThumbBytes.length >= _maxPhotoCache) {
+        final evicted = _docThumbBytes.keys.first;
+        _docThumbBytes.remove(evicted);
+        _requestedDocThumbs.remove(evicted);
+      }
+      _docThumbBytes[key] = event.bytes;
+      _docThumbNotifiers[key]?.value++;
+    } else if (event.key.startsWith('docid:')) {
+      final docId = int.tryParse(event.key.substring(6)) ?? 0;
+      if (docId <= 0) {
+        return;
+      }
+      _docIdThumbs.remove(docId);
+      while (_docIdThumbs.length >= 200) {
+        final evicted = _docIdThumbs.keys.first;
+        _docIdThumbs.remove(evicted);
+        _requestedDocIds.remove(evicted);
+      }
+      _docIdThumbs[docId] = event.bytes;
+      _docThumbByIdNotifiers[docId]?.value++;
+    } else if (event.key.startsWith('cemoji:')) {
+      final docId = int.tryParse(event.key.substring(7)) ?? 0;
+      if (docId <= 0) {
+        return;
+      }
+      _customEmojiPngs.remove(docId);
+      while (_customEmojiPngs.length >= 256) {
+        final evicted = _customEmojiPngs.keys.first;
+        _customEmojiPngs.remove(evicted);
+        _requestedCustomEmojis.remove(evicted);
+      }
+      _customEmojiPngs[docId] = event.bytes;
+      _customEmojiImageNotifiers[docId]?.value++;
+    } else if (event.key.startsWith('cemoji_frame:')) {
+      final docId = int.tryParse(event.key.substring(13)) ?? 0;
+      if (docId <= 0 ||
+          _decodingCustomEmojiFrames.contains(docId) ||
+          event.bytes.lengthInBytes <= 8) {
+        return;
+      }
+      final bd = ByteData.sublistView(event.bytes, 0, 8);
+      final w = bd.getUint32(0, Endian.host);
+      final h = bd.getUint32(4, Endian.host);
+      if (w == 0 ||
+          h == 0 ||
+          w > 512 ||
+          h > 512 ||
+          event.bytes.lengthInBytes < 8 + (w * h * 4)) {
+        return;
+      }
+      final rgba = Uint8List.sublistView(event.bytes, 8, 8 + (w * h * 4));
+      _decodingCustomEmojiFrames.add(docId);
+      ui.decodeImageFromPixels(
+        rgba,
+        w,
+        h,
+        ui.PixelFormat.rgba8888,
+        (ui.Image img) {
+          _decodingCustomEmojiFrames.remove(docId);
+          if (_disposed) {
+            img.dispose();
+            return;
+          }
+          final prev = _customEmojiFrames.remove(docId);
+          while (_customEmojiFrames.length >= 256) {
+            final evictedId = _customEmojiFrames.keys.first;
+            final evictedImg = _customEmojiFrames.remove(evictedId);
+            _requestedCustomEmojis.remove(evictedId);
+            _customEmojiImageNotifiers[evictedId]?.value++;
+            _deferImageDispose(evictedImg);
+          }
+          _customEmojiFrames[docId] = img;
+          _deferImageDispose(prev);
+          _customEmojiImageNotifiers[docId]?.value++;
+        },
+        rowBytes: w * 4,
+      );
+    } else if (event.key.startsWith('story:')) {
+      final key = event.key.substring(6);
+      if (_storyMediaBytes.length >= 24) {
+        final evicted = _storyMediaBytes.keys.first;
+        _storyMediaBytes.remove(evicted);
+        _requestedStoryMedia.remove(evicted);
+      }
+      _storyMediaBytes[key] = event.bytes;
+      _storyMediaNotifiers[key]?.value++;
+    } else if (event.key.startsWith('frame:')) {
+      final key = event.key.substring(6);
+      if ((_streamRefCounts[key] ?? 0) <= 0 ||
+          _decodingStreamFrames.contains(key) ||
+          event.bytes.lengthInBytes <= 8) {
+        return;
+      }
+      final bd = ByteData.sublistView(event.bytes, 0, 8);
+      final w = bd.getUint32(0, Endian.host);
+      final h = bd.getUint32(4, Endian.host);
+      if (w == 0 ||
+          h == 0 ||
+          w > 2048 ||
+          h > 2048 ||
+          event.bytes.lengthInBytes < 8 + (w * h * 4)) {
+        return;
+      }
+      final rgba = Uint8List.sublistView(event.bytes, 8, 8 + (w * h * 4));
+      _decodingStreamFrames.add(key);
+      ui.decodeImageFromPixels(
+        rgba,
+        w,
+        h,
+        ui.PixelFormat.rgba8888,
+        (ui.Image img) {
+          _decodingStreamFrames.remove(key);
+          if ((_streamRefCounts[key] ?? 0) <= 0) {
+            img.dispose();
+            return;
+          }
+          final prev = _streamFrames[key];
+          _streamFrames[key] = img;
+          _deferImageDispose(prev);
+          _streamImageNotifiers[key]?.value++;
+        },
+        rowBytes: w * 4,
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _toastTimer?.cancel();
+    _globalSearchTimer?.cancel();
+    _saveTimer?.cancel();
+    for (final key in _streamRefCounts.keys.toList()) {
+      bridge.stopMediaStream(key);
+    }
+    _streamRefCounts.clear();
+    for (final img in _streamFrames.values) {
+      img.dispose();
+    }
+    _streamFrames.clear();
+    for (final img in _customEmojiFrames.values) {
+      img.dispose();
+    }
+    _customEmojiFrames.clear();
+    for (final n in _avatarNotifiers.values) {
+      n.dispose();
+    }
+    _avatarNotifiers.clear();
+    for (final n in _photoNotifiers.values) {
+      n.dispose();
+    }
+    _photoNotifiers.clear();
+    for (final n in _docThumbNotifiers.values) {
+      n.dispose();
+    }
+    _docThumbNotifiers.clear();
+    for (final n in _docThumbByIdNotifiers.values) {
+      n.dispose();
+    }
+    _docThumbByIdNotifiers.clear();
+    for (final n in _customEmojiImageNotifiers.values) {
+      n.dispose();
+    }
+    _customEmojiImageNotifiers.clear();
+    for (final n in _streamImageNotifiers.values) {
+      n.dispose();
+    }
+    _streamImageNotifiers.clear();
+    for (final n in _storyMediaNotifiers.values) {
+      n.dispose();
+    }
+    _storyMediaNotifiers.clear();
+    for (final n in _typingNotifiers.values) {
+      n.dispose();
+    }
+    _typingNotifiers.clear();
+    for (final n in _onlineNotifiers.values) {
+      n.dispose();
+    }
+    _onlineNotifiers.clear();
+    shellTick.dispose();
+    dialogsTick.dispose();
+    messagesTick.dispose();
+    composerTick.dispose();
+    peerInfoTick.dispose();
+    dialogsWidthNotifier.dispose();
+    voiceRecordNotifier.dispose();
+    voicePlaybackNotifier.dispose();
+    focusDialogsSearchTick.dispose();
+    clearDialogSearchTick.dispose();
+    closeEmojiPickerTick.dispose();
+    emojiPickerOpenNotifier.dispose();
+    jumpReadyNotifier.dispose();
+    openSearchQueryNotifier.dispose();
+    _config.saveSync();
+    _jsonSub?.cancel();
+    _mediaSub?.cancel();
+    super.dispose();
+  }
+}

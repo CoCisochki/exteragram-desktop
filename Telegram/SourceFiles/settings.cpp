@@ -38,6 +38,11 @@ bool gNoStartUpdate = false;
 bool gStartToSettings = false;
 bool gDebugMode = false;
 bool gTestAgent = false;
+#ifdef TDESKTOP_WITH_FLUTTER
+bool gNewUiMode = true;
+#else
+bool gNewUiMode = false;
+#endif
 
 uint32 gConnectionsInSession = 1;
 

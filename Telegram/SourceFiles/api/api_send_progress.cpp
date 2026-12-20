@@ -8,6 +8,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_send_progress.h"
 
 #include "apiwrap.h"
+#ifdef TDESKTOP_WITH_FLUTTER
+#include "flutter_bridge/ayu_store.h"
+#endif // TDESKTOP_WITH_FLUTTER
 #include "base/unixtime.h"
 #include "data/data_peer.h"
 #include "data/data_peer_values.h"
@@ -109,7 +112,11 @@ bool SendProgressManager::updated(const Key &key, bool doing) {
 }
 
 void SendProgressManager::send(const Key &key, int progress) {
-	if (skipRequest(key)) {
+	if (skipRequest(key)
+#ifdef TDESKTOP_WITH_FLUTTER
+		|| FlutterBridge::AyuShouldSuppressTyping()
+#endif // TDESKTOP_WITH_FLUTTER
+	) {
 		return;
 	}
 	using Type = SendProgressType;

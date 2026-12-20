@@ -45,6 +45,9 @@ public:
 	[[nodiscard]] int32 pts() const;
 
 	void updateOnline(crl::time lastNonIdleTime = 0);
+#ifdef TDESKTOP_WITH_FLUTTER
+	void forceOffline();
+#endif // TDESKTOP_WITH_FLUTTER
 	[[nodiscard]] bool isIdle() const;
 	[[nodiscard]] rpl::producer<bool> isIdleValue() const;
 	void checkIdleFinish(crl::time lastNonIdleTime = 0);

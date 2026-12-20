@@ -1,0 +1,372 @@
+part of '../chat_store.dart';
+
+extension ChatStoreMessages on ChatStore {
+  void toggleShowFilteredMessages() {
+    _showFilteredMessages = !_showFilteredMessages;
+    _notify();
+  }
+
+  void requestEditHistory(int peerId, int msgId) {
+    bridge.getEditHistory(peerId, msgId);
+  }
+
+  void markPeerReadExplicit(int peerId) {
+    bridge.markPeerReadExplicit(peerId);
+    showToast('Marked chat as read');
+  }
+
+  String redactForStreamer(String value, {String fallback = 'Hidden'}) {
+    if (!_config.ayuStreamerMode || value.isEmpty) {
+      return value;
+    }
+    return fallback;
+  }
+
+  void toggleInChatSearch() {
+    _inChatSearchOpen = !_inChatSearchOpen;
+    if (!_inChatSearchOpen) {
+      _inChatSearchQuery = '';
+      _chatSearchResults = const <ChatMessage>[];
+    }
+    _notify();
+  }
+
+  void openInChatSearch() {
+    if (!_inChatSearchOpen) {
+      _inChatSearchOpen = true;
+      _notify();
+    }
+  }
+
+  void closeInChatSearch() {
+    if (_inChatSearchOpen) {
+      _inChatSearchOpen = false;
+      _inChatSearchQuery = '';
+      _chatSearchResults = const <ChatMessage>[];
+      _notify();
+    }
+  }
+
+  bool editLastOutgoingMessage() {
+    for (var i = _messages.length - 1; i >= 0; i--) {
+      final m = _messages[i];
+      if (!m.isService &&
+          m.isOut &&
+          !m.isDeletedLocally &&
+          m.msgId > 0 &&
+          m.msgId < 0x40000000 &&
+          m.text.isNotEmpty) {
+        setEditingMessage(m);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  void setInChatSearchQuery(String query) {
+    if (_inChatSearchQuery != query) {
+      _inChatSearchQuery = query;
+      if (query.trim().length >= 2) {
+        searchChatMessagesServer(query);
+      } else {
+        _chatSearchResults = const <ChatMessage>[];
+      }
+      _notify();
+    }
+  }
+
+  void searchChatMessagesServer(String query) {
+    if (_activePeerId == 0) {
+      return;
+    }
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) {
+      _chatSearchResults = const <ChatMessage>[];
+      _notify();
+      return;
+    }
+    bridge.searchChatMessages(_activePeerId, trimmed);
+  }
+
+  void sendTypingSignal() {
+    if (_activePeerId == 0) {
+      return;
+    }
+    if (_config.ayuGhostEnabled && _config.ayuDontSendTyping) {
+      return;
+    }
+    final now = DateTime.now();
+    if (_lastTypingSent != null &&
+        now.difference(_lastTypingSent!) < const Duration(seconds: 4)) {
+      return;
+    }
+    _lastTypingSent = now;
+    bridge.sendTyping(_activePeerId);
+  }
+
+  void loadOlderMessages() {
+    if (_activePeerId != 0 && _hasMoreOlder) {
+      bridge.loadOlderMessages(_activePeerId);
+    }
+  }
+
+  void loadNewerMessages() {
+    if (_activePeerId != 0) {
+      bridge.loadNewerMessages(_activePeerId);
+    }
+  }
+
+  void jumpToLatest() {
+    if (_activePeerId == 0) {
+      return;
+    }
+    _hasMoreNewer = false;
+    if (_activeTopicRootId > 0) {
+      bridge.openForumTopic(_activePeerId, _activeTopicRootId);
+    } else {
+      bridge.openChat(_activePeerId);
+    }
+    _notifyMessages();
+  }
+
+  void jumpToMessage(int peerId, int msgId) {
+    if (peerId != 0 && msgId > 0) {
+      bridge.jumpToMessage(peerId, msgId);
+    }
+  }
+
+  void loadPinnedMessages(int peerId) {
+    if (peerId != 0) {
+      bridge.loadPinnedMessages(peerId);
+    }
+  }
+
+  void pressCallbackButton(ChatMessage msg, String dataB64) {
+    if (msg.peerId != 0 && msg.msgId > 0) {
+      bridge.pressCallbackButton(msg.peerId, msg.msgId, dataB64);
+    }
+  }
+
+  void openDiscussion(ChatMessage msg) {
+    if (msg.peerId != 0 && msg.msgId > 0) {
+      bridge.openDiscussion(msg.peerId, msg.msgId);
+    }
+  }
+
+  void setReplyingTo(ChatMessage? message) {
+    _replyingTo = message;
+    if (message != null) {
+      _editingMessage = null;
+    }
+    _notify();
+  }
+
+  void setEditingMessage(ChatMessage? message) {
+    _editingMessage = message;
+    if (message != null) {
+      _replyingTo = null;
+    }
+    _notify();
+  }
+
+  void sendText(String text) {
+    if (_activePeerId == 0 || text.trim().isEmpty) {
+      return;
+    }
+    if (_editingMessage != null) {
+      final editing = _editingMessage!;
+      _editingMessage = null;
+      bridge.editMessage(editing.peerId, editing.msgId, text);
+      _notify();
+      return;
+    }
+    final replyId = _replyingTo?.msgId ?? 0;
+    bridge.sendText(_activePeerId, text, replyToMsgId: replyId);
+    if (_replyingTo != null) {
+      _replyingTo = null;
+      _notify();
+    }
+  }
+
+  void sendTextWithEntities(String text, List<Map<String, dynamic>> entities) {
+    if (_activePeerId == 0 || text.trim().isEmpty) {
+      return;
+    }
+    if (_editingMessage != null || entities.isEmpty) {
+      sendText(text);
+      return;
+    }
+    final replyId = _replyingTo?.msgId ?? 0;
+    bridge.sendTextWithEntities(
+      _activePeerId,
+      text,
+      jsonEncode(entities),
+      replyToMsgId: replyId,
+    );
+    if (_replyingTo != null) {
+      _replyingTo = null;
+      _notify();
+    }
+  }
+
+  void editMessage(int peerId, int msgId, String text) {
+    bridge.editMessage(peerId, msgId, text);
+  }
+
+  void forwardMessage(ChatMessage msg, int toPeerId) {
+    bridge.forwardMessage(msg.peerId, msg.msgId, toPeerId);
+    showToast('Forwarded message');
+  }
+
+  void pinMessage(
+    ChatMessage msg, {
+    bool unpin = false,
+    bool silent = false,
+  }) {
+    bridge.pinMessage(msg.peerId, msg.msgId, unpin: unpin, silent: silent);
+    showToast(unpin ? 'Message unpinned' : 'Message pinned');
+  }
+
+  void toggleReaction(ChatMessage msg, String emoji) {
+    bridge.toggleReaction(msg.peerId, msg.msgId, emoji);
+  }
+
+  void deleteMessage(ChatMessage msg, {bool revoke = false}) {
+    bridge.deleteMessage(msg.peerId, msg.msgId, revoke: revoke);
+  }
+
+  void translateMessage(ChatMessage msg) {
+    bridge.translateMessage(msg.peerId, msg.msgId, toLang: _currentLanguageId);
+  }
+
+  void clearTranslation(int peerId, int msgId) {
+    if (_translatedMessages.remove('$peerId:$msgId') != null) {
+      _notify();
+    }
+  }
+
+  static bool _looksLikeImagePath(String path) {
+    final lower = path.toLowerCase();
+    return lower.endsWith('.png') ||
+        lower.endsWith('.jpg') ||
+        lower.endsWith('.jpeg') ||
+        lower.endsWith('.webp');
+  }
+
+  void addPendingAttachments(List<String> paths) {
+    var added = false;
+    for (final raw in paths) {
+      final path = raw.trim();
+      if (path.isEmpty) {
+        continue;
+      }
+      if (!_pendingAttachments.contains(path)) {
+        _pendingAttachments.add(path);
+        added = true;
+      }
+    }
+    if (added) {
+      if (_editingMessage != null) {
+        _editingMessage = null;
+      }
+      _notify();
+    }
+  }
+
+  void removePendingAttachment(int index) {
+    if (index < 0 || index >= _pendingAttachments.length) {
+      return;
+    }
+    final removed = _pendingAttachments.removeAt(index);
+    if (removed.contains('exteragram_clip_') && removed.endsWith('.png')) {
+      try {
+        final f = File(removed);
+        if (f.existsSync()) {
+          f.deleteSync();
+        }
+      } on Object {
+        // Best-effort temp clipboard cleanup.
+      }
+    }
+    _notify();
+  }
+
+  void clearPendingAttachments() {
+    if (_pendingAttachments.isEmpty) {
+      return;
+    }
+    for (final removed in _pendingAttachments) {
+      if (removed.contains('exteragram_clip_') && removed.endsWith('.png')) {
+        try {
+          final f = File(removed);
+          if (f.existsSync()) {
+            f.deleteSync();
+          }
+        } on Object {
+          // Best-effort temp clipboard cleanup.
+        }
+      }
+    }
+    _pendingAttachments.clear();
+    _notify();
+  }
+
+  void sendPendingAttachments({
+    String caption = '',
+    bool compressImages = true,
+  }) {
+    if (_activePeerId == 0 || _pendingAttachments.isEmpty) {
+      return;
+    }
+    final files = List<String>.from(_pendingAttachments);
+    _pendingAttachments.clear();
+    sendFiles(files, caption: caption, compressImages: compressImages);
+    _notify();
+  }
+
+  void sendFiles(
+    List<String> paths, {
+    String caption = '',
+    bool compressImages = true,
+  }) {
+    if (_activePeerId == 0 || paths.isEmpty) {
+      return;
+    }
+    final replyId = _replyingTo?.msgId ?? 0;
+    final cleanPaths = paths
+        .map((p) => p.trim())
+        .where((p) => p.isNotEmpty)
+        .toList(growable: false);
+    if (cleanPaths.length >= 2 &&
+        compressImages &&
+        cleanPaths.every(_looksLikeImagePath)) {
+      for (var start = 0; start < cleanPaths.length; start += 10) {
+        final end =
+            (start + 10) < cleanPaths.length ? (start + 10) : cleanPaths.length;
+        final chunk = cleanPaths.sublist(start, end);
+        bridge.sendAlbum(
+          _activePeerId,
+          chunk,
+          caption: start == 0 ? caption : '',
+          asPhoto: true,
+          replyToMsgId: replyId,
+        );
+      }
+    } else {
+      for (var i = 0; i < cleanPaths.length; i++) {
+        final path = cleanPaths[i];
+        bridge.sendFile(
+          _activePeerId,
+          path,
+          caption: i == 0 ? caption : '',
+          asPhoto: compressImages && _looksLikeImagePath(path),
+          replyToMsgId: replyId,
+        );
+      }
+    }
+    if (_replyingTo != null) {
+      _replyingTo = null;
+      _notify();
+    }
+  }
+}

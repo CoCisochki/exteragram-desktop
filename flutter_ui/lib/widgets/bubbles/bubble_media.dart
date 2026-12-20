@@ -1,0 +1,1049 @@
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+
+import '../../models/chat_models.dart';
+import '../../state/chat_store.dart';
+import '../../state/extera_config.dart';
+import '../../theme/extera_theme.dart';
+import '../animated_custom_emoji.dart';
+import '../animated_media_frame.dart';
+import '../apple_emoji_atlas.dart';
+import '../extera_m3_controls.dart';
+import '../media_viewer_dialog.dart';
+import '../solar_icon.dart';
+import 'bubble_meta.dart';
+import 'inline_meta_layout.dart';
+
+String formatMediaDurationMs(int durationMs) {
+  final totalSeconds = math.max(0, (durationMs / 1000).round());
+  final mins = totalSeconds ~/ 60;
+  final secs = totalSeconds % 60;
+  return '${mins.toString().padLeft(2, '0')}:${secs.toString().padLeft(2, '0')}';
+}
+
+String formatMediaFileSize(int bytes) {
+  if (bytes <= 0) {
+    return '';
+  }
+  if (bytes < 1024) {
+    return '$bytes B';
+  }
+  final kb = bytes / 1024.0;
+  if (kb < 1024.0) {
+    return '${kb.toStringAsFixed(kb >= 100 ? 0 : 1)} KB';
+  }
+  final mb = kb / 1024.0;
+  if (mb < 1024.0) {
+    return '${mb.toStringAsFixed(mb >= 100 ? 0 : 1)} MB';
+  }
+  final gb = mb / 1024.0;
+  return '${gb.toStringAsFixed(2)} GB';
+}
+
+Size computeVisualMediaSize(int mediaWidth, int mediaHeight) {
+  final ratio = (mediaWidth > 0 && mediaHeight > 0)
+      ? (mediaWidth / mediaHeight).clamp(0.55, 2.2)
+      : 1.35;
+  if (ratio >= 1.0) {
+    const w = 320.0;
+    final h = (w / ratio).clamp(130.0, 320.0);
+    return Size(w, h);
+  }
+  const h = 320.0;
+  final w = (h * ratio).clamp(210.0, 320.0);
+  return Size(w, h);
+}
+
+BorderRadius computePhotoBorderRadius(
+  ExteraConfig config,
+  BorderRadius bubbleRadius, {
+  required bool hasHeaderAbove,
+  required bool hasFooterBelow,
+}) {
+  if (!config.photoBorder) {
+    return BorderRadius.only(
+      topLeft: hasHeaderAbove ? Radius.zero : bubbleRadius.topLeft,
+      topRight: hasHeaderAbove ? Radius.zero : bubbleRadius.topRight,
+      bottomLeft: hasFooterBelow ? Radius.zero : bubbleRadius.bottomLeft,
+      bottomRight: hasFooterBelow ? Radius.zero : bubbleRadius.bottomRight,
+    );
+  }
+
+  const innerTouch = Radius.circular(4.0);
+  Radius inset(Radius r) => r == Radius.zero
+      ? const Radius.circular(2.0)
+      : Radius.circular(math.max(2.0, r.x - 2.0));
+
+  return BorderRadius.only(
+    topLeft: hasHeaderAbove ? innerTouch : inset(bubbleRadius.topLeft),
+    topRight: hasHeaderAbove ? innerTouch : inset(bubbleRadius.topRight),
+    bottomLeft: hasFooterBelow ? innerTouch : inset(bubbleRadius.bottomLeft),
+    bottomRight: hasFooterBelow ? innerTouch : inset(bubbleRadius.bottomRight),
+  );
+}
+
+Widget _buildDownloadIndicator({
+  required double progress,
+  required ExteraConfig config,
+  double size = 24.0,
+}) {
+  if (progress <= 0.01 && config.newLoadingStyle) {
+    return ExteraM3Loader(color: Colors.white, size: size);
+  }
+  return SizedBox(
+    width: size,
+    height: size,
+    child: CircularProgressIndicator(
+      value: progress > 0.01 ? progress.clamp(0.0, 1.0) : null,
+      strokeWidth: 2.3,
+      color: Colors.white,
+    ),
+  );
+}
+
+class BubbleVisualMediaFrame extends StatelessWidget {
+  const BubbleVisualMediaFrame({
+    super.key,
+    required this.message,
+    required this.palette,
+    required this.config,
+    required this.store,
+    required this.textColor,
+    required this.isOut,
+    required this.visualSize,
+    required this.photoPad,
+    required this.bubbleRadius,
+    required this.hasHeaderAbove,
+    required this.hasFooterBelow,
+    required this.showTimePill,
+    required this.forPreview,
+    required this.onOpenPhoto,
+  });
+
+  final ChatMessage message;
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final ChatStore store;
+  final Color textColor;
+  final bool isOut;
+  final Size visualSize;
+  final double photoPad;
+  final BorderRadius bubbleRadius;
+  final bool hasHeaderAbove;
+  final bool hasFooterBelow;
+  final bool showTimePill;
+  final bool forPreview;
+  final VoidCallback onOpenPhoto;
+
+  @override
+  Widget build(BuildContext context) {
+    final msg = message;
+    final isPhoto = msg.mediaType == 'photo';
+    final isGif = msg.mediaType == 'gif';
+    final isVideo = msg.mediaType == 'video';
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final animateVisual = !forPreview &&
+        store.coreSettings.isAnimationEnabled(PowerSavingBits.animations) &&
+        (isGif || (isVideo && msg.localFilePath.isNotEmpty));
+
+    final badgeLabel = isGif
+        ? 'GIF'
+        : (msg.durationMs > 0 ? formatMediaDurationMs(msg.durationMs) : 'Video');
+
+    final mediaListenable = isPhoto
+        ? store.photoNotifier(msg.peerId, msg.msgId)
+        : store.docThumbNotifier(msg.peerId, msg.msgId);
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final cacheW = math.max(64, (visualSize.width * dpr).round());
+
+    return SelectionContainer.disabled(
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          photoPad,
+          hasHeaderAbove ? 0.0 : photoPad,
+          photoPad,
+          hasFooterBelow ? 0.0 : photoPad,
+        ),
+        child: MouseRegion(
+          cursor: forPreview ? MouseCursor.defer : SystemMouseCursors.click,
+          child: GestureDetector(
+            onTap: forPreview
+                ? null
+                : () {
+                    if (isPhoto) {
+                      onOpenPhoto();
+                    } else {
+                      showMediaViewerDialog(
+                        context,
+                        store,
+                        initialMessage: msg,
+                      );
+                    }
+                  },
+            child: ClipRRect(
+              borderRadius: computePhotoBorderRadius(
+                config,
+                bubbleRadius,
+                hasHeaderAbove: hasHeaderAbove,
+                hasFooterBelow: hasFooterBelow,
+              ),
+              child: Stack(
+                children: <Widget>[
+                  SizedBox(
+                    width: visualSize.width,
+                    height: visualSize.height,
+                    child: ValueListenableBuilder<int>(
+                      valueListenable: mediaListenable,
+                      builder: (context, _, __) {
+                        final mediaBytes = isPhoto
+                            ? store.photoFor(msg.peerId, msg.msgId)
+                            : store.docThumbFor(msg.peerId, msg.msgId);
+                        if (animateVisual) {
+                          return AnimatedMediaFrame(
+                            store: store,
+                            streamKey: 'msg:${msg.peerId}:${msg.msgId}',
+                            peerId: msg.peerId,
+                            msgId: msg.msgId,
+                            targetSize: math.max(
+                              visualSize.width.round(),
+                              visualSize.height.round(),
+                            ),
+                            loop: true,
+                            enabled: true,
+                            fallbackBytes: mediaBytes,
+                            width: visualSize.width,
+                            height: visualSize.height,
+                            fit: BoxFit.cover,
+                            placeholder: ColoredBox(
+                              color: textColor.withValues(alpha: 0.1),
+                              child: Center(
+                                child: SolarIcon(
+                                  isGif ? 'gif' : 'video',
+                                  size: 30,
+                                  color: textColor.withValues(alpha: 0.35),
+                                ),
+                              ),
+                            ),
+                          );
+                        }
+                        if (mediaBytes != null) {
+                          return Image.memory(
+                            mediaBytes,
+                            width: visualSize.width,
+                            height: visualSize.height,
+                            cacheWidth: cacheW,
+                            fit: BoxFit.cover,
+                            gaplessPlayback: true,
+                            errorBuilder: (_, __, ___) => ColoredBox(
+                              color: textColor.withValues(alpha: 0.1),
+                              child: Center(
+                                child: SolarIcon(
+                                  isPhoto
+                                      ? 'photo'
+                                      : (isGif ? 'gif' : 'video'),
+                                  size: 30,
+                                  color: textColor.withValues(alpha: 0.35),
+                                ),
+                              ),
+                            ),
+                          );
+                        }
+                        return ColoredBox(
+                          color: textColor.withValues(alpha: 0.1),
+                          child: Center(
+                            child: SolarIcon(
+                              isPhoto ? 'photo' : (isGif ? 'gif' : 'video'),
+                              size: 30,
+                              color: textColor.withValues(alpha: 0.35),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                  if (isGif || isVideo) ...<Widget>[
+                    Positioned(
+                      left: 7,
+                      top: 7,
+                      child: BubbleFrostedBadge(
+                        child: Text(
+                          badgeLabel,
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            fontFamily: fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (msg.isDownloading || msg.localFilePath.isEmpty)
+                      Positioned.fill(
+                        child: Center(
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: (forPreview || msg.isDownloading)
+                                ? null
+                                : () => store.downloadMedia(msg),
+                            child: BubbleFrostedCircleOverlay(
+                              size: 46,
+                              child: msg.isDownloading
+                                  ? _buildDownloadIndicator(
+                                      progress: msg.downloadProgress,
+                                      config: config,
+                                    )
+                                  : const SolarIcon(
+                                      'download',
+                                      size: 22,
+                                      color: Colors.white,
+                                    ),
+                            ),
+                          ),
+                        ),
+                      )
+                    else ...<Widget>[
+                      if (isVideo)
+                        const Positioned.fill(
+                          child: Center(
+                            child: BubbleFrostedCircleOverlay(
+                              size: 46,
+                              child: SolarIcon(
+                                'play',
+                                size: 22,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                        ),
+                      Positioned(
+                        right: 7,
+                        top: 7,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: forPreview
+                              ? null
+                              : () => store.saveMediaToDownloads(msg),
+                          child: const BubbleFrostedCircleOverlay(
+                            size: 28,
+                            child: SolarIcon(
+                              'save',
+                              size: 14,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                  if (showTimePill)
+                    Positioned(
+                      right: 7,
+                      bottom: 7,
+                      child: BubbleMediaTimePill(
+                        message: msg,
+                        config: config,
+                        store: store,
+                        forPreview: forPreview,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class BubbleVideoNoteCircle extends StatelessWidget {
+  const BubbleVideoNoteCircle({
+    super.key,
+    required this.message,
+    required this.palette,
+    required this.config,
+    required this.store,
+    required this.forPreview,
+  });
+
+  final ChatMessage message;
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final ChatStore store;
+  final bool forPreview;
+
+  @override
+  Widget build(BuildContext context) {
+    final msg = message;
+    final p = palette;
+    final isOut = msg.isOut;
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final durationLabel =
+        msg.durationMs > 0 ? formatMediaDurationMs(msg.durationMs) : '00:00';
+    final animateRound = !forPreview &&
+        msg.localFilePath.isNotEmpty &&
+        store.coreSettings.isAnimationEnabled(PowerSavingBits.animations);
+    final cachePx = math.max(64, (200.0 * MediaQuery.devicePixelRatioOf(context)).round());
+
+    return MouseRegion(
+      cursor: forPreview ? MouseCursor.defer : SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: forPreview
+            ? null
+            : () {
+                if (msg.localFilePath.isEmpty) {
+                  store.downloadMedia(msg);
+                } else {
+                  showMediaViewerDialog(
+                    context,
+                    store,
+                    initialMessage: msg,
+                  );
+                }
+              },
+        child: SizedBox(
+          width: 200,
+          height: 200,
+          child: Stack(
+            children: <Widget>[
+              ClipOval(
+                child: SizedBox(
+                  width: 200,
+                  height: 200,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: <Widget>[
+                      ValueListenableBuilder<int>(
+                        valueListenable:
+                            store.docThumbNotifier(msg.peerId, msg.msgId),
+                        builder: (context, _, __) {
+                          final thumbBytes =
+                              store.docThumbFor(msg.peerId, msg.msgId);
+                          if (animateRound) {
+                            return AnimatedMediaFrame(
+                              store: store,
+                              streamKey: 'msg:${msg.peerId}:${msg.msgId}',
+                              peerId: msg.peerId,
+                              msgId: msg.msgId,
+                              targetSize: 200,
+                              loop: true,
+                              enabled: true,
+                              fallbackBytes: thumbBytes,
+                              width: 200,
+                              height: 200,
+                              fit: BoxFit.cover,
+                            );
+                          }
+                          if (thumbBytes != null) {
+                            return Image.memory(
+                              thumbBytes,
+                              width: 200,
+                              height: 200,
+                              cacheWidth: cachePx,
+                              cacheHeight: cachePx,
+                              fit: BoxFit.cover,
+                              gaplessPlayback: true,
+                              errorBuilder: (_, __, ___) => ColoredBox(
+                                color: (isOut ? p.outBubble : p.elevatedBg)
+                                    .withValues(alpha: 0.72),
+                                child: Center(
+                                  child: SolarIcon(
+                                    'video',
+                                    size: 38,
+                                    color: p.textSecondary.withValues(alpha: 0.45),
+                                  ),
+                                ),
+                              ),
+                            );
+                          }
+                          return ColoredBox(
+                            color: (isOut ? p.outBubble : p.elevatedBg)
+                                .withValues(alpha: 0.72),
+                            child: Center(
+                              child: SolarIcon(
+                                'video',
+                                size: 38,
+                                color: p.textSecondary.withValues(alpha: 0.45),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                      Center(
+                        child: BubbleFrostedCircleOverlay(
+                          size: 46,
+                          child: msg.isDownloading
+                              ? _buildDownloadIndicator(
+                                  progress: msg.downloadProgress,
+                                  config: config,
+                                )
+                              : const SolarIcon(
+                                  'play',
+                                  size: 22,
+                                  color: Colors.white,
+                                ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              Positioned(
+                left: 2,
+                bottom: 2,
+                child: BubbleFrostedBadge(
+                  child: Text(
+                    durationLabel,
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      fontFamily: fontFamily,
+                      fontFamilyFallback: ExteraTypography.fallbackChain,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class BubbleVoiceMessage extends StatelessWidget {
+  const BubbleVoiceMessage({
+    super.key,
+    required this.message,
+    required this.palette,
+    required this.config,
+    required this.store,
+    required this.textColor,
+    required this.isOut,
+    required this.reserveBottomRightMeta,
+    required this.metaReserveWidth,
+    required this.forPreview,
+  });
+
+  final ChatMessage message;
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final ChatStore store;
+  final Color textColor;
+  final bool isOut;
+  final bool reserveBottomRightMeta;
+  final double metaReserveWidth;
+  final bool forPreview;
+
+  @override
+  Widget build(BuildContext context) {
+    final msg = message;
+    final p = palette;
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final buttonBg = isOut ? Colors.white.withValues(alpha: 0.24) : p.accent;
+    final playedColor = isOut ? Colors.white : p.accent;
+    final unplayedColor = isOut
+        ? Colors.white.withValues(alpha: 0.34)
+        : p.textSecondary.withValues(alpha: 0.34);
+
+    void seekAt(double dx, double width) {
+      if (forPreview || width <= 0) {
+        return;
+      }
+      store.seekVoice(msg, (dx / width).clamp(0.0, 1.0));
+    }
+
+    return ValueListenableBuilder<VoicePlaybackState?>(
+      valueListenable: store.voicePlaybackNotifier,
+      builder: (context, vp, _) {
+        final isMatched =
+            vp != null && vp.peerId == msg.peerId && vp.msgId == msg.msgId;
+        final isActive = isMatched && !vp.stopped;
+        final isPlaying = isActive && vp.playing && !vp.paused;
+        final totalMs =
+            (isMatched && vp.durationMs > 0) ? vp.durationMs : msg.durationMs;
+        final positionMs = isActive
+            ? vp.positionMs.clamp(0, totalMs > 0 ? totalMs : vp.positionMs)
+            : 0;
+        final progress01 = (isActive && totalMs > 0)
+            ? (positionMs / totalMs).clamp(0.0, 1.0)
+            : 0.0;
+
+        final durationText = isActive && totalMs > 0
+            ? '${formatMediaDurationMs(positionMs)} / ${formatMediaDurationMs(totalMs)}'
+            : formatMediaDurationMs(totalMs);
+
+        return SelectionContainer.disabled(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 230, maxWidth: 296),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: <Widget>[
+                MouseRegion(
+                  cursor:
+                      forPreview ? MouseCursor.defer : SystemMouseCursors.click,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: forPreview
+                        ? null
+                        : () => store.toggleVoicePlayPause(msg),
+                    child: Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: buttonBg,
+                        shape: BoxShape.circle,
+                      ),
+                      alignment: Alignment.center,
+                      child: SolarIcon(
+                        isPlaying ? 'pause' : 'play',
+                        size: 19,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      SizedBox(
+                        height: 24,
+                        child: LayoutBuilder(
+                          builder: (context, constraints) {
+                            return MouseRegion(
+                              cursor: forPreview
+                                  ? MouseCursor.defer
+                                  : SystemMouseCursors.click,
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTapDown: forPreview
+                                    ? null
+                                    : (details) => seekAt(
+                                          details.localPosition.dx,
+                                          constraints.maxWidth,
+                                        ),
+                                onHorizontalDragUpdate: forPreview
+                                    ? null
+                                    : (details) => seekAt(
+                                          details.localPosition.dx,
+                                          constraints.maxWidth,
+                                        ),
+                                child: CustomPaint(
+                                  size: Size(constraints.maxWidth, 24),
+                                  painter: BubbleVoiceWaveformPainter(
+                                    waveform: msg.waveform,
+                                    progress01: progress01,
+                                    playedColor: playedColor,
+                                    unplayedColor: unplayedColor,
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Padding(
+                        padding: EdgeInsets.only(
+                          right:
+                              reserveBottomRightMeta ? metaReserveWidth + 4 : 0,
+                        ),
+                        child: Text(
+                          durationText,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: textColor.withValues(alpha: 0.78),
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w500,
+                            fontFamily: fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class BubbleDocumentCard extends StatelessWidget {
+  const BubbleDocumentCard({
+    super.key,
+    required this.message,
+    required this.palette,
+    required this.config,
+    required this.store,
+    required this.textColor,
+    required this.isOut,
+    required this.reserveBottomRightMeta,
+    required this.metaReserveWidth,
+    required this.forPreview,
+  });
+
+  final ChatMessage message;
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final ChatStore store;
+  final Color textColor;
+  final bool isOut;
+  final bool reserveBottomRightMeta;
+  final double metaReserveWidth;
+  final bool forPreview;
+
+  @override
+  Widget build(BuildContext context) {
+    final msg = message;
+    final p = palette;
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final isCached = msg.localFilePath.isNotEmpty;
+    final title = msg.fileName.isNotEmpty
+        ? msg.fileName
+        : (msg.mediaLabel.isNotEmpty ? msg.mediaLabel : 'Document');
+    final sizeStr = formatMediaFileSize(msg.fileSize);
+    final statusStr = msg.isDownloading
+        ? (msg.downloadProgress > 0
+            ? '${(msg.downloadProgress * 100).round()}%'
+            : 'Downloading')
+        : (isCached ? 'Saved' : '');
+    final subtitleParts = <String>[
+      if (sizeStr.isNotEmpty) sizeStr,
+      if (statusStr.isNotEmpty) statusStr,
+    ];
+    final subtitle = subtitleParts.isNotEmpty
+        ? subtitleParts.join(' · ')
+        : (msg.mimeType.isNotEmpty ? msg.mimeType : 'File');
+
+    final badgeBg = isOut ? Colors.white.withValues(alpha: 0.22) : p.accent;
+    final String iconName;
+    if (msg.isDownloading) {
+      iconName = 'download';
+    } else if (isCached) {
+      iconName = 'save';
+    } else if (msg.fileSize > 0) {
+      iconName = 'download';
+    } else {
+      iconName = 'file';
+    }
+
+    return SelectionContainer.disabled(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minWidth: 210, maxWidth: 310),
+        child: MouseRegion(
+          cursor: forPreview ? MouseCursor.defer : SystemMouseCursors.click,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: forPreview
+                ? null
+                : () {
+                    if (isCached) {
+                      store.saveMediaToDownloads(msg);
+                    } else {
+                      store.downloadMedia(msg);
+                    }
+                  },
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: <Widget>[
+                SizedBox(
+                  width: 40,
+                  height: 40,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: <Widget>[
+                      Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          color: badgeBg,
+                          shape: BoxShape.circle,
+                        ),
+                        alignment: Alignment.center,
+                        child: SolarIcon(
+                          iconName,
+                          size: 19,
+                          color: Colors.white,
+                        ),
+                      ),
+                      if (msg.isDownloading)
+                        _buildDownloadIndicator(
+                          progress: msg.downloadProgress,
+                          config: config,
+                          size: 38,
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: textColor,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                          fontFamily: fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Padding(
+                        padding: EdgeInsets.only(
+                          right:
+                              reserveBottomRightMeta ? metaReserveWidth + 4 : 0,
+                        ),
+                        child: Text(
+                          subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: textColor.withValues(alpha: 0.72),
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w500,
+                            fontFamily: fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class BubbleMediaChip extends StatelessWidget {
+  const BubbleMediaChip({
+    super.key,
+    required this.message,
+    required this.palette,
+    required this.config,
+    required this.textColor,
+    required this.isOut,
+  });
+
+  final ChatMessage message;
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final Color textColor;
+  final bool isOut;
+
+  @override
+  Widget build(BuildContext context) {
+    final msg = message;
+    final p = palette;
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final iconName = switch (msg.mediaType) {
+      'video' || 'round' => 'video',
+      'voice' => 'mic',
+      'photo' || 'sticker' => 'photo',
+      _ => 'file',
+    };
+    final label = msg.mediaLabel.isNotEmpty
+        ? msg.mediaLabel
+        : switch (msg.mediaType) {
+            'video' => 'Video',
+            'round' => 'Video message',
+            'voice' => 'Voice message',
+            'sticker' => 'Sticker',
+            'document' => 'File',
+            _ => msg.mediaType,
+          };
+
+    return SelectionContainer.disabled(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        decoration: BoxDecoration(
+          color: (isOut ? Colors.white : p.accent).withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            SolarIcon(
+              iconName,
+              size: 16,
+              color: isOut ? Colors.white : p.accent,
+            ),
+            const SizedBox(width: 7),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: textColor,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w500,
+                  fontFamily: fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class BubbleReactionsRow extends StatelessWidget {
+  const BubbleReactionsRow({
+    super.key,
+    required this.message,
+    required this.palette,
+    required this.config,
+    required this.store,
+    required this.textColor,
+    required this.isOut,
+    required this.isVisualOnly,
+    required this.metaReserveWidth,
+    required this.forPreview,
+    this.padding,
+  });
+
+  final ChatMessage message;
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final ChatStore store;
+  final Color textColor;
+  final bool isOut;
+  final bool isVisualOnly;
+  final double metaReserveWidth;
+  final bool forPreview;
+  final EdgeInsetsGeometry? padding;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final animateCe = !forPreview &&
+        store.coreSettings.isAnimationEnabled(PowerSavingBits.emojiChat);
+
+    return SelectionContainer.disabled(
+      child: Padding(
+        padding: padding ??
+            EdgeInsets.fromLTRB(
+              10,
+              isVisualOnly ? 6 : 4,
+              isVisualOnly ? 10 : metaReserveWidth + 10,
+              6,
+            ),
+        child: Wrap(
+          spacing: 5,
+          runSpacing: 4,
+          children: <Widget>[
+            for (final r in message.reactions)
+              MouseRegion(
+                cursor: forPreview
+                    ? MouseCursor.defer
+                    : SystemMouseCursors.click,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: forPreview
+                      ? null
+                      : () => store.toggleReaction(
+                            message,
+                            r.customId > 0 ? 'custom:${r.customId}' : r.emoji,
+                          ),
+                  child: Container(
+                    height: 26,
+                    padding: const EdgeInsets.symmetric(horizontal: 7),
+                    decoration: BoxDecoration(
+                      color: r.chosen
+                          ? (isOut
+                              ? Colors.white.withValues(alpha: 0.25)
+                              : p.accentSoft)
+                          : textColor.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(13),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        if (r.customId > 0) ...<Widget>[
+                          AnimatedCustomEmoji(
+                            store: store,
+                            docId: r.customId,
+                            fallbackEmoji:
+                                (r.emoji.isNotEmpty && r.emoji != '*')
+                                    ? r.emoji
+                                    : '',
+                            size: 18,
+                            animate: animateCe,
+                            fallbackStyle: TextStyle(
+                              color: textColor,
+                              fontSize: 13,
+                              fontFamily: fontFamily,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                        ] else if (r.emoji == '*' || r.emoji.isEmpty) ...<Widget>[
+                          SolarIcon(
+                            'star',
+                            size: 14.5,
+                            color: r.chosen
+                                ? (isOut ? Colors.white : const Color(0xFFFFB74D))
+                                : const Color(0xFFFFB74D),
+                          ),
+                          const SizedBox(width: 3.5),
+                        ] else ...<Widget>[
+                          AppleEmojiGlyph(
+                            emoji: r.emoji,
+                            size: 18,
+                            style: TextStyle(
+                              color: textColor,
+                              fontFamily: fontFamily,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                        ],
+                        Text(
+                          '${r.count}',
+                          style: TextStyle(
+                            color: textColor,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            fontFamily: fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}

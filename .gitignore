@@ -75,3 +75,16 @@ settings.local.json
 
 # Generated changelog page (built by CI, deployed to GitHub Pages)
 /docs/changelog/
+
+# exteraGram Desktop (Flutter UI, build bundle, local runtime DB/logs)
+dist/
+*.log
+*.db
+*.db-shm
+*.db-wal
+scratch/
+flutter_ui/build/
+flutter_ui/.dart_tool/
+flutter_ui/linux/
+flutter_ui/.flutter-plugins
+flutter_ui/.flutter-plugins-dependencies

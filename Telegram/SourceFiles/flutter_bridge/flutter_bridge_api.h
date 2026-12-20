@@ -1,0 +1,377 @@
+#pragma once
+
+#include <cstdint>
+
+#if defined(_WIN32)
+#define TG_BRIDGE_EXPORT __declspec(dllexport)
+#else
+#define TG_BRIDGE_EXPORT __attribute__((visibility("default")))
+#endif
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+TG_BRIDGE_EXPORT intptr_t tg_bridge_init_dart_api_dl(void *data);
+TG_BRIDGE_EXPORT void tg_bridge_register_port(int64_t send_port);
+TG_BRIDGE_EXPORT void tg_bridge_unregister_port(void);
+TG_BRIDGE_EXPORT void tg_bridge_ping(uint64_t seq, int64_t client_ts_us);
+
+TG_BRIDGE_EXPORT void tg_bridge_window_start_drag(void);
+TG_BRIDGE_EXPORT void tg_bridge_window_start_resize(int32_t edge);
+TG_BRIDGE_EXPORT void tg_bridge_window_minimize(void);
+TG_BRIDGE_EXPORT void tg_bridge_window_toggle_maximize(void);
+TG_BRIDGE_EXPORT void tg_bridge_window_close(void);
+
+// Slice 1 core bridge entrypoints.
+TG_BRIDGE_EXPORT void tg_bridge_request_initial_state(void);
+TG_BRIDGE_EXPORT void tg_bridge_select_folder(int32_t folder_kind, int32_t filter_id);
+TG_BRIDGE_EXPORT void tg_bridge_load_more_dialogs(void);
+TG_BRIDGE_EXPORT void tg_bridge_set_dialog_search(const char *query_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_open_chat(int64_t peer_id_raw);
+TG_BRIDGE_EXPORT void tg_bridge_load_older_messages(int64_t peer_id_raw);
+TG_BRIDGE_EXPORT void tg_bridge_mark_chat_read(int64_t peer_id_raw);
+TG_BRIDGE_EXPORT void tg_bridge_send_text(
+	int64_t peer_id_raw,
+	const char *text_utf8,
+	int64_t reply_to_msg_id);
+TG_BRIDGE_EXPORT void tg_bridge_delete_message(
+	int64_t peer_id_raw,
+	int64_t msg_id,
+	int32_t revoke);
+TG_BRIDGE_EXPORT void tg_bridge_request_avatar(int64_t peer_id_raw, int32_t size_px);
+TG_BRIDGE_EXPORT void tg_bridge_request_photo(
+	int64_t peer_id_raw,
+	int64_t msg_id,
+	int32_t full_size);
+TG_BRIDGE_EXPORT void tg_bridge_set_core_setting(
+	const char *key_utf8,
+	const char *value_utf8);
+
+// Phase 3 live actions, media, search & voice playback.
+TG_BRIDGE_EXPORT void tg_bridge_edit_message(
+	int64_t peer_id_raw,
+	int64_t msg_id,
+	const char *text_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_forward_message(
+	int64_t from_peer_id_raw,
+	int64_t msg_id,
+	int64_t to_peer_id_raw);
+TG_BRIDGE_EXPORT void tg_bridge_pin_message(
+	int64_t peer_id_raw,
+	int64_t msg_id,
+	int32_t unpin,
+	int32_t silent);
+TG_BRIDGE_EXPORT void tg_bridge_toggle_reaction(
+	int64_t peer_id_raw,
+	int64_t msg_id,
+	const char *emoji_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_set_peer_muted(
+	int64_t peer_id_raw,
+	int32_t muted);
+TG_BRIDGE_EXPORT void tg_bridge_pick_file(
+	int64_t request_id,
+	int32_t media_only);
+TG_BRIDGE_EXPORT void tg_bridge_paste_clipboard_image(int64_t request_id);
+TG_BRIDGE_EXPORT void tg_bridge_send_file(
+	int64_t peer_id_raw,
+	const char *path_utf8,
+	const char *caption_utf8,
+	int32_t as_photo,
+	int64_t reply_to_msg_id);
+TG_BRIDGE_EXPORT void tg_bridge_request_sticker(
+	int64_t peer_id_raw,
+	int64_t msg_id);
+TG_BRIDGE_EXPORT void tg_bridge_download_media(
+	int64_t peer_id_raw,
+	int64_t msg_id);
+TG_BRIDGE_EXPORT void tg_bridge_save_media_to_downloads(
+	int64_t peer_id_raw,
+	int64_t msg_id);
+TG_BRIDGE_EXPORT void tg_bridge_voice_play_pause(
+	int64_t peer_id_raw,
+	int64_t msg_id);
+TG_BRIDGE_EXPORT void tg_bridge_voice_seek(
+	int64_t peer_id_raw,
+	int64_t msg_id,
+	double progress01);
+TG_BRIDGE_EXPORT void tg_bridge_global_search(const char *query_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_search_chat_messages(
+	int64_t peer_id_raw,
+	const char *query_utf8,
+	int64_t offset_id);
+TG_BRIDGE_EXPORT void tg_bridge_load_shared_media(
+	int64_t peer_id_raw,
+	const char *media_kind_utf8,
+	int64_t offset_id);
+
+// Phase 4 AyuGram SQLite store & Ghost Mode.
+TG_BRIDGE_EXPORT void tg_bridge_set_ayu_settings(const char *json_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_get_edit_history(
+	int64_t peer_id_raw,
+	int64_t msg_id);
+TG_BRIDGE_EXPORT void tg_bridge_get_ayu_stats(void);
+TG_BRIDGE_EXPORT void tg_bridge_clear_ayu_media_cache(void);
+TG_BRIDGE_EXPORT void tg_bridge_mark_peer_read_explicit(int64_t peer_id_raw);
+TG_BRIDGE_EXPORT void tg_bridge_send_typing(int64_t peer_id_raw);
+
+// Stage 2: Stickers, GIFs, animated frame streaming, custom emoji, voice capture.
+TG_BRIDGE_EXPORT void tg_bridge_load_stickers(void);
+TG_BRIDGE_EXPORT void tg_bridge_request_doc_thumb(int64_t doc_id);
+TG_BRIDGE_EXPORT void tg_bridge_send_sticker(
+	int64_t peer_id_raw,
+	int64_t doc_id,
+	int64_t reply_to_msg_id);
+TG_BRIDGE_EXPORT void tg_bridge_send_gif(
+	int64_t peer_id_raw,
+	int64_t doc_id,
+	int64_t reply_to_msg_id);
+TG_BRIDGE_EXPORT void tg_bridge_send_dice(
+	int64_t peer_id_raw,
+	const char *emoji_utf8,
+	int64_t reply_to_msg_id);
+TG_BRIDGE_EXPORT void tg_bridge_start_media_stream(
+	const char *stream_key_utf8,
+	int64_t peer_id_raw,
+	int64_t msg_id,
+	int64_t doc_id,
+	int32_t target_size_px,
+	int32_t loop);
+TG_BRIDGE_EXPORT void tg_bridge_stop_media_stream(const char *stream_key_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_request_custom_emoji(
+	int64_t doc_id,
+	int32_t size_px);
+TG_BRIDGE_EXPORT void tg_bridge_voice_record_start(int64_t peer_id_raw);
+TG_BRIDGE_EXPORT void tg_bridge_voice_record_stop(
+	int64_t peer_id_raw,
+	int64_t reply_to_msg_id,
+	int32_t send_now);
+
+// Stage 3: Full Flutter parity replacing remaining legacy Qt screens.
+TG_BRIDGE_EXPORT void tg_bridge_load_folders(void);
+TG_BRIDGE_EXPORT void tg_bridge_save_folder(const char *json_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_delete_folder(int32_t filter_id);
+TG_BRIDGE_EXPORT void tg_bridge_update_profile(const char *json_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_load_contacts(void);
+TG_BRIDGE_EXPORT void tg_bridge_create_group(const char *json_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_create_channel(const char *json_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_load_privacy(void);
+TG_BRIDGE_EXPORT void tg_bridge_terminate_session(const char *hash_str_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_set_peer_blocked(
+	int64_t peer_id_raw,
+	int32_t blocked);
+TG_BRIDGE_EXPORT void tg_bridge_set_global_ttl(
+	int32_t history_ttl_sec,
+	int32_t account_ttl_days);
+TG_BRIDGE_EXPORT void tg_bridge_load_proxies(void);
+TG_BRIDGE_EXPORT void tg_bridge_save_proxy(const char *json_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_delete_proxy(int32_t index);
+TG_BRIDGE_EXPORT void tg_bridge_translate_message(
+	int64_t peer_id_raw,
+	int64_t msg_id,
+	const char *to_lang_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_load_accounts(void);
+TG_BRIDGE_EXPORT void tg_bridge_switch_account(int32_t index);
+TG_BRIDGE_EXPORT void tg_bridge_start_call(int64_t peer_id_raw, int32_t video);
+TG_BRIDGE_EXPORT void tg_bridge_call_action(const char *action_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_load_storage(void);
+TG_BRIDGE_EXPORT void tg_bridge_clear_storage(void);
+TG_BRIDGE_EXPORT void tg_bridge_load_languages(void);
+TG_BRIDGE_EXPORT void tg_bridge_set_language(const char *lang_id_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_load_forum_topics(int64_t peer_id_raw);
+TG_BRIDGE_EXPORT void tg_bridge_open_forum_topic(
+	int64_t peer_id_raw,
+	int64_t topic_root_id);
+
+// Wave 2: Native account logout, profile photo, notifications & experimental options.
+TG_BRIDGE_EXPORT void tg_bridge_logout(void);
+TG_BRIDGE_EXPORT void tg_bridge_upload_profile_photo(const char *path_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_clear_profile_photo(void);
+TG_BRIDGE_EXPORT void tg_bridge_load_notifications(void);
+TG_BRIDGE_EXPORT void tg_bridge_set_notification_setting(const char *json_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_load_experimental(void);
+TG_BRIDGE_EXPORT void tg_bridge_set_experimental(
+	const char *id_utf8,
+	int32_t value);
+
+// Wave 3: Privacy rules, 2FA cloud password, local passcode, native auth,
+// sticker set manager & contacts import.
+TG_BRIDGE_EXPORT void tg_bridge_load_privacy_rules(void);
+TG_BRIDGE_EXPORT void tg_bridge_set_privacy_rule(const char *json_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_load_cloud_password(void);
+TG_BRIDGE_EXPORT void tg_bridge_set_cloud_password(const char *json_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_confirm_cloud_email(const char *code_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_resend_cloud_email(void);
+TG_BRIDGE_EXPORT void tg_bridge_reset_cloud_password(int32_t cancel);
+TG_BRIDGE_EXPORT void tg_bridge_load_passcode_state(void);
+TG_BRIDGE_EXPORT void tg_bridge_set_local_passcode(
+	const char *old_utf8,
+	const char *new_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_lock_passcode(void);
+TG_BRIDGE_EXPORT void tg_bridge_unlock_passcode(const char *passcode_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_auth_start_qr(void);
+TG_BRIDGE_EXPORT void tg_bridge_auth_send_phone(const char *phone_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_auth_send_code(const char *code_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_auth_resend_code(void);
+TG_BRIDGE_EXPORT void tg_bridge_auth_send_password(const char *password_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_auth_cancel(void);
+TG_BRIDGE_EXPORT void tg_bridge_load_sticker_manager(void);
+TG_BRIDGE_EXPORT void tg_bridge_sticker_set_action(const char *json_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_add_contact(const char *json_utf8);
+
+// Wave 4: Forum topic CRUD, group/channel admin, polls, scheduled messages,
+// cloud drafts, stories, video/group calls & media devices.
+TG_BRIDGE_EXPORT void tg_bridge_create_forum_topic(
+	int64_t peer_id_raw,
+	const char *title_utf8,
+	int32_t color_id,
+	int64_t icon_emoji_id);
+TG_BRIDGE_EXPORT void tg_bridge_edit_forum_topic(
+	int64_t peer_id_raw,
+	int64_t root_id,
+	const char *json_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_pin_forum_topic(
+	int64_t peer_id_raw,
+	int64_t root_id,
+	int32_t pinned);
+TG_BRIDGE_EXPORT void tg_bridge_delete_forum_topic(
+	int64_t peer_id_raw,
+	int64_t root_id);
+TG_BRIDGE_EXPORT void tg_bridge_load_chat_admin(int64_t peer_id_raw);
+TG_BRIDGE_EXPORT void tg_bridge_update_chat_admin(const char *json_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_load_chat_participants(
+	int64_t peer_id_raw,
+	const char *filter_utf8,
+	const char *query_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_create_poll(const char *json_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_vote_poll(
+	int64_t peer_id_raw,
+	int64_t msg_id,
+	const char *options_json_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_close_poll(int64_t peer_id_raw, int64_t msg_id);
+TG_BRIDGE_EXPORT void tg_bridge_reload_poll(int64_t peer_id_raw, int64_t msg_id);
+TG_BRIDGE_EXPORT void tg_bridge_load_scheduled(int64_t peer_id_raw);
+TG_BRIDGE_EXPORT void tg_bridge_send_scheduled_now(
+	int64_t peer_id_raw,
+	int64_t remote_msg_id);
+TG_BRIDGE_EXPORT void tg_bridge_delete_scheduled(
+	int64_t peer_id_raw,
+	int64_t remote_msg_id);
+TG_BRIDGE_EXPORT void tg_bridge_send_scheduled_text(
+	int64_t peer_id_raw,
+	const char *text_utf8,
+	int64_t schedule_date,
+	int64_t reply_to_msg_id);
+TG_BRIDGE_EXPORT void tg_bridge_save_draft(
+	int64_t peer_id_raw,
+	const char *text_utf8,
+	int64_t reply_to_msg_id,
+	int64_t topic_root_id);
+TG_BRIDGE_EXPORT void tg_bridge_load_stories(int32_t hidden);
+TG_BRIDGE_EXPORT void tg_bridge_open_peer_stories(int64_t peer_id_raw);
+TG_BRIDGE_EXPORT void tg_bridge_mark_story_read(
+	int64_t peer_id_raw,
+	int32_t story_id);
+TG_BRIDGE_EXPORT void tg_bridge_react_story(
+	int64_t peer_id_raw,
+	int32_t story_id,
+	const char *emoji_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_request_story_media(
+	int64_t peer_id_raw,
+	int32_t story_id);
+TG_BRIDGE_EXPORT void tg_bridge_load_media_devices(void);
+TG_BRIDGE_EXPORT void tg_bridge_set_media_device(
+	const char *kind_utf8,
+	const char *device_id_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_call_toggle_camera(int32_t enabled);
+TG_BRIDGE_EXPORT void tg_bridge_call_set_volume(int32_t percent);
+TG_BRIDGE_EXPORT void tg_bridge_join_group_call(int64_t peer_id_raw);
+TG_BRIDGE_EXPORT void tg_bridge_group_call_action(const char *json_utf8);
+
+// Wave 5: Premium, Stars, Star Gifts, Boosts, tabbed global search,
+// chat export, and native WebKitGTK Mini Apps.
+TG_BRIDGE_EXPORT void tg_bridge_load_premium_stars(void);
+TG_BRIDGE_EXPORT void tg_bridge_load_star_gifts(int64_t peer_id_raw);
+TG_BRIDGE_EXPORT void tg_bridge_load_boosts(int64_t peer_id_raw);
+TG_BRIDGE_EXPORT void tg_bridge_apply_boost(
+	int64_t peer_id_raw,
+	const char *slots_json_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_global_search_tabbed(
+	const char *tab_utf8,
+	const char *query_utf8,
+	int32_t offset_rate,
+	int64_t offset_peer_id,
+	int64_t offset_id);
+TG_BRIDGE_EXPORT void tg_bridge_export_chat(
+	int64_t peer_id_raw,
+	const char *format_utf8,
+	int32_t limit);
+TG_BRIDGE_EXPORT void tg_bridge_cancel_export_chat(void);
+TG_BRIDGE_EXPORT void tg_bridge_open_webapp(
+	int64_t bot_peer_id,
+	int64_t chat_peer_id,
+	const char *url_utf8,
+	const char *start_param_utf8,
+	const char *theme_params_json_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_open_main_webapp(
+	int64_t bot_peer_id,
+	int64_t chat_peer_id,
+	const char *start_param_utf8,
+	const char *theme_params_json_utf8);
+
+// Wave 6: Custom emoji entities and inline @gif search.
+TG_BRIDGE_EXPORT void tg_bridge_send_text_entities(
+	int64_t peer_id_raw,
+	const char *text_utf8,
+	const char *entities_json_utf8,
+	int64_t reply_to_msg_id);
+TG_BRIDGE_EXPORT void tg_bridge_search_gifs(
+	const char *query_utf8,
+	const char *offset_utf8,
+	int64_t peer_id_raw);
+TG_BRIDGE_EXPORT void tg_bridge_send_inline_gif(
+	int64_t peer_id_raw,
+	const char *query_id_utf8,
+	const char *result_id_utf8,
+	int64_t reply_to_msg_id);
+
+// Wave 7: P0 desktop parity (jump, pins, dialog actions, callbacks, discussion, albums).
+TG_BRIDGE_EXPORT void tg_bridge_jump_to_message(
+	int64_t peer_id_raw,
+	int64_t msg_id);
+TG_BRIDGE_EXPORT void tg_bridge_load_newer_messages(int64_t peer_id_raw);
+TG_BRIDGE_EXPORT void tg_bridge_load_pinned_messages(int64_t peer_id_raw);
+TG_BRIDGE_EXPORT void tg_bridge_pin_dialog(
+	int64_t peer_id_raw,
+	int32_t pinned);
+TG_BRIDGE_EXPORT void tg_bridge_archive_dialog(
+	int64_t peer_id_raw,
+	int32_t archived);
+TG_BRIDGE_EXPORT void tg_bridge_mark_dialog_unread(
+	int64_t peer_id_raw,
+	int32_t unread);
+TG_BRIDGE_EXPORT void tg_bridge_clear_chat_history(
+	int64_t peer_id_raw,
+	int32_t revoke);
+TG_BRIDGE_EXPORT void tg_bridge_delete_or_leave_chat(
+	int64_t peer_id_raw,
+	int32_t revoke);
+TG_BRIDGE_EXPORT void tg_bridge_join_peer(int64_t peer_id_raw);
+TG_BRIDGE_EXPORT void tg_bridge_resolve_username(const char *username_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_press_callback_button(
+	int64_t peer_id_raw,
+	int64_t msg_id,
+	const char *data_b64_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_open_discussion(
+	int64_t channel_peer_id_raw,
+	int64_t post_msg_id);
+TG_BRIDGE_EXPORT void tg_bridge_send_album(
+	int64_t peer_id_raw,
+	const char *paths_json_utf8,
+	const char *caption_utf8,
+	int32_t as_photo,
+	int64_t reply_to_msg_id);
+
+#ifdef __cplusplus
+} // extern "C"
+#endif

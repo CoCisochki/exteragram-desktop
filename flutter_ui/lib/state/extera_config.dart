@@ -1,0 +1,819 @@
+import 'dart:convert';
+import 'dart:io';
+
+import '../theme/extera_theme.dart';
+
+class ExteraConfig {
+  const ExteraConfig({
+    required this.themeMode,
+    required this.monetSeedIndex,
+    required this.showWindowButtons,
+    required this.dividerStyle,
+    required this.glassOutlineStyle,
+    required this.glassSurfaceStyle,
+    required this.headerBlurStyle,
+    required this.chatHeaderStyle,
+    required this.showWallpaperPattern,
+    required this.wallpaperPatternIntensity,
+    required this.wallpaperPresetId,
+    required this.customWallpaperPath,
+    required this.iconPack,
+    required this.settingsIconStyle,
+    required this.profileActionsStyle,
+    required this.drawerBlur,
+    required this.showChatTypeIcons,
+    required this.photoBorder,
+    required this.newLoadingStyle,
+    required this.newSliderStyle,
+    required this.tabIcons,
+    required this.tabCounterMode,
+    required this.hideAllChats,
+    required this.useThreeLinesLayout,
+    required this.senderMiniAvatars,
+    required this.selectedRowStyle,
+    required this.avatarCorners,
+    required this.sectionRadius,
+    required this.sectionsSeparatedHeaders,
+    required this.hideDialogsSearchBar,
+    required this.showStories,
+    required this.dialogsWidth,
+    required this.hideArchiveFolder,
+    required this.showChatHeaderAvatar,
+    required this.centerTitle,
+    required this.bubbleRadius,
+    required this.removeMessageTail,
+    required this.wideChat,
+    required this.desktopLeftAlign,
+    required this.replaceEditedWithIcon,
+    required this.doubleTapAction,
+    required this.messageMenuStyle,
+    required this.elevatedMessageMenu,
+    required this.groupMessageMenu,
+    required this.replyColors,
+    required this.replyBackground,
+    required this.stickerShape,
+    required this.stickerSize,
+    required this.stickerTimeMode,
+    required this.composerStyle,
+    required this.squareFab,
+    required this.md3Controls,
+    required this.fontMode,
+    required this.messageFontSize,
+    required this.transitionMode,
+    required this.showIdMode,
+    required this.hidePhoneNumber,
+    required this.disableNumberRounding,
+    required this.formatTimeWithSeconds,
+    required this.drawerItems,
+    required this.hiddenDrawerItems,
+    required this.ayuSaveDeletedMessages,
+    required this.ayuSaveDeletedMedia,
+    required this.ayuMediaCacheAuto,
+    required this.ayuMediaCacheAutoGroups,
+    required this.ayuMediaQuotaMb,
+    required this.ayuSaveEditHistory,
+    required this.ayuGhostEnabled,
+    required this.ayuDontReadMessages,
+    required this.ayuReadOnSendReply,
+    required this.ayuDontSendTyping,
+    required this.ayuDontSendOnline,
+    required this.ayuOfflineAfterSend,
+    required this.ayuRegexFilters,
+    required this.ayuStreamerMode,
+  });
+
+  factory ExteraConfig.defaults() {
+    return ExteraConfig(
+      themeMode: ExteraThemeMode.darkBlue,
+      monetSeedIndex: 0,
+      showWindowButtons: !Platform.isLinux,
+      dividerStyle: DividerStyle.line,
+      glassOutlineStyle: GlassOutlineStyle.glare,
+      glassSurfaceStyle: GlassSurfaceStyle.frosted,
+      headerBlurStyle: HeaderBlurStyle.progressive,
+      chatHeaderStyle: ChatHeaderStyle.floatingPills,
+      showWallpaperPattern: true,
+      wallpaperPatternIntensity: 0.28,
+      wallpaperPresetId: 0,
+      customWallpaperPath: '',
+      iconPack: IconPack.solar,
+      settingsIconStyle: SettingsIconStyle.classicSquircle,
+      profileActionsStyle: ProfileActionsStyle.m3Expressive,
+      drawerBlur: true,
+      showChatTypeIcons: false,
+      photoBorder: false,
+      newLoadingStyle: true,
+      newSliderStyle: true,
+      tabIcons: TabIconsMode.iconsAndTitles,
+      tabCounterMode: TabCounterMode.unmuted,
+      hideAllChats: false,
+      useThreeLinesLayout: false,
+      senderMiniAvatars: true,
+      selectedRowStyle: SelectedRowStyle.exteraSoft,
+      avatarCorners: 28.0,
+      sectionRadius: 20.0,
+      sectionsSeparatedHeaders: true,
+      hideDialogsSearchBar: false,
+      showStories: false,
+      dialogsWidth: 310.0,
+      hideArchiveFolder: false,
+      showChatHeaderAvatar: true,
+      centerTitle: false,
+      bubbleRadius: 17.0,
+      removeMessageTail: true,
+      wideChat: true,
+      desktopLeftAlign: false,
+      replaceEditedWithIcon: true,
+      doubleTapAction: DoubleTapAction.reply,
+      messageMenuStyle: MessageMenuStyle.glass,
+      elevatedMessageMenu: true,
+      groupMessageMenu: true,
+      replyColors: true,
+      replyBackground: true,
+      stickerShape: StickerShape.rounded,
+      stickerSize: 12.0,
+      stickerTimeMode: StickerTimeMode.standard,
+      composerStyle: ComposerStyle.floatingOverBlur,
+      squareFab: true,
+      md3Controls: true,
+      fontMode: FontMode.system,
+      messageFontSize: 14.5,
+      transitionMode: TransitionMode.spring,
+      showIdMode: ShowIdMode.telegramApi,
+      hidePhoneNumber: true,
+      disableNumberRounding: true,
+      formatTimeWithSeconds: false,
+      drawerItems: defaultDrawerOrder,
+      hiddenDrawerItems: const <DrawerMenuItemId>{},
+      ayuSaveDeletedMessages: true,
+      ayuSaveDeletedMedia: true,
+      ayuMediaCacheAuto: true,
+      ayuMediaCacheAutoGroups: true,
+      ayuMediaQuotaMb: 2048,
+      ayuSaveEditHistory: true,
+      ayuGhostEnabled: false,
+      ayuDontReadMessages: true,
+      ayuReadOnSendReply: false,
+      ayuDontSendTyping: true,
+      ayuDontSendOnline: true,
+      ayuOfflineAfterSend: true,
+      ayuRegexFilters: const <String>[],
+      ayuStreamerMode: false,
+    );
+  }
+
+  static const List<DrawerMenuItemId> defaultDrawerOrder = <DrawerMenuItemId>[
+    DrawerMenuItemId.profile,
+    DrawerMenuItemId.newGroup,
+    DrawerMenuItemId.newChannel,
+    DrawerMenuItemId.contacts,
+    DrawerMenuItemId.calls,
+    DrawerMenuItemId.saved,
+    DrawerMenuItemId.ghostMode,
+    DrawerMenuItemId.settings,
+  ];
+
+  final ExteraThemeMode themeMode;
+  final int monetSeedIndex;
+  final bool showWindowButtons;
+  final DividerStyle dividerStyle;
+  final GlassOutlineStyle glassOutlineStyle;
+  final GlassSurfaceStyle glassSurfaceStyle;
+  final HeaderBlurStyle headerBlurStyle;
+  final ChatHeaderStyle chatHeaderStyle;
+  final bool showWallpaperPattern;
+  final double wallpaperPatternIntensity;
+  final int wallpaperPresetId;
+  final String customWallpaperPath;
+  final IconPack iconPack;
+  final SettingsIconStyle settingsIconStyle;
+  final ProfileActionsStyle profileActionsStyle;
+  final bool drawerBlur;
+  final bool showChatTypeIcons;
+  final bool photoBorder;
+  final bool newLoadingStyle;
+  final bool newSliderStyle;
+  final TabIconsMode tabIcons;
+  final TabCounterMode tabCounterMode;
+  final bool hideAllChats;
+  final bool useThreeLinesLayout;
+  final bool senderMiniAvatars;
+  final SelectedRowStyle selectedRowStyle;
+  final double avatarCorners;
+  final double sectionRadius;
+  final bool sectionsSeparatedHeaders;
+  final bool hideDialogsSearchBar;
+  final bool showStories;
+  final double dialogsWidth;
+  final bool hideArchiveFolder;
+  final bool showChatHeaderAvatar;
+  final bool centerTitle;
+  final double bubbleRadius;
+  final bool removeMessageTail;
+  final bool wideChat;
+  final bool desktopLeftAlign;
+  final bool replaceEditedWithIcon;
+  final DoubleTapAction doubleTapAction;
+  final MessageMenuStyle messageMenuStyle;
+  final bool elevatedMessageMenu;
+  final bool groupMessageMenu;
+  final bool replyColors;
+  final bool replyBackground;
+  final StickerShape stickerShape;
+  final double stickerSize;
+  final StickerTimeMode stickerTimeMode;
+  final ComposerStyle composerStyle;
+  final bool squareFab;
+  final bool md3Controls;
+  final FontMode fontMode;
+  final double messageFontSize;
+  final TransitionMode transitionMode;
+  final ShowIdMode showIdMode;
+  final bool hidePhoneNumber;
+  final bool disableNumberRounding;
+  final bool formatTimeWithSeconds;
+  final List<DrawerMenuItemId> drawerItems;
+  final Set<DrawerMenuItemId> hiddenDrawerItems;
+  final bool ayuSaveDeletedMessages;
+  final bool ayuSaveDeletedMedia;
+  final bool ayuMediaCacheAuto;
+  final bool ayuMediaCacheAutoGroups;
+  final int ayuMediaQuotaMb;
+  final bool ayuSaveEditHistory;
+  final bool ayuGhostEnabled;
+  final bool ayuDontReadMessages;
+  final bool ayuReadOnSendReply;
+  final bool ayuDontSendTyping;
+  final bool ayuDontSendOnline;
+  final bool ayuOfflineAfterSend;
+  final List<String> ayuRegexFilters;
+  final bool ayuStreamerMode;
+
+  ExteraConfig copyWith({
+    ExteraThemeMode? themeMode,
+    int? monetSeedIndex,
+    bool? showWindowButtons,
+    DividerStyle? dividerStyle,
+    GlassOutlineStyle? glassOutlineStyle,
+    GlassSurfaceStyle? glassSurfaceStyle,
+    HeaderBlurStyle? headerBlurStyle,
+    ChatHeaderStyle? chatHeaderStyle,
+    bool? showWallpaperPattern,
+    double? wallpaperPatternIntensity,
+    int? wallpaperPresetId,
+    String? customWallpaperPath,
+    IconPack? iconPack,
+    SettingsIconStyle? settingsIconStyle,
+    ProfileActionsStyle? profileActionsStyle,
+    bool? drawerBlur,
+    bool? showChatTypeIcons,
+    bool? photoBorder,
+    bool? newLoadingStyle,
+    bool? newSliderStyle,
+    TabIconsMode? tabIcons,
+    TabCounterMode? tabCounterMode,
+    bool? hideAllChats,
+    bool? useThreeLinesLayout,
+    bool? senderMiniAvatars,
+    SelectedRowStyle? selectedRowStyle,
+    double? avatarCorners,
+    double? sectionRadius,
+    bool? sectionsSeparatedHeaders,
+    bool? hideDialogsSearchBar,
+    bool? showStories,
+    double? dialogsWidth,
+    bool? hideArchiveFolder,
+    bool? showChatHeaderAvatar,
+    bool? centerTitle,
+    double? bubbleRadius,
+    bool? removeMessageTail,
+    bool? wideChat,
+    bool? desktopLeftAlign,
+    bool? replaceEditedWithIcon,
+    DoubleTapAction? doubleTapAction,
+    MessageMenuStyle? messageMenuStyle,
+    bool? elevatedMessageMenu,
+    bool? groupMessageMenu,
+    bool? replyColors,
+    bool? replyBackground,
+    StickerShape? stickerShape,
+    double? stickerSize,
+    StickerTimeMode? stickerTimeMode,
+    ComposerStyle? composerStyle,
+    bool? squareFab,
+    bool? md3Controls,
+    FontMode? fontMode,
+    double? messageFontSize,
+    TransitionMode? transitionMode,
+    ShowIdMode? showIdMode,
+    bool? hidePhoneNumber,
+    bool? disableNumberRounding,
+    bool? formatTimeWithSeconds,
+    List<DrawerMenuItemId>? drawerItems,
+    Set<DrawerMenuItemId>? hiddenDrawerItems,
+    bool? ayuSaveDeletedMessages,
+    bool? ayuSaveDeletedMedia,
+    bool? ayuMediaCacheAuto,
+    bool? ayuMediaCacheAutoGroups,
+    int? ayuMediaQuotaMb,
+    bool? ayuSaveEditHistory,
+    bool? ayuGhostEnabled,
+    bool? ayuDontReadMessages,
+    bool? ayuReadOnSendReply,
+    bool? ayuDontSendTyping,
+    bool? ayuDontSendOnline,
+    bool? ayuOfflineAfterSend,
+    List<String>? ayuRegexFilters,
+    bool? ayuStreamerMode,
+  }) {
+    return ExteraConfig(
+      themeMode: themeMode ?? this.themeMode,
+      monetSeedIndex: monetSeedIndex ?? this.monetSeedIndex,
+      showWindowButtons: showWindowButtons ?? this.showWindowButtons,
+      dividerStyle: dividerStyle ?? this.dividerStyle,
+      glassOutlineStyle: glassOutlineStyle ?? this.glassOutlineStyle,
+      glassSurfaceStyle: glassSurfaceStyle ?? this.glassSurfaceStyle,
+      headerBlurStyle: headerBlurStyle ?? this.headerBlurStyle,
+      chatHeaderStyle: chatHeaderStyle ?? this.chatHeaderStyle,
+      showWallpaperPattern: showWallpaperPattern ?? this.showWallpaperPattern,
+      wallpaperPatternIntensity: (wallpaperPatternIntensity ??
+              this.wallpaperPatternIntensity)
+          .clamp(0.0, 0.65),
+      wallpaperPresetId: wallpaperPresetId ?? this.wallpaperPresetId,
+      customWallpaperPath: customWallpaperPath ?? this.customWallpaperPath,
+      iconPack: iconPack ?? this.iconPack,
+      settingsIconStyle: settingsIconStyle ?? this.settingsIconStyle,
+      profileActionsStyle: profileActionsStyle ?? this.profileActionsStyle,
+      drawerBlur: drawerBlur ?? this.drawerBlur,
+      showChatTypeIcons: showChatTypeIcons ?? this.showChatTypeIcons,
+      photoBorder: photoBorder ?? this.photoBorder,
+      newLoadingStyle: newLoadingStyle ?? this.newLoadingStyle,
+      newSliderStyle: newSliderStyle ?? this.newSliderStyle,
+      tabIcons: tabIcons ?? this.tabIcons,
+      tabCounterMode: tabCounterMode ?? this.tabCounterMode,
+      hideAllChats: hideAllChats ?? this.hideAllChats,
+      useThreeLinesLayout: useThreeLinesLayout ?? this.useThreeLinesLayout,
+      senderMiniAvatars: senderMiniAvatars ?? this.senderMiniAvatars,
+      selectedRowStyle: selectedRowStyle ?? this.selectedRowStyle,
+      avatarCorners: (avatarCorners ?? this.avatarCorners).clamp(0.0, 28.0),
+      sectionRadius: (sectionRadius ?? this.sectionRadius).clamp(0.0, 28.0),
+      sectionsSeparatedHeaders:
+          sectionsSeparatedHeaders ?? this.sectionsSeparatedHeaders,
+      hideDialogsSearchBar: hideDialogsSearchBar ?? this.hideDialogsSearchBar,
+      showStories: showStories ?? this.showStories,
+      dialogsWidth: (dialogsWidth ?? this.dialogsWidth).clamp(72.0, 480.0),
+      hideArchiveFolder: hideArchiveFolder ?? this.hideArchiveFolder,
+      showChatHeaderAvatar: showChatHeaderAvatar ?? this.showChatHeaderAvatar,
+      centerTitle: centerTitle ?? this.centerTitle,
+      bubbleRadius: (bubbleRadius ?? this.bubbleRadius).clamp(0.0, 17.0),
+      removeMessageTail: removeMessageTail ?? this.removeMessageTail,
+      wideChat: wideChat ?? this.wideChat,
+      desktopLeftAlign: desktopLeftAlign ?? this.desktopLeftAlign,
+      replaceEditedWithIcon:
+          replaceEditedWithIcon ?? this.replaceEditedWithIcon,
+      doubleTapAction: doubleTapAction ?? this.doubleTapAction,
+      messageMenuStyle: messageMenuStyle ?? this.messageMenuStyle,
+      elevatedMessageMenu: elevatedMessageMenu ?? this.elevatedMessageMenu,
+      groupMessageMenu: groupMessageMenu ?? this.groupMessageMenu,
+      replyColors: replyColors ?? this.replyColors,
+      replyBackground: replyBackground ?? this.replyBackground,
+      stickerShape: stickerShape ?? this.stickerShape,
+      stickerSize: (stickerSize ?? this.stickerSize).clamp(4.0, 20.0),
+      stickerTimeMode: stickerTimeMode ?? this.stickerTimeMode,
+      composerStyle: composerStyle ?? this.composerStyle,
+      squareFab: squareFab ?? this.squareFab,
+      md3Controls: md3Controls ?? this.md3Controls,
+      fontMode: fontMode ?? this.fontMode,
+      messageFontSize:
+          (messageFontSize ?? this.messageFontSize).clamp(12.0, 20.0),
+      transitionMode: transitionMode ?? this.transitionMode,
+      showIdMode: showIdMode ?? this.showIdMode,
+      hidePhoneNumber: hidePhoneNumber ?? this.hidePhoneNumber,
+      disableNumberRounding:
+          disableNumberRounding ?? this.disableNumberRounding,
+      formatTimeWithSeconds:
+          formatTimeWithSeconds ?? this.formatTimeWithSeconds,
+      drawerItems: drawerItems ?? this.drawerItems,
+      hiddenDrawerItems: hiddenDrawerItems ?? this.hiddenDrawerItems,
+      ayuSaveDeletedMessages:
+          ayuSaveDeletedMessages ?? this.ayuSaveDeletedMessages,
+      ayuSaveDeletedMedia: ayuSaveDeletedMedia ?? this.ayuSaveDeletedMedia,
+      ayuMediaCacheAuto: ayuMediaCacheAuto ?? this.ayuMediaCacheAuto,
+      ayuMediaCacheAutoGroups:
+          ayuMediaCacheAutoGroups ?? this.ayuMediaCacheAutoGroups,
+      ayuMediaQuotaMb: (ayuMediaQuotaMb ?? this.ayuMediaQuotaMb).clamp(256, 16384),
+      ayuSaveEditHistory: ayuSaveEditHistory ?? this.ayuSaveEditHistory,
+      ayuGhostEnabled: ayuGhostEnabled ?? this.ayuGhostEnabled,
+      ayuDontReadMessages: ayuDontReadMessages ?? this.ayuDontReadMessages,
+      ayuReadOnSendReply: ayuReadOnSendReply ?? this.ayuReadOnSendReply,
+      ayuDontSendTyping: ayuDontSendTyping ?? this.ayuDontSendTyping,
+      ayuDontSendOnline: ayuDontSendOnline ?? this.ayuDontSendOnline,
+      ayuOfflineAfterSend: ayuOfflineAfterSend ?? this.ayuOfflineAfterSend,
+      ayuRegexFilters: ayuRegexFilters ?? this.ayuRegexFilters,
+      ayuStreamerMode: ayuStreamerMode ?? this.ayuStreamerMode,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'version': 3,
+      'themeMode': themeMode.name,
+      'monetSeedIndex': monetSeedIndex,
+      'showWindowButtons': showWindowButtons,
+      'dividerStyle': dividerStyle.name,
+      'glassOutlineStyle': glassOutlineStyle.name,
+      'glassSurfaceStyle': glassSurfaceStyle.name,
+      'headerBlurStyle': headerBlurStyle.name,
+      'chatHeaderStyle': chatHeaderStyle.name,
+      'showWallpaperPattern': showWallpaperPattern,
+      'wallpaperPatternIntensity': wallpaperPatternIntensity,
+      'wallpaperPresetId': wallpaperPresetId,
+      'customWallpaperPath': customWallpaperPath,
+      'iconPack': iconPack.name,
+      'settingsIconStyle': settingsIconStyle.name,
+      'profileActionsStyle': profileActionsStyle.name,
+      'drawerBlur': drawerBlur,
+      'showChatTypeIcons': showChatTypeIcons,
+      'photoBorder': photoBorder,
+      'newLoadingStyle': newLoadingStyle,
+      'newSliderStyle': newSliderStyle,
+      'tabIcons': tabIcons.name,
+      'tabCounterMode': tabCounterMode.name,
+      'hideAllChats': hideAllChats,
+      'useThreeLinesLayout': useThreeLinesLayout,
+      'senderMiniAvatars': senderMiniAvatars,
+      'selectedRowStyle': selectedRowStyle.name,
+      'avatarCorners': avatarCorners,
+      'sectionRadius': sectionRadius,
+      'sectionsSeparatedHeaders': sectionsSeparatedHeaders,
+      'hideDialogsSearchBar': hideDialogsSearchBar,
+      'showStories': showStories,
+      'dialogsWidth': dialogsWidth,
+      'hideArchiveFolder': hideArchiveFolder,
+      'showChatHeaderAvatar': showChatHeaderAvatar,
+      'centerTitle': centerTitle,
+      'bubbleRadius': bubbleRadius,
+      'removeMessageTail': removeMessageTail,
+      'wideChat': wideChat,
+      'desktopLeftAlign': desktopLeftAlign,
+      'replaceEditedWithIcon': replaceEditedWithIcon,
+      'doubleTapAction': doubleTapAction.name,
+      'messageMenuStyle': messageMenuStyle.name,
+      'elevatedMessageMenu': elevatedMessageMenu,
+      'groupMessageMenu': groupMessageMenu,
+      'replyColors': replyColors,
+      'replyBackground': replyBackground,
+      'stickerShape': stickerShape.name,
+      'stickerSize': stickerSize,
+      'stickerTimeMode': stickerTimeMode.name,
+      'composerStyle': composerStyle.name,
+      'squareFab': squareFab,
+      'md3Controls': md3Controls,
+      'fontMode': fontMode.name,
+      'messageFontSize': messageFontSize,
+      'transitionMode': transitionMode.name,
+      'showIdMode': showIdMode.name,
+      'hidePhoneNumber': hidePhoneNumber,
+      'disableNumberRounding': disableNumberRounding,
+      'formatTimeWithSeconds': formatTimeWithSeconds,
+      'drawerItems': drawerItems.map((e) => e.name).toList(growable: false),
+      'hiddenDrawerItems':
+          hiddenDrawerItems.map((e) => e.name).toList(growable: false),
+      'ayuSaveDeletedMessages': ayuSaveDeletedMessages,
+      'ayuSaveDeletedMedia': ayuSaveDeletedMedia,
+      'ayuMediaCacheAuto': ayuMediaCacheAuto,
+      'ayuMediaCacheAutoGroups': ayuMediaCacheAutoGroups,
+      'ayuMediaQuotaMb': ayuMediaQuotaMb,
+      'ayuSaveEditHistory': ayuSaveEditHistory,
+      'ayuGhostEnabled': ayuGhostEnabled,
+      'ayuDontReadMessages': ayuDontReadMessages,
+      'ayuReadOnSendReply': ayuReadOnSendReply,
+      'ayuDontSendTyping': ayuDontSendTyping,
+      'ayuDontSendOnline': ayuDontSendOnline,
+      'ayuOfflineAfterSend': ayuOfflineAfterSend,
+      'ayuRegexFilters': ayuRegexFilters,
+      'ayuStreamerMode': ayuStreamerMode,
+    };
+  }
+
+  static T _parseEnum<T extends Enum>(
+    List<T> values,
+    Object? raw,
+    T fallback,
+  ) {
+    if (raw is String) {
+      for (final value in values) {
+        if (value.name == raw) {
+          return value;
+        }
+      }
+    }
+    return fallback;
+  }
+
+  factory ExteraConfig.fromJson(Map<String, dynamic> json) {
+    final base = ExteraConfig.defaults();
+    final version = json['version'] as int? ?? 1;
+    if (version < 2) {
+      // Upgrade old v1 defaults cleanly to v2 user-approved defaults while
+      // keeping themeMode & drawer item customizations.
+      final rawFilters = json['ayuRegexFilters'] as List<dynamic>?;
+    final parsedFilters = rawFilters != null
+        ? List<String>.unmodifiable(
+            rawFilters.whereType<String>().where((s) => s.trim().isNotEmpty),
+          )
+        : base.ayuRegexFilters;
+
+    return base.copyWith(
+        themeMode: _parseEnum(
+          ExteraThemeMode.values,
+          json['themeMode'],
+          base.themeMode,
+        ),
+        monetSeedIndex: json['monetSeedIndex'] as int? ?? base.monetSeedIndex,
+        ayuRegexFilters: parsedFilters,
+      );
+    }
+
+    final rawOrder = json['drawerItems'] as List<dynamic>?;
+    List<DrawerMenuItemId> parsedOrder = base.drawerItems;
+    if (rawOrder != null) {
+      final list = <DrawerMenuItemId>[];
+      for (final item in rawOrder) {
+        for (final v in DrawerMenuItemId.values) {
+          if (v.name == item && !list.contains(v)) {
+            list.add(v);
+          }
+        }
+      }
+      for (final v in DrawerMenuItemId.values) {
+        if (!list.contains(v)) {
+          list.add(v);
+        }
+      }
+      parsedOrder = List<DrawerMenuItemId>.unmodifiable(list);
+    }
+
+    final rawHidden = json['hiddenDrawerItems'] as List<dynamic>?;
+    final parsedHidden = <DrawerMenuItemId>{};
+    if (rawHidden != null) {
+      for (final item in rawHidden) {
+        for (final v in DrawerMenuItemId.values) {
+          if (v.name == item) {
+            parsedHidden.add(v);
+          }
+        }
+      }
+    }
+
+    final rawFilters = json['ayuRegexFilters'] as List<dynamic>?;
+    final parsedFilters = rawFilters != null
+        ? List<String>.unmodifiable(
+            rawFilters.whereType<String>().where((s) => s.trim().isNotEmpty),
+          )
+        : base.ayuRegexFilters;
+
+    return base.copyWith(
+      themeMode: _parseEnum(
+        ExteraThemeMode.values,
+        json['themeMode'],
+        base.themeMode,
+      ),
+      monetSeedIndex: json['monetSeedIndex'] as int? ?? base.monetSeedIndex,
+      showWindowButtons:
+          json['showWindowButtons'] as bool? ?? base.showWindowButtons,
+      dividerStyle: _parseEnum(
+        DividerStyle.values,
+        json['dividerStyle'],
+        base.dividerStyle,
+      ),
+      glassOutlineStyle: _parseEnum(
+        GlassOutlineStyle.values,
+        json['glassOutlineStyle'],
+        base.glassOutlineStyle,
+      ),
+      glassSurfaceStyle: _parseEnum(
+        GlassSurfaceStyle.values,
+        json['glassSurfaceStyle'],
+        base.glassSurfaceStyle,
+      ),
+      headerBlurStyle: _parseEnum(
+        HeaderBlurStyle.values,
+        json['headerBlurStyle'],
+        base.headerBlurStyle,
+      ),
+      chatHeaderStyle: _parseEnum(
+        ChatHeaderStyle.values,
+        json['chatHeaderStyle'],
+        base.chatHeaderStyle,
+      ),
+      showWallpaperPattern:
+          json['showWallpaperPattern'] as bool? ?? base.showWallpaperPattern,
+      wallpaperPatternIntensity:
+          (json['wallpaperPatternIntensity'] as num?)?.toDouble() ??
+              base.wallpaperPatternIntensity,
+      wallpaperPresetId:
+          json['wallpaperPresetId'] as int? ?? base.wallpaperPresetId,
+      customWallpaperPath:
+          json['customWallpaperPath'] as String? ?? base.customWallpaperPath,
+      iconPack: _parseEnum(IconPack.values, json['iconPack'], base.iconPack),
+      settingsIconStyle: _parseEnum(
+        SettingsIconStyle.values,
+        json['settingsIconStyle'],
+        base.settingsIconStyle,
+      ),
+      profileActionsStyle: _parseEnum(
+        ProfileActionsStyle.values,
+        json['profileActionsStyle'],
+        base.profileActionsStyle,
+      ),
+      drawerBlur: json['drawerBlur'] as bool? ?? base.drawerBlur,
+      showChatTypeIcons:
+          json['showChatTypeIcons'] as bool? ?? base.showChatTypeIcons,
+      photoBorder: json['photoBorder'] as bool? ?? base.photoBorder,
+      newLoadingStyle:
+          json['newLoadingStyle'] as bool? ?? base.newLoadingStyle,
+      newSliderStyle: json['newSliderStyle'] as bool? ?? base.newSliderStyle,
+      tabIcons: _parseEnum(TabIconsMode.values, json['tabIcons'], base.tabIcons),
+      tabCounterMode: _parseEnum(
+        TabCounterMode.values,
+        json['tabCounterMode'],
+        base.tabCounterMode,
+      ),
+      hideAllChats: json['hideAllChats'] as bool? ?? base.hideAllChats,
+      useThreeLinesLayout:
+          json['useThreeLinesLayout'] as bool? ?? base.useThreeLinesLayout,
+      senderMiniAvatars:
+          json['senderMiniAvatars'] as bool? ?? base.senderMiniAvatars,
+      selectedRowStyle: _parseEnum(
+        SelectedRowStyle.values,
+        json['selectedRowStyle'],
+        base.selectedRowStyle,
+      ),
+      avatarCorners:
+          (json['avatarCorners'] as num?)?.toDouble() ?? base.avatarCorners,
+      sectionRadius:
+          (json['sectionRadius'] as num?)?.toDouble() ?? base.sectionRadius,
+      sectionsSeparatedHeaders: json['sectionsSeparatedHeaders'] as bool? ??
+          base.sectionsSeparatedHeaders,
+      hideDialogsSearchBar:
+          json['hideDialogsSearchBar'] as bool? ?? base.hideDialogsSearchBar,
+      showStories: version < 3
+          ? false
+          : (json['showStories'] as bool? ?? base.showStories),
+      dialogsWidth:
+          (json['dialogsWidth'] as num?)?.toDouble() ?? base.dialogsWidth,
+      hideArchiveFolder:
+          json['hideArchiveFolder'] as bool? ?? base.hideArchiveFolder,
+      showChatHeaderAvatar:
+          json['showChatHeaderAvatar'] as bool? ?? base.showChatHeaderAvatar,
+      centerTitle: json['centerTitle'] as bool? ?? base.centerTitle,
+      bubbleRadius:
+          (json['bubbleRadius'] as num?)?.toDouble() ?? base.bubbleRadius,
+      removeMessageTail:
+          json['removeMessageTail'] as bool? ?? base.removeMessageTail,
+      wideChat: json.containsKey('desktopLeftAlign')
+          ? (json['wideChat'] as bool? ?? true)
+          : true,
+      desktopLeftAlign: json['desktopLeftAlign'] as bool? ?? false,
+      replaceEditedWithIcon:
+          json['replaceEditedWithIcon'] as bool? ?? base.replaceEditedWithIcon,
+      doubleTapAction: _parseEnum(
+        DoubleTapAction.values,
+        json['doubleTapAction'],
+        base.doubleTapAction,
+      ),
+      messageMenuStyle: _parseEnum(
+        MessageMenuStyle.values,
+        json['messageMenuStyle'],
+        base.messageMenuStyle,
+      ),
+      elevatedMessageMenu:
+          json['elevatedMessageMenu'] as bool? ?? base.elevatedMessageMenu,
+      groupMessageMenu:
+          json['groupMessageMenu'] as bool? ?? base.groupMessageMenu,
+      replyColors: json['replyColors'] as bool? ?? base.replyColors,
+      replyBackground:
+          json['replyBackground'] as bool? ?? base.replyBackground,
+      stickerShape: _parseEnum(
+        StickerShape.values,
+        json['stickerShape'],
+        base.stickerShape,
+      ),
+      stickerSize:
+          (json['stickerSize'] as num?)?.toDouble() ?? base.stickerSize,
+      stickerTimeMode: _parseEnum(
+        StickerTimeMode.values,
+        json['stickerTimeMode'],
+        base.stickerTimeMode,
+      ),
+      composerStyle: _parseEnum(
+        ComposerStyle.values,
+        json['composerStyle'],
+        base.composerStyle,
+      ),
+      squareFab: json['squareFab'] as bool? ?? base.squareFab,
+      md3Controls: json['md3Controls'] as bool? ?? base.md3Controls,
+      fontMode: _parseEnum(FontMode.values, json['fontMode'], base.fontMode),
+      messageFontSize:
+          (json['messageFontSize'] as num?)?.toDouble() ?? base.messageFontSize,
+      transitionMode: _parseEnum(
+        TransitionMode.values,
+        json['transitionMode'],
+        base.transitionMode,
+      ),
+      showIdMode: _parseEnum(
+        ShowIdMode.values,
+        json['showIdMode'],
+        base.showIdMode,
+      ),
+      hidePhoneNumber:
+          json['hidePhoneNumber'] as bool? ?? base.hidePhoneNumber,
+      disableNumberRounding: version < 3
+          ? true
+          : (json['disableNumberRounding'] as bool? ??
+              base.disableNumberRounding),
+      formatTimeWithSeconds:
+          json['formatTimeWithSeconds'] as bool? ?? base.formatTimeWithSeconds,
+      drawerItems: parsedOrder,
+      hiddenDrawerItems: Set<DrawerMenuItemId>.unmodifiable(parsedHidden),
+      ayuSaveDeletedMessages: json['ayuSaveDeletedMessages'] as bool? ??
+          base.ayuSaveDeletedMessages,
+      ayuSaveDeletedMedia:
+          json['ayuSaveDeletedMedia'] as bool? ?? base.ayuSaveDeletedMedia,
+      ayuMediaCacheAuto:
+          json['ayuMediaCacheAuto'] as bool? ?? base.ayuMediaCacheAuto,
+      ayuMediaCacheAutoGroups: json['ayuMediaCacheAutoGroups'] as bool? ??
+          base.ayuMediaCacheAutoGroups,
+      ayuMediaQuotaMb:
+          json['ayuMediaQuotaMb'] as int? ?? base.ayuMediaQuotaMb,
+      ayuSaveEditHistory:
+          json['ayuSaveEditHistory'] as bool? ?? base.ayuSaveEditHistory,
+      ayuGhostEnabled:
+          json['ayuGhostEnabled'] as bool? ?? base.ayuGhostEnabled,
+      ayuDontReadMessages:
+          json['ayuDontReadMessages'] as bool? ?? base.ayuDontReadMessages,
+      ayuReadOnSendReply:
+          json['ayuReadOnSendReply'] as bool? ?? base.ayuReadOnSendReply,
+      ayuDontSendTyping:
+          json['ayuDontSendTyping'] as bool? ?? base.ayuDontSendTyping,
+      ayuDontSendOnline:
+          json['ayuDontSendOnline'] as bool? ?? base.ayuDontSendOnline,
+      ayuOfflineAfterSend:
+          json['ayuOfflineAfterSend'] as bool? ?? base.ayuOfflineAfterSend,
+      ayuRegexFilters: parsedFilters,
+      ayuStreamerMode:
+          json['ayuStreamerMode'] as bool? ?? base.ayuStreamerMode,
+    );
+  }
+
+  static File? _prefsFile() {
+    try {
+      final env = Platform.environment;
+      if (Platform.isWindows) {
+        final appData = env['APPDATA'];
+        if (appData == null || appData.isEmpty) {
+          return null;
+        }
+        return File('$appData\\exteragram\\ui_prefs.json');
+      }
+      final xdg = env['XDG_CONFIG_HOME'];
+      final baseDir = (xdg != null && xdg.isNotEmpty)
+          ? xdg
+          : (env['HOME'] != null && env['HOME']!.isNotEmpty
+              ? '${env['HOME']}/.config'
+              : null);
+      if (baseDir == null) {
+        return null;
+      }
+      return File('$baseDir/exteragram/ui_prefs.json');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static ExteraConfig loadSync() {
+    try {
+      final file = _prefsFile();
+      if (file == null || !file.existsSync()) {
+        return ExteraConfig.defaults();
+      }
+      final raw = jsonDecode(file.readAsStringSync());
+      if (raw is Map<String, dynamic>) {
+        return ExteraConfig.fromJson(raw);
+      }
+    } catch (_) {}
+    return ExteraConfig.defaults();
+  }
+
+  void saveSync() {
+    try {
+      final file = _prefsFile();
+      if (file == null) {
+        return;
+      }
+      file.parent.createSync(recursive: true);
+      file.writeAsStringSync(jsonEncode(toJson()));
+    } catch (_) {}
+  }
+}

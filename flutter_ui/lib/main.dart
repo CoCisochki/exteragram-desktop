@@ -1,0 +1,771 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'bridge/native_bridge.dart';
+import 'models/chat_models.dart';
+import 'state/chat_store.dart';
+import 'state/extera_config.dart';
+import 'theme/extera_theme.dart';
+import 'utils/desktop_shortcuts.dart';
+import 'widgets/auth_gate_view.dart';
+import 'widgets/boosts_modal.dart';
+import 'widgets/call_overlay.dart';
+import 'widgets/chat_admin_modal.dart';
+import 'widgets/chat_export_modal.dart';
+import 'widgets/chat_view.dart';
+import 'widgets/create_poll_modal.dart';
+import 'widgets/csd_window_frame.dart';
+import 'widgets/dialogs_column.dart';
+import 'widgets/extera_settings_modal.dart';
+import 'widgets/folders_rail.dart';
+import 'widgets/glass_surface.dart';
+import 'widgets/main_menu_drawer.dart';
+import 'widgets/passcode_lock_screen.dart';
+import 'widgets/peer_avatar.dart';
+import 'widgets/peer_info_panel.dart';
+import 'widgets/scheduled_messages_modal.dart';
+import 'widgets/social_modals.dart';
+import 'widgets/solar_icon.dart';
+import 'widgets/window_caption_controls.dart';
+
+void main() {
+  runApp(const ExteraGramApp());
+}
+
+class ExteraGramApp extends StatefulWidget {
+  const ExteraGramApp({super.key});
+
+  @override
+  State<ExteraGramApp> createState() => _ExteraGramAppState();
+}
+
+class _ExteraGramAppState extends State<ExteraGramApp> {
+  static const List<ExteraThemeMode> _authThemes = <ExteraThemeMode>[
+    ExteraThemeMode.darkBlue,
+    ExteraThemeMode.night,
+    ExteraThemeMode.amoled,
+    ExteraThemeMode.day,
+    ExteraThemeMode.arcticBlue,
+  ];
+
+  final GlobalKey<NavigatorState> _navKey = GlobalKey<NavigatorState>();
+  late final NativeBridge _bridge;
+  late final ChatStore _store;
+  late final DesktopShortcutController _shortcuts;
+  Timer? _devCmdTimer;
+  String? _devCmdPath;
+
+  ExteraThemeMode? _cachedThemeMode;
+  int _cachedMonetSeed = -1;
+  FontMode? _cachedFontMode;
+  ThemeData? _cachedThemeData;
+
+  @override
+  void initState() {
+    super.initState();
+    _bridge = NativeBridge();
+    _store = ChatStore(_bridge);
+    _shortcuts = DesktopShortcutController(store: _store, navKey: _navKey);
+    HardwareKeyboard.instance.addHandler(_shortcuts.handleHardwareKey);
+    final cmdPath = Platform.environment['EXTERAGRAM_DEV_CMD_FILE'] ??
+        Platform.environment['TEELEGRAM_DEV_CMD_FILE'];
+    if (cmdPath != null && cmdPath.isNotEmpty) {
+      _devCmdPath = cmdPath;
+      _devCmdTimer = Timer.periodic(
+        const Duration(milliseconds: 250),
+        (_) => _pollDevCmd(),
+      );
+    }
+  }
+
+  void _pollDevCmd() {
+    final path = _devCmdPath;
+    if (path == null) {
+      return;
+    }
+    final file = File(path);
+    if (!file.existsSync()) {
+      return;
+    }
+    String cmd = '';
+    try {
+      cmd = file.readAsStringSync().trim();
+      file.deleteSync();
+    } catch (_) {
+      return;
+    }
+    if (!mounted || cmd.isEmpty) {
+      return;
+    }
+    if (cmd == 'open_private') {
+      final dialogs = _store.dialogs;
+      if (dialogs.isNotEmpty) {
+        final target = dialogs.firstWhere(
+          (d) => d.peerKind == 'user',
+          orElse: () => dialogs.first,
+        );
+        _store.openChat(target.peerId);
+      }
+    } else if (cmd == 'open_chat' || cmd.startsWith('open_chat:')) {
+      final idx = cmd.startsWith('open_chat:')
+          ? (int.tryParse(cmd.substring(10)) ?? 0)
+          : 0;
+      if (idx >= 0 && idx < _store.dialogs.length) {
+        _store.openChat(_store.dialogs[idx].peerId);
+      }
+    } else if (cmd == 'open_info') {
+      if (!_store.infoPanelOpen) {
+        _store.toggleInfoPanel();
+      }
+    } else if (cmd == 'close_info') {
+      if (_store.infoPanelOpen) {
+        _store.toggleInfoPanel();
+      }
+    } else if (cmd == 'open_drawer') {
+      _store.openDrawer();
+    } else if (cmd == 'close_drawer') {
+      _store.closeDrawer();
+    } else if (cmd == 'open_settings' || cmd.startsWith('open_settings:')) {
+      final page =
+          cmd.startsWith('open_settings:') ? cmd.substring(14) : null;
+      _store.closeDrawer();
+      final nav = _navKey.currentState;
+      if (nav != null && nav.canPop()) {
+        nav.pop();
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final ctx = _navKey.currentContext;
+        if (mounted && ctx != null) {
+          showExteraSettingsModal(ctx, _store, initialPage: page);
+        }
+      });
+    } else if (cmd.startsWith('open_privacy_rule:')) {
+      final ruleKey = cmd.substring(18).trim();
+      _store.closeDrawer();
+      final nav = _navKey.currentState;
+      if (nav != null && nav.canPop()) {
+        nav.pop();
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final ctx = _navKey.currentContext;
+        if (mounted && ctx != null && ruleKey.isNotEmpty) {
+          showExteraSettingsModal(
+            ctx,
+            _store,
+            initialPrivacyRuleKey: ruleKey,
+          );
+        }
+      });
+    } else if (cmd == 'open_contacts') {
+      _store.closeDrawer();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final ctx = _navKey.currentContext;
+        if (mounted && ctx != null) {
+          showContactsModal(ctx, _store);
+        }
+      });
+    } else if (cmd == 'open_new_group') {
+      _store.closeDrawer();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final ctx = _navKey.currentContext;
+        if (mounted && ctx != null) {
+          showCreateGroupModal(ctx, _store);
+        }
+      });
+    } else if (cmd == 'open_group_chat') {
+      final dialogs = _store.dialogs;
+      if (dialogs.isNotEmpty) {
+        final target = dialogs.firstWhere(
+          (d) => d.peerKind == 'group',
+          orElse: () => dialogs.first,
+        );
+        _store.openChat(target.peerId);
+      }
+    } else if (cmd == 'open_forum_chat') {
+      final dialogs = _store.dialogs;
+      if (dialogs.isNotEmpty) {
+        final target = dialogs.firstWhere(
+          (d) => d.isForum,
+          orElse: () => dialogs.first,
+        );
+        _store.openChat(target.peerId);
+        _store.openForumPane(target.peerId);
+      }
+    } else if (cmd == 'open_chat_admin') {
+      final pid = _store.activePeerId != 0
+          ? _store.activePeerId
+          : (_store.dialogs.firstWhere(
+              (d) => d.peerKind == 'group' || d.peerKind == 'channel',
+              orElse: () => _store.dialogs.first,
+            ).peerId);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final ctx = _navKey.currentContext;
+        if (mounted && ctx != null && pid != 0) {
+          showChatAdminModal(ctx, _store, pid);
+        }
+      });
+    } else if (cmd == 'open_create_poll') {
+      final pid = _store.activePeerId != 0
+          ? _store.activePeerId
+          : (_store.dialogs.isNotEmpty ? _store.dialogs.first.peerId : 0);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final ctx = _navKey.currentContext;
+        if (mounted && ctx != null && pid != 0) {
+          showCreatePollModal(ctx, _store, pid);
+        }
+      });
+    } else if (cmd == 'open_scheduled') {
+      final pid = _store.activePeerId != 0
+          ? _store.activePeerId
+          : (_store.dialogs.isNotEmpty ? _store.dialogs.first.peerId : 0);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final ctx = _navKey.currentContext;
+        if (mounted && ctx != null && pid != 0) {
+          showScheduledMessagesModal(ctx, _store, pid);
+        }
+      });
+    } else if (cmd == 'open_new_channel') {
+      _store.closeDrawer();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final ctx = _navKey.currentContext;
+        if (mounted && ctx != null) {
+          showCreateChannelModal(ctx, _store);
+        }
+      });
+    } else if (cmd == 'open_premium') {
+      _store.closeDrawer();
+      final nav = _navKey.currentState;
+      if (nav != null && nav.canPop()) {
+        nav.pop();
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final ctx = _navKey.currentContext;
+        if (mounted && ctx != null) {
+          showExteraSettingsModal(ctx, _store, initialPage: 'premium');
+        }
+      });
+    } else if (cmd == 'open_stars') {
+      _store.closeDrawer();
+      final nav = _navKey.currentState;
+      if (nav != null && nav.canPop()) {
+        nav.pop();
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final ctx = _navKey.currentContext;
+        if (mounted && ctx != null) {
+          showExteraSettingsModal(ctx, _store, initialPage: 'stars');
+        }
+      });
+    } else if (cmd == 'open_global_search') {
+      _store.closeDrawer();
+      final nav = _navKey.currentState;
+      if (nav != null && nav.canPop()) {
+        nav.pop();
+      }
+      _store.requestFocusDialogsSearch();
+    } else if (cmd.startsWith('open_incolumn_search:')) {
+      final query = cmd.substring(21);
+      _store.closeDrawer();
+      final nav = _navKey.currentState;
+      if (nav != null && nav.canPop()) {
+        nav.pop();
+      }
+      _store.setDialogSearch(query);
+      if (query.trim().length >= 2) {
+        _store.globalSearchTabbed('all', query);
+      }
+      _store.requestFocusDialogsSearch();
+    } else if (cmd.startsWith('set_dialogs_width:')) {
+      final w = double.tryParse(cmd.substring(18));
+      if (w != null) {
+        _store.updateConfig((c) => c.copyWith(dialogsWidth: w));
+      }
+    } else if (cmd == 'open_export_chat') {
+      final nav = _navKey.currentState;
+      if (nav != null && nav.canPop()) {
+        nav.pop();
+      }
+      int pid = _store.activePeerId;
+      String title = _store.peerInfo?.title ?? '';
+      if (pid == 0 && _store.dialogs.isNotEmpty) {
+        pid = _store.dialogs.first.peerId;
+        title = _store.dialogs.first.title;
+      } else if (title.isEmpty && pid != 0) {
+        for (final d in _store.dialogs) {
+          if (d.peerId == pid) {
+            title = d.title;
+            break;
+          }
+        }
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final ctx = _navKey.currentContext;
+        if (mounted && ctx != null && pid != 0) {
+          showChatExportModal(
+            ctx,
+            _store,
+            pid,
+            title.isNotEmpty ? title : 'Chat',
+          );
+        }
+      });
+    } else if (cmd == 'open_boosts') {
+      final nav = _navKey.currentState;
+      if (nav != null && nav.canPop()) {
+        nav.pop();
+      }
+      int pid = 0;
+      final activeInfo = _store.peerInfo;
+      if (_store.activePeerId != 0 &&
+          activeInfo != null &&
+          (activeInfo.peerKind == 'channel' ||
+              activeInfo.peerKind == 'group')) {
+        pid = _store.activePeerId;
+      } else if (_store.dialogs.isNotEmpty) {
+        final target = _store.dialogs.firstWhere(
+          (d) => d.peerKind == 'channel',
+          orElse: () => _store.dialogs.firstWhere(
+            (d) => d.peerKind == 'group',
+            orElse: () => _store.dialogs.first,
+          ),
+        );
+        pid = target.peerId;
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final ctx = _navKey.currentContext;
+        if (mounted && ctx != null && pid != 0) {
+          showBoostsModal(ctx, _store, pid);
+        }
+      });
+    } else if (cmd == 'close_modal') {
+      final nav = _navKey.currentState;
+      if (nav != null && nav.canPop()) {
+        nav.pop();
+      }
+    } else if (cmd.startsWith('theme:')) {
+      final name = cmd.substring(6);
+      for (final mode in ExteraThemeMode.values) {
+        if (mode.name == name) {
+          _store.setThemeMode(mode);
+          break;
+        }
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(_shortcuts.handleHardwareKey);
+    _devCmdTimer?.cancel();
+    _shortcuts.dispose();
+    _store.dispose();
+    _bridge.dispose();
+    super.dispose();
+  }
+
+  void _cycleAuthTheme() {
+    final idx = _authThemes.indexOf(_store.config.themeMode);
+    final next = _authThemes[(idx + 1) % _authThemes.length];
+    _store.setThemeMode(next);
+  }
+
+  TextTheme _buildTextTheme(ExteraPalette p, String fontFamily) {
+    TextStyle style(double size, [FontWeight weight = FontWeight.w400]) {
+      return TextStyle(
+        fontFamily: fontFamily,
+        fontFamilyFallback: ExteraTypography.fallbackChain,
+        fontSize: size,
+        fontWeight: weight,
+        color: p.textPrimary,
+      );
+    }
+
+    return TextTheme(
+      displayLarge: style(32, FontWeight.w700),
+      displayMedium: style(28, FontWeight.w700),
+      displaySmall: style(24, FontWeight.w700),
+      headlineLarge: style(22, FontWeight.w700),
+      headlineMedium: style(18, FontWeight.w600),
+      headlineSmall: style(16, FontWeight.w600),
+      titleLarge: style(16, FontWeight.w600),
+      titleMedium: style(14.5, FontWeight.w600),
+      titleSmall: style(13, FontWeight.w600),
+      bodyLarge: style(14),
+      bodyMedium: style(13.5),
+      bodySmall: style(12),
+      labelLarge: style(13.5, FontWeight.w600),
+      labelMedium: style(12, FontWeight.w500),
+      labelSmall: style(11, FontWeight.w500),
+    );
+  }
+
+  ThemeData _getOrBuildThemeData(
+    ExteraPalette p,
+    ExteraThemeMode themeMode,
+    int monetSeedIndex,
+    FontMode fontMode,
+    String fontFamily,
+  ) {
+    if (_cachedThemeData != null &&
+        _cachedThemeMode == themeMode &&
+        _cachedMonetSeed == monetSeedIndex &&
+        _cachedFontMode == fontMode) {
+      return _cachedThemeData!;
+    }
+    final textTheme = _buildTextTheme(p, fontFamily);
+    _cachedThemeMode = themeMode;
+    _cachedMonetSeed = monetSeedIndex;
+    _cachedFontMode = fontMode;
+    _cachedThemeData = ThemeData(
+      brightness: p.brightness,
+      scaffoldBackgroundColor: p.windowBg,
+      fontFamily: fontFamily,
+      fontFamilyFallback: ExteraTypography.fallbackChain,
+      textTheme: textTheme,
+      primaryTextTheme: textTheme,
+    );
+    return _cachedThemeData!;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: _store.shellTick,
+      builder: (context, _) {
+        final config = _store.config;
+        final p = _store.palette;
+        final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+        final themeData = _getOrBuildThemeData(
+          p,
+          config.themeMode,
+          config.monetSeedIndex,
+          config.fontMode,
+          fontFamily,
+        );
+        final showRail = _store.folders
+            .where((f) => !(f.kind == 0 && config.hideAllChats))
+            .isNotEmpty;
+
+        if (_store.passcodeState.locked) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            final nav = _navKey.currentState;
+            if (mounted && _store.passcodeState.locked && nav != null && nav.canPop()) {
+              nav.popUntil((route) => route.isFirst);
+            }
+          });
+        }
+
+        return MaterialApp(
+          navigatorKey: _navKey,
+          debugShowCheckedModeBanner: false,
+          title: 'exteraGram',
+          theme: themeData,
+          builder: (context, child) {
+            return IconPackScope(
+              pack: config.iconPack,
+              child: Stack(
+                fit: StackFit.expand,
+                children: <Widget>[
+                  if (child != null) child,
+                  ValueListenableBuilder<({List<DialogItem> items, int index})?>(
+                    valueListenable: _shortcuts.mruOverlay,
+                    builder: (context, mru, _) {
+                      if (mru == null) {
+                        return const SizedBox.shrink();
+                      }
+                      return _MruSwitcherOverlay(
+                        palette: p,
+                        config: config,
+                        fontFamily: fontFamily,
+                        store: _store,
+                        items: mru.items,
+                        selectedIndex: mru.index,
+                      );
+                    },
+                  ),
+                  if (_store.passcodeState.locked)
+                    Positioned.fill(
+                      child: PasscodeLockScreen(
+                        store: _store,
+                        palette: p,
+                        config: config,
+                        fontFamily: fontFamily,
+                      ),
+                    ),
+                ],
+              ),
+            );
+          },
+          home: IconPackScope(
+            pack: config.iconPack,
+            child: Scaffold(
+              backgroundColor: p.windowBg,
+              body: CsdWindowFrame(
+                bridge: _bridge,
+                palette: p,
+                child: _store.passcodeState.locked
+                    ? ColoredBox(color: p.windowBg)
+                    : (!_store.session.authorized || _store.addingAccount)
+                        ? Stack(
+                            fit: StackFit.expand,
+                            children: <Widget>[
+                              AuthGateView(
+                                store: _store,
+                                palette: p,
+                                onCycleTheme: _cycleAuthTheme,
+                                themeMode: config.themeMode,
+                                showCancel: _store.addingAccount,
+                                onCancel: _store.authCancel,
+                              ),
+                              Positioned(
+                                top: 0,
+                                left: 0,
+                                right: 0,
+                                height: ExteraTokens.topBarHeight,
+                                child: WindowDragArea(
+                                  bridge: _bridge,
+                                  child: Align(
+                                    alignment: Alignment.centerRight,
+                                    child: Padding(
+                                      padding: const EdgeInsets.only(right: 14),
+                                      child: WindowCaptionControls(
+                                        bridge: _bridge,
+                                        palette: p,
+                                        visible: config.showWindowButtons,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          )
+                        : Stack(
+                            fit: StackFit.expand,
+                            children: <Widget>[
+                              Row(
+                                children: <Widget>[
+                                  if (showRail)
+                                    RepaintBoundary(
+                                      child: ListenableBuilder(
+                                        listenable: _store.dialogsTick,
+                                        builder: (_, __) =>
+                                            FoldersRail(store: _store),
+                                      ),
+                                    ),
+                                  RepaintBoundary(
+                                    child: ValueListenableBuilder<double>(
+                                      valueListenable: _store.dialogsWidthNotifier,
+                                      builder: (_, width, __) => ListenableBuilder(
+                                        listenable: _store.dialogsTick,
+                                        builder: (_, __) => DialogsColumn(
+                                          store: _store,
+                                          width: width,
+                                          showMenuButton: !showRail,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  _SidebarResizeSplitter(
+                                    palette: p,
+                                    showLineDivider:
+                                        config.dividerStyle == DividerStyle.line,
+                                    currentWidth: () =>
+                                        _store.dialogsWidthNotifier.value,
+                                    onPreviewWidth: _store.previewDialogsWidth,
+                                    onCommitWidth: (w) => _store.updateConfig(
+                                      (c) => c.copyWith(dialogsWidth: w),
+                                    ),
+                                  ),
+                                  Expanded(
+                                    child: RepaintBoundary(
+                                      child: ListenableBuilder(
+                                        listenable: _store.messagesTick,
+                                        builder: (_, __) =>
+                                            ChatView(store: _store),
+                                      ),
+                                    ),
+                                  ),
+                                  RepaintBoundary(
+                                    child: ListenableBuilder(
+                                      listenable: _store.peerInfoTick,
+                                      builder: (_, __) =>
+                                          PeerInfoPanel(store: _store),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              MainMenuDrawer(store: _store),
+                              ActiveCallOverlay(store: _store),
+                            ],
+                          ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _SidebarResizeSplitter extends StatefulWidget {
+  const _SidebarResizeSplitter({
+    required this.palette,
+    required this.showLineDivider,
+    required this.currentWidth,
+    required this.onPreviewWidth,
+    required this.onCommitWidth,
+  });
+
+  final ExteraPalette palette;
+  final bool showLineDivider;
+  final double Function() currentWidth;
+  final ValueChanged<double> onPreviewWidth;
+  final ValueChanged<double> onCommitWidth;
+
+  @override
+  State<_SidebarResizeSplitter> createState() => _SidebarResizeSplitterState();
+}
+
+class _SidebarResizeSplitterState extends State<_SidebarResizeSplitter> {
+  bool _hovered = false;
+  bool _dragging = false;
+  double _dragWidth = 310.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final lineColor = (_hovered || _dragging) ? p.accent : Colors.transparent;
+    final lineWidth = (_hovered || _dragging) ? 2.0 : 0.0;
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.resizeLeftRight,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onDoubleTap: () => widget.onCommitWidth(310.0),
+        onHorizontalDragStart: (_) {
+          _dragging = true;
+          _dragWidth = widget.currentWidth();
+          setState(() {});
+        },
+        onHorizontalDragUpdate: (details) {
+          _dragWidth = (_dragWidth + details.delta.dx).clamp(72.0, 480.0);
+          widget.onPreviewWidth(_dragWidth);
+        },
+        onHorizontalDragEnd: (_) {
+          _dragging = false;
+          setState(() {});
+          widget.onCommitWidth(_dragWidth);
+        },
+        onHorizontalDragCancel: () {
+          _dragging = false;
+          setState(() {});
+          widget.onCommitWidth(_dragWidth);
+        },
+        child: SizedBox(
+          width: 5.0,
+          height: double.infinity,
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: ColoredBox(
+              color: lineColor,
+              child: SizedBox(width: lineWidth, height: double.infinity),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MruSwitcherOverlay extends StatelessWidget {
+  const _MruSwitcherOverlay({
+    required this.palette,
+    required this.config,
+    required this.fontFamily,
+    required this.store,
+    required this.items,
+    required this.selectedIndex,
+  });
+
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final String fontFamily;
+  final ChatStore store;
+  final List<DialogItem> items;
+  final int selectedIndex;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    final current =
+        items[selectedIndex.clamp(0, items.length - 1)];
+    return IgnorePointer(
+      child: Center(
+        child: GlassSurface(
+          palette: p,
+          surfaceStyle: config.glassSurfaceStyle == GlassSurfaceStyle.solid
+              ? GlassSurfaceStyle.frosted
+              : config.glassSurfaceStyle,
+          outlineStyle: config.glassOutlineStyle,
+          borderRadius: BorderRadius.circular(22),
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 460),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    for (var i = 0; i < items.length; i++) ...<Widget>[
+                      if (i > 0) const SizedBox(width: 10),
+                      Container(
+                        padding: const EdgeInsets.all(2.5),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: i == selectedIndex
+                                ? p.accent
+                                : Colors.transparent,
+                            width: 2.0,
+                          ),
+                        ),
+                        child: PeerAvatar(
+                          size: 46,
+                          colorIndex: items[i].colorIndex,
+                          initials: items[i].initials,
+                          store: store,
+                          peerId: items[i].peerId,
+                          hasAvatar: items[i].hasAvatar,
+                          avatarCorners: config.avatarCorners,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  current.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: p.textPrimary,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    fontFamily: fontFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

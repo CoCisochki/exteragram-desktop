@@ -1,0 +1,706 @@
+#pragma once
+
+#include "flutter_bridge/ayu_hooks_qt.h"
+#include "flutter_bridge/ayu_store.h"
+#include "flutter_bridge/flutter_bridge_internal.h"
+#include "flutter_bridge/flutter_host.h"
+
+#include "api/api_authorizations.h"
+#include "api/api_blocked_peers.h"
+#include "api/api_chat_participants.h"
+#include "api/api_cloud_password.h"
+#include "api/api_common.h"
+#include "api/api_credits.h"
+#include "api/api_editing.h"
+#include "api/api_invite_links.h"
+#include "api/api_peer_photo.h"
+#include "api/api_polls.h"
+#include "api/api_premium.h"
+#include "api/api_self_destruct.h"
+#include "api/api_send_progress.h"
+#include "api/api_sending.h"
+#include "api/api_text_entities.h"
+#include "api/api_updates.h"
+#include "api/api_user_privacy.h"
+#include "apiwrap.h"
+#include "base/options.h"
+#include "base/random.h"
+#include "base/timer.h"
+#include "base/unixtime.h"
+#include "calls/calls_call.h"
+#include "calls/calls_instance.h"
+#include "calls/group/calls_group_call.h"
+#include "calls/group/calls_group_common.h"
+#include "core/application.h"
+#include "core/core_cloud_password.h"
+#include "core/core_settings.h"
+#include "core/core_settings_proxy.h"
+#include "data/components/credits.h"
+#include "data/components/scheduled_messages.h"
+#include "data/data_changes.h"
+#include "data/data_channel.h"
+#include "data/data_chat.h"
+#include "data/data_chat_filters.h"
+#include "data/data_chat_participant_status.h"
+#include "data/data_credits.h"
+#include "data/data_document.h"
+#include "data/data_document_media.h"
+#include "data/data_drafts.h"
+#include "data/data_emoji_statuses.h"
+#include "data/data_folder.h"
+#include "data/data_forum.h"
+#include "data/data_forum_topic.h"
+#include "data/data_group_call.h"
+#include "data/data_histories.h"
+#include "data/data_history_messages.h"
+#include "data/data_media_types.h"
+#include "data/data_message_reaction_id.h"
+#include "data/data_messages.h"
+#include "data/data_peer.h"
+#include "data/data_peer_bot_command.h"
+#include "data/data_poll.h"
+#include "data/data_stories.h"
+#include "data/data_story.h"
+#include "webrtc/webrtc_device_common.h"
+#include "webrtc/webrtc_environment.h"
+#include "webrtc/webrtc_video_track.h"
+#include "data/data_peer_values.h"
+#include "data/data_photo.h"
+#include "data/data_photo_media.h"
+#include "data/data_replies_list.h"
+#include "data/data_search_controller.h"
+#include "data/data_send_action.h"
+#include "data/data_session.h"
+#include "data/data_star_gift.h"
+#include "data/data_types.h"
+#include "data/data_user.h"
+#include "data/data_web_page.h"
+#include "data/notify/data_notify_settings.h"
+#include "data/notify/data_peer_notify_settings.h"
+#include "data/stickers/data_custom_emoji.h"
+#include "data/stickers/data_stickers.h"
+#include "data/stickers/data_stickers_set.h"
+#include "dialogs/dialogs_entry.h"
+#include "dialogs/dialogs_indexed_list.h"
+#include "dialogs/dialogs_main_list.h"
+#include "dialogs/dialogs_row.h"
+#include "ffmpeg/ffmpeg_frame_generator.h"
+#include "history/history.h"
+#include "history/history_item_reply_markup.h"
+#include "history/history_item.h"
+#include "history/history_item_components.h"
+#include "history/view/history_view_send_action.h"
+#include "lang/lang_cloud_manager.h"
+#include "lang/lang_instance.h"
+#include "lottie/lottie_animation.h"
+#include "lottie/lottie_frame_generator.h"
+#include "main/main_account.h"
+#include "main/main_app_config.h"
+#include "main/main_domain.h"
+#include "main/main_session.h"
+#include "mainwindow.h"
+#include "media/audio/media_audio.h"
+#include "media/audio/media_audio_capture.h"
+#include "media/audio/media_audio_capture_common.h"
+#include "media/player/media_player_instance.h"
+#include "boxes/connection_box.h"
+#include "boxes/language_box.h"
+#include "mtproto/facade.h"
+#include "mtproto/mtproto_config.h"
+#include "mtproto/mtp_instance.h"
+#include "qr/qr_generate.h"
+#include "settings/sections/settings_active_sessions.h"
+#include "settings/sections/settings_advanced.h"
+#include "settings/sections/settings_blocked_peers.h"
+#include "settings/sections/settings_calls.h"
+#include "settings/sections/settings_chat.h"
+#include "settings/sections/settings_credits.h"
+#include "settings/sections/settings_folders.h"
+#include "settings/sections/settings_global_ttl.h"
+#include "settings/sections/settings_information.h"
+#include "settings/sections/settings_local_storage.h"
+#include "settings/sections/settings_main.h"
+#include "settings/sections/settings_notifications.h"
+#include "settings/sections/settings_premium.h"
+#include "settings/sections/settings_privacy_security.h"
+#include "settings/sections/settings_shortcuts.h"
+#include "settings/sections/settings_stickers.h"
+#include "settings/settings_experimental.h"
+#include "storage/cache/storage_cache_database.h"
+#include "storage/localimageloader.h"
+#include "storage/storage_domain.h"
+#include "storage/storage_media_prepare.h"
+#include "storage/storage_shared_media.h"
+#include "storage/storage_user_photos.h"
+#include "ui/chat/attach/attach_prepare.h"
+#include "ui/effects/frame_generator.h"
+#include "ui/image/image.h"
+#include "ui/power_saving.h"
+#include "ui/text/text_custom_emoji.h"
+#include "ui/text/text_entity.h"
+#include "ui/text/text_options.h"
+#include "ui/text/text_utilities.h"
+#include "ui/userpic_view.h"
+#include "ui/widgets/fields/input_field.h"
+#include "window/notifications_manager.h"
+#include "window/window_controller.h"
+#include "window/window_session_controller.h"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <deque>
+#include <limits>
+#include <set>
+#include <map>
+#include <memory>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+
+#include <crl/crl.h>
+
+#include <QtCore/QBuffer>
+#include <QtCore/QCoreApplication>
+#include <QtCore/QDir>
+#include <QtCore/QEvent>
+#include <QtCore/QFile>
+#include <QtCore/QFileInfo>
+#include <QtCore/QJsonArray>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QJsonObject>
+#include <QtCore/QPointer>
+#include <QtCore/QStandardPaths>
+#include <QtCore/QString>
+#include <QtCore/QThread>
+#include <QtGui/QGuiApplication>
+#include <QtGui/QImageReader>
+#include <QtGui/QPainter>
+#include <QtWidgets/QDialog>
+#include <QtWidgets/QLabel>
+#include <QtWidgets/QLineEdit>
+#include <QtWidgets/QPushButton>
+#include <QtWidgets/QVBoxLayout>
+
+
+namespace FlutterBridge::detail {
+
+inline constexpr int kMaxDialogsEmit = 200;
+inline constexpr int kInitialHistoryLimit = 50;
+inline constexpr int kHistoryPageStep = 50;
+inline constexpr size_t kMaxAvatarCache = 250;
+inline constexpr size_t kMaxPhotoCache = 80;
+inline constexpr size_t kMaxDocCache = 80;
+inline constexpr size_t kMaxPickerDocCache = 180;
+inline constexpr size_t kMaxCustomEmojiCache = 256;
+inline constexpr size_t kMaxMediaStreams = 12;
+
+Storage::SharedMediaType ParseSharedMediaKind(const std::string &kind);
+int64_t SteadyNowUs();
+std::string ToUtf8Json(const QJsonObject &obj);
+QString PeerKindString(not_null<PeerData*> peer);
+QString PeerInitials(const QString &name);
+QString DocCachePathFor(not_null<DocumentData*> doc);
+QString ResolveDocLocalPath(not_null<DocumentData*> doc);
+void InvalidateDocLocalPath(DocumentId docId = 0);
+std::string ExtensionForDoc(not_null<DocumentData*> doc, const QString &path);
+QString FormatDuration(crl::time ms);
+QString ConnectionStateString(Main::Session *session);
+QString EntityTypeString(EntityType type);
+QByteArray EncodeImagePng(const QImage &image);
+QByteArray EncodeImageJpeg(const QImage &image);
+QByteArray EncodePhotoForBridge(const QImage &image, bool fullSize);
+bool ParseBoolValue(const std::string &value);
+
+struct AvatarEntry {
+	Ui::PeerUserpicView view;
+};
+struct PhotoEntry {
+	std::shared_ptr<Data::PhotoMedia> media;
+	bool fullRequested = false;
+};
+struct DocEntry {
+	std::shared_ptr<Data::DocumentMedia> media;
+};
+struct CustomEmojiEntry {
+	int32_t sizePx = 28;
+	Data::CustomEmojiManager::SizeTag sizeTag =
+		Data::CustomEmojiManager::SizeTag::Normal;
+	std::unique_ptr<Ui::Text::CustomEmoji> emoji;
+};
+struct MediaStreamEntry {
+	std::string key;
+	int64_t peerId = 0;
+	int64_t msgId = 0;
+	int64_t docId = 0;
+	Data::FileOrigin origin;
+	int32_t targetSize = 240;
+	bool loop = true;
+	std::shared_ptr<Data::DocumentMedia> media;
+	std::unique_ptr<Ui::FrameGenerator> generator;
+	std::unique_ptr<base::Timer> timer;
+	QImage storage;
+};
+
+class CoreBridgeController final {
+public:
+	CoreBridgeController();
+	~CoreBridgeController();
+	bool EnsureStarted();
+	void RequestInitialState();
+	void SetCoreSetting(const std::string &key, const std::string &value);
+	void EmitCoreSettings();
+	void SelectFolder(int32_t folderKind, int32_t filterId);
+	void LoadMoreDialogs();
+	void SetDialogSearch(const std::string &queryUtf8);
+	void OpenChat(int64_t peerIdRaw);
+	void LoadForumTopics(int64_t peerIdRaw);
+	void OpenForumTopic(
+			int64_t peerIdRaw,
+			int64_t topicRootIdRaw,
+			bool isCommentThread = false);
+	void EmitForumTopics(PeerId peerId);
+	void LoadOlderMessages(int64_t peerIdRaw);
+	void MarkChatRead(int64_t peerIdRaw);
+	void SendText(
+			int64_t peerIdRaw,
+			const std::string &textUtf8,
+			int64_t replyToMsgId);
+	void SendTextWithEntities(
+			int64_t peerIdRaw,
+			const std::string &textUtf8,
+			const std::string &entitiesJsonUtf8,
+			int64_t replyToMsgId);
+	void JumpToMessage(int64_t peerIdRaw, int64_t msgId);
+	void LoadNewerMessages(int64_t peerIdRaw);
+	void LoadPinnedMessages(int64_t peerIdRaw);
+	void OpenDiscussion(int64_t channelPeerIdRaw, int64_t postMsgId);
+	void PressCallbackButton(
+			int64_t peerIdRaw,
+			int64_t msgId,
+			const std::string &dataB64Utf8);
+	void PinDialog(int64_t peerIdRaw, bool pinned);
+	void ArchiveDialog(int64_t peerIdRaw, bool archived);
+	void MarkDialogUnread(int64_t peerIdRaw, bool unread);
+	void ClearChatHistory(int64_t peerIdRaw, bool revoke);
+	void DeleteOrLeaveChat(int64_t peerIdRaw, bool revoke);
+	void JoinPeer(int64_t peerIdRaw);
+	void ResolveUsername(const std::string &usernameUtf8);
+	void SendAlbum(
+			int64_t peerIdRaw,
+			const std::string &pathsJsonUtf8,
+			const std::string &captionUtf8,
+			bool asPhoto,
+			int64_t replyToMsgId);
+	void DeleteMessage(int64_t peerIdRaw, int64_t msgId, bool revoke);
+	void EditMessage(
+			int64_t peerIdRaw,
+			int64_t msgId,
+			const std::string &textUtf8);
+	void ForwardMessage(
+			int64_t fromPeerIdRaw,
+			int64_t msgId,
+			int64_t toPeerIdRaw);
+	void PinMessage(
+			int64_t peerIdRaw,
+			int64_t msgId,
+			bool unpin,
+			bool silent);
+	void ToggleReaction(
+			int64_t peerIdRaw,
+			int64_t msgId,
+			const std::string &emojiUtf8);
+	void SetPeerMuted(int64_t peerIdRaw, bool muted);
+	void SendFile(
+			int64_t peerIdRaw,
+			const std::string &pathUtf8,
+			const std::string &captionUtf8,
+			bool asPhoto,
+			int64_t replyToMsgId);
+	void RequestSticker(int64_t peerIdRaw, int64_t msgId);
+	void DownloadMedia(int64_t peerIdRaw, int64_t msgId);
+	void SaveMediaToDownloads(int64_t peerIdRaw, int64_t msgId);
+	void VoicePlayPause(int64_t peerIdRaw, int64_t msgId);
+	void VoiceSeek(int64_t peerIdRaw, int64_t msgId, double progress01);
+	void GlobalSearch(const std::string &queryUtf8);
+	void SearchChatMessages(
+			int64_t peerIdRaw,
+			const std::string &queryUtf8,
+			int64_t offsetId);
+	void LoadSharedMedia(
+			int64_t peerIdRaw,
+			const std::string &mediaKindUtf8,
+			int64_t offsetId);
+	void RequestAvatar(int64_t peerIdRaw, int32_t sizePx);
+	void MarkPeerReadExplicit(int64_t peerIdRaw);
+	void SendTyping(int64_t peerIdRaw);
+	void NotifyUserActivity();
+	void LoadStickers();
+	void RequestDocThumb(int64_t docIdRaw);
+	void SendSticker(
+			int64_t peerIdRaw,
+			int64_t docIdRaw,
+			int64_t replyToMsgId);
+	void SendGif(
+			int64_t peerIdRaw,
+			int64_t docIdRaw,
+			int64_t replyToMsgId);
+	void SendDice(
+			int64_t peerIdRaw,
+			const std::string &emojiUtf8,
+			int64_t replyToMsgId);
+	void StartMediaStream(
+			const std::string &streamKey,
+			int64_t peerIdRaw,
+			int64_t msgId,
+			int64_t docIdRaw,
+			int32_t targetSizePx,
+			bool loop);
+	void StopMediaStream(const std::string &streamKey);
+	void RequestCustomEmoji(int64_t docIdRaw, int32_t sizePx);
+	void ResumeCustomEmojis();
+	void EmitCustomEmojiSets();
+	void SearchGifs(
+			const std::string &queryUtf8,
+			const std::string &offsetUtf8,
+			int64_t peerIdRaw);
+	void SendInlineGif(
+			int64_t peerIdRaw,
+			const std::string &queryIdUtf8,
+			const std::string &resultIdUtf8,
+			int64_t replyToMsgId);
+	void VoiceRecordStart(int64_t peerIdRaw);
+	void VoiceRecordStop(
+			int64_t peerIdRaw,
+			int64_t replyToMsgId,
+			bool sendNow);
+	// ---- Stage 3: Full Flutter replacements for legacy Qt screens ----
+
+	void LoadFolders();
+	void SaveFolder(const std::string &jsonUtf8);
+	void DeleteFolder(int32_t filterIdRaw);
+	void UpdateProfile(const std::string &jsonUtf8);
+	void LoadContacts();
+	void CreateGroup(const std::string &jsonUtf8);
+	void CreateChannel(const std::string &jsonUtf8);
+	void LoadPrivacy();
+	void TerminateSession(const std::string &hashStrUtf8);
+	void SetPeerBlocked(int64_t peerIdRaw, bool blocked);
+	void SetGlobalTtl(int32_t historyTtlSec, int32_t accountTtlDays);
+	void LoadProxies();
+	void SaveProxy(const std::string &jsonUtf8);
+	void DeleteProxy(int32_t index);
+	void TranslateMessage(
+			int64_t peerIdRaw,
+			int64_t msgId,
+			const std::string &toLangUtf8);
+	void LoadAccounts();
+	void SwitchAccount(int32_t index);
+	void StartCall(int64_t peerIdRaw, bool video);
+	void CallAction(const std::string &actionUtf8);
+	void LoadStorage();
+	void ClearStorage();
+	void LoadLanguages();
+	void SetLanguage(const std::string &langIdUtf8);
+	void Logout();
+	void UploadProfilePhoto(const std::string &pathUtf8);
+	void ClearProfilePhoto();
+	void LoadNotifications();
+	void SetNotificationSetting(const std::string &jsonUtf8);
+	void EmitNotificationsState();
+	void LoadExperimental();
+	void SetExperimental(const std::string &idUtf8, int32_t value);
+	// ---- Wave 3: Privacy rules, 2FA, local passcode, native auth, stickers & contacts ----
+	void LoadPrivacyRules();
+	void SetPrivacyRule(const std::string &jsonUtf8);
+	void EmitPrivacyRules();
+	void LoadCloudPassword();
+	void SetCloudPassword(const std::string &jsonUtf8);
+	void ConfirmCloudEmail(const std::string &codeUtf8);
+	void ResendCloudEmail();
+	void ResetCloudPassword(bool cancel);
+	void EmitCloudPasswordState(const Core::CloudPasswordState &st);
+	void LoadPasscodeState();
+	void EmitPasscodeState();
+	void SetLocalPasscode(const std::string &oldUtf8, const std::string &newUtf8);
+	void LockPasscode();
+	void UnlockPasscode(const std::string &passcodeUtf8);
+	void AuthStartQr();
+	void AuthSendPhone(const std::string &phoneUtf8);
+	void AuthSendCode(const std::string &codeUtf8);
+	void AuthResendCode();
+	void AuthSendPassword(const std::string &passwordUtf8);
+	void AuthCancel();
+	void LoadStickerManager();
+	void EmitStickerManager();
+	void StickerSetAction(const std::string &jsonUtf8);
+	void AddContact(const std::string &jsonUtf8);
+	Main::Account *EnsureAuthAccount();
+	void SendAuthCodeRequest(Main::Account *account);
+	void HandleQrTokenResult(
+			const MTPauth_LoginToken &result,
+			Main::Account *account);
+	void RequestAuthPasswordState(Main::Account *account);
+	void FinishNativeAuth(
+			const MTPauth_Authorization &auth,
+			Main::Account *account);
+	void CreateForumTopic(
+			int64_t peerIdRaw,
+			const std::string &titleUtf8,
+			int32_t colorId,
+			int64_t iconEmojiId);
+	void EditForumTopic(
+			int64_t peerIdRaw,
+			int64_t rootId,
+			const std::string &jsonUtf8);
+	void PinForumTopic(int64_t peerIdRaw, int64_t rootId, bool pinned);
+	void DeleteForumTopic(int64_t peerIdRaw, int64_t rootId);
+	void LoadChatAdmin(int64_t peerIdRaw);
+	void UpdateChatAdmin(const std::string &jsonUtf8);
+	void LoadChatParticipants(
+			int64_t peerIdRaw,
+			const std::string &filterUtf8,
+			const std::string &queryUtf8);
+	void CreatePoll(const std::string &jsonUtf8);
+	void VotePoll(
+			int64_t peerIdRaw,
+			int64_t msgId,
+			const std::string &optionsJsonUtf8);
+	void ClosePoll(int64_t peerIdRaw, int64_t msgId);
+	void ReloadPoll(int64_t peerIdRaw, int64_t msgId);
+	void LoadScheduled(int64_t peerIdRaw);
+	void EmitScheduled(PeerId peerId);
+	void SendScheduledNow(int64_t peerIdRaw, int64_t remoteMsgId);
+	void DeleteScheduled(int64_t peerIdRaw, int64_t remoteMsgId);
+	void SendScheduledText(
+			int64_t peerIdRaw,
+			const std::string &textUtf8,
+			int64_t scheduleDate,
+			int64_t replyToMsgId);
+	void SaveDraft(
+			int64_t peerIdRaw,
+			const std::string &textUtf8,
+			int64_t replyToMsgId,
+			int64_t topicRootId);
+	void LoadStories(bool hidden);
+	void EmitStoriesSources(bool hidden);
+	void OpenPeerStories(int64_t peerIdRaw);
+	void EmitPeerStories(PeerId peerId);
+	void MarkStoryRead(int64_t peerIdRaw, int32_t storyId);
+	void ReactStory(
+			int64_t peerIdRaw,
+			int32_t storyId,
+			const std::string &emojiUtf8);
+	void RequestStoryMedia(int64_t peerIdRaw, int32_t storyId);
+	void LoadMediaDevices();
+	void EmitMediaDevicesState();
+	void SetMediaDevice(
+			const std::string &kindUtf8,
+			const std::string &deviceIdUtf8);
+	void CallToggleCamera(bool enabled);
+	void CallSetVolume(int32_t percent);
+	void JoinGroupCall(int64_t peerIdRaw);
+	void GroupCallAction(const std::string &jsonUtf8);
+	void BindActiveGroupCall(Calls::GroupCall *call);
+	void EmitGroupCallState();
+	void LoadPremiumStars();
+	void LoadStarGifts(int64_t peerIdRaw);
+	void LoadBoosts(int64_t peerIdRaw);
+	void ApplyBoost(int64_t peerIdRaw, const std::string &slotsJsonUtf8);
+	void GlobalSearchTabbed(
+			const std::string &tabUtf8,
+			const std::string &queryUtf8,
+			int32_t offsetRate,
+			int64_t offsetPeerIdRaw,
+			int64_t offsetId);
+	void ExportChat(
+			int64_t peerIdRaw,
+			const std::string &formatUtf8,
+			int32_t limit);
+	void CancelExportChat();
+	void OpenWebApp(
+			int64_t botPeerIdRaw,
+			int64_t chatPeerIdRaw,
+			const std::string &urlUtf8,
+			const std::string &startParamUtf8,
+			const std::string &themeParamsJsonUtf8);
+	void OpenMainWebApp(
+			int64_t botPeerIdRaw,
+			int64_t chatPeerIdRaw,
+			const std::string &startParamUtf8,
+			const std::string &themeParamsJsonUtf8);
+	void SetAyuSettings(const std::string &jsonUtf8);
+	void GetEditHistory(int64_t peerIdRaw, int64_t msgId);
+	void GetAyuStats();
+	void ClearAyuMediaCache();
+	void RequestPhoto(int64_t peerIdRaw, int64_t msgId, bool fullSize);
+	void Shutdown();
+	void SendExistingDoc(
+			int64_t peerIdRaw,
+			int64_t docIdRaw,
+			int64_t replyToMsgId);
+	DocEntry &TouchPickerDocEntry(
+			DocumentId docId,
+			not_null<DocumentData*> doc);
+	bool EmitDocThumbForDoc(
+			const std::string &key,
+			Data::FileOrigin origin,
+			not_null<DocumentData*> doc,
+			DocEntry &entry);
+	bool TryCreateStreamGenerator(
+			MediaStreamEntry &entry,
+			not_null<DocumentData*> doc);
+	void TickMediaStream(const std::string &streamKey);
+	void PaintCustomEmoji(DocumentId docId);
+	void EmitStickerSets();
+	void EmitSavedGifs();
+	AvatarEntry &TouchAvatarEntry(uint64 rawId, not_null<PeerData*> peer);
+	PhotoEntry &TouchPhotoEntry(FullMsgId fullId, not_null<PhotoData*> photo);
+	DocEntry &TouchDocEntry(FullMsgId fullId, not_null<DocumentData*> doc);
+	bool EmitDocThumbnail(
+			FullMsgId fullId,
+			not_null<DocumentData*> doc,
+			DocEntry &entry,
+			bool enqueueIfMissing);
+	void OnSessionChanged(Main::Session *session);
+	void FlushPendingMedia();
+	void SubscribeHistoryViewer();
+	void ScheduleDialogsEmit();
+	void ScheduleHistoryEmit();
+	void EmitSessionState();
+	Dialogs::MainList *ResolveActiveList();
+	void EmitFoldersAndDialogs();
+	QJsonObject SerializeMessage(
+			not_null<HistoryItem*> item,
+			PeerId contextPeerId,
+			int32_t precomputedEditCount = -1);
+	void EmitHistorySlice();
+	void EmitPeerInfo();
+	void EmitFoldersDetail();
+	void EmitContactsList();
+	void EmitSessionsList(const Api::Authorizations::List &list);
+	void EmitBlockedList(const Api::BlockedPeers::Slice &slice);
+	void EmitPrivacyTtl();
+	void EmitProxiesState();
+	void EmitAccountsList();
+	void BindActiveCall(Calls::Call *call);
+	void EmitCallState(
+			not_null<Calls::Call*> call,
+			Calls::Call::State st,
+			bool muted);
+	void EmitLanguagesList();
+
+private:
+	bool _started = false;
+	bool _didFirstShow = false;
+	bool _authWindowRequested = false;
+	Main::Session *_session = nullptr;
+	int32_t _folderKind = 0;
+	int32_t _filterId = 0;
+	QString _searchQuery;
+	PeerId _activePeerId;
+	MsgId _activeTopicRootId = 0;
+	bool _isCommentThread = false;
+	PeerId _activeForumPeerId;
+	rpl::lifetime _forumTopicsLifetime;
+	History *_activeHistory = nullptr;
+	int _historyLimitBefore = kInitialHistoryLimit;
+	int _historyLimitAfter = 10;
+	MsgId _historyAroundId = 0;
+	MsgId _pendingJumpNotifyId = 0;
+	std::shared_ptr<Data::RepliesList> _commentReplies;
+	std::vector<FullMsgId> _lastSliceIds;
+	bool _hasMoreOlder = false;
+	bool _hasMoreNewer = false;
+	base::Timer _dialogsTimer;
+	base::Timer _historyTimer;
+	base::Timer _connectionTimer;
+	base::Timer _flushMediaTimer;
+	std::unordered_set<uint64> _emittedDialogPeers;
+	std::unordered_map<uint64, std::pair<bool, QString>> _lastEmittedPeerStatus;
+	std::unordered_map<uint64, QString> _lastEmittedTyping;
+	rpl::lifetime _domainLifetime;
+	rpl::lifetime _sessionLifetime;
+	rpl::lifetime _historyLifetime;
+	std::unordered_map<uint64, AvatarEntry> _avatarViews;
+	std::deque<uint64> _avatarOrder;
+	std::unordered_map<uint64, int32_t> _pendingAvatars;
+	std::map<FullMsgId, PhotoEntry> _photoViews;
+	std::deque<FullMsgId> _photoOrder;
+	std::map<FullMsgId, bool> _pendingPhotos;
+	std::map<FullMsgId, DocEntry> _docViews;
+	std::deque<FullMsgId> _docOrder;
+	std::set<FullMsgId> _pendingDocs;
+	std::set<FullMsgId> _activeDownloads;
+	std::set<FullMsgId> _pendingSaveDownloads;
+	std::set<FullMsgId> _pendingSavePhotos;
+	std::set<FullMsgId> _autoCachePending;
+	std::unordered_map<DocumentId, DocEntry> _pickerDocViews;
+	std::deque<DocumentId> _pickerDocOrder;
+	std::set<DocumentId> _pendingPickerDocs;
+	std::unordered_map<DocumentId, std::unique_ptr<CustomEmojiEntry>>
+		_customEmojiEntries;
+	std::deque<DocumentId> _customEmojiOrder;
+	std::unordered_map<std::string, std::unique_ptr<MediaStreamEntry>>
+		_mediaStreams;
+	std::deque<std::string> _mediaStreamOrder;
+	std::set<std::string> _pendingStreamInit;
+	rpl::lifetime _captureLifetime;
+	rpl::lifetime _callLifetime;
+	rpl::lifetime _storageStatsLifetime;
+	rpl::lifetime _langListLifetime;
+	int _accountTtlDays = 180;
+	rpl::lifetime _privacyRulesLifetime;
+	rpl::lifetime _cloudPasswordStateLifetime;
+	rpl::lifetime _cloudPasswordActionLifetime;
+	rpl::lifetime _authLifetime;
+	rpl::lifetime _stickerManagerLifetime;
+	std::map<Api::UserPrivacy::Key, Api::UserPrivacy::Rule> _privacyCache;
+	std::unique_ptr<MTP::Sender> _authApi;
+	Main::Account *_authAccount = nullptr;
+	mtpRequestId _authRequestId = 0;
+	base::Timer _authRefreshTimer;
+	bool _authForceRefresh = false;
+	bool _authPhoneRetryDone = false;
+	QString _authPhone;
+	QByteArray _authPhoneHash;
+	Core::CloudPasswordState _authPwdState;
+	QJsonArray _archivedStickerSetsCache;
+	QJsonArray _featuredStickerSetsCache;
+	UserData *_gifBotUser = nullptr;
+	mtpRequestId _gifSearchReqId = 0;
+	QString _pendingGifQuery;
+	QString _pendingGifOffset;
+	PeerId _pendingGifPeerId;
+	rpl::lifetime _scheduledLifetime;
+	rpl::lifetime _storiesLifetime;
+	rpl::lifetime _groupCallLifetime;
+	rpl::lifetime _groupCallRealLifetime;
+	rpl::lifetime _mediaDevicesLifetime;
+	bool _storiesHiddenMode = false;
+	bool _storiesSubscribed = false;
+	bool _mediaDevicesSubscribed = false;
+	PeerId _scheduledPeerId;
+	std::vector<Webrtc::DeviceInfo> _playbackDevices;
+	std::vector<Webrtc::DeviceInfo> _captureDevices;
+	std::vector<Webrtc::DeviceInfo> _cameraDevices;
+	std::map<std::string, std::shared_ptr<Data::PhotoMedia>> _storyPhotoViews;
+	std::map<std::string, std::shared_ptr<Data::DocumentMedia>> _storyDocViews;
+	std::map<std::string, FullStoryId> _pendingStoryMedia;
+	rpl::lifetime _inviteLinksLifetime;
+	crl::time _captureStartMs = 0;
+	crl::time _captureLastEmitMs = 0;
+	std::shared_ptr<bool> _aliveToken = std::make_shared<bool>(true);
+	base::binary_guard _languageGuard;
+	rpl::lifetime _premiumLifetime;
+	std::unique_ptr<Api::CreditsStatus> _creditsStatus;
+	std::unique_ptr<Api::CreditsHistory> _creditsHistory;
+	bool _exportActive = false;
+	bool _exportCancel = false;
+	uint64_t _exportGen = 0;
+	base::Timer _exportTimer;
+};
+
+CoreBridgeController *TryController();
+
+} // namespace FlutterBridge::detail

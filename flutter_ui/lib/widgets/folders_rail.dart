@@ -1,0 +1,555 @@
+import 'package:flutter/material.dart';
+
+import '../models/chat_models.dart';
+import '../state/chat_store.dart';
+import '../state/extera_config.dart';
+import '../theme/extera_theme.dart';
+import 'csd_window_frame.dart';
+import 'extera_settings_modal.dart';
+import 'solar_icon.dart';
+
+class FoldersRail extends StatelessWidget {
+  const FoldersRail({
+    super.key,
+    required this.store,
+  });
+
+  final ChatStore store;
+
+  List<FolderItem> _buildVisibleFolders(ExteraConfig config) {
+    final result = <FolderItem>[];
+    for (final f in store.folders) {
+      if (f.kind == 1) {
+        continue;
+      }
+      if (f.kind == 0 && config.hideAllChats) {
+        continue;
+      }
+      result.add(f);
+    }
+
+    final showArchive = store.hasArchive &&
+        (!config.hideArchiveFolder || store.activeFolderKind == 1);
+    if (showArchive) {
+      final total = store.archiveUnreadCount > 0 ? store.archiveUnreadCount : 0;
+      final unmuted = store.archiveUnmutedCount.clamp(0, total);
+      final muted = (total - unmuted).clamp(0, total);
+      result.add(
+        FolderItem(
+          kind: 1,
+          filterId: 0,
+          title: 'Archive',
+          icon: 'archive',
+          unreadCount: total,
+          unmutedUnreadCount: unmuted,
+          mutedUnreadCount: muted,
+        ),
+      );
+    }
+    return result;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = store.palette;
+    final config = store.config;
+    final visibleFolders = _buildVisibleFolders(config);
+
+    return SelectionContainer.disabled(
+      child: Container(
+        width: ExteraTokens.railWidth,
+        decoration: BoxDecoration(
+          color: p.railBg,
+          border: config.dividerStyle == DividerStyle.line
+              ? Border(right: BorderSide(color: p.divider))
+              : null,
+        ),
+        child: Column(
+          children: <Widget>[
+            SizedBox(
+              width: ExteraTokens.railWidth,
+              height: ExteraTokens.topBarHeight,
+              child: WindowDragArea(
+                bridge: store.bridge,
+                child: Center(
+                  child: _MenuHamburgerButton(
+                    palette: p,
+                    config: config,
+                    onTap: store.toggleDrawer,
+                  ),
+                ),
+              ),
+            ),
+            Expanded(
+              child: ListView.builder(
+                padding: const EdgeInsets.only(top: 2, bottom: 10),
+                itemCount: visibleFolders.length + 1,
+                itemBuilder: (context, index) {
+                  if (index == visibleFolders.length) {
+                    return _EditFoldersButton(
+                      palette: p,
+                      config: config,
+                      onTap: () => showExteraSettingsModal(
+                        context,
+                        store,
+                        initialPage: 'folders',
+                      ),
+                    );
+                  }
+                  final folder = visibleFolders[index];
+                  final active = folder.kind == store.activeFolderKind &&
+                      folder.filterId == store.activeFilterId;
+                  return _FolderItemButton(
+                    key: ValueKey<String>('${folder.kind}:${folder.filterId}'),
+                    palette: p,
+                    config: config,
+                    folder: folder,
+                    active: active,
+                    onTap: () => store.selectFolder(
+                      folder.kind,
+                      folder.filterId,
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MenuHamburgerButton extends StatefulWidget {
+  const _MenuHamburgerButton({
+    required this.palette,
+    required this.config,
+    required this.onTap,
+  });
+
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final VoidCallback onTap;
+
+  @override
+  State<_MenuHamburgerButton> createState() => _MenuHamburgerButtonState();
+}
+
+class _MenuHamburgerButtonState extends State<_MenuHamburgerButton> {
+  bool _hovered = false;
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final curve = Material3Tokens.curveFor(widget.config.transitionMode);
+    final duration = Material3Tokens.durationFor(
+      widget.config.transitionMode,
+      springMs: 160,
+      standardMs: 120,
+    );
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: Tooltip(
+        message: 'Menu',
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapDown: (_) => setState(() => _pressed = true),
+          onTapUp: (_) => setState(() => _pressed = false),
+          onTapCancel: () => setState(() => _pressed = false),
+          onTap: widget.onTap,
+          child: AnimatedScale(
+            scale: _pressed ? 0.92 : 1.0,
+            duration: const Duration(milliseconds: 100),
+            curve: curve,
+            child: AnimatedContainer(
+              duration: duration,
+              curve: curve,
+              width: 44,
+              height: 40,
+              decoration: BoxDecoration(
+                color: _hovered ? p.hoverRow : Colors.transparent,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              alignment: Alignment.center,
+              child: SolarIcon(
+                'menu',
+                size: 22,
+                color: _hovered ? p.textPrimary : p.textSecondary,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FolderItemButton extends StatefulWidget {
+  const _FolderItemButton({
+    super.key,
+    required this.palette,
+    required this.config,
+    required this.folder,
+    required this.active,
+    required this.onTap,
+  });
+
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final FolderItem folder;
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  State<_FolderItemButton> createState() => _FolderItemButtonState();
+}
+
+class _FolderItemButtonState extends State<_FolderItemButton> {
+  bool _hovered = false;
+  bool _pressed = false;
+
+  ({int count, Color color}) _resolveBadge(ExteraPalette p) {
+    final mode = widget.config.tabCounterMode;
+    if (mode == TabCounterMode.hidden) {
+      return (count: 0, color: Colors.transparent);
+    }
+    final total = widget.folder.unreadCount;
+    final unmuted = widget.folder.unmutedUnreadCount;
+    final muted = widget.folder.mutedUnreadCount;
+    if (mode == TabCounterMode.unmuted) {
+      return unmuted > 0
+          ? (count: unmuted, color: p.unreadBadge)
+          : (count: 0, color: Colors.transparent);
+    }
+    if (unmuted > 0) {
+      final resolved = total > 0 ? total : unmuted;
+      return (count: resolved, color: p.unreadBadge);
+    }
+    if (muted > 0) {
+      return (count: muted, color: p.mutedBadge);
+    }
+    if (total > 0) {
+      return (count: total, color: p.mutedBadge);
+    }
+    return (count: 0, color: Colors.transparent);
+  }
+
+  String _formatBadge(int count) {
+    return count > 99 ? '99+' : '$count';
+  }
+
+  double _itemHeight(TabIconsMode mode) {
+    switch (mode) {
+      case TabIconsMode.iconsAndTitles:
+        return 62.0;
+      case TabIconsMode.iconsOnly:
+        return 52.0;
+      case TabIconsMode.titlesOnly:
+        return 46.0;
+    }
+  }
+
+  String _resolveIconName(bool active) {
+    if (widget.folder.kind == 0) {
+      return active ? 'all_chats_active' : 'all_chats';
+    }
+    if (widget.folder.kind == 1) {
+      return 'archive';
+    }
+    return 'folder';
+  }
+
+  Widget _buildBadgePill({
+    required int count,
+    required Color badgeColor,
+    required Color cutoutColor,
+    required String fontFamily,
+    bool compact = false,
+  }) {
+    final pillHeight = compact ? 16.0 : 18.0;
+    return Container(
+      padding: EdgeInsets.all(compact ? 1.5 : 2.0),
+      decoration: BoxDecoration(
+        color: cutoutColor,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Container(
+        height: pillHeight,
+        constraints: BoxConstraints(minWidth: pillHeight),
+        padding: EdgeInsets.symmetric(horizontal: compact ? 4.0 : 5.0),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: badgeColor,
+          borderRadius: BorderRadius.circular(pillHeight / 2),
+        ),
+        child: Text(
+          _formatBadge(count),
+          textHeightBehavior: const TextHeightBehavior(
+            applyHeightToFirstAscent: false,
+            applyHeightToLastDescent: false,
+          ),
+          style: TextStyle(
+            color: Colors.white,
+            fontSize: compact ? 9.5 : 10.5,
+            fontWeight: FontWeight.w600,
+            fontFamily: fontFamily,
+            fontFamilyFallback: ExteraTypography.fallbackChain,
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final config = widget.config;
+    final tabMode = config.tabIcons;
+    final active = widget.active;
+    final curve = Material3Tokens.curveFor(config.transitionMode);
+    final duration = Material3Tokens.durationFor(
+      config.transitionMode,
+      springMs: 180,
+      standardMs: 130,
+    );
+
+    final fg = active ? p.accent : (_hovered ? p.textPrimary : p.textSecondary);
+    final bg = active
+        ? p.railActiveBg
+        : (_hovered ? p.hoverRow : Colors.transparent);
+    final cutoutColor = Color.alphaBlend(bg, p.railBg);
+    final iconName = _resolveIconName(active);
+    final badge = _resolveBadge(p);
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+
+    Widget content;
+    switch (tabMode) {
+      case TabIconsMode.iconsAndTitles:
+        content = Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            SolarIcon(iconName, size: 24, color: fg),
+            const SizedBox(height: 4),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Text(
+                widget.folder.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: fg,
+                  fontSize: 11.0,
+                  height: 1.15,
+                  fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                  fontFamily: fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+            ),
+          ],
+        );
+      case TabIconsMode.iconsOnly:
+        content = SolarIcon(iconName, size: 24, color: fg);
+      case TabIconsMode.titlesOnly:
+        content = Padding(
+          padding: EdgeInsets.fromLTRB(
+            5,
+            badge.count > 0 ? 10 : 0,
+            5,
+            0,
+          ),
+          child: Text(
+            widget.folder.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: fg,
+              fontSize: 11.5,
+              height: 1.15,
+              fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+              fontFamily: fontFamily,
+              fontFamilyFallback: ExteraTypography.fallbackChain,
+            ),
+          ),
+        );
+    }
+
+    Widget buttonBody = MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: (_) => setState(() => _pressed = true),
+        onTapUp: (_) => setState(() => _pressed = false),
+        onTapCancel: () => setState(() => _pressed = false),
+        onTap: widget.onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          child: AnimatedScale(
+            scale: _pressed ? 0.94 : 1.0,
+            duration: const Duration(milliseconds: 100),
+            curve: curve,
+            child: AnimatedContainer(
+              duration: duration,
+              curve: curve,
+              width: double.infinity,
+              height: _itemHeight(tabMode),
+              decoration: BoxDecoration(
+                color: bg,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: <Widget>[
+                  Center(child: content),
+                  if (badge.count > 0)
+                    Positioned(
+                      top: tabMode == TabIconsMode.titlesOnly ? 2 : 3,
+                      right: 2,
+                      child: _buildBadgePill(
+                        count: badge.count,
+                        badgeColor: badge.color,
+                        cutoutColor: cutoutColor,
+                        fontFamily: fontFamily,
+                        compact: tabMode == TabIconsMode.titlesOnly,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    if (tabMode == TabIconsMode.iconsOnly) {
+      buttonBody = Tooltip(
+        message: widget.folder.title,
+        child: buttonBody,
+      );
+    }
+
+    return buttonBody;
+  }
+}
+
+class _EditFoldersButton extends StatefulWidget {
+  const _EditFoldersButton({
+    required this.palette,
+    required this.config,
+    required this.onTap,
+  });
+
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final VoidCallback onTap;
+
+  @override
+  State<_EditFoldersButton> createState() => _EditFoldersButtonState();
+}
+
+class _EditFoldersButtonState extends State<_EditFoldersButton> {
+  bool _hovered = false;
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final config = widget.config;
+    final tabMode = config.tabIcons;
+    final curve = Material3Tokens.curveFor(config.transitionMode);
+    final duration = Material3Tokens.durationFor(
+      config.transitionMode,
+      springMs: 180,
+      standardMs: 130,
+    );
+    final fg = _hovered ? p.textPrimary : p.textSecondary;
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+
+    final double height = switch (tabMode) {
+      TabIconsMode.iconsAndTitles => 58.0,
+      TabIconsMode.iconsOnly => 50.0,
+      TabIconsMode.titlesOnly => 42.0,
+    };
+
+    final Widget inner = switch (tabMode) {
+      TabIconsMode.iconsAndTitles => Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            SolarIcon('edit', size: 22, color: fg),
+            const SizedBox(height: 4),
+            Text(
+              'Edit',
+              style: TextStyle(
+                color: fg,
+                fontSize: 11.0,
+                height: 1.15,
+                fontWeight: FontWeight.w500,
+                fontFamily: fontFamily,
+                fontFamilyFallback: ExteraTypography.fallbackChain,
+              ),
+            ),
+          ],
+        ),
+      TabIconsMode.iconsOnly => SolarIcon('edit', size: 22, color: fg),
+      TabIconsMode.titlesOnly => Text(
+          'Edit',
+          style: TextStyle(
+            color: fg,
+            fontSize: 11.5,
+            height: 1.15,
+            fontWeight: FontWeight.w500,
+            fontFamily: fontFamily,
+            fontFamilyFallback: ExteraTypography.fallbackChain,
+          ),
+        ),
+    };
+
+    Widget body = MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: (_) => setState(() => _pressed = true),
+        onTapUp: (_) => setState(() => _pressed = false),
+        onTapCancel: () => setState(() => _pressed = false),
+        onTap: widget.onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          child: AnimatedScale(
+            scale: _pressed ? 0.94 : 1.0,
+            duration: const Duration(milliseconds: 100),
+            curve: curve,
+            child: AnimatedContainer(
+              duration: duration,
+              curve: curve,
+              height: height,
+              decoration: BoxDecoration(
+                color: _hovered ? p.hoverRow : Colors.transparent,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Center(child: inner),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    if (tabMode == TabIconsMode.iconsOnly) {
+      body = Tooltip(
+        message: 'Edit folders',
+        child: body,
+      );
+    }
+
+    return body;
+  }
+}

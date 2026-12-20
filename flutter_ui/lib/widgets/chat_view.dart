@@ -1,0 +1,5310 @@
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../models/chat_models.dart';
+import '../state/chat_store.dart';
+import '../state/extera_config.dart';
+import '../theme/extera_theme.dart';
+import 'animated_custom_emoji.dart';
+import 'attachment_preview_dialog.dart';
+import 'boosts_modal.dart';
+import 'chat_export_modal.dart';
+import 'chat_wallpaper.dart';
+import 'composer_bar.dart';
+import 'create_poll_modal.dart';
+import 'csd_window_frame.dart';
+import 'date_separator.dart';
+import 'emoji_sticker_picker.dart';
+import 'extera_m3_controls.dart';
+import 'extera_settings_modal.dart';
+import 'forward_picker_dialog.dart';
+import 'glass_surface.dart';
+import 'media_viewer_dialog.dart';
+import 'message_bubble.dart';
+import 'message_context_menu.dart';
+import 'peer_avatar.dart';
+import 'progressive_blur_bar.dart';
+import 'scheduled_messages_modal.dart';
+import 'solar_icon.dart';
+import 'window_caption_controls.dart';
+
+class _ComposerCustomEmojiSpan {
+  _ComposerCustomEmojiSpan({
+    required this.offset,
+    required this.length,
+    required this.docId,
+    required this.fallback,
+  });
+
+  int offset;
+  final int length;
+  final int docId;
+  final String fallback;
+}
+
+class ChatView extends StatefulWidget {
+  const ChatView({
+    super.key,
+    required this.store,
+  });
+
+  final ChatStore store;
+
+  @override
+  State<ChatView> createState() => _ChatViewState();
+}
+
+class _ChatViewState extends State<ChatView> {
+  final ScrollController _scrollController = ScrollController();
+  final TextEditingController _composerController = TextEditingController();
+  final FocusNode _composerFocus = FocusNode();
+  final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocus = FocusNode();
+  final Map<int, BuildContext> _mountedMessageContexts = <int, BuildContext>{};
+
+  bool _showScrollToBottom = false;
+  bool _emojiPickerOpen = false;
+  bool _searchJumpListOpen = false;
+  bool _selectionMode = false;
+  final Set<int> _selectedMsgIds = <int>{};
+  final Map<int, List<ChatMessage>> _pinnedByPeer = <int, List<ChatMessage>>{};
+  final Map<int, Set<int>> _unpinnedMsgIdsByPeer = <int, Set<int>>{};
+  int _activePinIndex = 0;
+  int _lastPeerId = 0;
+  int _lastObservedPeerId = 0;
+  int? _lastEditingMsgId;
+  String? _draftBeforeEdit;
+  int? _pendingJumpMsgId;
+  int? _highlightedMsgId;
+  Timer? _highlightTimer;
+  bool _attachmentPreviewOpen = false;
+  int _lastPendingAttachmentCount = 0;
+  final List<_ComposerCustomEmojiSpan> _customEmojiSpans =
+      <_ComposerCustomEmojiSpan>[];
+  String _lastTrackedComposerText = '';
+  bool _suppressEntitySync = false;
+  bool _lastSearchOpen = false;
+  int _matchCursor = 0;
+  bool _awaitingInitialHistory = false;
+  Timer? _initialHistoryTimer;
+  Timer? _draftSaveTimer;
+  bool _suppressDraftSave = false;
+  int _pendingDraftPeerId = 0;
+  int _pendingDraftTopicId = 0;
+  String _pendingDraftText = '';
+  int _pendingDraftReplyId = 0;
+  int _lastDraftSyncedPeerId = 0;
+  int _lastDraftSyncedTopicId = 0;
+  int _lastDraftSyncSeq = 0;
+
+  int _pinCacheVersion = 0;
+  DateTime _lastLoadNewerAt = DateTime.fromMillisecondsSinceEpoch(0);
+  List<ChatMessage>? _memoMessagesRef;
+  List<_TimelineEntry> _memoTimelineEntries = const <_TimelineEntry>[];
+  List<ChatMessage> _memoPhotoGallery = const <ChatMessage>[];
+  int _memoPinnedPeerId = 0;
+  int _memoPinnedVersion = -1;
+  List<ChatMessage>? _memoPinnedMessagesRef;
+  List<ChatMessage>? _memoServerPinnedRef;
+  List<ChatMessage> _memoPinnedMessages = const <ChatMessage>[];
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollController.addListener(_onScroll);
+    _composerController.addListener(_onComposerTextChanged);
+    widget.store.addListener(_onStoreChanged);
+    widget.store.closeEmojiPickerTick.addListener(_onCloseEmojiPickerTick);
+    widget.store.jumpReadyNotifier.addListener(_onJumpReady);
+    _lastObservedPeerId = widget.store.activePeerId;
+    _syncEditingState(widget.store);
+  }
+
+  void _onJumpReady() {
+    if (!mounted) {
+      return;
+    }
+    final ev = widget.store.jumpReadyNotifier.value;
+    if (ev.peerId != widget.store.activePeerId || ev.msgId <= 0) {
+      return;
+    }
+    final messages = widget.store.visibleMessages;
+    final idx = messages.indexWhere((m) => m.msgId == ev.msgId);
+    if (idx >= 0) {
+      _pendingJumpMsgId = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _jumpToMessageIndex(widget.store.visibleMessages, idx);
+        }
+      });
+    } else {
+      _pendingJumpMsgId = ev.msgId;
+    }
+  }
+
+  void _onCloseEmojiPickerTick() {
+    if (_emojiPickerOpen && mounted) {
+      setState(() {
+        _emojiPickerOpen = false;
+      });
+      widget.store.setEmojiPickerOpen(false);
+    }
+  }
+
+  void _flushPendingDraft() {
+    if (_draftSaveTimer == null || !_draftSaveTimer!.isActive) {
+      _draftSaveTimer = null;
+      return;
+    }
+    _draftSaveTimer!.cancel();
+    _draftSaveTimer = null;
+    if (_pendingDraftPeerId != 0) {
+      final pid = _pendingDraftPeerId;
+      final tid = _pendingDraftTopicId;
+      final txt = _pendingDraftText;
+      final rid = _pendingDraftReplyId;
+      _pendingDraftPeerId = 0;
+      widget.store.saveDraft(pid, txt, replyToMsgId: rid, topicRootId: tid);
+    }
+  }
+
+  void _onComposerTextChanged() {
+    final text = _composerController.text;
+    if (!_suppressEntitySync && text != _lastTrackedComposerText) {
+      if (_customEmojiSpans.isNotEmpty) {
+        final oldText = _lastTrackedComposerText;
+        var prefix = 0;
+        final minLen = math.min(oldText.length, text.length);
+        while (prefix < minLen &&
+            oldText.codeUnitAt(prefix) == text.codeUnitAt(prefix)) {
+          prefix++;
+        }
+        var oldSuffix = oldText.length;
+        var newSuffix = text.length;
+        while (oldSuffix > prefix &&
+            newSuffix > prefix &&
+            oldText.codeUnitAt(oldSuffix - 1) ==
+                text.codeUnitAt(newSuffix - 1)) {
+          oldSuffix--;
+          newSuffix--;
+        }
+        final delta = newSuffix - oldSuffix;
+        for (var i = _customEmojiSpans.length - 1; i >= 0; i--) {
+          final span = _customEmojiSpans[i];
+          final spanEnd = span.offset + span.length;
+          if (spanEnd <= prefix) {
+            continue;
+          }
+          if (span.offset >= oldSuffix) {
+            span.offset += delta;
+          } else {
+            _customEmojiSpans.removeAt(i);
+          }
+        }
+      }
+      _lastTrackedComposerText = text;
+    }
+    if (_suppressDraftSave || widget.store.editingMessage != null) {
+      return;
+    }
+    final peerId = widget.store.activePeerId;
+    final topicId = widget.store.activeTopicRootId;
+    if (peerId == 0) {
+      return;
+    }
+    _draftSaveTimer?.cancel();
+    final replyId = widget.store.replyingTo?.msgId ?? 0;
+    _pendingDraftPeerId = peerId;
+    _pendingDraftTopicId = topicId;
+    _pendingDraftText = text;
+    _pendingDraftReplyId = replyId;
+    _draftSaveTimer = Timer(const Duration(milliseconds: 500), () {
+      _draftSaveTimer = null;
+      _pendingDraftPeerId = 0;
+      if (mounted &&
+          widget.store.activePeerId == peerId &&
+          widget.store.activeTopicRootId == topicId) {
+        widget.store.saveDraft(
+          peerId,
+          text,
+          replyToMsgId: replyId,
+          topicRootId: topicId,
+        );
+      }
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant ChatView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.store != widget.store) {
+      oldWidget.store.removeListener(_onStoreChanged);
+      oldWidget.store.closeEmojiPickerTick.removeListener(_onCloseEmojiPickerTick);
+      oldWidget.store.jumpReadyNotifier.removeListener(_onJumpReady);
+      widget.store.addListener(_onStoreChanged);
+      widget.store.closeEmojiPickerTick.addListener(_onCloseEmojiPickerTick);
+      widget.store.jumpReadyNotifier.addListener(_onJumpReady);
+      _lastObservedPeerId = widget.store.activePeerId;
+      _syncEditingState(widget.store);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.store.removeListener(_onStoreChanged);
+    widget.store.closeEmojiPickerTick.removeListener(_onCloseEmojiPickerTick);
+    widget.store.jumpReadyNotifier.removeListener(_onJumpReady);
+    _initialHistoryTimer?.cancel();
+    _highlightTimer?.cancel();
+    _flushPendingDraft();
+    _composerController.removeListener(_onComposerTextChanged);
+    _scrollController.removeListener(_onScroll);
+    _scrollController.dispose();
+    _composerController.dispose();
+    _composerFocus.dispose();
+    _searchController.dispose();
+    _searchFocus.dispose();
+    _mountedMessageContexts.clear();
+    super.dispose();
+  }
+
+  void _onStoreChanged() {
+    final store = widget.store;
+    final pendingCount = store.pendingAttachments.length;
+    if (pendingCount > _lastPendingAttachmentCount && pendingCount > 0) {
+      if (mounted) {
+        setState(() => _attachmentPreviewOpen = true);
+      } else {
+        _attachmentPreviewOpen = true;
+      }
+    } else if (pendingCount == 0 && _attachmentPreviewOpen) {
+      if (mounted) {
+        setState(() => _attachmentPreviewOpen = false);
+      } else {
+        _attachmentPreviewOpen = false;
+      }
+    }
+    _lastPendingAttachmentCount = pendingCount;
+
+    if (store.activePeerId != _lastObservedPeerId) {
+      _lastObservedPeerId = store.activePeerId;
+      _customEmojiSpans.clear();
+      _highlightedMsgId = null;
+      _highlightTimer?.cancel();
+      if (_lastEditingMsgId != null) {
+        final restored = _draftBeforeEdit ?? '';
+        _draftBeforeEdit = null;
+        _lastEditingMsgId = null;
+        _composerController.value = TextEditingValue(
+          text: restored,
+          selection: TextSelection.collapsed(offset: restored.length),
+        );
+      }
+      if (_emojiPickerOpen ||
+          _searchJumpListOpen ||
+          _pendingJumpMsgId != null ||
+          _selectionMode ||
+          _selectedMsgIds.isNotEmpty) {
+        if (mounted) {
+          setState(() {
+            _emojiPickerOpen = false;
+            widget.store.setEmojiPickerOpen(false);
+            _searchJumpListOpen = false;
+            _pendingJumpMsgId = null;
+            _selectionMode = false;
+            _selectedMsgIds.clear();
+            _activePinIndex = 0;
+          });
+        }
+      }
+    }
+
+    _syncEditingState(store);
+
+    if (store.activePeerId != 0 &&
+        store.editingMessage == null &&
+        (_lastDraftSyncedPeerId != store.activePeerId ||
+            _lastDraftSyncedTopicId != store.activeTopicRootId ||
+            _lastDraftSyncSeq != store.draftSyncSeq)) {
+      final peerOrTopicChanged = _lastDraftSyncedPeerId != store.activePeerId ||
+          _lastDraftSyncedTopicId != store.activeTopicRootId;
+      if (peerOrTopicChanged) {
+        _flushPendingDraft();
+      }
+      if (store.draftPendingForActiveThread) {
+        return;
+      }
+      _lastDraftSyncedPeerId = store.activePeerId;
+      _lastDraftSyncedTopicId = store.activeTopicRootId;
+      _lastDraftSyncSeq = store.draftSyncSeq;
+      if (peerOrTopicChanged || _composerController.text.isEmpty) {
+        _draftSaveTimer?.cancel();
+        _pendingDraftPeerId = 0;
+        _suppressDraftSave = true;
+        final draft = store.activeDraftText;
+        _composerController.value = TextEditingValue(
+          text: draft,
+          selection: TextSelection.collapsed(offset: draft.length),
+        );
+        _suppressDraftSave = false;
+        final draftReplyId = store.activeDraftReplyId;
+        if (draftReplyId > 0 && store.replyingTo == null) {
+          final targetPeerId = store.activePeerId;
+          final targetTopicId = store.activeTopicRootId;
+          ChatMessage? match;
+          for (final m in store.visibleMessages) {
+            if (m.msgId == draftReplyId) {
+              match = m;
+              break;
+            }
+          }
+          if (match != null) {
+            final replyTarget = match;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted &&
+                  widget.store.activePeerId == targetPeerId &&
+                  widget.store.activeTopicRootId == targetTopicId &&
+                  widget.store.replyingTo == null) {
+                widget.store.setReplyingTo(replyTarget);
+              }
+            });
+          }
+        }
+      }
+    }
+
+    if (_pendingJumpMsgId != null) {
+      final targetId = _pendingJumpMsgId!;
+      final idx = store.visibleMessages.indexWhere((m) => m.msgId == targetId);
+      if (idx >= 0) {
+        _pendingJumpMsgId = null;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            _jumpToMessageIndex(widget.store.visibleMessages, idx);
+          }
+        });
+      }
+    }
+  }
+
+  void _syncEditingState(ChatStore store) {
+    final editing = store.editingMessage;
+    final nextEditId = editing?.msgId;
+    if (nextEditId == _lastEditingMsgId) {
+      return;
+    }
+    _customEmojiSpans.clear();
+    if (editing != null) {
+      if (_lastEditingMsgId == null) {
+        _draftBeforeEdit = _composerController.text;
+      }
+      _lastEditingMsgId = editing.msgId;
+      _suppressEntitySync = true;
+      _composerController.value = TextEditingValue(
+        text: editing.text,
+        selection: TextSelection.collapsed(offset: editing.text.length),
+      );
+      _lastTrackedComposerText = editing.text;
+      _suppressEntitySync = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _composerFocus.requestFocus();
+        }
+      });
+    } else {
+      final restored = _draftBeforeEdit ?? '';
+      _draftBeforeEdit = null;
+      _lastEditingMsgId = null;
+      _suppressEntitySync = true;
+      _composerController.value = TextEditingValue(
+        text: restored,
+        selection: TextSelection.collapsed(offset: restored.length),
+      );
+      _lastTrackedComposerText = restored;
+      _suppressEntitySync = false;
+    }
+  }
+
+  void _insertCustomEmoji(int docId, String fallbackEmoji) {
+    final insert = fallbackEmoji.isNotEmpty ? fallbackEmoji : '✨';
+    final value = _composerController.value;
+    final text = value.text;
+    final sel = value.selection;
+    final start = sel.isValid ? sel.start.clamp(0, text.length) : text.length;
+    final end = sel.isValid ? sel.end.clamp(0, text.length) : text.length;
+    final delta = insert.length - (end - start);
+    for (var i = _customEmojiSpans.length - 1; i >= 0; i--) {
+      final span = _customEmojiSpans[i];
+      final spanEnd = span.offset + span.length;
+      if (spanEnd <= start) {
+        continue;
+      }
+      if (span.offset >= end) {
+        span.offset += delta;
+      } else {
+        _customEmojiSpans.removeAt(i);
+      }
+    }
+    _customEmojiSpans.add(
+      _ComposerCustomEmojiSpan(
+        offset: start,
+        length: insert.length,
+        docId: docId,
+        fallback: insert,
+      ),
+    );
+    _customEmojiSpans.sort((a, b) => a.offset.compareTo(b.offset));
+    final nextText = text.replaceRange(start, end, insert);
+    final nextOffset = start + insert.length;
+    _suppressEntitySync = true;
+    _composerController.value = TextEditingValue(
+      text: nextText,
+      selection: TextSelection.collapsed(offset: nextOffset),
+    );
+    _lastTrackedComposerText = nextText;
+    _suppressEntitySync = false;
+    _composerFocus.requestFocus();
+  }
+
+  void _insertEmoji(String emoji) {
+    final value = _composerController.value;
+    final text = value.text;
+    final sel = value.selection;
+    final start = sel.isValid ? sel.start.clamp(0, text.length) : text.length;
+    final end = sel.isValid ? sel.end.clamp(0, text.length) : text.length;
+    final nextText = text.replaceRange(start, end, emoji);
+    final nextOffset = start + emoji.length;
+    _composerController.value = TextEditingValue(
+      text: nextText,
+      selection: TextSelection.collapsed(offset: nextOffset),
+    );
+    _composerFocus.requestFocus();
+  }
+
+  void _startInitialHistoryWindow() {
+    _initialHistoryTimer?.cancel();
+    _awaitingInitialHistory = true;
+    _initialHistoryTimer = Timer(const Duration(milliseconds: 1400), () {
+      if (mounted && _awaitingInitialHistory) {
+        setState(() => _awaitingInitialHistory = false);
+      }
+    });
+  }
+
+  void _onScroll() {
+    if (!_scrollController.hasClients) {
+      return;
+    }
+    final pos = _scrollController.position;
+    if (pos.pixels >= pos.maxScrollExtent - 260) {
+      widget.store.loadOlderMessages();
+    }
+    if (pos.pixels <= 160 && widget.store.hasMoreNewer) {
+      final now = DateTime.now();
+      if (now.difference(_lastLoadNewerAt).inMilliseconds >= 250) {
+        _lastLoadNewerAt = now;
+        widget.store.loadNewerMessages();
+      }
+    }
+    final showBtn = pos.pixels > 200 || widget.store.hasMoreNewer;
+    if (showBtn != _showScrollToBottom) {
+      setState(() => _showScrollToBottom = showBtn);
+    }
+  }
+
+  void _handleSwitchInline(String query) {
+    final trimmed = query.trim();
+    final botUsername = widget.store.peerInfo?.username.trim() ?? '';
+    final inserted = botUsername.isNotEmpty
+        ? '@$botUsername ${trimmed.isNotEmpty ? '$trimmed ' : ''}'
+        : trimmed;
+    _composerController.value = TextEditingValue(
+      text: inserted,
+      selection: TextSelection.collapsed(offset: inserted.length),
+    );
+    _composerFocus.requestFocus();
+  }
+
+  static String _applyEmoticonReplacements(String input) {
+    return input
+        .replaceAllMapped(RegExp(r'(^|\s):\)(?=\s|$)'), (m) => '${m[1]}😊')
+        .replaceAllMapped(RegExp(r'(^|\s):\((?=\s|$)'), (m) => '${m[1]}😞')
+        .replaceAllMapped(RegExp(r'(^|\s):D(?=\s|$)'), (m) => '${m[1]}😄')
+        .replaceAllMapped(RegExp(r'(^|\s);\)(?=\s|$)'), (m) => '${m[1]}😉')
+        .replaceAllMapped(RegExp(r'(^|\s)<3(?=\s|$)'), (m) => '${m[1]}❤️')
+        .replaceAllMapped(RegExp(r'(^|\s):P(?=\s|$)'), (m) => '${m[1]}😛');
+  }
+
+  static ({String text, List<Map<String, dynamic>> entities})
+      _parseComposerFormatting(
+    String raw,
+    List<_ComposerCustomEmojiSpan> customSpans,
+  ) {
+    final deletions = <({int start, int length})>[];
+    final entities = <Map<String, dynamic>>[];
+    final rawEntities = <({String type, int start, int end, String data})>[];
+
+    // Line-leading blockquotes (`> ...`)
+    final quotePattern = RegExp(r'^> (.+)$', multiLine: true);
+    for (final m in quotePattern.allMatches(raw)) {
+      deletions.add((start: m.start, length: 2));
+      rawEntities.add((
+        type: 'blockquote',
+        start: m.start + 2,
+        end: m.end,
+        data: '',
+      ));
+    }
+
+    // Inline wrappers & links: ```pre```, `code`, **bold**, __italic__, ~~strike~~, ||spoiler||, <u>underline</u>, [text](url)
+    final inlinePattern = RegExp(
+      r'```([\s\S]+?)```|`([^`]+)`|\*\*(.+?)\*\*|__(.+?)__|~~(.+?)~~|\|\|(.+?)\|\||<u>(.*?)</u>|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)',
+      dotAll: true,
+    );
+    final occupied = <({int start, int end})>[];
+    for (final m in inlinePattern.allMatches(raw)) {
+      if (occupied.any((o) => m.start < o.end && m.end > o.start)) {
+        continue;
+      }
+      occupied.add((start: m.start, end: m.end));
+      if (m.group(1) != null) {
+        deletions.add((start: m.start, length: 3));
+        deletions.add((start: m.end - 3, length: 3));
+        rawEntities.add((
+          type: 'pre',
+          start: m.start + 3,
+          end: m.end - 3,
+          data: '',
+        ));
+      } else if (m.group(2) != null) {
+        deletions.add((start: m.start, length: 1));
+        deletions.add((start: m.end - 1, length: 1));
+        rawEntities.add((
+          type: 'code',
+          start: m.start + 1,
+          end: m.end - 1,
+          data: '',
+        ));
+      } else if (m.group(3) != null) {
+        deletions.add((start: m.start, length: 2));
+        deletions.add((start: m.end - 2, length: 2));
+        rawEntities.add((
+          type: 'bold',
+          start: m.start + 2,
+          end: m.end - 2,
+          data: '',
+        ));
+      } else if (m.group(4) != null) {
+        deletions.add((start: m.start, length: 2));
+        deletions.add((start: m.end - 2, length: 2));
+        rawEntities.add((
+          type: 'italic',
+          start: m.start + 2,
+          end: m.end - 2,
+          data: '',
+        ));
+      } else if (m.group(5) != null) {
+        deletions.add((start: m.start, length: 2));
+        deletions.add((start: m.end - 2, length: 2));
+        rawEntities.add((
+          type: 'strike',
+          start: m.start + 2,
+          end: m.end - 2,
+          data: '',
+        ));
+      } else if (m.group(6) != null) {
+        deletions.add((start: m.start, length: 2));
+        deletions.add((start: m.end - 2, length: 2));
+        rawEntities.add((
+          type: 'spoiler',
+          start: m.start + 2,
+          end: m.end - 2,
+          data: '',
+        ));
+      } else if (m.group(7) != null) {
+        deletions.add((start: m.start, length: 3));
+        deletions.add((start: m.end - 4, length: 4));
+        rawEntities.add((
+          type: 'underline',
+          start: m.start + 3,
+          end: m.end - 4,
+          data: '',
+        ));
+      } else if (m.group(8) != null && m.group(9) != null) {
+        final label = m.group(8)!;
+        final url = m.group(9)!;
+        deletions.add((start: m.start, length: 1));
+        final tailStart = m.start + 1 + label.length;
+        deletions.add((start: tailStart, length: m.end - tailStart));
+        rawEntities.add((
+          type: 'custom_url',
+          start: m.start + 1,
+          end: tailStart,
+          data: url,
+        ));
+      }
+    }
+
+    int mapOffset(int rawPos) {
+      var shift = 0;
+      for (final d in deletions) {
+        if (d.start + d.length <= rawPos) {
+          shift += d.length;
+        } else if (d.start < rawPos) {
+          shift += rawPos - d.start;
+        }
+      }
+      return rawPos - shift;
+    }
+
+    String plainText = raw;
+    if (deletions.isNotEmpty) {
+      final sortedDel = List<({int start, int length})>.from(deletions)
+        ..sort((a, b) => a.start.compareTo(b.start));
+      final sb = StringBuffer();
+      var cursor = 0;
+      for (final d in sortedDel) {
+        if (d.start > cursor) {
+          sb.write(raw.substring(cursor, d.start));
+        }
+        cursor = math.max(cursor, d.start + d.length);
+      }
+      if (cursor < raw.length) {
+        sb.write(raw.substring(cursor));
+      }
+      plainText = sb.toString();
+    }
+
+    for (final e in rawEntities) {
+      final outStart = mapOffset(e.start);
+      final outEnd = mapOffset(e.end);
+      final outLen = outEnd - outStart;
+      if (outStart >= 0 && outLen > 0 && outStart + outLen <= plainText.length) {
+        entities.add(<String, dynamic>{
+          'type': e.type,
+          'offset': outStart,
+          'length': outLen,
+          'data': e.data,
+        });
+      }
+    }
+    for (final ce in customSpans) {
+      final outStart = mapOffset(ce.offset);
+      final outEnd = mapOffset(ce.offset + ce.length);
+      final outLen = outEnd - outStart;
+      if (outStart >= 0 && outLen > 0 && outStart + outLen <= plainText.length) {
+        entities.add(<String, dynamic>{
+          'type': 'custom_emoji',
+          'offset': outStart,
+          'length': outLen,
+          'data': '${ce.docId}',
+        });
+      }
+    }
+    return (text: plainText, entities: entities);
+  }
+
+  void _send() {
+    var text = _composerController.text;
+    final hasCustom =
+        _customEmojiSpans.isNotEmpty && widget.store.editingMessage == null;
+    if (!hasCustom && widget.store.coreSettings.replaceEmoji && text.isNotEmpty) {
+      text = _applyEmoticonReplacements(text);
+    }
+    if (widget.store.pendingAttachments.isNotEmpty &&
+        widget.store.editingMessage == null) {
+      setState(() => _attachmentPreviewOpen = true);
+      return;
+    }
+    if (text.trim().isEmpty) {
+      return;
+    }
+    _draftBeforeEdit = null;
+    _lastEditingMsgId = null;
+    if (widget.store.editingMessage == null) {
+      final parsed = _parseComposerFormatting(text, _customEmojiSpans);
+      _customEmojiSpans.clear();
+      if (parsed.entities.isNotEmpty && parsed.text.trim().isNotEmpty) {
+        widget.store.sendTextWithEntities(parsed.text, parsed.entities);
+      } else {
+        widget.store.sendText(text);
+      }
+    } else {
+      _customEmojiSpans.clear();
+      widget.store.sendText(text);
+    }
+    _draftSaveTimer?.cancel();
+    _suppressDraftSave = true;
+    _suppressEntitySync = true;
+    _composerController.clear();
+    _lastTrackedComposerText = '';
+    _suppressEntitySync = false;
+    _suppressDraftSave = false;
+    widget.store.saveDraft(
+      widget.store.activePeerId,
+      '',
+      topicRootId: widget.store.activeTopicRootId,
+    );
+    _composerFocus.requestFocus();
+  }
+
+  Future<void> _scheduleSend() async {
+    final text = _composerController.text.trim();
+    final peerId = widget.store.activePeerId;
+    if (text.isEmpty || peerId == 0) {
+      return;
+    }
+    final isUser = widget.store.peerInfo?.peerKind == 'user';
+    final scheduledAt = await showScheduleDatePicker(
+      context,
+      widget.store.palette,
+      widget.store.config,
+      allowWhenOnline: isUser,
+      fontFamily: ExteraTypography.fontFamily(widget.store.config.fontMode),
+    );
+    if (!mounted || scheduledAt == null) {
+      return;
+    }
+    widget.store.sendScheduledText(
+      peerId,
+      text,
+      scheduledAt,
+      replyToMsgId: widget.store.replyingTo?.msgId ?? 0,
+    );
+    _draftSaveTimer?.cancel();
+    _suppressDraftSave = true;
+    _composerController.clear();
+    _suppressDraftSave = false;
+    widget.store.saveDraft(
+      peerId,
+      '',
+      topicRootId: widget.store.activeTopicRootId,
+    );
+    widget.store.setReplyingTo(null);
+    widget.store.showToast('Message scheduled');
+  }
+
+  void _sendSilent() {
+    final store = widget.store;
+    final wasSilent = store.coreSettings.sendSilentByDefault;
+    if (!wasSilent) {
+      store.setCoreBool('sendSilentByDefault', true);
+    }
+    _send();
+    if (!wasSilent) {
+      store.setCoreBool('sendSilentByDefault', false);
+    }
+    store.showToast('Sent without sound');
+  }
+
+  void _registerPinnedMessage(ChatMessage msg) {
+    final peerId = msg.peerId;
+    if (peerId == 0 || msg.msgId <= 0) {
+      return;
+    }
+    setState(() {
+      _unpinnedMsgIdsByPeer[peerId]?.remove(msg.msgId);
+      final list = _pinnedByPeer.putIfAbsent(peerId, () => <ChatMessage>[]);
+      list.removeWhere((m) => m.msgId == msg.msgId);
+      list.insert(0, msg);
+      _activePinIndex = 0;
+      _pinCacheVersion++;
+    });
+  }
+
+  List<ChatMessage> _resolvePinnedMessages(
+    int peerId,
+    List<ChatMessage> messages,
+  ) {
+    if (peerId == 0) {
+      return const <ChatMessage>[];
+    }
+    final serverPins = widget.store.pinnedMessagesFor(peerId);
+    if (identical(_memoPinnedMessagesRef, messages) &&
+        identical(_memoServerPinnedRef, serverPins) &&
+        _memoPinnedPeerId == peerId &&
+        _memoPinnedVersion == _pinCacheVersion) {
+      return _memoPinnedMessages;
+    }
+    final unpinned = _unpinnedMsgIdsByPeer[peerId] ?? const <int>{};
+    final byId = <int, ChatMessage>{};
+    for (final m in messages) {
+      if (!m.isService) {
+        byId[m.msgId] = m;
+      }
+    }
+
+    final result = <ChatMessage>[];
+    final seen = <int>{};
+
+    final tracked = _pinnedByPeer[peerId] ?? const <ChatMessage>[];
+    for (final m in tracked) {
+      if (!unpinned.contains(m.msgId) && seen.add(m.msgId)) {
+        result.add(byId[m.msgId] ?? m);
+      }
+    }
+
+    for (final m in serverPins) {
+      if (!unpinned.contains(m.msgId) && seen.add(m.msgId)) {
+        result.add(byId[m.msgId] ?? m);
+      }
+    }
+
+    for (var i = messages.length - 1; i >= 0; i--) {
+      final m = messages[i];
+      if (!m.isService || m.replyToMsgId <= 0) {
+        continue;
+      }
+      if (!m.text.toLowerCase().contains('pinned')) {
+        continue;
+      }
+      final target = byId[m.replyToMsgId];
+      if (target != null &&
+          !unpinned.contains(target.msgId) &&
+          seen.add(target.msgId)) {
+        result.add(target);
+      }
+    }
+    _memoPinnedPeerId = peerId;
+    _memoPinnedVersion = _pinCacheVersion;
+    _memoPinnedMessagesRef = messages;
+    _memoServerPinnedRef = serverPins;
+    _memoPinnedMessages = result;
+    return result;
+  }
+
+  void _unpinMessage(ChatMessage msg) {
+    widget.store.pinMessage(msg, unpin: true);
+    setState(() {
+      _unpinnedMsgIdsByPeer
+          .putIfAbsent(msg.peerId, () => <int>{})
+          .add(msg.msgId);
+      _pinnedByPeer[msg.peerId]?.removeWhere((m) => m.msgId == msg.msgId);
+      _activePinIndex = 0;
+      _pinCacheVersion++;
+    });
+  }
+
+  void _jumpToPinned(
+    List<ChatMessage> messages,
+    List<ChatMessage> pinnedList,
+  ) {
+    if (pinnedList.isEmpty) {
+      return;
+    }
+    final safeIdx = _activePinIndex.clamp(0, pinnedList.length - 1);
+    final target = pinnedList[safeIdx];
+    final localIdx = messages.indexWhere((m) => m.msgId == target.msgId);
+    if (localIdx >= 0) {
+      _jumpToMessageIndex(messages, localIdx);
+    } else {
+      _pendingJumpMsgId = target.msgId;
+      widget.store.jumpToMessage(widget.store.activePeerId, target.msgId);
+    }
+    if (pinnedList.length > 1) {
+      setState(() {
+        _activePinIndex = (safeIdx + 1) % pinnedList.length;
+      });
+    }
+  }
+
+  void _enterSelectionWith(ChatMessage? msg) {
+    setState(() {
+      _selectionMode = true;
+      _emojiPickerOpen = false;
+      if (msg != null && !msg.isService) {
+        _selectedMsgIds.add(msg.msgId);
+      }
+    });
+  }
+
+  void _toggleEntrySelection(List<int> msgIds) {
+    setState(() {
+      final allSelected = msgIds.every(_selectedMsgIds.contains);
+      if (allSelected) {
+        _selectedMsgIds.removeAll(msgIds);
+      } else {
+        _selectedMsgIds.addAll(msgIds);
+      }
+      if (_selectedMsgIds.isEmpty) {
+        _selectionMode = false;
+      }
+    });
+  }
+
+  void _exitSelectionMode() {
+    if (!_selectionMode && _selectedMsgIds.isEmpty) {
+      return;
+    }
+    setState(() {
+      _selectionMode = false;
+      _selectedMsgIds.clear();
+    });
+  }
+
+  List<ChatMessage> _selectedMessagesInOrder(List<ChatMessage> messages) {
+    if (_selectedMsgIds.isEmpty) {
+      return const <ChatMessage>[];
+    }
+    return messages
+        .where((m) => !m.isService && _selectedMsgIds.contains(m.msgId))
+        .toList(growable: false);
+  }
+
+  void _copySelectedMessages(List<ChatMessage> messages) {
+    final selected = _selectedMessagesInOrder(messages);
+    final parts = selected
+        .where((m) => m.text.trim().isNotEmpty)
+        .map((m) => m.text)
+        .toList(growable: false);
+    if (parts.isEmpty) {
+      widget.store.showToast('No text in selected messages');
+      return;
+    }
+    Clipboard.setData(ClipboardData(text: parts.join('\n\n')));
+    widget.store.showToast(
+      parts.length == 1
+          ? 'Copied 1 message'
+          : 'Copied ${parts.length} messages',
+    );
+    _exitSelectionMode();
+  }
+
+  Future<void> _forwardSelectedMessages(
+    BuildContext context,
+    List<ChatMessage> messages,
+  ) async {
+    final selected = _selectedMessagesInOrder(messages);
+    if (selected.isEmpty) {
+      return;
+    }
+    if (selected.length == 1) {
+      await showForwardPickerDialog(context, widget.store, selected.first);
+      if (mounted) {
+        _exitSelectionMode();
+      }
+      return;
+    }
+    final targetPeerId = await _showMultiForwardPicker(
+      context,
+      widget.store,
+      selected.length,
+    );
+    if (!mounted || targetPeerId == null) {
+      return;
+    }
+    for (final m in selected) {
+      widget.store.forwardMessage(m, targetPeerId);
+    }
+    widget.store.showToast('Forwarded ${selected.length} messages');
+    _exitSelectionMode();
+  }
+
+  Future<void> _deleteSelectedMessages(
+    BuildContext buttonContext,
+    List<ChatMessage> messages,
+  ) async {
+    final selected = _selectedMessagesInOrder(messages);
+    if (selected.isEmpty) {
+      return;
+    }
+    final renderObj = buttonContext.findRenderObject();
+    final anchor = renderObj is RenderBox
+        ? renderObj.localToGlobal(Offset(renderObj.size.width, -96))
+        : const Offset(320, 420);
+    final p = widget.store.palette;
+    final config = widget.store.config;
+    final choice = await showExteraGlassMenu<String>(
+      context: buttonContext,
+      anchorGlobal: anchor,
+      palette: p,
+      surfaceStyle: config.glassSurfaceStyle,
+      outlineStyle: config.glassOutlineStyle,
+      menuStyle: config.messageMenuStyle,
+      fontFamily: ExteraTypography.fontFamily(config.fontMode),
+      width: 224.0,
+      options: const <({String value, String label, bool selected, String? icon})>[
+        (
+          value: 'me',
+          label: 'Delete for me',
+          selected: false,
+          icon: 'delete',
+        ),
+        (
+          value: 'all',
+          label: 'Delete for everyone',
+          selected: false,
+          icon: 'delete',
+        ),
+      ],
+    );
+    if (!mounted || choice == null) {
+      return;
+    }
+    final revoke = choice == 'all';
+    for (final m in selected) {
+      widget.store.deleteMessage(m, revoke: revoke);
+    }
+    widget.store.showToast(
+      selected.length == 1
+          ? 'Deleted 1 message'
+          : 'Deleted ${selected.length} messages',
+    );
+    _exitSelectionMode();
+  }
+
+  void _scrollToBottom() {
+    if (widget.store.hasMoreNewer) {
+      widget.store.jumpToLatest();
+    }
+    if (!_scrollController.hasClients) {
+      return;
+    }
+    final config = widget.store.config;
+    _scrollController.animateTo(
+      0,
+      duration: Material3Tokens.durationFor(
+        config.transitionMode,
+        springMs: 220,
+        standardMs: 160,
+      ),
+      curve: Material3Tokens.curveFor(config.transitionMode),
+    );
+  }
+
+  bool _isSameDay(int aSec, int bSec) {
+    if (aSec <= 0 || bSec <= 0) {
+      return false;
+    }
+    final a = DateTime.fromMillisecondsSinceEpoch(aSec * 1000).toLocal();
+    final b = DateTime.fromMillisecondsSinceEpoch(bSec * 1000).toLocal();
+    return a.year == b.year && a.month == b.month && a.day == b.day;
+  }
+
+  bool _sameGroup(ChatMessage prev, ChatMessage curr) {
+    return !prev.isService &&
+        !curr.isService &&
+        prev.isOut == curr.isOut &&
+        prev.fromId == curr.fromId &&
+        _isSameDay(prev.date, curr.date) &&
+        (curr.date - prev.date).abs() <= 300;
+  }
+
+  List<_SearchMatchEntry> _collectMergedMatches(
+    List<ChatMessage> messages,
+    List<ChatMessage> serverResults,
+    String query,
+  ) {
+    final trimmed = query.trim().toLowerCase();
+    if (trimmed.isEmpty) {
+      return const <_SearchMatchEntry>[];
+    }
+    final localIndexByMsgId = <int, int>{};
+    for (var i = 0; i < messages.length; i++) {
+      localIndexByMsgId[messages[i].msgId] = i;
+    }
+
+    final seenIds = <int>{};
+    final result = <_SearchMatchEntry>[];
+    for (int i = messages.length - 1; i >= 0; i--) {
+      final m = messages[i];
+      if (!m.isService &&
+          m.text.toLowerCase().contains(trimmed) &&
+          seenIds.add(m.msgId)) {
+        result.add(_SearchMatchEntry(message: m, localIndex: i));
+      }
+    }
+    for (final sm in serverResults) {
+      if (!sm.isService && seenIds.add(sm.msgId)) {
+        result.add(
+          _SearchMatchEntry(
+            message: sm,
+            localIndex: localIndexByMsgId[sm.msgId],
+          ),
+        );
+      }
+    }
+    result.sort((a, b) => b.message.msgId.compareTo(a.message.msgId));
+    return result;
+  }
+
+  List<_TimelineEntry> _buildTimelineEntries(List<ChatMessage> messages) {
+    final entries = <_TimelineEntry>[];
+    var i = 0;
+    while (i < messages.length) {
+      final m = messages[i];
+      if (!m.isService && m.groupedId != 0 && m.mediaType == 'photo') {
+        final album = <ChatMessage>[m];
+        var j = i + 1;
+        while (j < messages.length && album.length < 10) {
+          final next = messages[j];
+          if (!next.isService &&
+              next.groupedId == m.groupedId &&
+              next.mediaType == 'photo' &&
+              next.isOut == m.isOut) {
+            album.add(next);
+            j++;
+          } else {
+            break;
+          }
+        }
+        if (album.length >= 2) {
+          entries.add(_TimelineEntry.album(album));
+          i = j;
+          continue;
+        }
+      }
+      entries.add(_TimelineEntry.single(m));
+      i++;
+    }
+    return entries;
+  }
+
+  void _flashHighlightMsg(int msgId) {
+    _highlightTimer?.cancel();
+    setState(() => _highlightedMsgId = msgId);
+    _highlightTimer = Timer(const Duration(milliseconds: 900), () {
+      if (mounted && _highlightedMsgId == msgId) {
+        setState(() => _highlightedMsgId = null);
+      }
+    });
+  }
+
+  void _jumpToMessageIndex(List<ChatMessage> messages, int msgIndex) {
+    if (msgIndex < 0 || msgIndex >= messages.length) {
+      return;
+    }
+    final targetId = messages[msgIndex].msgId;
+    _flashHighlightMsg(targetId);
+    final mountedCtx = _mountedMessageContexts[targetId];
+    if (mountedCtx != null && mountedCtx.mounted) {
+      Scrollable.ensureVisible(
+        mountedCtx,
+        alignment: 0.5,
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOutCubic,
+      );
+      return;
+    }
+    if (!_scrollController.hasClients) {
+      return;
+    }
+    final reverseIndex = messages.length - 1 - msgIndex;
+    final estimatedOffset = (reverseIndex * 68.0).clamp(
+      0.0,
+      _scrollController.position.maxScrollExtent,
+    );
+    _scrollController.jumpTo(estimatedOffset);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) {
+        return;
+      }
+      final retryCtx = _mountedMessageContexts[targetId];
+      if (retryCtx != null && retryCtx.mounted) {
+        Scrollable.ensureVisible(
+          retryCtx,
+          alignment: 0.5,
+          duration: const Duration(milliseconds: 160),
+          curve: Curves.easeOutCubic,
+        );
+      }
+    });
+  }
+
+  void _stepSearchMatch(
+    List<ChatMessage> messages,
+    List<_SearchMatchEntry> matches,
+    int delta,
+  ) {
+    if (matches.isEmpty) {
+      return;
+    }
+    final nextCursor = (_matchCursor + delta + matches.length) % matches.length;
+    final target = matches[nextCursor];
+    if (target.localIndex != null) {
+      setState(() => _matchCursor = nextCursor);
+      _jumpToMessageIndex(messages, target.localIndex!);
+    } else {
+      _pendingJumpMsgId = target.message.msgId;
+      widget.store.jumpToMessage(
+        widget.store.activePeerId,
+        target.message.msgId,
+      );
+      setState(() {
+        _matchCursor = nextCursor;
+        _searchJumpListOpen = true;
+      });
+    }
+  }
+
+  void _selectJumpListEntry(
+    List<ChatMessage> messages,
+    List<_SearchMatchEntry> matches,
+    int index,
+  ) {
+    if (index < 0 || index >= matches.length) {
+      return;
+    }
+    final entry = matches[index];
+    setState(() {
+      _matchCursor = index;
+      _searchJumpListOpen = false;
+    });
+    if (entry.localIndex != null) {
+      _jumpToMessageIndex(messages, entry.localIndex!);
+      return;
+    }
+    _pendingJumpMsgId = entry.message.msgId;
+    widget.store.jumpToMessage(
+      widget.store.activePeerId,
+      entry.message.msgId,
+    );
+  }
+
+  void _onSearchQueryChanged(
+    String value,
+    ChatStore store,
+    List<ChatMessage> messages,
+  ) {
+    store.setInChatSearchQuery(value);
+    final nextMatches = _collectMergedMatches(
+      messages,
+      store.chatSearchResults,
+      value,
+    );
+    setState(() {
+      _matchCursor = 0;
+      if (value.trim().isEmpty) {
+        _searchJumpListOpen = false;
+      }
+    });
+    if (nextMatches.isNotEmpty && nextMatches.first.localIndex != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _jumpToMessageIndex(messages, nextMatches.first.localIndex!);
+        }
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = widget.store;
+    final p = store.palette;
+    final config = store.config;
+
+    if (store.activePeerId != _lastPeerId) {
+      _lastPeerId = store.activePeerId;
+      _showScrollToBottom = false;
+      _matchCursor = 0;
+      _mountedMessageContexts.clear();
+      if (store.activePeerId != 0) {
+        _startInitialHistoryWindow();
+      } else {
+        _initialHistoryTimer?.cancel();
+        _awaitingInitialHistory = false;
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) {
+          return;
+        }
+        if (_searchController.text.isNotEmpty) {
+          _searchController.clear();
+        }
+        if (_scrollController.hasClients) {
+          _scrollController.jumpTo(0);
+        }
+      });
+    }
+
+    if (store.messages.isNotEmpty && _awaitingInitialHistory) {
+      _initialHistoryTimer?.cancel();
+      _awaitingInitialHistory = false;
+    }
+
+    if (store.inChatSearchOpen != _lastSearchOpen) {
+      _lastSearchOpen = store.inChatSearchOpen;
+      if (store.inChatSearchOpen) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            _searchFocus.requestFocus();
+          }
+        });
+      } else {
+        _matchCursor = 0;
+        _searchJumpListOpen = false;
+        _pendingJumpMsgId = null;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _searchController.text.isNotEmpty) {
+            _searchController.clear();
+          }
+        });
+      }
+    }
+
+    if (store.activePeerId == 0) {
+      return _buildEmptyState(store, p, config);
+    }
+
+    final peerInfo = store.peerInfo;
+    final messages = store.visibleMessages;
+    final hiddenCount = store.hiddenFilteredCount;
+    final hasFilterPill = hiddenCount > 0;
+    final isGroup =
+        peerInfo?.peerKind == 'group' || peerInfo?.peerKind == 'channel';
+    final hasComposerStrip = !_selectionMode &&
+        (store.replyingTo != null || store.editingMessage != null);
+    final isHeaderSolid =
+        config.chatHeaderStyle == ChatHeaderStyle.classicBar &&
+            (config.headerBlurStyle == HeaderBlurStyle.solid ||
+                config.glassSurfaceStyle == GlassSurfaceStyle.solid);
+    final isComposerFloating = config.composerStyle != ComposerStyle.classic;
+
+    DialogItem? activeDialog;
+    for (final d in store.dialogs) {
+      if (d.peerId == store.activePeerId) {
+        activeDialog = d;
+        break;
+      }
+    }
+    final activeUnreadCount = activeDialog?.unreadCount ?? 0;
+    final isMuted = peerInfo?.isMuted ?? activeDialog?.isMuted ?? false;
+
+    final pinnedMessages = _resolvePinnedMessages(store.activePeerId, messages);
+    final hasPinnedBar = pinnedMessages.isNotEmpty;
+    final safePinIdx =
+        hasPinnedBar ? _activePinIndex.clamp(0, pinnedMessages.length - 1) : 0;
+    final activePinnedMessage = hasPinnedBar ? pinnedMessages[safePinIdx] : null;
+    final pinnedThumb = activePinnedMessage == null
+        ? null
+        : (activePinnedMessage.mediaType == 'photo'
+            ? store.photoFor(
+                activePinnedMessage.peerId,
+                activePinnedMessage.msgId,
+              )
+            : store.docThumbFor(
+                activePinnedMessage.peerId,
+                activePinnedMessage.msgId,
+              ));
+
+    final matches = store.inChatSearchOpen
+        ? _collectMergedMatches(
+            messages,
+            store.chatSearchResults,
+            store.inChatSearchQuery,
+          )
+        : const <_SearchMatchEntry>[];
+    if (_matchCursor >= matches.length && matches.isNotEmpty) {
+      _matchCursor = 0;
+    }
+    final serverOnlyCount =
+        matches.where((m) => m.localIndex == null).length;
+
+    final double pinnedExtra = hasPinnedBar ? 46.0 : 0.0;
+    final double searchExtra = store.inChatSearchOpen ? 50.0 : 0.0;
+    final double baseTopOffset = isHeaderSolid
+        ? 10.0
+        : (72.0 + pinnedExtra + searchExtra);
+    final double streamTopPadding =
+        baseTopOffset + (hasFilterPill ? 38.0 : 0.0);
+    final double streamBottomPadding = isComposerFloating
+        ? (hasComposerStrip ? 142.0 : 94.0)
+        : 12.0;
+    final double fabBottomOffset = isComposerFloating
+        ? (hasComposerStrip ? 136.0 : 84.0)
+        : 14.0;
+
+    final topChrome = SelectionContainer.disabled(
+      child: _ChatHeaderChrome(
+        store: store,
+        palette: p,
+        config: config,
+        peerInfo: peerInfo,
+        activeUnreadCount: activeUnreadCount,
+        isMuted: isMuted,
+        selectionMode: _selectionMode,
+        onToggleSelectionMode: () {
+          if (_selectionMode) {
+            _exitSelectionMode();
+          } else {
+            _enterSelectionWith(null);
+          }
+        },
+        pinnedMessage: activePinnedMessage,
+        pinnedIndex: safePinIdx,
+        pinnedTotal: pinnedMessages.length,
+        pinnedThumb: pinnedThumb,
+        onTapPinned: () => _jumpToPinned(messages, pinnedMessages),
+        onUnpinPinned: activePinnedMessage == null
+            ? null
+            : () => _unpinMessage(activePinnedMessage),
+        searchController: _searchController,
+        searchFocus: _searchFocus,
+        matchCount: matches.length,
+        serverOnlyCount: serverOnlyCount,
+        activeMatchIndex: matches.isEmpty ? 0 : _matchCursor + 1,
+        jumpListOpen: _searchJumpListOpen,
+        onToggleJumpList: () {
+          if (matches.isNotEmpty) {
+            setState(() => _searchJumpListOpen = !_searchJumpListOpen);
+          }
+        },
+        onSearchChanged: (value) =>
+            _onSearchQueryChanged(value, store, messages),
+        onClearSearch: () {
+          _searchController.clear();
+          _onSearchQueryChanged('', store, messages);
+          _searchFocus.requestFocus();
+        },
+        onSearchPrevious: () => _stepSearchMatch(messages, matches, 1),
+        onSearchNext: () => _stepSearchMatch(messages, matches, -1),
+      ),
+    );
+
+    final replyThumb = store.replyingTo?.mediaType == 'photo'
+        ? store.photoFor(
+            store.replyingTo!.peerId,
+            store.replyingTo!.msgId,
+          )
+        : null;
+
+    final mustJoinFirst = !_selectionMode && (peerInfo?.canJoin ?? false);
+    final Widget bottomBarWidget = _selectionMode
+        ? _SelectionActionBar(
+            palette: p,
+            config: config,
+            selectedCount: _selectedMsgIds.length,
+            floating: isComposerFloating,
+            onCopy: () => _copySelectedMessages(messages),
+            onForward: () => _forwardSelectedMessages(context, messages),
+            onDelete: (btnCtx) => _deleteSelectedMessages(btnCtx, messages),
+            onCancel: _exitSelectionMode,
+          )
+        : (mustJoinFirst
+            ? _JoinPeerBottomBar(
+                palette: p,
+                config: config,
+                isChannel: peerInfo?.peerKind == 'channel',
+                floating: isComposerFloating,
+                onJoin: () => store.joinPeer(store.activePeerId),
+              )
+            : ValueListenableBuilder<VoiceRecordState>(
+            valueListenable: store.voiceRecordNotifier,
+            builder: (context, vr, _) => ComposerBar(
+              palette: p,
+              config: config,
+              store: store,
+              peerInfo: peerInfo,
+              controller: _composerController,
+              focusNode: _composerFocus,
+              replyingTo: store.replyingTo,
+              replyThumb: replyThumb,
+              onCancelReply: () => store.setReplyingTo(null),
+              onSend: _send,
+              onSendSilent: _sendSilent,
+              onScheduleSend: _scheduleSend,
+              onOpenScheduled: store.activePeerId != 0
+                  ? () => showScheduledMessagesModal(
+                        context,
+                        store,
+                        store.activePeerId,
+                      )
+                  : null,
+              onCreatePoll: store.activePeerId != 0
+                  ? () => showCreatePollModal(
+                        context,
+                        store,
+                        store.activePeerId,
+                        topicRootId: store.activeTopicRootId,
+                      )
+                  : null,
+              onToast: store.showToast,
+              sendWithCtrlEnter: store.coreSettings.sendWithCtrlEnter,
+              editingMessage: store.editingMessage,
+              onCancelEdit: () => store.setEditingMessage(null),
+              onPickFile: () => store.pickFileAndSend(),
+              onPasteImage: store.pasteClipboardImage,
+              onToggleEmojiPicker: () {
+                setState(() => _emojiPickerOpen = !_emojiPickerOpen);
+                store.setEmojiPickerOpen(_emojiPickerOpen);
+              },
+              emojiPickerOpen: _emojiPickerOpen,
+              pendingAttachments: store.pendingAttachments,
+              onRemoveAttachment: store.removePendingAttachment,
+              onClearAttachments: store.clearPendingAttachments,
+              onTyping: store.sendTypingSignal,
+              voiceRecord: vr,
+              onStartVoiceRecord: store.startVoiceRecord,
+              onStopVoiceRecord: (send) => store.stopVoiceRecord(sendNow: send),
+              onEditLastMessage: () => store.editLastOutgoingMessage(),
+              suggestEmoji: store.coreSettings.suggestEmoji,
+              stagedCustomEmojis: _customEmojiSpans
+                  .map((e) => (docId: e.docId, fallback: e.fallback))
+                  .toList(growable: false),
+            ),
+          ));
+
+    if (!identical(_memoMessagesRef, messages)) {
+      _memoMessagesRef = messages;
+      _memoTimelineEntries = _buildTimelineEntries(messages);
+      _memoPhotoGallery = messages
+          .where((m) => !m.isService && m.mediaType == 'photo')
+          .toList(growable: false);
+    }
+    final photoGallery = _memoPhotoGallery;
+
+    final Widget viewportContent;
+    if (messages.isEmpty) {
+      if (_awaitingInitialHistory || peerInfo == null) {
+        viewportContent = Center(
+          child: ExteraM3Loader(
+            color: p.accent,
+            size: 32,
+            enabled: config.newLoadingStyle,
+          ),
+        );
+      } else {
+        final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+        viewportContent = Center(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+            decoration: BoxDecoration(
+              color: p.serviceBg,
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(
+              hiddenCount > 0
+                  ? 'All messages hidden by filter'
+                  : 'No messages here yet',
+              style: TextStyle(
+                color: p.serviceText,
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+                fontFamily: fontFamily,
+                fontFamilyFallback: ExteraTypography.fallbackChain,
+              ),
+            ),
+          ),
+        );
+      }
+    } else {
+      final entries = _memoTimelineEntries;
+      final showTopLoader = store.hasMoreOlder;
+      viewportContent = RepaintBoundary(
+        child: SelectionArea(
+          contextMenuBuilder: (context, selectableRegionState) =>
+              const SizedBox.shrink(),
+          child: ListView.builder(
+          controller: _scrollController,
+          reverse: true,
+          clipBehavior: Clip.hardEdge,
+          padding: EdgeInsets.fromLTRB(
+            12,
+            streamTopPadding,
+            12,
+            streamBottomPadding,
+          ),
+          itemCount: entries.length + (showTopLoader ? 1 : 0),
+          itemBuilder: (context, index) {
+            if (showTopLoader && index == entries.length) {
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                child: Center(
+                  child: ExteraM3Loader(
+                    color: p.accent,
+                    size: 32,
+                    enabled: config.newLoadingStyle,
+                  ),
+                ),
+              );
+            }
+
+            final entryIndex = entries.length - 1 - index;
+            final entry = entries[entryIndex];
+            final olderEntry = entryIndex > 0 ? entries[entryIndex - 1] : null;
+            final newerEntry = entryIndex + 1 < entries.length
+                ? entries[entryIndex + 1]
+                : null;
+
+            final isFirstInGroup = olderEntry == null ||
+                !_sameGroup(olderEntry.last, entry.first);
+            final isLastInGroup = newerEntry == null ||
+                !_sameGroup(entry.last, newerEntry.first);
+            final showDateBefore = olderEntry == null ||
+                !_isSameDay(olderEntry.first.date, entry.first.date);
+
+            final Widget bubbleWidget;
+            if (entry.isAlbum) {
+              final albumMsgs = entry.album!;
+              bubbleWidget = _AlbumBubble(
+                album: albumMsgs,
+                isFirstInGroup: isFirstInGroup,
+                isLastInGroup: isLastInGroup,
+                isGroup: isGroup,
+                palette: p,
+                store: store,
+                searchHighlight:
+                    store.inChatSearchOpen ? store.inChatSearchQuery : '',
+                onReply: (targetMsg) {
+                  store.setReplyingTo(targetMsg);
+                  _composerFocus.requestFocus();
+                },
+                onOpenTile: (tileMsg) {
+                  showMediaViewerDialog(
+                    context,
+                    store,
+                    initialMessage: tileMsg,
+                    galleryMessages: albumMsgs,
+                  );
+                },
+              );
+            } else {
+              final msg = entry.message!;
+              bubbleWidget = MessageBubble(
+                message: msg,
+                isFirstInGroup: isFirstInGroup,
+                isLastInGroup: isLastInGroup,
+                isGroup: isGroup,
+                palette: p,
+                store: store,
+                searchHighlight:
+                    store.inChatSearchOpen ? store.inChatSearchQuery : '',
+                onReply: () {
+                  store.setReplyingTo(msg);
+                  _composerFocus.requestFocus();
+                },
+                onJumpToReply: (replyMsgId) {
+                  final idx =
+                      messages.indexWhere((m) => m.msgId == replyMsgId);
+                  if (idx >= 0) {
+                    _jumpToMessageIndex(messages, idx);
+                  } else {
+                    _pendingJumpMsgId = replyMsgId;
+                    store.jumpToMessage(store.activePeerId, replyMsgId);
+                  }
+                },
+                onSwitchInline: _handleSwitchInline,
+                onOpenPhoto: () {
+                  showMediaViewerDialog(
+                    context,
+                    store,
+                    initialMessage: msg,
+                    galleryMessages: photoGallery,
+                  );
+                },
+              );
+            }
+
+            final selectableBubble = (_selectionMode && !entry.first.isService)
+                ? _SelectableMessageWrapper(
+                    palette: p,
+                    selected: entry.msgIds.every(_selectedMsgIds.contains),
+                    onTap: () => _toggleEntrySelection(entry.msgIds),
+                    child: bubbleWidget,
+                  )
+                : bubbleWidget;
+
+            final isHighlighted = _highlightedMsgId != null &&
+                entry.msgIds.contains(_highlightedMsgId);
+            final highlightedBubble = isHighlighted
+                ? AnimatedContainer(
+                    duration: const Duration(milliseconds: 220),
+                    margin: const EdgeInsets.symmetric(horizontal: 6),
+                    decoration: BoxDecoration(
+                      color: p.accent.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: selectableBubble,
+                  )
+                : selectableBubble;
+
+            final itemColumn = Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                if (showDateBefore)
+                  DateSeparator(
+                    unixSec: entry.first.date,
+                    palette: p,
+                  ),
+                highlightedBubble,
+              ],
+            );
+
+            final constrained = itemColumn;
+
+            return _TrackedMessageSlot(
+              key: ValueKey<int>(entry.first.msgId),
+              msgIds: entry.msgIds,
+              onMount: (id, ctx) => _mountedMessageContexts[id] = ctx,
+              onUnmount: (id) => _mountedMessageContexts.remove(id),
+              child: constrained,
+            );
+          },
+        ),
+        ),
+      );
+    }
+
+    final Widget? fabOverlay = _showScrollToBottom
+        ? Positioned(
+            right: 18,
+            bottom: fabBottomOffset,
+            child: SelectionContainer.disabled(
+              child: _ScrollToBottomButton(
+                palette: p,
+                config: config,
+                unreadCount: activeUnreadCount,
+                isMuted: isMuted,
+                onTap: _scrollToBottom,
+              ),
+            ),
+          )
+        : null;
+
+    final double filterPillTopOffset = isHeaderSolid
+        ? 10.0
+        : (70.0 + pinnedExtra + searchExtra);
+    final double toastTopOffset = (isHeaderSolid
+            ? 12.0
+            : (72.0 + pinnedExtra + searchExtra)) +
+        (hasFilterPill ? 38.0 : 0.0);
+    final double jumpListTopOffset =
+        isHeaderSolid ? 6.0 : (118.0 + pinnedExtra);
+
+    return ChatViewActionScope(
+      onMessagePinned: _registerPinnedMessage,
+      onSelectMessage: _enterSelectionWith,
+      child: Focus(
+        onKeyEvent: (_, event) {
+          if (_selectionMode &&
+              event is KeyDownEvent &&
+              event.logicalKey == LogicalKeyboardKey.escape) {
+            _exitSelectionMode();
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        },
+        child: Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            Positioned.fill(
+              child: ChatWallpaper(
+                palette: p,
+                showPattern: config.showWallpaperPattern,
+                patternIntensity: config.wallpaperPatternIntensity,
+                presetId: config.wallpaperPresetId,
+                customWallpaperPath: config.customWallpaperPath,
+              ),
+            ),
+            Column(
+              children: <Widget>[
+                if (isHeaderSolid) topChrome,
+                Expanded(
+                  child: Stack(
+                    fit: StackFit.expand,
+                    clipBehavior: Clip.hardEdge,
+                    children: <Widget>[
+                      Positioned.fill(child: viewportContent),
+                      if (!isHeaderSolid)
+                        Positioned(
+                          top: 0,
+                          left: 0,
+                          right: 0,
+                          child: topChrome,
+                        ),
+                      if (hasFilterPill)
+                        _FilteredMessagesPillOverlay(
+                          hiddenCount: hiddenCount,
+                          showingFiltered: store.showFilteredMessages,
+                          palette: p,
+                          config: config,
+                          topOffset: filterPillTopOffset,
+                          onToggle: store.toggleShowFilteredMessages,
+                        ),
+                      if (store.inChatSearchOpen &&
+                          _searchJumpListOpen &&
+                          matches.isNotEmpty)
+                        Positioned(
+                          top: jumpListTopOffset,
+                          right: 14,
+                          child: SelectionContainer.disabled(
+                            child: _SearchJumpListOverlay(
+                              palette: p,
+                              config: config,
+                              matches: matches,
+                              activeIndex: _matchCursor,
+                              serverOnlyCount: serverOnlyCount,
+                              onSelect: (idx) =>
+                                  _selectJumpListEntry(messages, matches, idx),
+                              onClose: () =>
+                                  setState(() => _searchJumpListOpen = false),
+                            ),
+                          ),
+                        ),
+                      _ToastPillOverlay(
+                        message: store.toastMessage,
+                        palette: p,
+                        config: config,
+                        topOffset: toastTopOffset,
+                      ),
+                      if (fabOverlay != null) fabOverlay,
+                      if (_emojiPickerOpen && !_selectionMode)
+                        Positioned(
+                          right: 20,
+                          bottom: streamBottomPadding + 6,
+                          child: SelectionContainer.disabled(
+                            child: EmojiStickerPicker(
+                              palette: p,
+                              config: config,
+                              store: store,
+                              onEmojiSelected: _insertEmoji,
+                              onCustomEmojiSelected: _insertCustomEmoji,
+                              onClose: () {
+                                setState(() => _emojiPickerOpen = false);
+                                store.setEmojiPickerOpen(false);
+                              },
+                            ),
+                          ),
+                        ),
+                      if (isComposerFloating)
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: 0,
+                          child: bottomBarWidget,
+                        ),
+                      if (store.dragHoverActive)
+                        Positioned.fill(
+                          child: IgnorePointer(
+                            child: Container(
+                              color: p.windowBg.withValues(alpha: 0.56),
+                              alignment: Alignment.center,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 28,
+                                  vertical: 22,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: p.cardBg.withValues(alpha: 0.94),
+                                  borderRadius: BorderRadius.circular(20),
+                                  border: Border.all(
+                                    color: p.accent,
+                                    width: 1.5,
+                                  ),
+                                ),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: <Widget>[
+                                    SolarIcon(
+                                      'attach',
+                                      size: 32,
+                                      color: p.accent,
+                                    ),
+                                    const SizedBox(height: 10),
+                                    Text(
+                                      'Drop files to attach',
+                                      style: TextStyle(
+                                        color: p.textPrimary,
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w600,
+                                        fontFamily: ExteraTypography.fontFamily(
+                                          config.fontMode,
+                                        ),
+                                        fontFamilyFallback:
+                                            ExteraTypography.fallbackChain,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                if (!isComposerFloating) bottomBarWidget,
+              ],
+            ),
+            if (_attachmentPreviewOpen && store.pendingAttachments.isNotEmpty)
+              Positioned.fill(
+                child: AttachmentPreviewDialog(
+                  palette: p,
+                  config: config,
+                  paths: store.pendingAttachments,
+                  onRemove: (idx) {
+                    store.removePendingAttachment(idx);
+                    if (store.pendingAttachments.isEmpty && mounted) {
+                      setState(() => _attachmentPreviewOpen = false);
+                    }
+                  },
+                  onSend: (caption, compress) {
+                    setState(() => _attachmentPreviewOpen = false);
+                    store.sendPendingAttachments(
+                      caption: caption,
+                      compressImages: compress,
+                    );
+                    _composerFocus.requestFocus();
+                  },
+                  onCancel: () {
+                    setState(() => _attachmentPreviewOpen = false);
+                    store.clearPendingAttachments();
+                    _composerFocus.requestFocus();
+                  },
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEmptyState(
+    ChatStore store,
+    ExteraPalette p,
+    ExteraConfig config,
+  ) {
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    return Stack(
+      fit: StackFit.expand,
+      children: <Widget>[
+        Positioned.fill(
+          child: ChatWallpaper(
+            palette: p,
+            showPattern: config.showWallpaperPattern,
+            patternIntensity: config.wallpaperPatternIntensity,
+            presetId: config.wallpaperPresetId,
+            customWallpaperPath: config.customWallpaperPath,
+          ),
+        ),
+        Center(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+            decoration: BoxDecoration(
+              color: p.serviceBg,
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(
+              'Select a chat to start messaging',
+              style: TextStyle(
+                color: p.serviceText,
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+                fontFamily: fontFamily,
+                fontFamilyFallback: ExteraTypography.fallbackChain,
+              ),
+            ),
+          ),
+        ),
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          height: ExteraTokens.topBarHeight,
+          child: WindowDragArea(
+            bridge: store.bridge,
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: Padding(
+                padding: const EdgeInsets.only(right: 12),
+                child: WindowCaptionControls(
+                  bridge: store.bridge,
+                  palette: p,
+                  visible: config.showWindowButtons &&
+                      !(store.infoPanelOpen && store.peerInfo != null),
+                ),
+              ),
+            ),
+          ),
+        ),
+        _ToastPillOverlay(
+          message: store.toastMessage,
+          palette: p,
+          config: config,
+          topOffset: ExteraTokens.topBarHeight + 12.0,
+        ),
+      ],
+    );
+  }
+}
+
+class _SearchMatchEntry {
+  const _SearchMatchEntry({
+    required this.message,
+    required this.localIndex,
+  });
+
+  final ChatMessage message;
+  final int? localIndex;
+}
+
+class _TimelineEntry {
+  const _TimelineEntry.single(this.message) : album = null;
+  const _TimelineEntry.album(List<ChatMessage> this.album) : message = null;
+
+  final ChatMessage? message;
+  final List<ChatMessage>? album;
+
+  bool get isAlbum => album != null;
+  ChatMessage get first => album != null ? album!.first : message!;
+  ChatMessage get last => album != null ? album!.last : message!;
+  List<int> get msgIds => album != null
+      ? album!.map((m) => m.msgId).toList(growable: false)
+      : <int>[message!.msgId];
+}
+
+class _TrackedMessageSlot extends StatefulWidget {
+  const _TrackedMessageSlot({
+    super.key,
+    required this.msgIds,
+    required this.onMount,
+    required this.onUnmount,
+    required this.child,
+  });
+
+  final List<int> msgIds;
+  final void Function(int msgId, BuildContext context) onMount;
+  final void Function(int msgId) onUnmount;
+  final Widget child;
+
+  @override
+  State<_TrackedMessageSlot> createState() => _TrackedMessageSlotState();
+}
+
+class _TrackedMessageSlotState extends State<_TrackedMessageSlot> {
+  void _register(List<int> ids) {
+    for (final id in ids) {
+      widget.onMount(id, context);
+    }
+  }
+
+  void _unregister(List<int> ids) {
+    for (final id in ids) {
+      widget.onUnmount(id);
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _register(widget.msgIds);
+  }
+
+  @override
+  void didUpdateWidget(covariant _TrackedMessageSlot oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _unregister(oldWidget.msgIds);
+    _register(widget.msgIds);
+  }
+
+  @override
+  void dispose() {
+    _unregister(widget.msgIds);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return widget.child;
+  }
+}
+
+class _ChatHeaderChrome extends StatelessWidget {
+  const _ChatHeaderChrome({
+    required this.store,
+    required this.palette,
+    required this.config,
+    required this.peerInfo,
+    required this.activeUnreadCount,
+    required this.isMuted,
+    required this.selectionMode,
+    required this.onToggleSelectionMode,
+    required this.pinnedMessage,
+    required this.pinnedIndex,
+    required this.pinnedTotal,
+    required this.pinnedThumb,
+    required this.onTapPinned,
+    required this.onUnpinPinned,
+    required this.searchController,
+    required this.searchFocus,
+    required this.matchCount,
+    required this.serverOnlyCount,
+    required this.activeMatchIndex,
+    required this.jumpListOpen,
+    required this.onToggleJumpList,
+    required this.onSearchChanged,
+    required this.onClearSearch,
+    required this.onSearchPrevious,
+    required this.onSearchNext,
+  });
+
+  final ChatStore store;
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final PeerInfo? peerInfo;
+  final int activeUnreadCount;
+  final bool isMuted;
+  final bool selectionMode;
+  final VoidCallback onToggleSelectionMode;
+  final ChatMessage? pinnedMessage;
+  final int pinnedIndex;
+  final int pinnedTotal;
+  final Uint8List? pinnedThumb;
+  final VoidCallback onTapPinned;
+  final VoidCallback? onUnpinPinned;
+  final TextEditingController searchController;
+  final FocusNode searchFocus;
+  final int matchCount;
+  final int serverOnlyCount;
+  final int activeMatchIndex;
+  final bool jumpListOpen;
+  final VoidCallback onToggleJumpList;
+  final ValueChanged<String> onSearchChanged;
+  final VoidCallback onClearSearch;
+  final VoidCallback onSearchPrevious;
+  final VoidCallback onSearchNext;
+
+  ({String text, bool isAccent}) _resolveSubtitle(PeerInfo info) {
+    final typing = store.typingFor(info.peerId);
+    if (typing.isNotEmpty) {
+      return (text: typing, isAccent: true);
+    }
+    final onlineText = store.onlineTextFor(info.peerId);
+    final isOnline = store.isPeerOnline(
+      info.peerId,
+      fallback: info.isOnline,
+    );
+    final resolved = onlineText.isNotEmpty
+        ? onlineText
+        : (isOnline && info.peerKind == 'user'
+            ? 'online'
+            : (info.subtitle.isNotEmpty
+                ? info.subtitle
+                : (info.username.isNotEmpty ? '@${info.username}' : '')));
+    final displayText = (config.ayuStreamerMode &&
+            (resolved.startsWith('@') || resolved.startsWith('+')))
+        ? store.redactForStreamer(resolved, fallback: 'Streamer Mode')
+        : resolved;
+    final isAccent = displayText.toLowerCase() == 'online' ||
+        (isOnline && info.peerKind == 'user');
+    return (text: displayText, isAccent: isAccent);
+  }
+
+  Widget _buildGhostBadge() {
+    return Padding(
+      padding: const EdgeInsets.only(left: 5),
+      child: Tooltip(
+        message: 'Ghost Mode active',
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+          decoration: BoxDecoration(
+            color: palette.accentSoft,
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: SolarIcon(
+            'ghost',
+            size: 13,
+            color: palette.accent,
+          ),
+        ),
+      ),
+    );
+  }
+
+  bool get _showCaptionControls =>
+      config.showWindowButtons &&
+      !(store.infoPanelOpen && store.peerInfo != null);
+
+  Future<void> _openHeaderMenu(BuildContext buttonContext) async {
+    final renderObject = buttonContext.findRenderObject();
+    if (renderObject is! RenderBox) {
+      return;
+    }
+    final anchorGlobal = renderObject.localToGlobal(
+      Offset(renderObject.size.width, renderObject.size.height),
+    );
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final info = peerInfo;
+    final peerId = info?.peerId ?? store.activePeerId;
+    final peerTitle =
+        (info?.title ?? '').trim().isNotEmpty ? info!.title : 'Chat';
+    final isUser = info?.peerKind == 'user';
+    final isChannelOrGroup =
+        info?.peerKind == 'channel' || info?.peerKind == 'group';
+    final hasSearchQuery =
+        store.inChatSearchOpen && searchController.text.trim().isNotEmpty;
+
+    final selected = await showExteraGlassMenu<String>(
+      context: buttonContext,
+      anchorGlobal: anchorGlobal,
+      palette: palette,
+      surfaceStyle: config.glassSurfaceStyle,
+      outlineStyle: config.glassOutlineStyle,
+      menuStyle: config.messageMenuStyle,
+      fontFamily: fontFamily,
+      width: 232.0,
+      options: <({String value, String label, bool selected, String? icon})>[
+        (
+          value: 'search',
+          label: store.inChatSearchOpen ? 'Close Search' : 'Search Messages',
+          selected: store.inChatSearchOpen,
+          icon: 'search',
+        ),
+        if (hasSearchQuery)
+          const (
+            value: 'clear_search',
+            label: 'Clear Search',
+            selected: false,
+            icon: 'clear',
+          ),
+        (
+          value: 'peer_info',
+          label: 'Peer Info',
+          selected: store.infoPanelOpen,
+          icon: 'info',
+        ),
+        if (peerId != 0)
+          (
+            value: 'toggle_mute',
+            label: isMuted ? 'Unmute Notifications' : 'Mute Notifications',
+            selected: false,
+            icon: isMuted ? 'unmute' : 'mute',
+          ),
+        if (peerId != 0 && (config.ayuGhostEnabled || activeUnreadCount > 0))
+          const (
+            value: 'mark_read',
+            label: 'Mark as Read',
+            selected: false,
+            icon: 'check_double',
+          ),
+        if (peerId != 0 && isUser) ...const <({
+          String value,
+          String label,
+          bool selected,
+          String? icon,
+        })>[
+          (
+            value: 'voice_call',
+            label: 'Voice Call',
+            selected: false,
+            icon: 'calls',
+          ),
+          (
+            value: 'video_call',
+            label: 'Video Call',
+            selected: false,
+            icon: 'video',
+          ),
+        ],
+        (
+          value: 'select_messages',
+          label: selectionMode ? 'Cancel Selection' : 'Select Messages',
+          selected: selectionMode,
+          icon: 'check',
+        ),
+        if (peerId != 0 && isChannelOrGroup)
+          const (
+            value: 'boosts',
+            label: 'Boosts',
+            selected: false,
+            icon: 'settings_premium',
+          ),
+        if (peerId != 0)
+          const (
+            value: 'export_chat',
+            label: 'Export Chat',
+            selected: false,
+            icon: 'download',
+          ),
+        const (
+          value: 'settings',
+          label: 'Preferences',
+          selected: false,
+          icon: 'settings',
+        ),
+      ],
+    );
+
+    if (!buttonContext.mounted || selected == null) {
+      return;
+    }
+    switch (selected) {
+      case 'search':
+        store.toggleInChatSearch();
+        break;
+      case 'clear_search':
+        onClearSearch();
+        break;
+      case 'peer_info':
+        store.toggleInfoPanel();
+        break;
+      case 'toggle_mute':
+        if (peerId != 0) {
+          store.setPeerMuted(peerId, !isMuted);
+          store.showToast(
+            isMuted ? 'Notifications enabled' : 'Notifications muted',
+          );
+        }
+        break;
+      case 'mark_read':
+        if (peerId != 0) {
+          store.markPeerReadExplicit(peerId);
+        }
+        break;
+      case 'voice_call':
+        if (peerId != 0) {
+          store.startCall(peerId, video: false);
+        }
+        break;
+      case 'video_call':
+        if (peerId != 0) {
+          store.startCall(peerId, video: true);
+        }
+        break;
+      case 'select_messages':
+        onToggleSelectionMode();
+        break;
+      case 'boosts':
+        if (peerId != 0) {
+          showBoostsModal(buttonContext, store, peerId);
+        }
+        break;
+      case 'export_chat':
+        if (peerId != 0) {
+          showChatExportModal(buttonContext, store, peerId, peerTitle);
+        }
+        break;
+      case 'settings':
+        showExteraSettingsModal(buttonContext, store);
+        break;
+    }
+  }
+
+  Widget _buildPeerIdentity({
+    required PeerInfo info,
+    required double avatarSize,
+    required bool compact,
+  }) {
+    final p = palette;
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        if (config.showChatHeaderAvatar) ...<Widget>[
+          PeerAvatar(
+            size: avatarSize,
+            colorIndex: info.colorIndex,
+            initials: info.initials,
+            avatarCorners: config.avatarCorners,
+            store: store,
+            peerId: info.peerId,
+            hasAvatar: info.hasAvatar,
+          ),
+          SizedBox(width: compact ? 9 : 10),
+        ],
+        Flexible(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: config.centerTitle
+                ? CrossAxisAlignment.center
+                : CrossAxisAlignment.start,
+            children: <Widget>[
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Flexible(
+                    child: Text(
+                      store.activeTopicRootId > 0
+                          ? (store.activeTopicTitle.isNotEmpty
+                              ? '${info.title}  ·  # ${store.activeTopicTitle}'
+                              : '${info.title}  ·  Comments')
+                          : info.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: p.textPrimary,
+                        fontSize: compact ? 14 : 14.5,
+                        fontWeight: FontWeight.w600,
+                        height: 1.15,
+                        fontFamily: fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                  ),
+                  if (info.isVerified) ...<Widget>[
+                    const SizedBox(width: 4),
+                    SolarIcon(
+                      'verified',
+                      size: 14,
+                      color: p.accent,
+                    ),
+                  ],
+                  if (info.emojiStatusDocId > 0) ...<Widget>[
+                    const SizedBox(width: 4),
+                    AnimatedCustomEmoji(
+                      store: store,
+                      docId: info.emojiStatusDocId,
+                      size: 16,
+                      animate: store.coreSettings
+                          .isAnimationEnabled(PowerSavingBits.emojiChat),
+                    ),
+                  ],
+                  if (isMuted) ...<Widget>[
+                    const SizedBox(width: 4),
+                    SolarIcon(
+                      'list_mute',
+                      size: 13,
+                      color: p.textMuted,
+                    ),
+                  ],
+                  if (config.ayuGhostEnabled) _buildGhostBadge(),
+                ],
+              ),
+              ValueListenableBuilder<String>(
+                valueListenable: store.typingNotifier(info.peerId),
+                builder: (context, _, __) {
+                  return ValueListenableBuilder<
+                      ({bool isOnline, String onlineText})>(
+                    valueListenable: store.onlineNotifier(info.peerId),
+                    builder: (context, _, __) {
+                      final sub = _resolveSubtitle(info);
+                      if (sub.text.isEmpty) {
+                        return const SizedBox.shrink();
+                      }
+                      return Padding(
+                        padding: const EdgeInsets.only(top: 1),
+                        child: Text(
+                          sub.text,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: sub.isAccent ? p.accent : p.textSecondary,
+                            fontSize: 12,
+                            height: 1.15,
+                            fontFamily: fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                      );
+                    },
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildActionIcons({required bool roundButtons}) {
+    final p = palette;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        _HeaderIconButton(
+          tooltip: 'Search messages',
+          icon: 'search',
+          active: store.inChatSearchOpen,
+          round: roundButtons,
+          palette: p,
+          onTap: store.toggleInChatSearch,
+        ),
+        const SizedBox(width: 2),
+        _HeaderIconButton(
+          tooltip: 'Chat info',
+          icon: 'sidebar',
+          active: store.infoPanelOpen,
+          round: roundButtons,
+          palette: p,
+          onTap: store.toggleInfoPanel,
+        ),
+        const SizedBox(width: 2),
+        Builder(
+          builder: (btnCtx) => _HeaderIconButton(
+            tooltip: 'More options',
+            icon: 'more',
+            active: false,
+            round: roundButtons,
+            palette: p,
+            onTap: () => _openHeaderMenu(btnCtx),
+          ),
+        ),
+        if (_showCaptionControls) ...<Widget>[
+          Container(
+            width: 1,
+            height: 18,
+            margin: const EdgeInsets.symmetric(horizontal: 5),
+            color: p.divider.withValues(alpha: p.isDark ? 0.5 : 0.8),
+          ),
+          WindowCaptionControls(
+            bridge: store.bridge,
+            palette: p,
+            visible: true,
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildFloatingPillsHeader() {
+    final p = palette;
+    final info = peerInfo;
+    final hasPin = pinnedMessage != null;
+    final fadeHeight =
+        76.0 + (hasPin ? 46.0 : 0.0) + (store.inChatSearchOpen ? 48.0 : 0.0);
+
+    return Stack(
+      children: <Widget>[
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          child: GlassProgressiveFade(
+            palette: p,
+            height: fadeHeight,
+            isBottom: false,
+            surfaceStyle: config.glassSurfaceStyle,
+          ),
+        ),
+        Positioned.fill(
+          child: WindowDragArea(
+            bridge: store.bridge,
+            child: const SizedBox.expand(),
+          ),
+        ),
+        Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: <Widget>[
+                  Expanded(
+                    child: info == null
+                        ? const SizedBox(height: ExteraTokens.floatingPillHeight)
+                        : Align(
+                            alignment: Alignment.centerLeft,
+                            child: MouseRegion(
+                              cursor: SystemMouseCursors.click,
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: store.toggleInfoPanel,
+                                child: GlassSurface(
+                                  palette: p,
+                                  baseColor: p.headerBg,
+                                  surfaceStyle: config.glassSurfaceStyle,
+                                  outlineStyle: config.glassOutlineStyle,
+                                  borderRadius: BorderRadius.circular(23),
+                                  height: ExteraTokens.floatingPillHeight,
+                                  padding: EdgeInsets.only(
+                                    left: config.showChatHeaderAvatar ? 7 : 16,
+                                    right: 16,
+                                  ),
+                                  child: _buildPeerIdentity(
+                                    info: info,
+                                    avatarSize: 32,
+                                    compact: false,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                  ),
+                  const SizedBox(width: 12),
+                  GlassSurface(
+                    palette: p,
+                    baseColor: p.headerBg,
+                    surfaceStyle: config.glassSurfaceStyle,
+                    outlineStyle: config.glassOutlineStyle,
+                    borderRadius: BorderRadius.circular(23),
+                    height: ExteraTokens.floatingPillHeight,
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    child: _buildActionIcons(roundButtons: true),
+                  ),
+                ],
+              ),
+            ),
+            if (pinnedMessage != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+                child: _PinnedMessageBar(
+                  store: store,
+                  palette: p,
+                  config: config,
+                  message: pinnedMessage!,
+                  activeIndex: pinnedIndex,
+                  totalCount: pinnedTotal,
+                  thumbBytes: pinnedThumb,
+                  floating: true,
+                  borderless: false,
+                  onTap: onTapPinned,
+                  onUnpin: onUnpinPinned,
+                ),
+              ),
+            if (store.inChatSearchOpen)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+                child: _InChatSearchBar(
+                  palette: p,
+                  config: config,
+                  controller: searchController,
+                  focusNode: searchFocus,
+                  matchCount: matchCount,
+                  serverOnlyCount: serverOnlyCount,
+                  activeMatchIndex: activeMatchIndex,
+                  jumpListOpen: jumpListOpen,
+                  floating: true,
+                  borderless: false,
+                  onToggleJumpList: onToggleJumpList,
+                  onChanged: onSearchChanged,
+                  onClear: onClearSearch,
+                  onPrevious: onSearchPrevious,
+                  onNext: onSearchNext,
+                  onClose: store.toggleInChatSearch,
+                ),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildM3MinimalHeader() {
+    final p = palette;
+    final info = peerInfo;
+    final hasPin = pinnedMessage != null;
+    final fadeHeight =
+        76.0 + (hasPin ? 46.0 : 0.0) + (store.inChatSearchOpen ? 48.0 : 0.0);
+
+    return Stack(
+      children: <Widget>[
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          child: GlassProgressiveFade(
+            palette: p,
+            height: fadeHeight,
+            isBottom: false,
+            surfaceStyle: config.glassSurfaceStyle,
+          ),
+        ),
+        Positioned.fill(
+          child: WindowDragArea(
+            bridge: store.bridge,
+            child: const SizedBox.expand(),
+          ),
+        ),
+        Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: <Widget>[
+                  Expanded(
+                    child: info == null
+                        ? const SizedBox(height: 44)
+                        : Center(
+                            child: MouseRegion(
+                              cursor: SystemMouseCursors.click,
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: store.toggleInfoPanel,
+                                child: GlassSurface(
+                                  palette: p,
+                                  baseColor: p.headerBg,
+                                  surfaceStyle: config.glassSurfaceStyle,
+                                  outlineStyle: GlassOutlineStyle.hidden,
+                                  shadows: const <BoxShadow>[],
+                                  borderRadius: BorderRadius.circular(22),
+                                  height: 44,
+                                  padding: EdgeInsets.only(
+                                    left: config.showChatHeaderAvatar ? 7 : 16,
+                                    right: 16,
+                                  ),
+                                  child: _buildPeerIdentity(
+                                    info: info,
+                                    avatarSize: 30,
+                                    compact: true,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                  ),
+                  const SizedBox(width: 10),
+                  GlassSurface(
+                    palette: p,
+                    baseColor: p.headerBg,
+                    surfaceStyle: config.glassSurfaceStyle,
+                    outlineStyle: GlassOutlineStyle.hidden,
+                    shadows: const <BoxShadow>[],
+                    borderRadius: BorderRadius.circular(22),
+                    height: 44,
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    child: _buildActionIcons(roundButtons: true),
+                  ),
+                ],
+              ),
+            ),
+            if (pinnedMessage != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+                child: _PinnedMessageBar(
+                  store: store,
+                  palette: p,
+                  config: config,
+                  message: pinnedMessage!,
+                  activeIndex: pinnedIndex,
+                  totalCount: pinnedTotal,
+                  thumbBytes: pinnedThumb,
+                  floating: true,
+                  borderless: true,
+                  onTap: onTapPinned,
+                  onUnpin: onUnpinPinned,
+                ),
+              ),
+            if (store.inChatSearchOpen)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+                child: _InChatSearchBar(
+                  palette: p,
+                  config: config,
+                  controller: searchController,
+                  focusNode: searchFocus,
+                  matchCount: matchCount,
+                  serverOnlyCount: serverOnlyCount,
+                  activeMatchIndex: activeMatchIndex,
+                  jumpListOpen: jumpListOpen,
+                  floating: true,
+                  borderless: true,
+                  onToggleJumpList: onToggleJumpList,
+                  onChanged: onSearchChanged,
+                  onClear: onClearSearch,
+                  onPrevious: onSearchPrevious,
+                  onNext: onSearchNext,
+                  onClose: store.toggleInChatSearch,
+                ),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildClassicBarHeader() {
+    final p = palette;
+    final info = peerInfo;
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+
+    final rowContent = WindowDragArea(
+      bridge: store.bridge,
+      child: Padding(
+        padding: const EdgeInsets.only(left: 17, right: 12),
+        child: Row(
+          children: <Widget>[
+            Expanded(
+              child: info == null
+                  ? const SizedBox.expand()
+                  : MouseRegion(
+                      cursor: SystemMouseCursors.click,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: store.toggleInfoPanel,
+                        child: Row(
+                          children: <Widget>[
+                            if (config.showChatHeaderAvatar) ...<Widget>[
+                              PeerAvatar(
+                                size: 36,
+                                colorIndex: info.colorIndex,
+                                initials: info.initials,
+                                avatarCorners: config.avatarCorners,
+                                store: store,
+                                peerId: info.peerId,
+                                hasAvatar: info.hasAvatar,
+                              ),
+                              const SizedBox(width: 11),
+                            ],
+                            Expanded(
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                crossAxisAlignment: config.centerTitle
+                                    ? CrossAxisAlignment.center
+                                    : CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  Row(
+                                    mainAxisSize: config.centerTitle
+                                        ? MainAxisSize.min
+                                        : MainAxisSize.max,
+                                    children: <Widget>[
+                                      Flexible(
+                                        child: Text(
+                                          info.title,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: p.textPrimary,
+                                            fontSize: 14.5,
+                                            fontWeight: FontWeight.w600,
+                                            fontFamily: fontFamily,
+                                            fontFamilyFallback:
+                                                ExteraTypography.fallbackChain,
+                                          ),
+                                        ),
+                                      ),
+                                      if (info.isVerified) ...<Widget>[
+                                        const SizedBox(width: 4),
+                                        SolarIcon(
+                                          'verified',
+                                          size: 14,
+                                          color: p.accent,
+                                        ),
+                                      ],
+                                      if (info.emojiStatusDocId > 0) ...<Widget>[
+                                        const SizedBox(width: 4),
+                                        AnimatedCustomEmoji(
+                                          store: store,
+                                          docId: info.emojiStatusDocId,
+                                          size: 16,
+                                          animate: store.coreSettings
+                                              .isAnimationEnabled(
+                                                  PowerSavingBits.emojiChat),
+                                        ),
+                                      ],
+                                      if (isMuted) ...<Widget>[
+                                        const SizedBox(width: 4),
+                                        SolarIcon(
+                                          'list_mute',
+                                          size: 13,
+                                          color: p.textMuted,
+                                        ),
+                                      ],
+                                      if (config.ayuGhostEnabled)
+                                        _buildGhostBadge(),
+                                    ],
+                                  ),
+                                  ValueListenableBuilder<String>(
+                                    valueListenable:
+                                        store.typingNotifier(info.peerId),
+                                    builder: (context, _, __) {
+                                      return ValueListenableBuilder<
+                                          ({bool isOnline, String onlineText})>(
+                                        valueListenable:
+                                            store.onlineNotifier(info.peerId),
+                                        builder: (context, _, __) {
+                                          final sub = _resolveSubtitle(info);
+                                          if (sub.text.isEmpty) {
+                                            return const SizedBox.shrink();
+                                          }
+                                          return Padding(
+                                            padding:
+                                                const EdgeInsets.only(top: 1),
+                                            child: Text(
+                                              sub.text,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                color: sub.isAccent
+                                                    ? p.accent
+                                                    : p.textSecondary,
+                                                fontSize: 12,
+                                                fontFamily: fontFamily,
+                                                fontFamilyFallback:
+                                                    ExteraTypography
+                                                        .fallbackChain,
+                                              ),
+                                            ),
+                                          );
+                                        },
+                                      );
+                                    },
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+            ),
+            _buildActionIcons(roundButtons: false),
+          ],
+        ),
+      ),
+    );
+
+    final isSolid = config.headerBlurStyle == HeaderBlurStyle.solid ||
+        config.glassSurfaceStyle == GlassSurfaceStyle.solid;
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        isSolid
+            ? Container(
+                height: ExteraTokens.topBarHeight,
+                decoration: BoxDecoration(
+                  color: p.headerBg,
+                  border: config.dividerStyle == DividerStyle.line
+                      ? Border(
+                          bottom: BorderSide(color: p.divider, width: 1.0),
+                        )
+                      : null,
+                ),
+                child: rowContent,
+              )
+            : ProgressiveBlurBar(
+                palette: p,
+                height: ExteraTokens.topBarHeight,
+                style: config.headerBlurStyle,
+                outlineStyle: GlassOutlineStyle.hidden,
+                dividerStyle: config.dividerStyle,
+                child: rowContent,
+              ),
+        if (pinnedMessage != null)
+          _PinnedMessageBar(
+            store: store,
+            palette: p,
+            config: config,
+            message: pinnedMessage!,
+            activeIndex: pinnedIndex,
+            totalCount: pinnedTotal,
+            thumbBytes: pinnedThumb,
+            floating: false,
+            borderless: false,
+            onTap: onTapPinned,
+            onUnpin: onUnpinPinned,
+          ),
+        if (store.inChatSearchOpen)
+          _InChatSearchBar(
+            palette: p,
+            config: config,
+            controller: searchController,
+            focusNode: searchFocus,
+            matchCount: matchCount,
+            serverOnlyCount: serverOnlyCount,
+            activeMatchIndex: activeMatchIndex,
+            jumpListOpen: jumpListOpen,
+            floating: false,
+            borderless: false,
+            onToggleJumpList: onToggleJumpList,
+            onChanged: onSearchChanged,
+            onClear: onClearSearch,
+            onPrevious: onSearchPrevious,
+            onNext: onSearchNext,
+            onClose: store.toggleInChatSearch,
+          ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    switch (config.chatHeaderStyle) {
+      case ChatHeaderStyle.floatingPills:
+        return _buildFloatingPillsHeader();
+      case ChatHeaderStyle.m3Minimal:
+        return _buildM3MinimalHeader();
+      case ChatHeaderStyle.classicBar:
+        return _buildClassicBarHeader();
+    }
+  }
+}
+
+class _ReactivePinnedThumb extends StatelessWidget {
+  const _ReactivePinnedThumb({
+    required this.store,
+    required this.message,
+    required this.fallbackBytes,
+  });
+
+  final ChatStore store;
+  final ChatMessage message;
+  final Uint8List? fallbackBytes;
+
+  @override
+  Widget build(BuildContext context) {
+    final isPhoto = message.mediaType == 'photo';
+    final hasThumbMedia = isPhoto ||
+        message.mediaType == 'video' ||
+        message.mediaType == 'gif' ||
+        message.mediaType == 'video_note';
+    if (!hasThumbMedia) {
+      if (fallbackBytes == null) {
+        return const SizedBox.shrink();
+      }
+      return Padding(
+        padding: const EdgeInsets.only(right: 9),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(6),
+          child: Image.memory(
+            fallbackBytes!,
+            width: 26,
+            height: 26,
+            fit: BoxFit.cover,
+            gaplessPlayback: true,
+          ),
+        ),
+      );
+    }
+    final listenable = isPhoto
+        ? store.photoNotifier(message.peerId, message.msgId)
+        : store.docThumbNotifier(message.peerId, message.msgId);
+    return ValueListenableBuilder<int>(
+      valueListenable: listenable,
+      builder: (context, _, __) {
+        final resolved = (isPhoto
+                ? store.photoFor(message.peerId, message.msgId)
+                : store.docThumbFor(message.peerId, message.msgId)) ??
+            fallbackBytes;
+        if (resolved == null) {
+          return const SizedBox.shrink();
+        }
+        return Padding(
+          padding: const EdgeInsets.only(right: 9),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: Image.memory(
+              resolved,
+              width: 26,
+              height: 26,
+              fit: BoxFit.cover,
+              gaplessPlayback: true,
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _PinnedMessageBar extends StatefulWidget {
+  const _PinnedMessageBar({
+    required this.store,
+    required this.palette,
+    required this.config,
+    required this.message,
+    required this.activeIndex,
+    required this.totalCount,
+    required this.thumbBytes,
+    required this.floating,
+    required this.borderless,
+    required this.onTap,
+    this.onUnpin,
+  });
+
+  final ChatStore store;
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final ChatMessage message;
+  final int activeIndex;
+  final int totalCount;
+  final Uint8List? thumbBytes;
+  final bool floating;
+  final bool borderless;
+  final VoidCallback onTap;
+  final VoidCallback? onUnpin;
+
+  @override
+  State<_PinnedMessageBar> createState() => _PinnedMessageBarState();
+}
+
+class _PinnedMessageBarState extends State<_PinnedMessageBar> {
+  bool _hovered = false;
+
+  String _resolveSnippet(ChatMessage msg) {
+    final trimmed = msg.text.replaceAll('\n', ' ').trim();
+    if (trimmed.isNotEmpty) {
+      return trimmed;
+    }
+    if (msg.mediaLabel.isNotEmpty) {
+      return msg.mediaLabel;
+    }
+    return switch (msg.mediaType) {
+      'photo' => 'Photo',
+      'video' => 'Video',
+      'gif' => 'GIF',
+      'voice' => 'Voice message',
+      'audio' => 'Audio',
+      'document' => msg.fileName.isNotEmpty ? msg.fileName : 'File',
+      'sticker' ||
+      'sticker_webp' ||
+      'sticker_tgs' ||
+      'sticker_webm' =>
+        'Sticker',
+      _ => 'Message',
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final config = widget.config;
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final snippet = _resolveSnippet(widget.message);
+    final barCount = widget.totalCount.clamp(1, 4);
+    final activeBar = widget.activeIndex % barCount;
+    final title = widget.totalCount > 1
+        ? 'Pinned Message #${widget.activeIndex + 1}'
+        : 'Pinned Message';
+
+    final content = MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: Row(
+          children: <Widget>[
+            SizedBox(
+              width: 3,
+              height: 24,
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: <Widget>[
+                  for (var i = 0; i < barCount; i++)
+                    Expanded(
+                      child: Container(
+                        width: 2.5,
+                        margin: EdgeInsets.only(top: i == 0 ? 0 : 2),
+                        decoration: BoxDecoration(
+                          color: i == activeBar
+                              ? p.accent
+                              : p.textMuted.withValues(alpha: 0.36),
+                          borderRadius: BorderRadius.circular(1.5),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 9),
+            _ReactivePinnedThumb(
+              store: widget.store,
+              message: widget.message,
+              fallbackBytes: widget.thumbBytes,
+            ),
+            Expanded(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: p.accent,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      height: 1.12,
+                      fontFamily: fontFamily,
+                      fontFamilyFallback: ExteraTypography.fallbackChain,
+                    ),
+                  ),
+                  Text(
+                    snippet,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: _hovered ? p.textPrimary : p.textSecondary,
+                      fontSize: 11.5,
+                      height: 1.15,
+                      fontFamily: fontFamily,
+                      fontFamilyFallback: ExteraTypography.fallbackChain,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (widget.totalCount > 1) ...<Widget>[
+              const SizedBox(width: 4),
+              _HeaderIconButton(
+                tooltip: 'Next pinned message',
+                icon: 'pin',
+                active: false,
+                round: widget.floating,
+                palette: p,
+                onTap: widget.onTap,
+              ),
+            ],
+            if (widget.onUnpin != null) ...<Widget>[
+              const SizedBox(width: 2),
+              _HeaderIconButton(
+                tooltip: 'Unpin message',
+                icon: 'unpin',
+                active: false,
+                round: widget.floating,
+                palette: p,
+                onTap: widget.onUnpin!,
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+
+    if (widget.floating) {
+      return GlassSurface(
+        palette: p,
+        baseColor: p.headerBg,
+        surfaceStyle: config.glassSurfaceStyle,
+        outlineStyle: widget.borderless
+            ? GlassOutlineStyle.hidden
+            : config.glassOutlineStyle,
+        shadows: widget.borderless ? const <BoxShadow>[] : null,
+        borderRadius: BorderRadius.circular(19),
+        height: 38,
+        padding: const EdgeInsets.only(left: 12, right: 4),
+        child: content,
+      );
+    }
+
+    return Container(
+      height: 38,
+      decoration: BoxDecoration(
+        color: p.headerBg,
+        border: config.dividerStyle == DividerStyle.line
+            ? Border(bottom: BorderSide(color: p.divider, width: 1.0))
+            : null,
+      ),
+      padding: const EdgeInsets.only(left: 14, right: 8),
+      child: content,
+    );
+  }
+}
+
+class _InChatSearchBar extends StatelessWidget {
+  const _InChatSearchBar({
+    required this.palette,
+    required this.config,
+    required this.controller,
+    required this.focusNode,
+    required this.matchCount,
+    required this.serverOnlyCount,
+    required this.activeMatchIndex,
+    required this.jumpListOpen,
+    required this.floating,
+    required this.borderless,
+    required this.onToggleJumpList,
+    required this.onChanged,
+    required this.onClear,
+    required this.onPrevious,
+    required this.onNext,
+    required this.onClose,
+  });
+
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final TextEditingController controller;
+  final FocusNode focusNode;
+  final int matchCount;
+  final int serverOnlyCount;
+  final int activeMatchIndex;
+  final bool jumpListOpen;
+  final bool floating;
+  final bool borderless;
+  final VoidCallback onToggleJumpList;
+  final ValueChanged<String> onChanged;
+  final VoidCallback onClear;
+  final VoidCallback onPrevious;
+  final VoidCallback onNext;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+
+    final row = ValueListenableBuilder<TextEditingValue>(
+      valueListenable: controller,
+      builder: (context, value, _) {
+        final hasQuery = value.text.trim().isNotEmpty;
+        final countLabel = matchCount > 0
+            ? '$activeMatchIndex / $matchCount'
+            : '0 / 0';
+        return Row(
+          children: <Widget>[
+            SolarIcon('search', size: 16, color: p.textSecondary),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Focus(
+                onKeyEvent: (_, event) {
+                  if (event is KeyDownEvent &&
+                      event.logicalKey == LogicalKeyboardKey.escape) {
+                    onClose();
+                    return KeyEventResult.handled;
+                  }
+                  return KeyEventResult.ignored;
+                },
+                child: TextField(
+                  controller: controller,
+                  focusNode: focusNode,
+                  onChanged: onChanged,
+                  onSubmitted: (_) => onPrevious(),
+                  style: TextStyle(
+                    color: p.textPrimary,
+                    fontSize: 13.5,
+                    fontFamily: fontFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                  cursorColor: p.accent,
+                  decoration: InputDecoration(
+                    isCollapsed: true,
+                    border: InputBorder.none,
+                    hintText: 'Search in chat',
+                    hintStyle: TextStyle(
+                      color: p.textSecondary,
+                      fontSize: 13.5,
+                      fontFamily: fontFamily,
+                      fontFamilyFallback: ExteraTypography.fallbackChain,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            if (hasQuery) ...<Widget>[
+              MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: Tooltip(
+                  message: 'Clear search',
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: onClear,
+                    child: Container(
+                      width: 24,
+                      height: 24,
+                      margin: const EdgeInsets.only(right: 4),
+                      decoration: BoxDecoration(
+                        color: p.hoverRow,
+                        shape: BoxShape.circle,
+                      ),
+                      alignment: Alignment.center,
+                      child: SolarIcon(
+                        'clear',
+                        size: 13,
+                        color: p.textSecondary,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              MouseRegion(
+                cursor: matchCount > 0
+                    ? SystemMouseCursors.click
+                    : SystemMouseCursors.basic,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: matchCount > 0 ? onToggleJumpList : null,
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: jumpListOpen
+                          ? p.accentSoft
+                          : (serverOnlyCount > 0
+                              ? p.accentSoft.withValues(alpha: 0.6)
+                              : Colors.transparent),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Text(
+                          countLabel,
+                          style: TextStyle(
+                            color: matchCount > 0
+                                ? p.textPrimary
+                                : p.textSecondary,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            fontFeatures: const <FontFeature>[
+                              FontFeature.tabularFigures(),
+                            ],
+                            fontFamily: fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                        if (serverOnlyCount > 0) ...<Widget>[
+                          const SizedBox(width: 6),
+                          Text(
+                            '+$serverOnlyCount server',
+                            style: TextStyle(
+                              color: p.accent,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              fontFamily: fontFamily,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+            ],
+            _SearchStepButton(
+              tooltip: 'Older match',
+              palette: p,
+              enabled: matchCount > 0,
+              rotateUp: true,
+              onTap: onPrevious,
+            ),
+            _SearchStepButton(
+              tooltip: 'Newer match',
+              palette: p,
+              enabled: matchCount > 0,
+              rotateUp: false,
+              onTap: onNext,
+            ),
+            const SizedBox(width: 2),
+            _HeaderIconButton(
+              tooltip: 'Close search',
+              icon: 'close',
+              active: false,
+              round: floating,
+              palette: p,
+              onTap: onClose,
+            ),
+          ],
+        );
+      },
+    );
+
+    if (floating) {
+      return GlassSurface(
+        palette: p,
+        baseColor: p.headerBg,
+        surfaceStyle: config.glassSurfaceStyle,
+        outlineStyle:
+            borderless ? GlassOutlineStyle.hidden : config.glassOutlineStyle,
+        shadows: borderless ? const <BoxShadow>[] : null,
+        borderRadius: BorderRadius.circular(21),
+        height: 42,
+        padding: const EdgeInsets.only(left: 14, right: 6),
+        child: row,
+      );
+    }
+
+    return Container(
+      height: 42,
+      decoration: BoxDecoration(
+        color: p.headerBg,
+        border: config.dividerStyle == DividerStyle.line
+            ? Border(bottom: BorderSide(color: p.divider, width: 1.0))
+            : null,
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+      child: row,
+    );
+  }
+}
+
+class _SearchStepButton extends StatefulWidget {
+  const _SearchStepButton({
+    required this.tooltip,
+    required this.palette,
+    required this.enabled,
+    required this.rotateUp,
+    required this.onTap,
+  });
+
+  final String tooltip;
+  final ExteraPalette palette;
+  final bool enabled;
+  final bool rotateUp;
+  final VoidCallback onTap;
+
+  @override
+  State<_SearchStepButton> createState() => _SearchStepButtonState();
+}
+
+class _SearchStepButtonState extends State<_SearchStepButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final iconWidget = SolarIcon(
+      'arrow_down',
+      size: 16,
+      color: widget.enabled
+          ? (_hovered ? p.textPrimary : p.textSecondary)
+          : p.textMuted.withValues(alpha: 0.45),
+    );
+
+    return MouseRegion(
+      cursor:
+          widget.enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: Tooltip(
+        message: widget.tooltip,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.enabled ? widget.onTap : null,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            curve: Curves.easeOutCubic,
+            width: 30,
+            height: 30,
+            decoration: BoxDecoration(
+              color:
+                  widget.enabled && _hovered ? p.hoverRow : Colors.transparent,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            alignment: Alignment.center,
+            child: widget.rotateUp
+                ? Transform.rotate(angle: math.pi, child: iconWidget)
+                : iconWidget,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _HeaderIconButton extends StatefulWidget {
+  const _HeaderIconButton({
+    required this.tooltip,
+    required this.icon,
+    required this.active,
+    required this.round,
+    required this.palette,
+    required this.onTap,
+  });
+
+  final String tooltip;
+  final String icon;
+  final bool active;
+  final bool round;
+  final ExteraPalette palette;
+  final VoidCallback onTap;
+
+  @override
+  State<_HeaderIconButton> createState() => _HeaderIconButtonState();
+}
+
+class _HeaderIconButtonState extends State<_HeaderIconButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: Tooltip(
+        message: widget.tooltip,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            curve: Curves.easeOutCubic,
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(
+              color: widget.active
+                  ? p.accentSoft
+                  : (_hovered ? p.hoverRow : Colors.transparent),
+              borderRadius: BorderRadius.circular(widget.round ? 17 : 10),
+            ),
+            alignment: Alignment.center,
+            child: SolarIcon(
+              widget.icon,
+              size: 19,
+              color: widget.active
+                  ? p.accent
+                  : (_hovered
+                      ? p.textPrimary
+                      : Color.lerp(p.textPrimary, p.textSecondary, 0.32)!),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ScrollToBottomButton extends StatefulWidget {
+  const _ScrollToBottomButton({
+    required this.palette,
+    required this.config,
+    required this.unreadCount,
+    required this.isMuted,
+    required this.onTap,
+  });
+
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final int unreadCount;
+  final bool isMuted;
+  final VoidCallback onTap;
+
+  @override
+  State<_ScrollToBottomButton> createState() => _ScrollToBottomButtonState();
+}
+
+class _ScrollToBottomButtonState extends State<_ScrollToBottomButton> {
+  bool _hovered = false;
+
+  String _formatUnread(int count) {
+    if (count > 9999) {
+      return '9999+';
+    }
+    return '$count';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final fontFamily = ExteraTypography.fontFamily(widget.config.fontMode);
+    final radius = widget.config.squareFab ? 16.0 : 28.0;
+    final baseColor = _hovered
+        ? Color.lerp(p.elevatedBg, p.textPrimary, 0.08)!
+        : p.elevatedBg;
+    final badgeColor = widget.isMuted
+        ? (p.isDark ? const Color(0xFF4F5A66) : const Color(0xFF9EA7B3))
+        : p.accent;
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: Tooltip(
+        message: 'Scroll to bottom',
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: AnimatedScale(
+            scale: _hovered ? 1.06 : 1.0,
+            duration: const Duration(milliseconds: 140),
+            curve: Curves.easeOutCubic,
+            child: Stack(
+              clipBehavior: Clip.none,
+              alignment: Alignment.topCenter,
+              children: <Widget>[
+                GlassSurface(
+                  palette: p,
+                  baseColor: baseColor,
+                  surfaceStyle: widget.config.glassSurfaceStyle,
+                  outlineStyle: widget.config.glassOutlineStyle,
+                  borderRadius: BorderRadius.circular(radius),
+                  width: 44,
+                  height: 44,
+                  child: Center(
+                    child: SolarIcon(
+                      'arrow_down',
+                      size: 20,
+                      color: p.textPrimary,
+                    ),
+                  ),
+                ),
+                if (widget.unreadCount > 0)
+                  Positioned(
+                    top: -11,
+                    child: Container(
+                      height: 21,
+                      constraints: const BoxConstraints(minWidth: 22),
+                      padding: const EdgeInsets.symmetric(horizontal: 7),
+                      decoration: BoxDecoration(
+                        color: badgeColor,
+                        borderRadius: BorderRadius.circular(999),
+                        boxShadow: const <BoxShadow>[
+                          BoxShadow(
+                            color: Color(0x36000000),
+                            blurRadius: 8,
+                            offset: Offset(0, 2),
+                          ),
+                        ],
+                      ),
+                      alignment: Alignment.center,
+                      child: Text(
+                        _formatUnread(widget.unreadCount),
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          height: 1.0,
+                          fontFeatures: const <FontFeature>[
+                            FontFeature.tabularFigures(),
+                          ],
+                          fontFamily: fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FilteredMessagesPillOverlay extends StatelessWidget {
+  const _FilteredMessagesPillOverlay({
+    required this.hiddenCount,
+    required this.showingFiltered,
+    required this.palette,
+    required this.config,
+    required this.topOffset,
+    required this.onToggle,
+  });
+
+  final int hiddenCount;
+  final bool showingFiltered;
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final double topOffset;
+  final VoidCallback onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+
+    return Positioned(
+      top: topOffset,
+      left: 24,
+      right: 24,
+      child: SelectionContainer.disabled(
+        child: Center(
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onToggle,
+              child: GlassSurface(
+                palette: p,
+                baseColor: p.elevatedBg,
+                surfaceStyle: config.glassSurfaceStyle,
+                outlineStyle: config.glassOutlineStyle,
+                borderRadius: BorderRadius.circular(999),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 6,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    SolarIcon(
+                      showingFiltered ? 'eye_off' : 'filter',
+                      size: 13,
+                      color: p.accent,
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        '$hiddenCount hidden by filter • ${showingFiltered ? 'Hide' : 'Show'}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: p.textSecondary,
+                          fontSize: 12.0,
+                          fontWeight: FontWeight.w500,
+                          fontFamily: fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ToastPillOverlay extends StatelessWidget {
+  const _ToastPillOverlay({
+    required this.message,
+    required this.palette,
+    required this.config,
+    required this.topOffset,
+  });
+
+  final String? message;
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final double topOffset;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final duration = Material3Tokens.durationFor(
+      config.transitionMode,
+      springMs: 220,
+      standardMs: 150,
+    );
+
+    return Positioned(
+      top: topOffset,
+      left: 24,
+      right: 24,
+      child: IgnorePointer(
+        child: SelectionContainer.disabled(
+          child: Center(
+            child: AnimatedSwitcher(
+              duration: duration,
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeIn,
+              transitionBuilder: (child, animation) {
+                return FadeTransition(
+                  opacity: animation,
+                  child: ScaleTransition(
+                    scale: Tween<double>(begin: 0.94, end: 1.0)
+                        .animate(animation),
+                    child: child,
+                  ),
+                );
+              },
+              child: message == null
+                  ? const SizedBox.shrink()
+                  : GlassSurface(
+                      key: ValueKey<String>(message!),
+                      palette: p,
+                      baseColor: p.elevatedBg,
+                      surfaceStyle: config.glassSurfaceStyle,
+                      outlineStyle: config.glassOutlineStyle,
+                      borderRadius: BorderRadius.circular(20),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 8,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          SolarIcon('info', size: 15, color: p.accent),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              message!,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: p.textPrimary,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w500,
+                                fontFamily: fontFamily,
+                                fontFamilyFallback:
+                                    ExteraTypography.fallbackChain,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SearchJumpListOverlay extends StatelessWidget {
+  const _SearchJumpListOverlay({
+    required this.palette,
+    required this.config,
+    required this.matches,
+    required this.activeIndex,
+    required this.serverOnlyCount,
+    required this.onSelect,
+    required this.onClose,
+  });
+
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final List<_SearchMatchEntry> matches;
+  final int activeIndex;
+  final int serverOnlyCount;
+  final ValueChanged<int> onSelect;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final headerText = serverOnlyCount > 0
+        ? '${matches.length} matches ($serverOnlyCount server)'
+        : '${matches.length} matches';
+
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 360, maxHeight: 320),
+      child: GlassSurface(
+        palette: p,
+        baseColor: p.elevatedBg,
+        surfaceStyle: config.glassSurfaceStyle == GlassSurfaceStyle.solid
+            ? GlassSurfaceStyle.frosted
+            : config.glassSurfaceStyle,
+        outlineStyle: config.glassOutlineStyle,
+        borderRadius: BorderRadius.circular(18),
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 2, 8, 6),
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      headerText,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: p.textSecondary,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        fontFamily: fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                  ),
+                  _HeaderIconButton(
+                    tooltip: 'Close list',
+                    icon: 'close',
+                    active: false,
+                    round: true,
+                    palette: p,
+                    onTap: onClose,
+                  ),
+                ],
+              ),
+            ),
+            Container(
+              height: 1.0,
+              color: p.divider.withValues(alpha: p.isDark ? 0.35 : 0.7),
+            ),
+            Flexible(
+              child: ListView.builder(
+                shrinkWrap: true,
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                itemCount: matches.length,
+                itemBuilder: (context, index) {
+                  return _SearchJumpRow(
+                    palette: p,
+                    config: config,
+                    entry: matches[index],
+                    selected: index == activeIndex,
+                    onTap: () => onSelect(index),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SearchJumpRow extends StatefulWidget {
+  const _SearchJumpRow({
+    required this.palette,
+    required this.config,
+    required this.entry,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final _SearchMatchEntry entry;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  State<_SearchJumpRow> createState() => _SearchJumpRowState();
+}
+
+class _SearchJumpRowState extends State<_SearchJumpRow> {
+  bool _hovered = false;
+
+  String _formatDate(int unixSec) {
+    if (unixSec <= 0) {
+      return '';
+    }
+    final dt = DateTime.fromMillisecondsSinceEpoch(unixSec * 1000).toLocal();
+    final hh = dt.hour.toString().padLeft(2, '0');
+    final mm = dt.minute.toString().padLeft(2, '0');
+    final now = DateTime.now();
+    if (dt.year == now.year && dt.month == now.month && dt.day == now.day) {
+      return '$hh:$mm';
+    }
+    return '${dt.day}/${dt.month} $hh:$mm';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final msg = widget.entry.message;
+    final isServerOnly = widget.entry.localIndex == null;
+    final fontFamily = ExteraTypography.fontFamily(widget.config.fontMode);
+    final sender = msg.fromName.isNotEmpty
+        ? msg.fromName
+        : (msg.isOut ? 'You' : 'Message');
+    final snippet = msg.text.isNotEmpty
+        ? msg.text.replaceAll('\n', ' ')
+        : (msg.mediaLabel.isNotEmpty ? msg.mediaLabel : msg.mediaType);
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: Container(
+          margin: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          decoration: BoxDecoration(
+            color: widget.selected
+                ? p.accentSoft
+                : (_hovered ? p.hoverRow : Colors.transparent),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      sender,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: widget.selected ? p.accent : p.textPrimary,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        fontFamily: fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                  ),
+                  if (isServerOnly) ...<Widget>[
+                    const SizedBox(width: 6),
+                    Text(
+                      'Load',
+                      style: TextStyle(
+                        color: p.accent,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        fontFamily: fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(width: 6),
+                  Text(
+                    _formatDate(msg.date),
+                    style: TextStyle(
+                      color: p.textSecondary,
+                      fontSize: 11,
+                      fontFamily: fontFamily,
+                      fontFamilyFallback: ExteraTypography.fallbackChain,
+                    ),
+                  ),
+                ],
+              ),
+              if (snippet.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 2),
+                Text(
+                  snippet,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: p.textSecondary,
+                    fontSize: 12,
+                    fontFamily: fontFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AlbumBubble extends StatelessWidget {
+  const _AlbumBubble({
+    required this.album,
+    required this.isFirstInGroup,
+    required this.isLastInGroup,
+    required this.isGroup,
+    required this.palette,
+    required this.store,
+    required this.searchHighlight,
+    required this.onReply,
+    required this.onOpenTile,
+  });
+
+  final List<ChatMessage> album;
+  final bool isFirstInGroup;
+  final bool isLastInGroup;
+  final bool isGroup;
+  final ExteraPalette palette;
+  final ChatStore store;
+  final String searchHighlight;
+  final ValueChanged<ChatMessage> onReply;
+  final ValueChanged<ChatMessage> onOpenTile;
+
+  String _initialsFor(String name) {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) {
+      return '?';
+    }
+    final parts = trimmed.split(RegExp(r'\s+'));
+    final first = String.fromCharCode(parts.first.runes.first);
+    if (parts.length >= 2 && parts[1].isNotEmpty) {
+      final second = String.fromCharCode(parts[1].runes.first);
+      return '$first$second'.toUpperCase();
+    }
+    return first.toUpperCase();
+  }
+
+  String _formatTime(int unixSec, bool withSeconds) {
+    if (unixSec <= 0) {
+      return '';
+    }
+    final dt = DateTime.fromMillisecondsSinceEpoch(unixSec * 1000).toLocal();
+    final hh = dt.hour.toString().padLeft(2, '0');
+    final mm = dt.minute.toString().padLeft(2, '0');
+    if (!withSeconds) {
+      return '$hh:$mm';
+    }
+    final ss = dt.second.toString().padLeft(2, '0');
+    return '$hh:$mm:$ss';
+  }
+
+  List<List<ChatMessage>> _partitionRows() {
+    final rows = <List<ChatMessage>>[];
+    if (album.length == 2) {
+      rows.add(<ChatMessage>[album[0], album[1]]);
+    } else if (album.length == 3) {
+      rows.add(<ChatMessage>[album[0], album[1]]);
+      rows.add(<ChatMessage>[album[2]]);
+    } else {
+      var i = 0;
+      while (i < album.length) {
+        if (i + 2 <= album.length) {
+          rows.add(<ChatMessage>[album[i], album[i + 1]]);
+          i += 2;
+        } else {
+          rows.add(<ChatMessage>[album[i]]);
+          i += 1;
+        }
+      }
+    }
+    return rows;
+  }
+
+  Widget _buildCaptionSpan(
+    String caption,
+    ExteraPalette p,
+    ExteraConfig config,
+    Color textColor,
+  ) {
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final query = searchHighlight.trim();
+    if (query.isEmpty) {
+      return Text(
+        caption,
+        style: TextStyle(
+          color: textColor,
+          fontSize: config.messageFontSize,
+          height: 1.26,
+          fontFamily: fontFamily,
+          fontFamilyFallback: ExteraTypography.fallbackChain,
+        ),
+      );
+    }
+    final lower = caption.toLowerCase();
+    final lowerQ = query.toLowerCase();
+    final spans = <InlineSpan>[];
+    var cursor = 0;
+    while (cursor < caption.length) {
+      final idx = lower.indexOf(lowerQ, cursor);
+      if (idx < 0) {
+        spans.add(TextSpan(text: caption.substring(cursor)));
+        break;
+      }
+      if (idx > cursor) {
+        spans.add(TextSpan(text: caption.substring(cursor, idx)));
+      }
+      spans.add(
+        TextSpan(
+          text: caption.substring(idx, idx + lowerQ.length),
+          style: TextStyle(backgroundColor: p.accent.withValues(alpha: 0.35)),
+        ),
+      );
+      cursor = idx + lowerQ.length;
+    }
+    return Text.rich(
+      TextSpan(children: spans),
+      style: TextStyle(
+        color: textColor,
+        fontSize: config.messageFontSize,
+        height: 1.26,
+        fontFamily: fontFamily,
+        fontFamilyFallback: ExteraTypography.fallbackChain,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    final config = store.config;
+    final first = album.first;
+    final last = album.last;
+    final isOut = first.isOut;
+    final textColor = isOut ? p.outText : p.textPrimary;
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final captions = album
+        .where((m) => m.text.isNotEmpty)
+        .map((m) => m.text)
+        .toList(growable: false);
+    final caption = captions.join('\n');
+    final hasCaption = caption.isNotEmpty;
+    final showSenderName = isGroup &&
+        !isOut &&
+        isFirstInGroup &&
+        first.fromName.isNotEmpty;
+    final photoPad = config.photoBorder ? 2.0 : 0.0;
+    final radius = BorderRadius.circular(config.bubbleRadius);
+    final rows = _partitionRows();
+    final timeStr = _formatTime(last.date, config.formatTimeWithSeconds);
+
+    final mosaic = ClipRRect(
+      borderRadius: radius,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          for (var r = 0; r < rows.length; r++) ...<Widget>[
+            if (r > 0) const SizedBox(height: 2),
+            SizedBox(
+              height: rows.length == 1
+                  ? 196.0
+                  : (rows[r].length == 1 ? 168.0 : 142.0),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  for (var c = 0; c < rows[r].length; c++) ...<Widget>[
+                    if (c > 0) const SizedBox(width: 2),
+                    Expanded(
+                      child: _AlbumPhotoTile(
+                        message: rows[r][c],
+                        palette: p,
+                        store: store,
+                        textColor: textColor,
+                        showOverlayTime: !hasCaption &&
+                            r == rows.length - 1 &&
+                            c == rows[r].length - 1,
+                        timeText: timeStr,
+                        isOut: isOut,
+                        isEdited: last.editDate > 0,
+                        isRead: last.isRead,
+                        replaceEditedWithIcon: config.replaceEditedWithIcon,
+                        fontFamily: fontFamily,
+                        onTap: () => onOpenTile(rows[r][c]),
+                        onReply: () => onReply(rows[r][c]),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+
+    final showBubbleBox = showSenderName || hasCaption || config.photoBorder;
+    final lightIncomingBorder = !isOut && !p.isDark && showBubbleBox;
+    final bubbleContent = Container(
+      constraints: const BoxConstraints(maxWidth: 344.0),
+      decoration: showBubbleBox
+          ? BoxDecoration(
+              color: isOut && p.outBubbleGradientTop != null
+                  ? null
+                  : (isOut ? p.outBubble : p.inBubble),
+              gradient: isOut && p.outBubbleGradientTop != null
+                  ? LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: <Color>[p.outBubbleGradientTop!, p.outBubble],
+                    )
+                  : null,
+              borderRadius: radius,
+              border: lightIncomingBorder
+                  ? Border.all(color: p.divider, width: 0.75)
+                  : null,
+            )
+          : null,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          if (showSenderName)
+            SelectionContainer.disabled(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(10, 7, 10, 5),
+                child: Text(
+                  first.fromName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: ExteraTokens.peerColor(first.fromColorIndex),
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    fontFamily: fontFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+              ),
+            ),
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              photoPad,
+              showSenderName ? 0.0 : photoPad,
+              photoPad,
+              hasCaption ? 0.0 : photoPad,
+            ),
+            child: mosaic,
+          ),
+          if (hasCaption)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  _buildCaptionSpan(caption, p, config, textColor),
+                  const SizedBox(height: 2),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: SelectionContainer.disabled(
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          if (last.editDate > 0) ...<Widget>[
+                            if (config.replaceEditedWithIcon)
+                              SolarIcon(
+                                'edit',
+                                size: 11,
+                                color: isOut ? p.outTime : p.inTime,
+                              )
+                            else
+                              Text(
+                                'edited',
+                                style: TextStyle(
+                                  color: isOut ? p.outTime : p.inTime,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w500,
+                                  fontFamily: fontFamily,
+                                  fontFamilyFallback:
+                                      ExteraTypography.fallbackChain,
+                                ),
+                              ),
+                            const SizedBox(width: 4),
+                          ],
+                          Text(
+                            timeStr,
+                            style: TextStyle(
+                              color: isOut ? p.outTime : p.inTime,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w500,
+                              fontFamily: fontFamily,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                          if (isOut) ...<Widget>[
+                            const SizedBox(width: 4),
+                            SolarIcon(
+                              last.isRead ? 'check_double' : 'check_single',
+                              size: 13,
+                              color: p.outCheck,
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+
+    final topPadding = isFirstInGroup ? 4.0 : 1.25;
+    final bottomPadding = isLastInGroup ? 4.0 : 1.25;
+
+    return Padding(
+      padding: EdgeInsets.only(top: topPadding, bottom: bottomPadding),
+      child: Align(
+        alignment: isOut ? Alignment.centerRight : Alignment.centerLeft,
+        child: isGroup && !isOut
+            ? Row(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: <Widget>[
+                  SelectionContainer.disabled(
+                    child: SizedBox(
+                      width: 38,
+                      child: isLastInGroup
+                          ? Align(
+                              alignment: Alignment.bottomLeft,
+                              child: PeerAvatar(
+                                size: 32,
+                                colorIndex: first.fromColorIndex,
+                                initials: _initialsFor(first.fromName),
+                                store: store,
+                                peerId: first.fromId,
+                                hasAvatar: first.fromHasAvatar,
+                                avatarCorners: config.avatarCorners,
+                              ),
+                            )
+                          : null,
+                    ),
+                  ),
+                  Flexible(child: bubbleContent),
+                ],
+              )
+            : bubbleContent,
+      ),
+    );
+  }
+}
+
+class _AlbumPhotoTile extends StatelessWidget {
+  const _AlbumPhotoTile({
+    required this.message,
+    required this.palette,
+    required this.store,
+    required this.textColor,
+    required this.showOverlayTime,
+    required this.timeText,
+    required this.isOut,
+    required this.isEdited,
+    required this.isRead,
+    required this.replaceEditedWithIcon,
+    required this.fontFamily,
+    required this.onTap,
+    required this.onReply,
+  });
+
+  final ChatMessage message;
+  final ExteraPalette palette;
+  final ChatStore store;
+  final Color textColor;
+  final bool showOverlayTime;
+  final String timeText;
+  final bool isOut;
+  final bool isEdited;
+  final bool isRead;
+  final bool replaceEditedWithIcon;
+  final String fontFamily;
+  final VoidCallback onTap;
+  final VoidCallback onReply;
+
+  void _openMenu(BuildContext context, TapDownDetails details) {
+    final renderObj = context.findRenderObject();
+    Rect? rect;
+    if (renderObj is RenderBox && renderObj.hasSize) {
+      rect = renderObj.localToGlobal(Offset.zero) & renderObj.size;
+    }
+    final previewBytes = store.photoFor(message.peerId, message.msgId);
+    final preview = previewBytes != null && rect != null
+        ? ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: Image.memory(
+              previewBytes,
+              width: rect.width,
+              height: rect.height,
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+            ),
+          )
+        : const SizedBox.shrink();
+    showMessageContextMenu(
+      context: context,
+      globalPosition: details.globalPosition,
+      bubbleRect: rect,
+      bubblePreview: preview,
+      message: message,
+      store: store,
+      onReply: onReply,
+      onEdit: message.isOut ? () => store.setEditingMessage(message) : null,
+      onForward: () => showForwardPickerDialog(context, store, message),
+      onPin: () => store.pinMessage(message),
+      onReact: (emoji) => store.toggleReaction(message, emoji),
+      onTranslate: message.text.isNotEmpty
+          ? () => store.translateMessage(message)
+          : null,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cacheW = math.max(
+      128,
+      (280.0 * MediaQuery.devicePixelRatioOf(context)).round(),
+    );
+    return SelectionContainer.disabled(
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          onSecondaryTapDown: (details) => _openMenu(context, details),
+          child: Stack(
+            fit: StackFit.expand,
+            children: <Widget>[
+              ValueListenableBuilder<int>(
+                valueListenable: store.photoNotifier(message.peerId, message.msgId),
+                builder: (context, _, __) {
+                  final bytes = store.photoFor(message.peerId, message.msgId);
+                  if (bytes != null) {
+                    return Image.memory(
+                      bytes,
+                      cacheWidth: cacheW,
+                      fit: BoxFit.cover,
+                      gaplessPlayback: true,
+                    );
+                  }
+                  return ColoredBox(
+                    color: textColor.withValues(alpha: 0.1),
+                    child: Center(
+                      child: SolarIcon(
+                        'photo',
+                        size: 26,
+                        color: textColor.withValues(alpha: 0.35),
+                      ),
+                    ),
+                  );
+                },
+              ),
+              if (showOverlayTime)
+                Positioned(
+                  right: 6,
+                  bottom: 6,
+                  child: Container(
+                    height: 22,
+                    padding: const EdgeInsets.symmetric(horizontal: 7),
+                    decoration: BoxDecoration(
+                      color: const Color(0x88000000),
+                      borderRadius: BorderRadius.circular(11),
+                    ),
+                    child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            if (isEdited) ...<Widget>[
+                              if (replaceEditedWithIcon)
+                                const SolarIcon(
+                                  'edit',
+                                  size: 11,
+                                  color: Colors.white,
+                                )
+                              else
+                                Text(
+                                  'edited',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w500,
+                                    fontFamily: fontFamily,
+                                    fontFamilyFallback:
+                                        ExteraTypography.fallbackChain,
+                                  ),
+                                ),
+                              const SizedBox(width: 4),
+                            ],
+                            Text(
+                              timeText,
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w500,
+                                fontFamily: fontFamily,
+                                fontFamilyFallback:
+                                    ExteraTypography.fallbackChain,
+                              ),
+                            ),
+                            if (isOut) ...<Widget>[
+                              const SizedBox(width: 3),
+                              SolarIcon(
+                                isRead ? 'check_double' : 'check_single',
+                                size: 13,
+                                color: Colors.white,
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SelectableMessageWrapper extends StatefulWidget {
+  const _SelectableMessageWrapper({
+    required this.palette,
+    required this.selected,
+    required this.onTap,
+    required this.child,
+  });
+
+  final ExteraPalette palette;
+  final bool selected;
+  final VoidCallback onTap;
+  final Widget child;
+
+  @override
+  State<_SelectableMessageWrapper> createState() =>
+      _SelectableMessageWrapperState();
+}
+
+class _SelectableMessageWrapperState extends State<_SelectableMessageWrapper> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          curve: Curves.easeOutCubic,
+          margin: const EdgeInsets.symmetric(vertical: 1),
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          decoration: BoxDecoration(
+            color: widget.selected
+                ? p.accentSoft
+                : (_hovered
+                    ? p.hoverRow.withValues(alpha: 0.5)
+                    : Colors.transparent),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: <Widget>[
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 140),
+                curve: Curves.easeOutCubic,
+                width: 22,
+                height: 22,
+                decoration: BoxDecoration(
+                  color: widget.selected ? p.accent : Colors.transparent,
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: widget.selected
+                        ? p.accent
+                        : p.textSecondary.withValues(alpha: 0.55),
+                    width: 1.6,
+                  ),
+                ),
+                alignment: Alignment.center,
+                child: widget.selected
+                    ? const SolarIcon(
+                        'check',
+                        size: 13,
+                        color: Colors.white,
+                      )
+                    : null,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: IgnorePointer(
+                  child: widget.child,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SelectionActionBar extends StatelessWidget {
+  const _SelectionActionBar({
+    required this.palette,
+    required this.config,
+    required this.selectedCount,
+    required this.floating,
+    required this.onCopy,
+    required this.onForward,
+    required this.onDelete,
+    required this.onCancel,
+  });
+
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final int selectedCount;
+  final bool floating;
+  final VoidCallback onCopy;
+  final VoidCallback onForward;
+  final ValueChanged<BuildContext> onDelete;
+  final VoidCallback onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final enabled = selectedCount > 0;
+    final label = selectedCount == 0
+        ? 'Select messages'
+        : '$selectedCount selected';
+
+    final row = Row(
+      children: <Widget>[
+        _HeaderIconButton(
+          tooltip: 'Cancel selection',
+          icon: 'close',
+          active: false,
+          round: true,
+          palette: p,
+          onTap: onCancel,
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: p.textPrimary,
+              fontSize: 13.5,
+              fontWeight: FontWeight.w600,
+              fontFamily: fontFamily,
+              fontFamilyFallback: ExteraTypography.fallbackChain,
+            ),
+          ),
+        ),
+        _SelectionBarButton(
+          palette: p,
+          fontFamily: fontFamily,
+          icon: 'copy',
+          label: 'Copy',
+          enabled: enabled,
+          onTap: onCopy,
+        ),
+        const SizedBox(width: 6),
+        _SelectionBarButton(
+          palette: p,
+          fontFamily: fontFamily,
+          icon: 'forward',
+          label: 'Forward',
+          enabled: enabled,
+          accent: true,
+          onTap: onForward,
+        ),
+        const SizedBox(width: 6),
+        Builder(
+          builder: (btnCtx) => _SelectionBarButton(
+            palette: p,
+            fontFamily: fontFamily,
+            icon: 'delete',
+            label: 'Delete',
+            enabled: enabled,
+            danger: true,
+            onTap: () => onDelete(btnCtx),
+          ),
+        ),
+      ],
+    );
+
+    if (!floating) {
+      return SelectionContainer.disabled(
+        child: Container(
+          height: ExteraTokens.classicComposerHeight,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(
+            color: p.composerBg,
+            border: config.dividerStyle == DividerStyle.line
+                ? Border(top: BorderSide(color: p.divider, width: 1.0))
+                : null,
+          ),
+          child: row,
+        ),
+      );
+    }
+
+    return SelectionContainer.disabled(
+      child: Stack(
+        alignment: Alignment.bottomCenter,
+        children: <Widget>[
+          GlassProgressiveFade(
+            palette: p,
+            height: 86.0,
+            isBottom: true,
+            surfaceStyle: config.glassSurfaceStyle,
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 8, 14, 14),
+            child: GlassSurface(
+              palette: p,
+              baseColor: p.composerBg,
+              surfaceStyle: config.glassSurfaceStyle,
+              outlineStyle: config.glassOutlineStyle,
+              borderRadius: BorderRadius.circular(24),
+              height: ExteraTokens.floatingComposerHeight,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: row,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SelectionBarButton extends StatefulWidget {
+  const _SelectionBarButton({
+    required this.palette,
+    required this.fontFamily,
+    required this.icon,
+    required this.label,
+    required this.enabled,
+    required this.onTap,
+    this.accent = false,
+    this.danger = false,
+  });
+
+  final ExteraPalette palette;
+  final String fontFamily;
+  final String icon;
+  final String label;
+  final bool enabled;
+  final VoidCallback onTap;
+  final bool accent;
+  final bool danger;
+
+  @override
+  State<_SelectionBarButton> createState() => _SelectionBarButtonState();
+}
+
+class _SelectionBarButtonState extends State<_SelectionBarButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final baseFg = widget.danger
+        ? p.danger
+        : (widget.accent ? p.accent : p.textPrimary);
+    final fg = widget.enabled ? baseFg : p.textMuted.withValues(alpha: 0.45);
+    final bg = !widget.enabled
+        ? Colors.transparent
+        : (widget.danger
+            ? (_hovered
+                ? p.danger.withValues(alpha: 0.18)
+                : p.danger.withValues(alpha: 0.10))
+            : (widget.accent
+                ? (_hovered
+                    ? p.accent.withValues(alpha: 0.22)
+                    : p.accentSoft)
+                : (_hovered ? p.hoverRow : p.searchBg.withValues(alpha: 0.55))));
+
+    return MouseRegion(
+      cursor: widget.enabled
+          ? SystemMouseCursors.click
+          : SystemMouseCursors.basic,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.enabled ? widget.onTap : null,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          height: 34,
+          padding: const EdgeInsets.symmetric(horizontal: 11),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(17),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              SolarIcon(widget.icon, size: 16, color: fg),
+              const SizedBox(width: 6),
+              Text(
+                widget.label,
+                style: TextStyle(
+                  color: fg,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  fontFamily: widget.fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+Future<int?> _showMultiForwardPicker(
+  BuildContext context,
+  ChatStore store,
+  int count,
+) {
+  final config = store.config;
+  final duration = Material3Tokens.durationFor(
+    config.transitionMode,
+    springMs: 220,
+    standardMs: 150,
+  );
+  final curve = Material3Tokens.curveFor(config.transitionMode);
+
+  return showGeneralDialog<int>(
+    context: context,
+    barrierDismissible: true,
+    barrierLabel: 'Close forward picker',
+    barrierColor: Colors.black54,
+    transitionDuration: duration,
+    pageBuilder: (dialogCtx, _, __) {
+      return _MultiForwardDialog(store: store, count: count);
+    },
+    transitionBuilder: (_, animation, __, child) {
+      final curved = CurvedAnimation(parent: animation, curve: curve);
+      return FadeTransition(
+        opacity: curved,
+        child: ScaleTransition(
+          scale: Tween<double>(begin: 0.95, end: 1.0).animate(curved),
+          child: child,
+        ),
+      );
+    },
+  );
+}
+
+class _MultiForwardDialog extends StatefulWidget {
+  const _MultiForwardDialog({
+    required this.store,
+    required this.count,
+  });
+
+  final ChatStore store;
+  final int count;
+
+  @override
+  State<_MultiForwardDialog> createState() => _MultiForwardDialogState();
+}
+
+class _MultiForwardDialogState extends State<_MultiForwardDialog> {
+  final TextEditingController _search = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.store.palette;
+    final config = widget.store.config;
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final q = _query.trim().toLowerCase();
+    final peers = q.isEmpty
+        ? widget.store.dialogs
+        : widget.store.dialogs
+            .where((d) => d.title.toLowerCase().contains(q))
+            .toList(growable: false);
+
+    return Center(
+      child: Material(
+        type: MaterialType.transparency,
+        child: Focus(
+          autofocus: true,
+          onKeyEvent: (_, event) {
+            if (event is KeyDownEvent &&
+                event.logicalKey == LogicalKeyboardKey.escape) {
+              Navigator.of(context).pop();
+              return KeyEventResult.handled;
+            }
+            return KeyEventResult.ignored;
+          },
+          child: GlassSurface(
+            palette: p,
+            baseColor: p.elevatedBg,
+            surfaceStyle: config.glassSurfaceStyle == GlassSurfaceStyle.solid
+                ? GlassSurfaceStyle.frosted
+                : config.glassSurfaceStyle,
+            outlineStyle: GlassOutlineStyle.glare,
+            borderRadius: BorderRadius.circular(22),
+            width: 360,
+            height: 430,
+            padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Text(
+                        'Forward ${widget.count} messages',
+                        style: TextStyle(
+                          color: p.textPrimary,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          fontFamily: fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                    ),
+                    _HeaderIconButton(
+                      tooltip: 'Close',
+                      icon: 'close',
+                      active: false,
+                      round: true,
+                      palette: p,
+                      onTap: () => Navigator.of(context).pop(),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Container(
+                  height: 36,
+                  padding: const EdgeInsets.symmetric(horizontal: 11),
+                  decoration: BoxDecoration(
+                    color: p.searchBg.withValues(alpha: 0.8),
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                  child: Row(
+                    children: <Widget>[
+                      SolarIcon('search', size: 15, color: p.textSecondary),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: _search,
+                          onChanged: (v) => setState(() => _query = v),
+                          style: TextStyle(
+                            color: p.textPrimary,
+                            fontSize: 13,
+                            fontFamily: fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                          cursorColor: p.accent,
+                          decoration: InputDecoration(
+                            isCollapsed: true,
+                            border: InputBorder.none,
+                            hintText: 'Search chats',
+                            hintStyle: TextStyle(
+                              color: p.textSecondary,
+                              fontSize: 13,
+                              fontFamily: fontFamily,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Expanded(
+                  child: peers.isEmpty
+                      ? Center(
+                          child: Text(
+                            'No matching chats',
+                            style: TextStyle(
+                              color: p.textSecondary,
+                              fontSize: 13,
+                              fontFamily: fontFamily,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                        )
+                      : ListView.builder(
+                          itemCount: peers.length,
+                          itemBuilder: (ctx, idx) {
+                            final d = peers[idx];
+                            return MouseRegion(
+                              cursor: SystemMouseCursors.click,
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: () =>
+                                    Navigator.of(context).pop(d.peerId),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 6,
+                                  ),
+                                  child: Row(
+                                    children: <Widget>[
+                                      PeerAvatar(
+                                        size: 36,
+                                        colorIndex: d.colorIndex,
+                                        initials: d.initials,
+                                        avatarCorners: config.avatarCorners,
+                                        store: widget.store,
+                                        peerId: d.peerId,
+                                        hasAvatar: d.hasAvatar,
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Text(
+                                          d.title,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: p.textPrimary,
+                                            fontSize: 13.5,
+                                            fontWeight: FontWeight.w500,
+                                            fontFamily: fontFamily,
+                                            fontFamilyFallback:
+                                                ExteraTypography.fallbackChain,
+                                          ),
+                                        ),
+                                      ),
+                                      SolarIcon(
+                                        'forward',
+                                        size: 16,
+                                        color: p.textSecondary,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _JoinPeerBottomBar extends StatefulWidget {
+  const _JoinPeerBottomBar({
+    required this.palette,
+    required this.config,
+    required this.isChannel,
+    required this.floating,
+    required this.onJoin,
+  });
+
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final bool isChannel;
+  final bool floating;
+  final VoidCallback onJoin;
+
+  @override
+  State<_JoinPeerBottomBar> createState() => _JoinPeerBottomBarState();
+}
+
+class _JoinPeerBottomBarState extends State<_JoinPeerBottomBar> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final c = widget.config;
+    final fontFamily = ExteraTypography.fontFamily(c.fontMode);
+    final label = widget.isChannel ? 'Join Channel' : 'Join Group';
+
+    final pill = MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onJoin,
+        child: GlassSurface(
+          palette: p,
+          baseColor: p.composerBg,
+          surfaceStyle: c.glassSurfaceStyle,
+          outlineStyle: c.glassOutlineStyle,
+          borderRadius: BorderRadius.circular(widget.floating ? 24 : 0),
+          height: 48,
+          child: Center(
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 120),
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+              decoration: BoxDecoration(
+                color: _hovered
+                    ? p.accent.withValues(alpha: 0.14)
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Text(
+                label.toUpperCase(),
+                style: TextStyle(
+                  color: p.accent,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.5,
+                  fontFamily: fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    if (!widget.floating) {
+      return SelectionContainer.disabled(child: pill);
+    }
+    return SelectionContainer.disabled(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
+        child: pill,
+      ),
+    );
+  }
+}

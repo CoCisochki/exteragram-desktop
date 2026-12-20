@@ -8,6 +8,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_histories.h"
 
 #include "api/api_text_entities.h"
+#ifdef TDESKTOP_WITH_FLUTTER
+#include "api/api_updates.h"
+#include "flutter_bridge/ayu_store.h"
+#endif // TDESKTOP_WITH_FLUTTER
 #include "apiwrap.h"
 #include "base/random.h"
 #include "base/unixtime.h"
@@ -254,7 +258,14 @@ void Histories::readInboxTill(not_null<HistoryItem*> item) {
 }
 
 void Histories::readInboxTill(not_null<History*> history, MsgId tillId) {
+#ifdef TDESKTOP_WITH_FLUTTER
+	readInboxTill(
+		history,
+		tillId,
+		FlutterBridge::AyuHasOneShotRead(history->peer->id.value));
+#else // TDESKTOP_WITH_FLUTTER
 	readInboxTill(history, tillId, false);
+#endif // TDESKTOP_WITH_FLUTTER
 }
 
 void Histories::readInboxTill(
@@ -262,6 +273,13 @@ void Histories::readInboxTill(
 		MsgId tillId,
 		bool force) {
 	Expects(IsServerMsgId(tillId) || (!tillId && !force));
+
+#ifdef TDESKTOP_WITH_FLUTTER
+	if (!force && FlutterBridge::AyuShouldSuppressRead()
+			&& !FlutterBridge::AyuHasOneShotRead(history->peer->id.value)) {
+		return;
+	}
+#endif // TDESKTOP_WITH_FLUTTER
 
 	DEBUG_LOG(("Reading: readInboxTill %1, force %2."
 		).arg(tillId.bare
@@ -669,6 +687,11 @@ void Histories::sendPendingReadInbox(not_null<History*> history) {
 			sendReadRequests();
 		}
 	}
+#ifdef TDESKTOP_WITH_FLUTTER
+	if (const auto st = lookup(history); !st || !st->willReadTill) {
+		FlutterBridge::AyuConsumeOneShotRead(history->peer->id.value);
+	}
+#endif // TDESKTOP_WITH_FLUTTER
 }
 
 void Histories::reportDelivery(not_null<HistoryItem*> item) {
@@ -728,13 +751,24 @@ void Histories::sendReadRequests() {
 	if (_states.empty()) {
 		return;
 	}
+#ifdef TDESKTOP_WITH_FLUTTER
+	const auto suppressRead = FlutterBridge::AyuShouldSuppressRead();
+#endif // TDESKTOP_WITH_FLUTTER
 	const auto now = crl::now();
 	auto next = std::optional<crl::time>();
 	for (auto &[history, state] : _states) {
 		if (!state.willReadTill) {
 			DEBUG_LOG(("Reading: skipping zero till."));
 			continue;
+#ifdef TDESKTOP_WITH_FLUTTER
+		} else if (suppressRead
+			&& !FlutterBridge::AyuHasOneShotRead(history->peer->id.value)) {
+			continue;
+#endif // TDESKTOP_WITH_FLUTTER
 		} else if (state.willReadWhen <= now) {
+#ifdef TDESKTOP_WITH_FLUTTER
+			FlutterBridge::AyuConsumeOneShotRead(history->peer->id.value);
+#endif // TDESKTOP_WITH_FLUTTER
 			DEBUG_LOG(("Reading: sending with till %1."
 				).arg(state.willReadTill.bare));
 			sendReadRequest(history, state);
@@ -1218,6 +1252,25 @@ int Histories::sendPreparedMessage(
 					const MTP::Response &response) {
 				api->applyUpdates(result, randomId);
 				done(result, response);
+#ifdef TDESKTOP_WITH_FLUTTER
+				if (FlutterBridge::AyuShouldReadOnSendReply()) {
+					FlutterBridge::AyuGrantOneShotRead(history->peer->id.value);
+					if (const auto last = history->lastServerMessage()) {
+						readInboxTill(history, last->id, true);
+					} else if (const auto maxId = history->maxMsgId();
+							IsServerMsgId(maxId)) {
+						readInboxTill(history, maxId, true);
+					}
+					if (const auto st = lookup(history);
+							!st || !st->willReadTill) {
+						FlutterBridge::AyuConsumeOneShotRead(
+							history->peer->id.value);
+					}
+				}
+				if (FlutterBridge::AyuShouldGoOfflineAfterSend()) {
+					session->updates().forceOffline();
+				}
+#endif // TDESKTOP_WITH_FLUTTER
 				finish();
 			}).fail([=](
 					const MTP::Error &error,

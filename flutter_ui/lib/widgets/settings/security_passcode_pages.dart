@@ -1,0 +1,1289 @@
+import 'package:flutter/material.dart';
+
+import '../../kit/extera_kit.dart';
+import '../../state/chat_store.dart';
+import '../../state/extera_config.dart';
+import '../../theme/extera_theme.dart';
+import '../extera_m3_controls.dart';
+import '../solar_icon.dart';
+import 'settings_routes.dart';
+
+String _formatUnixDateTime(int unixSeconds) {
+  final dt =
+      DateTime.fromMillisecondsSinceEpoch(unixSeconds * 1000).toLocal();
+  String two(int v) => v.toString().padLeft(2, '0');
+  return '${dt.year}-${two(dt.month)}-${two(dt.day)} '
+      '${two(dt.hour)}:${two(dt.minute)}';
+}
+
+class _InlineBanner extends StatelessWidget {
+  const _InlineBanner({
+    required this.palette,
+    required this.text,
+    this.fontFamily,
+    this.danger = true,
+    this.onDismiss,
+  });
+
+  final ExteraPalette palette;
+  final String text;
+  final String? fontFamily;
+  final bool danger;
+  final VoidCallback? onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final tint = danger ? palette.danger : palette.accent;
+    return Container(
+      margin: const EdgeInsets.fromLTRB(14, 4, 14, 6),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      decoration: BoxDecoration(
+        color: tint.withValues(alpha: 0.13),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.only(top: 1),
+            child: SolarIcon('info', size: 17, color: tint),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(
+                color: tint,
+                fontSize: 13.0,
+                height: 1.32,
+                fontFamily: fontFamily,
+                fontFamilyFallback: ExteraTypography.fallbackChain,
+              ),
+            ),
+          ),
+          if (onDismiss != null) ...<Widget>[
+            const SizedBox(width: 8),
+            MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: onDismiss,
+                child: Padding(
+                  padding: const EdgeInsets.all(2),
+                  child: SolarIcon('close', size: 15, color: tint),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _PasswordField extends StatefulWidget {
+  const _PasswordField({
+    required this.controller,
+    required this.palette,
+    this.labelText,
+    this.hintText,
+    this.fontFamily,
+    this.autofocus = false,
+    this.onChanged,
+    this.onSubmitted,
+  });
+
+  final TextEditingController controller;
+  final ExteraPalette palette;
+  final String? labelText;
+  final String? hintText;
+  final String? fontFamily;
+  final bool autofocus;
+  final ValueChanged<String>? onChanged;
+  final ValueChanged<String>? onSubmitted;
+
+  @override
+  State<_PasswordField> createState() => _PasswordFieldState();
+}
+
+class _PasswordFieldState extends State<_PasswordField> {
+  bool _obscure = true;
+
+  @override
+  Widget build(BuildContext context) {
+    return ExteraTextField(
+      controller: widget.controller,
+      palette: widget.palette,
+      labelText: widget.labelText,
+      hintText: widget.hintText,
+      fontFamily: widget.fontFamily,
+      obscureText: _obscure,
+      autofocus: widget.autofocus,
+      onChanged: widget.onChanged,
+      onSubmitted: widget.onSubmitted,
+      trailing: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => setState(() => _obscure = !_obscure),
+          child: Padding(
+            padding: const EdgeInsets.all(4),
+            child: SolarIcon(
+              _obscure ? 'eye' : 'eye_off',
+              size: 18,
+              color: widget.palette.textSecondary,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+Future<String?> _showSecretPromptDialog(
+  BuildContext context, {
+  required ExteraPalette palette,
+  required ExteraConfig config,
+  required String title,
+  required String message,
+  required String hintText,
+  required String confirmLabel,
+  String? fontFamily,
+}) {
+  return showDialog<String>(
+    context: context,
+    barrierColor: Colors.black54,
+    builder: (ctx) => _SecretPromptDialogBody(
+      palette: palette,
+      config: config,
+      title: title,
+      message: message,
+      hintText: hintText,
+      confirmLabel: confirmLabel,
+      fontFamily: fontFamily,
+    ),
+  );
+}
+
+class _SecretPromptDialogBody extends StatefulWidget {
+  const _SecretPromptDialogBody({
+    required this.palette,
+    required this.config,
+    required this.title,
+    required this.message,
+    required this.hintText,
+    required this.confirmLabel,
+    this.fontFamily,
+  });
+
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final String title;
+  final String message;
+  final String hintText;
+  final String confirmLabel;
+  final String? fontFamily;
+
+  @override
+  State<_SecretPromptDialogBody> createState() =>
+      _SecretPromptDialogBodyState();
+}
+
+class _SecretPromptDialogBodyState extends State<_SecretPromptDialogBody> {
+  final TextEditingController _ctrl = TextEditingController();
+  String? _validationError;
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final value = _ctrl.text;
+    if (value.isEmpty) {
+      setState(() => _validationError = 'This field cannot be empty.');
+      return;
+    }
+    Navigator.of(context).pop(value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    return ExteraDialogShell(
+      palette: p,
+      config: widget.config,
+      title: widget.title,
+      fontFamily: widget.fontFamily,
+      width: 400,
+      maxHeight: 340,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(18, 10, 18, 18),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Text(
+              widget.message,
+              style: TextStyle(
+                color: p.textSecondary,
+                fontSize: 13.2,
+                height: 1.35,
+                fontFamily: widget.fontFamily,
+                fontFamilyFallback: ExteraTypography.fallbackChain,
+              ),
+            ),
+            const SizedBox(height: 12),
+            _PasswordField(
+              controller: _ctrl,
+              palette: p,
+              fontFamily: widget.fontFamily,
+              hintText: widget.hintText,
+              autofocus: true,
+              onChanged: (_) {
+                if (_validationError != null) {
+                  setState(() => _validationError = null);
+                }
+              },
+              onSubmitted: (_) => _submit(),
+            ),
+            if (_validationError != null) ...<Widget>[
+              const SizedBox(height: 8),
+              Text(
+                _validationError!,
+                style: TextStyle(
+                  color: p.danger,
+                  fontSize: 12.2,
+                  fontFamily: widget.fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+            ],
+            const SizedBox(height: 16),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: ExteraTonalButton(
+                    palette: p,
+                    fontFamily: widget.fontFamily,
+                    label: 'Cancel',
+                    onTap: () => Navigator.of(context).pop(),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: ExteraDangerButton(
+                    palette: p,
+                    fontFamily: widget.fontFamily,
+                    label: widget.confirmLabel,
+                    onTap: _submit,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class TwoStepVerificationPage extends StatefulWidget {
+  const TwoStepVerificationPage({
+    super.key,
+    required this.store,
+    required this.palette,
+    required this.config,
+    required this.fontFamily,
+  });
+
+  final ChatStore store;
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final String? fontFamily;
+
+  @override
+  State<TwoStepVerificationPage> createState() =>
+      _TwoStepVerificationPageState();
+}
+
+class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
+  final TextEditingController _currentCtrl = TextEditingController();
+  final TextEditingController _newCtrl = TextEditingController();
+  final TextEditingController _confirmCtrl = TextEditingController();
+  final TextEditingController _hintCtrl = TextEditingController();
+  final TextEditingController _emailCtrl = TextEditingController();
+  final TextEditingController _codeCtrl = TextEditingController();
+
+  int _lastResultSeq = 0;
+  bool _submitting = false;
+  bool _showChangeForm = false;
+  String? _inlineError;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastResultSeq = widget.store.lastCloudPasswordResult?.seq ?? 0;
+    widget.store.addListener(_onStoreChanged);
+    widget.store.loadCloudPassword();
+  }
+
+  @override
+  void didUpdateWidget(covariant TwoStepVerificationPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.store != widget.store) {
+      oldWidget.store.removeListener(_onStoreChanged);
+      _lastResultSeq = widget.store.lastCloudPasswordResult?.seq ?? 0;
+      widget.store.addListener(_onStoreChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.store.removeListener(_onStoreChanged);
+    _currentCtrl.dispose();
+    _newCtrl.dispose();
+    _confirmCtrl.dispose();
+    _hintCtrl.dispose();
+    _emailCtrl.dispose();
+    _codeCtrl.dispose();
+    super.dispose();
+  }
+
+  void _clearForms() {
+    _currentCtrl.clear();
+    _newCtrl.clear();
+    _confirmCtrl.clear();
+    _hintCtrl.clear();
+    _emailCtrl.clear();
+    _codeCtrl.clear();
+  }
+
+  void _onStoreChanged() {
+    if (!mounted) {
+      return;
+    }
+    final res = widget.store.lastCloudPasswordResult;
+    if (res != null && res.seq > _lastResultSeq) {
+      _lastResultSeq = res.seq;
+      _submitting = false;
+      if (res.ok) {
+        _clearForms();
+        _inlineError = null;
+        _showChangeForm = false;
+        switch (res.action) {
+          case 'confirm_email':
+            widget.store.showToast('Recovery email confirmed');
+            break;
+          case 'resend_email':
+            widget.store.showToast('Verification code resent');
+            break;
+          case 'reset':
+            widget.store.showToast('Password reset requested');
+            break;
+          case 'cancel_reset':
+            widget.store.showToast('Password reset cancelled');
+            break;
+          default:
+            widget.store.showToast('Two-step verification updated');
+            break;
+        }
+      } else {
+        _inlineError =
+            res.error.isNotEmpty ? res.error : 'Two-step verification error.';
+      }
+    }
+    setState(() {});
+  }
+
+  void _enablePassword() {
+    final next = _newCtrl.text;
+    final confirm = _confirmCtrl.text;
+    final hint = _hintCtrl.text.trim();
+    final email = _emailCtrl.text.trim();
+
+    if (next.isEmpty) {
+      setState(() => _inlineError = 'Enter a new password.');
+      return;
+    }
+    if (next != confirm) {
+      setState(() => _inlineError = 'Passwords do not match.');
+      return;
+    }
+    if (hint.isNotEmpty && hint == next) {
+      setState(() => _inlineError = 'Hint must differ from the password.');
+      return;
+    }
+
+    setState(() {
+      _submitting = true;
+      _inlineError = null;
+    });
+    widget.store.setCloudPassword(
+      oldPassword: '',
+      newPassword: next,
+      hint: hint,
+      recoveryEmail: email,
+      hasRecoveryEmail: email.isNotEmpty,
+    );
+  }
+
+  void _changePassword() {
+    final current = _currentCtrl.text;
+    final next = _newCtrl.text;
+    final confirm = _confirmCtrl.text;
+    final hint = _hintCtrl.text.trim();
+    final email = _emailCtrl.text.trim();
+
+    if (current.isEmpty) {
+      setState(() => _inlineError = 'Enter your current password.');
+      return;
+    }
+    if (next.isEmpty) {
+      setState(() => _inlineError = 'Enter a new password.');
+      return;
+    }
+    if (next != confirm) {
+      setState(() => _inlineError = 'New passwords do not match.');
+      return;
+    }
+    if (hint.isNotEmpty && hint == next) {
+      setState(() => _inlineError = 'Hint must differ from the password.');
+      return;
+    }
+
+    setState(() {
+      _submitting = true;
+      _inlineError = null;
+    });
+    widget.store.setCloudPassword(
+      oldPassword: current,
+      newPassword: next,
+      hint: hint,
+      recoveryEmail: email,
+      hasRecoveryEmail: email.isNotEmpty,
+    );
+  }
+
+  Future<void> _disablePassword() async {
+    final old = await _showSecretPromptDialog(
+      context,
+      palette: widget.palette,
+      config: widget.config,
+      title: 'Turn Off Password',
+      message:
+          'Enter your current cloud password to disable two-step verification.',
+      hintText: 'Current password',
+      confirmLabel: 'Turn Off',
+      fontFamily: widget.fontFamily,
+    );
+    if (!mounted || old == null) {
+      return;
+    }
+    setState(() {
+      _submitting = true;
+      _inlineError = null;
+    });
+    widget.store.setCloudPassword(oldPassword: old, newPassword: '');
+  }
+
+  Future<void> _requestReset() async {
+    final confirmed = await showExteraConfirmDialog(
+      context,
+      palette: widget.palette,
+      config: widget.config,
+      title: 'Reset Cloud Password',
+      message:
+          'Start a password reset on Telegram? Without a recovery email, Telegram enforces a 7-day waiting period before the password is removed.',
+      confirmLabel: 'Reset Password',
+      cancelLabel: 'Cancel',
+      destructive: true,
+      fontFamily: widget.fontFamily,
+    );
+    if (!mounted || !confirmed) {
+      return;
+    }
+    setState(() {
+      _submitting = true;
+      _inlineError = null;
+    });
+    widget.store.resetCloudPassword(cancel: false);
+  }
+
+  void _cancelReset() {
+    setState(() {
+      _submitting = true;
+      _inlineError = null;
+    });
+    widget.store.resetCloudPassword(cancel: true);
+  }
+
+  void _confirmEmail() {
+    final code = _codeCtrl.text.trim();
+    if (code.isEmpty) {
+      setState(() => _inlineError = 'Enter the email verification code.');
+      return;
+    }
+    setState(() {
+      _submitting = true;
+      _inlineError = null;
+    });
+    widget.store.confirmCloudEmail(code);
+  }
+
+  void _resendEmail() {
+    setState(() {
+      _submitting = true;
+      _inlineError = null;
+    });
+    widget.store.resendCloudEmail();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final cfg = widget.config;
+    final info = widget.store.cloudPassword;
+
+    if (!info.loaded) {
+      return Center(
+        child: ExteraM3Loader(
+          color: p.accent,
+          enabled: cfg.md3Controls,
+        ),
+      );
+    }
+
+    final emailStatus = info.hasRecovery
+        ? 'Configured'
+        : (info.unconfirmedPattern.isNotEmpty ? 'Pending' : 'Not set');
+    final emailSubtitle = info.unconfirmedPattern.isNotEmpty
+        ? 'Awaiting confirmation: ${info.unconfirmedPattern}'
+        : null;
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(0, 66, 0, 24),
+      children: <Widget>[
+        if (_inlineError != null && _inlineError!.isNotEmpty)
+          _InlineBanner(
+            palette: p,
+            fontFamily: widget.fontFamily,
+            text: _inlineError!,
+            onDismiss: () => setState(() => _inlineError = null),
+          ),
+        if (info.unknownAlgorithm) ...<Widget>[
+          ExteraSectionHeader(
+            title: 'Unsupported Algorithm',
+            palette: p,
+            fontFamily: widget.fontFamily,
+          ),
+          ExteraSectionCard(
+            palette: p,
+            radius: cfg.sectionRadius,
+            showDividers: false,
+            children: <Widget>[
+              ExteraSettingsRow(
+                palette: p,
+                fontFamily: widget.fontFamily,
+                icon: 'info',
+                iconColor: p.danger,
+                title: 'Unsupported SRP Algorithm',
+                subtitle:
+                    'This account uses a newer Telegram SRP algorithm that is not supported by this client build. Update the client before changing two-step verification.',
+              ),
+            ],
+          ),
+        ] else ...<Widget>[
+          if (info.pendingResetDate > 0) ...<Widget>[
+            ExteraSectionHeader(
+              title: 'Password Reset Pending',
+              palette: p,
+              fontFamily: widget.fontFamily,
+            ),
+            ExteraSectionCard(
+              palette: p,
+              radius: cfg.sectionRadius,
+              showDividers: false,
+              padding: const EdgeInsets.all(14),
+              children: <Widget>[
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Padding(
+                      padding: const EdgeInsets.only(top: 1),
+                      child: SolarIcon('info', size: 19, color: p.danger),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Cloud password reset is scheduled for '
+                        '${_formatUnixDateTime(info.pendingResetDate)}.',
+                        style: TextStyle(
+                          color: p.textPrimary,
+                          fontSize: 13.6,
+                          height: 1.35,
+                          fontFamily: widget.fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                ExteraTonalButton(
+                  palette: p,
+                  fontFamily: widget.fontFamily,
+                  label: _submitting ? 'Cancelling...' : 'Cancel Password Reset',
+                  icon: 'close',
+                  onTap: _submitting ? null : _cancelReset,
+                ),
+              ],
+            ),
+            ExteraSectionCaption(
+              text:
+                  'Cancel the pending reset if you remember your password or did not request this action.',
+              palette: p,
+              fontFamily: widget.fontFamily,
+            ),
+          ],
+          if (info.unconfirmedPattern.isNotEmpty) ...<Widget>[
+            ExteraSectionHeader(
+              title: 'Verify Recovery Email',
+              palette: p,
+              fontFamily: widget.fontFamily,
+            ),
+            ExteraSectionCard(
+              palette: p,
+              radius: cfg.sectionRadius,
+              showDividers: false,
+              padding: const EdgeInsets.all(14),
+              children: <Widget>[
+                Text(
+                  'Enter the verification code sent to ${info.unconfirmedPattern}.',
+                  style: TextStyle(
+                    color: p.textSecondary,
+                    fontSize: 13.2,
+                    height: 1.35,
+                    fontFamily: widget.fontFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                ExteraTextField(
+                  controller: _codeCtrl,
+                  palette: p,
+                  fontFamily: widget.fontFamily,
+                  labelText: 'Verification Code',
+                  hintText: 'Enter code',
+                  keyboardType: TextInputType.number,
+                  onSubmitted: (_) => _confirmEmail(),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: ExteraPrimaryButton(
+                        palette: p,
+                        fontFamily: widget.fontFamily,
+                        label: _submitting ? 'Confirming...' : 'Confirm Email',
+                        icon: 'check',
+                        onTap: _submitting ? null : _confirmEmail,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: ExteraTonalButton(
+                        palette: p,
+                        fontFamily: widget.fontFamily,
+                        label: 'Resend Code',
+                        onTap: _submitting ? null : _resendEmail,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ],
+          if (!info.hasPassword) ...<Widget>[
+            ExteraSectionHeader(
+              title: 'Set Cloud Password',
+              palette: p,
+              fontFamily: widget.fontFamily,
+            ),
+            ExteraSectionCard(
+              palette: p,
+              radius: cfg.sectionRadius,
+              showDividers: false,
+              padding: const EdgeInsets.all(14),
+              children: <Widget>[
+                _PasswordField(
+                  controller: _newCtrl,
+                  palette: p,
+                  fontFamily: widget.fontFamily,
+                  labelText: 'New Password',
+                  hintText: 'Enter password',
+                ),
+                const SizedBox(height: 10),
+                _PasswordField(
+                  controller: _confirmCtrl,
+                  palette: p,
+                  fontFamily: widget.fontFamily,
+                  labelText: 'Confirm Password',
+                  hintText: 'Re-enter password',
+                ),
+                const SizedBox(height: 10),
+                ExteraTextField(
+                  controller: _hintCtrl,
+                  palette: p,
+                  fontFamily: widget.fontFamily,
+                  labelText: 'Hint (Optional)',
+                  hintText: 'Password hint',
+                ),
+                const SizedBox(height: 10),
+                ExteraTextField(
+                  controller: _emailCtrl,
+                  palette: p,
+                  fontFamily: widget.fontFamily,
+                  labelText: 'Recovery Email (Optional)',
+                  hintText: 'name@example.com',
+                  keyboardType: TextInputType.emailAddress,
+                  onSubmitted: (_) => _enablePassword(),
+                ),
+                const SizedBox(height: 14),
+                ExteraPrimaryButton(
+                  palette: p,
+                  fontFamily: widget.fontFamily,
+                  label: _submitting
+                      ? 'Enabling...'
+                      : 'Enable Two-Step Verification',
+                  icon: 'two_step',
+                  onTap: _submitting ? null : _enablePassword,
+                ),
+              ],
+            ),
+            ExteraSectionCaption(
+              text:
+                  'An additional password will be required when logging in on a new device.',
+              palette: p,
+              fontFamily: widget.fontFamily,
+            ),
+          ] else ...<Widget>[
+            ExteraSectionHeader(
+              title: 'Status',
+              palette: p,
+              fontFamily: widget.fontFamily,
+            ),
+            ExteraSectionCard(
+              palette: p,
+              radius: cfg.sectionRadius,
+              dividerIndent: 58,
+              children: <Widget>[
+                ExteraSettingsRow(
+                  palette: p,
+                  fontFamily: widget.fontFamily,
+                  icon: 'two_step',
+                  iconColor: p.accent,
+                  title: 'Two-Step Verification',
+                  trailingText: 'Enabled',
+                ),
+                ExteraSettingsRow(
+                  palette: p,
+                  fontFamily: widget.fontFamily,
+                  icon: 'info',
+                  title: 'Hint',
+                  trailingText: info.hint.isNotEmpty ? info.hint : 'None',
+                ),
+                ExteraSettingsRow(
+                  palette: p,
+                  fontFamily: widget.fontFamily,
+                  icon: 'settings_account',
+                  title: 'Recovery Email',
+                  subtitle: emailSubtitle,
+                  trailingText: emailStatus,
+                ),
+              ],
+            ),
+            ExteraSectionHeader(
+              title: 'Change Password',
+              palette: p,
+              fontFamily: widget.fontFamily,
+            ),
+            ExteraSectionCard(
+              palette: p,
+              radius: cfg.sectionRadius,
+              showDividers: _showChangeForm,
+              dividerIndent: 16,
+              children: <Widget>[
+                ExteraSettingsRow(
+                  palette: p,
+                  fontFamily: widget.fontFamily,
+                  icon: 'two_step',
+                  title: 'Change Password',
+                  subtitle: _showChangeForm
+                      ? 'Collapse form'
+                      : 'Update cloud password, hint, or recovery email',
+                  trailingText: _showChangeForm ? 'Hide' : 'Edit',
+                  onTap: () => setState(() {
+                    _showChangeForm = !_showChangeForm;
+                    _inlineError = null;
+                  }),
+                ),
+                if (_showChangeForm)
+                  Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        _PasswordField(
+                          controller: _currentCtrl,
+                          palette: p,
+                          fontFamily: widget.fontFamily,
+                          labelText: 'Current Password',
+                          hintText: 'Enter current password',
+                        ),
+                        const SizedBox(height: 10),
+                        _PasswordField(
+                          controller: _newCtrl,
+                          palette: p,
+                          fontFamily: widget.fontFamily,
+                          labelText: 'New Password',
+                          hintText: 'Enter new password',
+                        ),
+                        const SizedBox(height: 10),
+                        _PasswordField(
+                          controller: _confirmCtrl,
+                          palette: p,
+                          fontFamily: widget.fontFamily,
+                          labelText: 'Confirm Password',
+                          hintText: 'Re-enter new password',
+                        ),
+                        const SizedBox(height: 10),
+                        ExteraTextField(
+                          controller: _hintCtrl,
+                          palette: p,
+                          fontFamily: widget.fontFamily,
+                          labelText: 'Hint (Optional)',
+                          hintText: info.hint.isNotEmpty
+                              ? info.hint
+                              : 'Password hint',
+                        ),
+                        const SizedBox(height: 10),
+                        ExteraTextField(
+                          controller: _emailCtrl,
+                          palette: p,
+                          fontFamily: widget.fontFamily,
+                          labelText: 'Recovery Email (Optional)',
+                          hintText: 'Leave empty to keep current',
+                          keyboardType: TextInputType.emailAddress,
+                          onSubmitted: (_) => _changePassword(),
+                        ),
+                        const SizedBox(height: 14),
+                        ExteraPrimaryButton(
+                          palette: p,
+                          fontFamily: widget.fontFamily,
+                          label: _submitting ? 'Updating...' : 'Save Password',
+                          icon: 'check',
+                          onTap: _submitting ? null : _changePassword,
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+            ExteraSectionHeader(
+              title: 'Disable or Reset',
+              palette: p,
+              fontFamily: widget.fontFamily,
+            ),
+            ExteraSectionCard(
+              palette: p,
+              radius: cfg.sectionRadius,
+              dividerIndent: 58,
+              children: <Widget>[
+                ExteraDestructiveRow(
+                  palette: p,
+                  fontFamily: widget.fontFamily,
+                  icon: 'close',
+                  title: 'Disable Password',
+                  subtitle: 'Turn off two-step verification with current password',
+                  onTap: () {
+                    if (!_submitting) {
+                      _disablePassword();
+                    }
+                  },
+                ),
+                if (info.pendingResetDate <= 0)
+                  ExteraDestructiveRow(
+                    palette: p,
+                    fontFamily: widget.fontFamily,
+                    icon: 'info',
+                    title: 'Forgot Password? Reset',
+                    subtitle: 'Request a Telegram cloud password reset',
+                    onTap: () {
+                      if (!_submitting) {
+                        _requestReset();
+                      }
+                    },
+                  ),
+              ],
+            ),
+            ExteraSectionCaption(
+              text:
+                  'Resetting a forgotten password without a recovery email requires waiting 7 days.',
+              palette: p,
+              fontFamily: widget.fontFamily,
+            ),
+          ],
+        ],
+      ],
+    );
+  }
+}
+
+class PasscodeLockPage extends StatefulWidget {
+  const PasscodeLockPage({
+    super.key,
+    required this.store,
+    required this.palette,
+    required this.config,
+    required this.fontFamily,
+  });
+
+  final ChatStore store;
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final String? fontFamily;
+
+  @override
+  State<PasscodeLockPage> createState() => _PasscodeLockPageState();
+}
+
+class _PasscodeLockPageState extends State<PasscodeLockPage> {
+  final TextEditingController _currentCtrl = TextEditingController();
+  final TextEditingController _newCtrl = TextEditingController();
+  final TextEditingController _confirmCtrl = TextEditingController();
+
+  int _lastResultSeq = 0;
+  bool _submitting = false;
+  String? _inlineError;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastResultSeq = widget.store.lastPasscodeResult?.seq ?? 0;
+    widget.store.addListener(_onStoreChanged);
+    widget.store.loadPasscodeState();
+  }
+
+  @override
+  void didUpdateWidget(covariant PasscodeLockPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.store != widget.store) {
+      oldWidget.store.removeListener(_onStoreChanged);
+      _lastResultSeq = widget.store.lastPasscodeResult?.seq ?? 0;
+      widget.store.addListener(_onStoreChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.store.removeListener(_onStoreChanged);
+    _currentCtrl.dispose();
+    _newCtrl.dispose();
+    _confirmCtrl.dispose();
+    super.dispose();
+  }
+
+  void _clearForms() {
+    _currentCtrl.clear();
+    _newCtrl.clear();
+    _confirmCtrl.clear();
+  }
+
+  void _onStoreChanged() {
+    if (!mounted) {
+      return;
+    }
+    final res = widget.store.lastPasscodeResult;
+    if (res != null && res.seq > _lastResultSeq) {
+      _lastResultSeq = res.seq;
+      _submitting = false;
+      if (res.ok) {
+        _clearForms();
+        _inlineError = null;
+        if (res.action != 'unlock' && res.action != 'lock') {
+          widget.store.showToast(
+            widget.store.passcodeState.hasPasscode
+                ? 'Passcode updated'
+                : 'Passcode disabled',
+          );
+        }
+      } else if (res.action != 'unlock') {
+        _inlineError =
+            res.error.isNotEmpty ? res.error : 'Passcode update failed.';
+      }
+    }
+    setState(() {});
+  }
+
+  void _enablePasscode() {
+    final code = _newCtrl.text;
+    final confirm = _confirmCtrl.text;
+    if (code.isEmpty) {
+      setState(() => _inlineError = 'Enter a passcode.');
+      return;
+    }
+    if (code != confirm) {
+      setState(() => _inlineError = 'Passcodes do not match.');
+      return;
+    }
+    setState(() {
+      _submitting = true;
+      _inlineError = null;
+    });
+    widget.store.setLocalPasscode('', code);
+  }
+
+  void _changePasscode() {
+    final old = _currentCtrl.text;
+    final next = _newCtrl.text;
+    final confirm = _confirmCtrl.text;
+    if (old.isEmpty) {
+      setState(() => _inlineError = 'Enter your current passcode.');
+      return;
+    }
+    if (next.isEmpty) {
+      setState(() => _inlineError = 'Enter a new passcode.');
+      return;
+    }
+    if (next != confirm) {
+      setState(() => _inlineError = 'New passcodes do not match.');
+      return;
+    }
+    setState(() {
+      _submitting = true;
+      _inlineError = null;
+    });
+    widget.store.setLocalPasscode(old, next);
+  }
+
+  Future<void> _disablePasscode() async {
+    final old = await _showSecretPromptDialog(
+      context,
+      palette: widget.palette,
+      config: widget.config,
+      title: 'Disable Passcode',
+      message: 'Enter your current local passcode to remove the lock screen.',
+      hintText: 'Current passcode',
+      confirmLabel: 'Disable Passcode',
+      fontFamily: widget.fontFamily,
+    );
+    if (!mounted || old == null) {
+      return;
+    }
+    setState(() {
+      _submitting = true;
+      _inlineError = null;
+    });
+    widget.store.setLocalPasscode(old, '');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final cfg = widget.config;
+    final passcode = widget.store.passcodeState;
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(0, 66, 0, 24),
+      children: <Widget>[
+        if (_inlineError != null && _inlineError!.isNotEmpty)
+          _InlineBanner(
+            palette: p,
+            fontFamily: widget.fontFamily,
+            text: _inlineError!,
+            onDismiss: () => setState(() => _inlineError = null),
+          ),
+        if (!passcode.hasPasscode) ...<Widget>[
+          ExteraSectionHeader(
+            title: 'Enable Local Passcode',
+            palette: p,
+            fontFamily: widget.fontFamily,
+          ),
+          ExteraSectionCard(
+            palette: p,
+            radius: cfg.sectionRadius,
+            showDividers: false,
+            padding: const EdgeInsets.all(14),
+            children: <Widget>[
+              _PasswordField(
+                controller: _newCtrl,
+                palette: p,
+                fontFamily: widget.fontFamily,
+                labelText: 'New Passcode',
+                hintText: 'Enter passcode',
+              ),
+              const SizedBox(height: 10),
+              _PasswordField(
+                controller: _confirmCtrl,
+                palette: p,
+                fontFamily: widget.fontFamily,
+                labelText: 'Confirm Passcode',
+                hintText: 'Re-enter passcode',
+                onSubmitted: (_) => _enablePasscode(),
+              ),
+              const SizedBox(height: 14),
+              ExteraPrimaryButton(
+                palette: p,
+                fontFamily: widget.fontFamily,
+                label: _submitting ? 'Enabling...' : 'Enable Passcode',
+                icon: 'privacy',
+                onTap: _submitting ? null : _enablePasscode,
+              ),
+            ],
+          ),
+          ExteraSectionCaption(
+            text:
+                'Local passcode encrypts local session access on this device. If you forget it, you must log out and sign in again.',
+            palette: p,
+            fontFamily: widget.fontFamily,
+          ),
+        ] else ...<Widget>[
+          ExteraSectionHeader(
+            title: 'Status',
+            palette: p,
+            fontFamily: widget.fontFamily,
+          ),
+          ExteraSectionCard(
+            palette: p,
+            radius: cfg.sectionRadius,
+            showDividers: false,
+            padding: const EdgeInsets.all(14),
+            children: <Widget>[
+              Row(
+                children: <Widget>[
+                  ExteraIconBadge(
+                    icon: 'privacy',
+                    color: p.accent,
+                    palette: p,
+                    style: cfg.settingsIconStyle,
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          'Passcode Lock is enabled',
+                          style: TextStyle(
+                            color: p.textPrimary,
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w500,
+                            fontFamily: widget.fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Local data is protected on this device.',
+                          style: TextStyle(
+                            color: p.textSecondary,
+                            fontSize: 12.5,
+                            fontFamily: widget.fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              ExteraPrimaryButton(
+                palette: p,
+                fontFamily: widget.fontFamily,
+                label: 'Lock Now',
+                icon: 'privacy',
+                onTap: () => widget.store.lockPasscode(),
+              ),
+            ],
+          ),
+          ExteraSectionHeader(
+            title: 'Change Passcode',
+            palette: p,
+            fontFamily: widget.fontFamily,
+          ),
+          ExteraSectionCard(
+            palette: p,
+            radius: cfg.sectionRadius,
+            showDividers: false,
+            padding: const EdgeInsets.all(14),
+            children: <Widget>[
+              _PasswordField(
+                controller: _currentCtrl,
+                palette: p,
+                fontFamily: widget.fontFamily,
+                labelText: 'Current Passcode',
+                hintText: 'Enter current passcode',
+              ),
+              const SizedBox(height: 10),
+              _PasswordField(
+                controller: _newCtrl,
+                palette: p,
+                fontFamily: widget.fontFamily,
+                labelText: 'New Passcode',
+                hintText: 'Enter new passcode',
+              ),
+              const SizedBox(height: 10),
+              _PasswordField(
+                controller: _confirmCtrl,
+                palette: p,
+                fontFamily: widget.fontFamily,
+                labelText: 'Confirm Passcode',
+                hintText: 'Re-enter new passcode',
+                onSubmitted: (_) => _changePasscode(),
+              ),
+              const SizedBox(height: 14),
+              ExteraTonalButton(
+                palette: p,
+                fontFamily: widget.fontFamily,
+                label: _submitting ? 'Updating...' : 'Change Passcode',
+                icon: 'check',
+                onTap: _submitting ? null : _changePasscode,
+              ),
+            ],
+          ),
+          ExteraSectionHeader(
+            title: 'Disable Passcode',
+            palette: p,
+            fontFamily: widget.fontFamily,
+          ),
+          ExteraSectionCard(
+            palette: p,
+            radius: cfg.sectionRadius,
+            showDividers: false,
+            padding: const EdgeInsets.all(14),
+            children: <Widget>[
+              ExteraDangerButton(
+                palette: p,
+                fontFamily: widget.fontFamily,
+                label: 'Disable Passcode',
+                icon: 'close',
+                onTap: _submitting ? null : _disablePasscode,
+              ),
+            ],
+          ),
+          ExteraSectionCaption(
+            text:
+                'Removing the local passcode disables the lock screen on this device.',
+            palette: p,
+            fontFamily: widget.fontFamily,
+          ),
+        ],
+      ],
+    );
+  }
+}

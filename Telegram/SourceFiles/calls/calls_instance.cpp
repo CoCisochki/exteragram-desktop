@@ -41,6 +41,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "mtproto/mtproto_config.h"
 #include "mtproto/mtproto_dh_utils.h"
 #include "platform/platform_specific.h"
+#include "settings.h"
 #include "ui/boxes/confirm_box.h"
 
 #include <tgcalls/VideoCaptureInterface.h>
@@ -329,6 +330,22 @@ void Instance::startOrJoinGroupCall(
 	confirmLeaveCurrent(show, peer, args, start);
 }
 
+void Instance::startOrJoinGroupCallHeadless(not_null<PeerData*> peer) {
+	if (inGroupCall() && currentGroupCall()->peer() == peer) {
+		return;
+	}
+	destroyCurrentCall();
+	const auto existing = peer->groupCall();
+	Group::JoinInfo info{
+		.peer = peer,
+		.joinAs = peer->session().user(),
+		.rtmp = (existing != nullptr) && existing->rtmp(),
+	};
+	createGroupCall(
+		std::move(info),
+		existing ? existing->input() : MTP_inputGroupCall({}, {}));
+}
+
 void Instance::startOrJoinConferenceCall(StartConferenceInfo args) {
 	Expects(args.call || args.show);
 
@@ -353,9 +370,11 @@ void Instance::startOrJoinConferenceCall(StartConferenceInfo args) {
 	}, raw->lifetime());
 
 	if (args.call) {
-		_currentGroupCallPanel = std::make_unique<Group::Panel>(
-			raw,
-			migrationInfo);
+		if (!cNewUiMode()) {
+			_currentGroupCallPanel = std::make_unique<Group::Panel>(
+				raw,
+				migrationInfo);
+		}
 		_currentGroupCall = std::move(call);
 		_currentGroupCallChanges.fire_copy(raw);
 		finishConferenceInvitations(args);
@@ -379,9 +398,11 @@ void Instance::startedConferenceReady(
 	const auto migrationInfo = _currentCallPanel
 		? _currentCallPanel->migrationInfo()
 		: ConferencePanelMigration();
-	_currentGroupCallPanel = std::make_unique<Group::Panel>(
-		call,
-		migrationInfo);
+	if (!cNewUiMode()) {
+		_currentGroupCallPanel = std::make_unique<Group::Panel>(
+			call,
+			migrationInfo);
+	}
 	_currentGroupCall = std::move(_startingGroupCall);
 	_currentGroupCallChanges.fire_copy(call);
 	const auto real = call->sharedCall().get();
@@ -392,7 +413,9 @@ void Instance::startedConferenceReady(
 }
 
 void Instance::finishConferenceInvitations(const StartConferenceInfo &args) {
-	Expects(_currentGroupCallPanel != nullptr);
+	if (!_currentGroupCallPanel) {
+		return;
+	}
 
 	if (!args.invite.empty()) {
 		_currentGroupCallPanel->migrationInviteUsers(std::move(args.invite));
@@ -481,12 +504,14 @@ void Instance::playSoundOnce(const QString &key) {
 
 void Instance::destroyCall(not_null<Call*> call) {
 	if (_currentCall.get() == call) {
-		const auto groupCallWindow = _currentGroupCallPanel
-			? _currentGroupCallPanel->window().get()
-			: nullptr;
-		const auto reused = (_currentCallPanel->window() == groupCallWindow);
-		_currentCallPanel->closeBeforeDestroy(reused);
-		_currentCallPanel = nullptr;
+		if (_currentCallPanel) {
+			const auto groupCallWindow = _currentGroupCallPanel
+				? _currentGroupCallPanel->window().get()
+				: nullptr;
+			const auto reused = (_currentCallPanel->window() == groupCallWindow);
+			_currentCallPanel->closeBeforeDestroy(reused);
+			_currentCallPanel = nullptr;
+		}
 
 		auto taken = base::take(_currentCall);
 		_currentCallChanges.fire(nullptr);
@@ -530,18 +555,24 @@ void Instance::createCall(
 			destroyCall(_currentCall.get());
 		}
 		if (_currentCall) {
-			_currentCallPanel->replaceCall(raw);
+			if (_currentCallPanel) {
+				_currentCallPanel->replaceCall(raw);
+			}
 			std::swap(_currentCall, call);
 			call->hangup();
 		} else {
-			_currentCallPanel = std::make_unique<Panel>(raw);
+			if (!cNewUiMode()) {
+				_currentCallPanel = std::make_unique<Panel>(raw);
+			}
 			_currentCall = std::move(call);
 		}
 		if (raw->state() == Call::State::WaitingUserConfirmation) {
-			_currentCallPanel->startOutgoingRequests(
-			) | rpl::on_next([=](bool video) {
-				repeater.callback(video, true, repeater);
-			}, raw->lifetime());
+			if (_currentCallPanel) {
+				_currentCallPanel->startOutgoingRequests(
+				) | rpl::on_next([=](bool video) {
+					repeater.callback(video, true, repeater);
+				}, raw->lifetime());
+			}
 		} else {
 			refreshServerConfig(&user->session());
 			refreshDhConfig();
@@ -553,8 +584,10 @@ void Instance::createCall(
 
 void Instance::destroyGroupCall(not_null<GroupCall*> call) {
 	if (_currentGroupCall.get() == call) {
-		_currentGroupCallPanel->closeBeforeDestroy();
-		_currentGroupCallPanel = nullptr;
+		if (_currentGroupCallPanel) {
+			_currentGroupCallPanel->closeBeforeDestroy();
+			_currentGroupCallPanel = nullptr;
+		}
 
 		auto taken = base::take(_currentGroupCall);
 		_currentGroupCallChanges.fire(nullptr);
@@ -585,7 +618,9 @@ void Instance::createGroupCall(
 		destroyGroupCall(raw);
 	}, raw->lifetime());
 
-	_currentGroupCallPanel = std::make_unique<Group::Panel>(raw);
+	if (!cNewUiMode()) {
+		_currentGroupCallPanel = std::make_unique<Group::Panel>(raw);
+	}
 	_currentGroupCall = std::move(call);
 	_currentGroupCallChanges.fire_copy(raw);
 }
@@ -859,13 +894,13 @@ void Instance::handleUpdate(
 }
 
 void Instance::showInfoPanel(not_null<Call*> call) {
-	if (_currentCall.get() == call) {
+	if (_currentCall.get() == call && _currentCallPanel) {
 		_currentCallPanel->showAndActivate();
 	}
 }
 
 void Instance::showInfoPanel(not_null<GroupCall*> call) {
-	if (_currentGroupCall.get() == call) {
+	if (_currentGroupCall.get() == call && _currentGroupCallPanel) {
 		_currentGroupCallPanel->showAndActivate();
 	}
 }
@@ -1103,10 +1138,12 @@ void Instance::destroyCurrentCall(
 
 bool Instance::hasVisiblePanel(Main::Session *session) const {
 	if (inCall()) {
-		return _currentCallPanel->isVisible()
+		return _currentCallPanel
+			&& _currentCallPanel->isVisible()
 			&& (!session || (&_currentCall->user()->session() == session));
 	} else if (inGroupCall()) {
-		return _currentGroupCallPanel->isVisible()
+		return _currentGroupCallPanel
+			&& _currentGroupCallPanel->isVisible()
 			&& (!session || (&_currentGroupCall->peer()->session() == session));
 	}
 	return false;
@@ -1114,10 +1151,12 @@ bool Instance::hasVisiblePanel(Main::Session *session) const {
 
 bool Instance::hasActivePanel(Main::Session *session) const {
 	if (inCall()) {
-		return _currentCallPanel->isActive()
+		return _currentCallPanel
+			&& _currentCallPanel->isActive()
 			&& (!session || (&_currentCall->user()->session() == session));
 	} else if (inGroupCall()) {
-		return _currentGroupCallPanel->isActive()
+		return _currentGroupCallPanel
+			&& _currentGroupCallPanel->isActive()
 			&& (!session || (&_currentGroupCall->peer()->session() == session));
 	}
 	return false;
@@ -1125,13 +1164,17 @@ bool Instance::hasActivePanel(Main::Session *session) const {
 
 bool Instance::activateCurrentCall(const QString &joinHash) {
 	if (inCall()) {
-		_currentCallPanel->showAndActivate();
+		if (_currentCallPanel) {
+			_currentCallPanel->showAndActivate();
+		}
 		return true;
 	} else if (inGroupCall()) {
 		if (!joinHash.isEmpty()) {
 			_currentGroupCall->rejoinWithHash(joinHash);
 		}
-		_currentGroupCallPanel->showAndActivate();
+		if (_currentGroupCallPanel) {
+			_currentGroupCallPanel->showAndActivate();
+		}
 		return true;
 	}
 	return false;
@@ -1141,17 +1184,19 @@ bool Instance::activateUnconfirmedCall(not_null<UserData*> user) {
 	if (_currentCall
 		&& _currentCall->user() == user
 		&& _currentCall->state() == Call::State::WaitingUserConfirmation) {
-		_currentCallPanel->showAndActivate();
+		if (_currentCallPanel) {
+			_currentCallPanel->showAndActivate();
+		}
 		return true;
 	}
 	return false;
 }
 
 bool Instance::minimizeCurrentActiveCall() {
-	if (inCall() && _currentCallPanel->isActive()) {
+	if (inCall() && _currentCallPanel && _currentCallPanel->isActive()) {
 		_currentCallPanel->minimize();
 		return true;
-	} else if (inGroupCall() && _currentGroupCallPanel->isActive()) {
+	} else if (inGroupCall() && _currentGroupCallPanel && _currentGroupCallPanel->isActive()) {
 		_currentGroupCallPanel->minimize();
 		return true;
 	}
@@ -1159,10 +1204,10 @@ bool Instance::minimizeCurrentActiveCall() {
 }
 
 bool Instance::toggleFullScreenCurrentActiveCall() {
-	if (inCall() && _currentCallPanel->isActive()) {
+	if (inCall() && _currentCallPanel && _currentCallPanel->isActive()) {
 		_currentCallPanel->toggleFullScreen();
 		return true;
-	} else if (inGroupCall() && _currentGroupCallPanel->isActive()) {
+	} else if (inGroupCall() && _currentGroupCallPanel && _currentGroupCallPanel->isActive()) {
 		_currentGroupCallPanel->toggleFullScreen();
 		return true;
 	}
@@ -1170,7 +1215,7 @@ bool Instance::toggleFullScreenCurrentActiveCall() {
 }
 
 bool Instance::closeCurrentActiveCall() {
-	if (inGroupCall() && _currentGroupCallPanel->isActive()) {
+	if (inGroupCall() && _currentGroupCallPanel && _currentGroupCallPanel->isActive()) {
 		_currentGroupCallPanel->close();
 		return true;
 	}
@@ -1441,11 +1486,15 @@ void Instance::showConferenceInvite(
 			destroyCall(_currentCall.get());
 		}
 		if (_currentCall) {
-			_currentCallPanel->replaceCall(raw);
+			if (_currentCallPanel) {
+				_currentCallPanel->replaceCall(raw);
+			}
 			std::swap(_currentCall, call);
 			call->hangup();
 		} else {
-			_currentCallPanel = std::make_unique<Panel>(raw);
+			if (!cNewUiMode()) {
+				_currentCallPanel = std::make_unique<Panel>(raw);
+			}
 			_currentCall = std::move(call);
 		}
 		_currentCallChanges.fire_copy(raw);

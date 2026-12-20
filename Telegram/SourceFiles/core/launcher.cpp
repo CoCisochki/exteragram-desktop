@@ -594,6 +594,10 @@ void Launcher::processArguments() {
 	auto parseMap = std::map<QByteArray, KeyFormat> {
 		{ "-debug"          , KeyFormat::NoValues },
 		{ "-testagent"      , KeyFormat::NoValues },
+		{ "-new-ui"         , KeyFormat::NoValues },
+		{ "--new-ui"        , KeyFormat::NoValues },
+		{ "-legacy-ui"      , KeyFormat::NoValues },
+		{ "--legacy-ui"     , KeyFormat::NoValues },
 		{ Platform::kUntranslocatedArgument, KeyFormat::NoValues },
 		{ "-key"            , KeyFormat::OneValue },
 		{ "-autostart"      , KeyFormat::NoValues },
@@ -639,6 +643,11 @@ void Launcher::processArguments() {
 	static const auto RegExp = QRegularExpression("[^a-z0-9\\-_]");
 	gTestAgent = parseResult.contains("-testagent");
 	gDebugMode = parseResult.contains("-debug") || gTestAgent;
+	if (parseResult.contains("-legacy-ui") || parseResult.contains("--legacy-ui")) {
+		gNewUiMode = false;
+	} else if (parseResult.contains("-new-ui") || parseResult.contains("--new-ui")) {
+		gNewUiMode = true;
+	}
 	gKeyFile = parseResult
 		.value("-key", {})
 		.join(QString())

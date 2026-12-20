@@ -1,0 +1,2677 @@
+class SessionState {
+  const SessionState({
+    required this.authorized,
+    required this.connectionState,
+    required this.selfId,
+    required this.selfName,
+    this.selfFirstName = '',
+    this.selfLastName = '',
+    required this.selfUsername,
+    required this.selfPhone,
+    this.selfBio = '',
+    required this.selfColorIndex,
+    this.selfIsPremium = false,
+    this.bioLimit = 70,
+  });
+
+  const SessionState.initial()
+      : authorized = false,
+        connectionState = 'unauthorized',
+        selfId = 0,
+        selfName = '',
+        selfFirstName = '',
+        selfLastName = '',
+        selfUsername = '',
+        selfPhone = '',
+        selfBio = '',
+        selfColorIndex = 0,
+        selfIsPremium = false,
+        bioLimit = 70;
+
+  factory SessionState.fromJson(Map<String, dynamic> json) {
+    final isPrem = json['selfIsPremium'] as bool? ?? false;
+    return SessionState(
+      authorized: json['authorized'] as bool? ?? false,
+      connectionState: json['connectionState'] as String? ?? 'unauthorized',
+      selfId: int.tryParse(json['selfId'] as String? ?? '0') ?? 0,
+      selfName: json['selfName'] as String? ?? '',
+      selfFirstName: json['selfFirstName'] as String? ?? '',
+      selfLastName: json['selfLastName'] as String? ?? '',
+      selfUsername: json['selfUsername'] as String? ?? '',
+      selfPhone: json['selfPhone'] as String? ?? '',
+      selfBio: json['selfBio'] as String? ?? '',
+      selfColorIndex: json['selfColorIndex'] as int? ?? 0,
+      selfIsPremium: isPrem,
+      bioLimit: json['bioLimit'] as int? ?? (isPrem ? 140 : 70),
+    );
+  }
+
+  final bool authorized;
+  final String connectionState;
+  final int selfId;
+  final String selfName;
+  final String selfFirstName;
+  final String selfLastName;
+  final String selfUsername;
+  final String selfPhone;
+  final String selfBio;
+  final int selfColorIndex;
+  final bool selfIsPremium;
+  final int bioLimit;
+}
+
+class FolderItem {
+  const FolderItem({
+    required this.kind,
+    required this.filterId,
+    required this.title,
+    required this.icon,
+    required this.unreadCount,
+    required this.unmutedUnreadCount,
+    required this.mutedUnreadCount,
+  });
+
+  factory FolderItem.fromJson(Map<String, dynamic> json) {
+    return FolderItem(
+      kind: json['kind'] as int? ?? 0,
+      filterId: json['filterId'] as int? ?? 0,
+      title: json['title'] as String? ?? '',
+      icon: json['icon'] as String? ?? 'folder',
+      unreadCount: json['unreadCount'] as int? ?? 0,
+      unmutedUnreadCount: json['unmutedUnreadCount'] as int? ?? 0,
+      mutedUnreadCount: json['mutedUnreadCount'] as int? ?? 0,
+    );
+  }
+
+  final int kind;
+  final int filterId;
+  final String title;
+  final String icon;
+  final int unreadCount;
+  final int unmutedUnreadCount;
+  final int mutedUnreadCount;
+}
+
+class DialogItem {
+  const DialogItem({
+    required this.peerId,
+    required this.title,
+    required this.peerKind,
+    required this.isVerified,
+    required this.colorIndex,
+    required this.initials,
+    required this.hasAvatar,
+    required this.isPinned,
+    required this.isMuted,
+    required this.unreadCount,
+    required this.unreadMentions,
+    required this.lastDate,
+    required this.lastOut,
+    required this.lastRead,
+    required this.lastPreview,
+    required this.lastSenderId,
+    required this.lastSenderName,
+    required this.lastSenderColorIndex,
+    required this.lastSenderHasAvatar,
+    this.isOnline = false,
+    this.typingText = '',
+    this.isForum = false,
+    this.emojiStatusDocId = 0,
+  });
+
+  factory DialogItem.fromJson(Map<String, dynamic> json) {
+    return DialogItem(
+      peerId: int.tryParse(json['peerId'] as String? ?? '0') ?? 0,
+      title: json['title'] as String? ?? '',
+      peerKind: json['peerKind'] as String? ?? 'user',
+      isVerified: json['isVerified'] as bool? ?? false,
+      colorIndex: json['colorIndex'] as int? ?? 0,
+      initials: json['initials'] as String? ?? '?',
+      hasAvatar: json['hasAvatar'] as bool? ?? false,
+      isPinned: json['isPinned'] as bool? ?? false,
+      isMuted: json['isMuted'] as bool? ?? false,
+      unreadCount: json['unreadCount'] as int? ?? 0,
+      unreadMentions: json['unreadMentions'] as int? ?? 0,
+      lastDate: json['lastDate'] as int? ?? 0,
+      lastOut: json['lastOut'] as bool? ?? false,
+      lastRead: json['lastRead'] as bool? ?? true,
+      lastPreview: json['lastPreview'] as String? ?? '',
+      lastSenderId: int.tryParse(json['lastSenderId'] as String? ?? '0') ?? 0,
+      lastSenderName: json['lastSenderName'] as String? ?? '',
+      lastSenderColorIndex: json['lastSenderColorIndex'] as int? ?? 0,
+      lastSenderHasAvatar: json['lastSenderHasAvatar'] as bool? ?? false,
+      isOnline: json['isOnline'] as bool? ?? false,
+      typingText: json['typingText'] as String? ?? '',
+      isForum: json['isForum'] as bool? ?? false,
+      emojiStatusDocId:
+          int.tryParse(json['emojiStatusDocId'] as String? ?? '0') ?? 0,
+    );
+  }
+
+  final int peerId;
+  final String title;
+  final String peerKind;
+  final bool isVerified;
+  final int colorIndex;
+  final String initials;
+  final bool hasAvatar;
+  final bool isPinned;
+  final bool isMuted;
+  final int unreadCount;
+  final int unreadMentions;
+  final int lastDate;
+  final bool lastOut;
+  final bool lastRead;
+  final String lastPreview;
+  final int lastSenderId;
+  final String lastSenderName;
+  final int lastSenderColorIndex;
+  final bool lastSenderHasAvatar;
+  final bool isOnline;
+  final String typingText;
+  final bool isForum;
+  final int emojiStatusDocId;
+}
+
+class MessageEntity {
+  const MessageEntity({
+    required this.type,
+    required this.offset,
+    required this.length,
+    required this.data,
+  });
+
+  factory MessageEntity.fromJson(Map<String, dynamic> json) {
+    return MessageEntity(
+      type: json['type'] as String? ?? '',
+      offset: json['offset'] as int? ?? 0,
+      length: json['length'] as int? ?? 0,
+      data: json['data'] as String? ?? '',
+    );
+  }
+
+  final String type;
+  final int offset;
+  final int length;
+  final String data;
+}
+
+class MessageReaction {
+  const MessageReaction({
+    required this.emoji,
+    required this.customId,
+    required this.count,
+    required this.chosen,
+  });
+
+  factory MessageReaction.fromJson(Map<String, dynamic> json) {
+    return MessageReaction(
+      emoji: json['emoji'] as String? ?? '',
+      customId: int.tryParse(json['customId'] as String? ?? '0') ?? 0,
+      count: json['count'] as int? ?? 0,
+      chosen: json['chosen'] as bool? ?? false,
+    );
+  }
+
+  final String emoji;
+  final int customId;
+  final int count;
+  final bool chosen;
+}
+
+class ChatMessage {
+  const ChatMessage({
+    required this.msgId,
+    required this.peerId,
+    required this.fromId,
+    this.viaBotId = 0,
+    required this.fromName,
+    required this.fromColorIndex,
+    required this.fromHasAvatar,
+    required this.date,
+    required this.editDate,
+    required this.isOut,
+    required this.isRead,
+    required this.isService,
+    required this.text,
+    required this.entities,
+    required this.replyToMsgId,
+    required this.replyToAuthor,
+    required this.replyToPreview,
+    required this.replyHasPhoto,
+    required this.reactions,
+    required this.mediaType,
+    required this.mediaWidth,
+    required this.mediaHeight,
+    required this.mediaLabel,
+    this.groupedId = 0,
+    this.fileName = '',
+    this.fileSize = 0,
+    this.mimeType = '',
+    this.durationMs = 0,
+    this.waveform = const <int>[],
+    this.downloadProgress = 0.0,
+    this.isDownloading = false,
+    this.localFilePath = '',
+    this.webpageUrl = '',
+    this.webpageTitle = '',
+    this.webpageSite = '',
+    this.webpageDescription = '',
+    this.isDeletedLocally = false,
+    this.deletedAt = 0,
+    this.editHistoryCount = 0,
+    this.topicRootId = 0,
+    this.topicTitle = '',
+    this.topicColorId = 0,
+    this.poll,
+    this.inlineButtons = const <List<InlineMessageButton>>[],
+    this.fwdFromName = '',
+    this.fwdFromPeerId = 0,
+    this.fwdFromDate = 0,
+    this.viewsCount = 0,
+    this.forwardsCount = 0,
+    this.postAuthor = '',
+    this.repliesCount = 0,
+    this.hasComments = false,
+    this.contactName = '',
+    this.contactPhone = '',
+    this.venueTitle = '',
+    this.venueAddress = '',
+    this.callDuration = 0,
+    this.callIsVideo = false,
+    this.callReason = '',
+  });
+
+  factory ChatMessage.fromJson(Map<String, dynamic> json) {
+    final rawEntities = json['entities'] as List<dynamic>? ?? const [];
+    final rawReactions = json['reactions'] as List<dynamic>? ?? const [];
+    final rawWaveform = json['waveform'] as List<dynamic>? ?? const [];
+    final rawPoll = json['poll'] as Map<String, dynamic>?;
+    final rawInlineRows = json['inlineButtons'] as List<dynamic>? ?? const [];
+    final inlineButtons = rawInlineRows
+        .whereType<List<dynamic>>()
+        .map((row) => row
+            .whereType<Map<String, dynamic>>()
+            .map(InlineMessageButton.fromJson)
+            .toList(growable: false))
+        .where((row) => row.isNotEmpty)
+        .toList(growable: false);
+    return ChatMessage(
+      msgId: int.tryParse(json['msgId'] as String? ?? '0') ?? 0,
+      peerId: int.tryParse(json['peerId'] as String? ?? '0') ?? 0,
+      groupedId: int.tryParse(json['groupedId'] as String? ?? '0') ?? 0,
+      fromId: int.tryParse(json['fromId'] as String? ?? '0') ?? 0,
+      viaBotId: int.tryParse(json['viaBotId'] as String? ?? '0') ?? 0,
+      fromName: json['fromName'] as String? ?? '',
+      fromColorIndex: json['fromColorIndex'] as int? ?? 0,
+      fromHasAvatar: json['fromHasAvatar'] as bool? ?? false,
+      date: json['date'] as int? ?? 0,
+      editDate: json['editDate'] as int? ?? 0,
+      isOut: json['isOut'] as bool? ?? false,
+      isRead: json['isRead'] as bool? ?? true,
+      isService: json['isService'] as bool? ?? false,
+      text: json['text'] as String? ?? '',
+      entities: rawEntities
+          .map((e) => MessageEntity.fromJson(e as Map<String, dynamic>))
+          .toList(growable: false),
+      replyToMsgId: int.tryParse(json['replyToMsgId'] as String? ?? '0') ?? 0,
+      replyToAuthor: json['replyToAuthor'] as String? ?? '',
+      replyToPreview: json['replyToPreview'] as String? ?? '',
+      replyHasPhoto: json['replyHasPhoto'] as bool? ?? false,
+      reactions: rawReactions
+          .map((r) => MessageReaction.fromJson(r as Map<String, dynamic>))
+          .toList(growable: false),
+      mediaType: json['mediaType'] as String? ?? 'none',
+      mediaWidth: json['mediaWidth'] as int? ?? 0,
+      mediaHeight: json['mediaHeight'] as int? ?? 0,
+      mediaLabel: json['mediaLabel'] as String? ?? '',
+      fileName: json['fileName'] as String? ?? '',
+      fileSize: (json['fileSize'] as num?)?.toInt() ?? 0,
+      mimeType: json['mimeType'] as String? ?? '',
+      durationMs: (json['durationMs'] as num?)?.toInt() ?? 0,
+      waveform: rawWaveform
+          .map((w) => (w as num).toInt().clamp(0, 31))
+          .toList(growable: false),
+      downloadProgress: (json['downloadProgress'] as num?)?.toDouble() ?? 0.0,
+      isDownloading: json['isDownloading'] as bool? ?? false,
+      localFilePath: json['localFilePath'] as String? ?? '',
+      webpageUrl: json['webpageUrl'] as String? ?? '',
+      webpageTitle: json['webpageTitle'] as String? ?? '',
+      webpageSite: json['webpageSite'] as String? ?? '',
+      webpageDescription: json['webpageDescription'] as String? ?? '',
+      isDeletedLocally: json['isDeletedLocally'] as bool? ?? false,
+      deletedAt: (json['deletedAt'] as num?)?.toInt() ?? 0,
+      editHistoryCount: (json['editHistoryCount'] as num?)?.toInt() ?? 0,
+      topicRootId: int.tryParse(json['topicRootId'] as String? ?? '0') ?? 0,
+      topicTitle: json['topicTitle'] as String? ?? '',
+      topicColorId: json['topicColorId'] as int? ?? 0,
+      poll: rawPoll != null ? PollInfo.fromJson(rawPoll) : null,
+      inlineButtons: inlineButtons,
+      fwdFromName: json['fwdFromName'] as String? ?? '',
+      fwdFromPeerId:
+          int.tryParse(json['fwdFromPeerId'] as String? ?? '0') ?? 0,
+      fwdFromDate: (json['fwdFromDate'] as num?)?.toInt() ?? 0,
+      viewsCount: (json['viewsCount'] as num?)?.toInt() ?? 0,
+      forwardsCount: (json['forwardsCount'] as num?)?.toInt() ?? 0,
+      postAuthor: json['postAuthor'] as String? ?? '',
+      repliesCount: (json['repliesCount'] as num?)?.toInt() ?? 0,
+      hasComments: json['hasComments'] as bool? ?? false,
+      contactName: json['contactName'] as String? ?? '',
+      contactPhone: json['contactPhone'] as String? ?? '',
+      venueTitle: json['venueTitle'] as String? ?? '',
+      venueAddress: json['venueAddress'] as String? ?? '',
+      callDuration: (json['callDuration'] as num?)?.toInt() ?? 0,
+      callIsVideo: json['callIsVideo'] as bool? ?? false,
+      callReason: json['callReason'] as String? ?? '',
+    );
+  }
+
+  final int msgId;
+  final int peerId;
+  final int groupedId;
+  final int fromId;
+  final int viaBotId;
+  final String fromName;
+  final int fromColorIndex;
+  final bool fromHasAvatar;
+  final int date;
+  final int editDate;
+  final bool isOut;
+  final bool isRead;
+  final bool isService;
+  final String text;
+  final List<MessageEntity> entities;
+  final int replyToMsgId;
+  final String replyToAuthor;
+  final String replyToPreview;
+  final bool replyHasPhoto;
+  final List<MessageReaction> reactions;
+  final String mediaType;
+  final int mediaWidth;
+  final int mediaHeight;
+  final String mediaLabel;
+  final String fileName;
+  final int fileSize;
+  final String mimeType;
+  final int durationMs;
+  final List<int> waveform;
+  final double downloadProgress;
+  final bool isDownloading;
+  final String localFilePath;
+  final String webpageUrl;
+  final String webpageTitle;
+  final String webpageSite;
+  final String webpageDescription;
+  final bool isDeletedLocally;
+  final int deletedAt;
+  final int editHistoryCount;
+  final int topicRootId;
+  final String topicTitle;
+  final int topicColorId;
+  final PollInfo? poll;
+  final List<List<InlineMessageButton>> inlineButtons;
+  final String fwdFromName;
+  final int fwdFromPeerId;
+  final int fwdFromDate;
+  final int viewsCount;
+  final int forwardsCount;
+  final String postAuthor;
+  final int repliesCount;
+  final bool hasComments;
+  final String contactName;
+  final String contactPhone;
+  final String venueTitle;
+  final String venueAddress;
+  final int callDuration;
+  final bool callIsVideo;
+  final String callReason;
+
+  bool get isSticker =>
+      mediaType == 'sticker' ||
+      mediaType == 'sticker_webp' ||
+      mediaType == 'sticker_tgs' ||
+      mediaType == 'sticker_webm';
+}
+
+class PeerInfo {
+  const PeerInfo({
+    required this.peerId,
+    required this.bareId,
+    required this.botApiId,
+    required this.title,
+    required this.username,
+    required this.subtitle,
+    required this.about,
+    required this.peerKind,
+    required this.isMuted,
+    required this.isVerified,
+    required this.colorIndex,
+    required this.initials,
+    required this.hasAvatar,
+    this.isOnline = false,
+    this.isForum = false,
+    this.hasMainApp = false,
+    this.botMenuButtonText = '',
+    this.botMenuButtonUrl = '',
+    this.emojiStatusDocId = 0,
+    this.canJoin = false,
+    this.isArchived = false,
+    this.botCommands = const <({String command, String description})>[],
+  });
+
+  factory PeerInfo.fromJson(Map<String, dynamic> json) {
+    final peerIdStr = json['peerId'] as String? ?? '0';
+    final rawBotCmds = json['botCommands'] as List<dynamic>? ?? const [];
+    final botCommands = rawBotCmds
+        .whereType<Map<String, dynamic>>()
+        .map((c) => (
+              command: c['command'] as String? ?? '',
+              description: c['description'] as String? ?? '',
+            ))
+        .where((c) => c.command.isNotEmpty)
+        .toList(growable: false);
+    return PeerInfo(
+      peerId: int.tryParse(peerIdStr) ?? 0,
+      bareId: json['bareId'] as String? ?? peerIdStr,
+      botApiId: json['botApiId'] as String? ?? peerIdStr,
+      title: json['title'] as String? ?? '',
+      username: json['username'] as String? ?? '',
+      subtitle: json['subtitle'] as String? ?? '',
+      about: json['about'] as String? ?? '',
+      peerKind: json['peerKind'] as String? ?? 'user',
+      isMuted: json['isMuted'] as bool? ?? false,
+      isVerified: json['isVerified'] as bool? ?? false,
+      colorIndex: json['colorIndex'] as int? ?? 0,
+      initials: json['initials'] as String? ?? '?',
+      hasAvatar: json['hasAvatar'] as bool? ?? false,
+      isOnline: json['isOnline'] as bool? ?? false,
+      isForum: json['isForum'] as bool? ?? false,
+      hasMainApp: json['hasMainApp'] as bool? ?? false,
+      botMenuButtonText: json['botMenuButtonText'] as String? ?? '',
+      botMenuButtonUrl: json['botMenuButtonUrl'] as String? ?? '',
+      emojiStatusDocId:
+          int.tryParse(json['emojiStatusDocId'] as String? ?? '0') ?? 0,
+      canJoin: json['canJoin'] as bool? ?? false,
+      isArchived: json['isArchived'] as bool? ?? false,
+      botCommands: botCommands,
+    );
+  }
+
+  final int peerId;
+  final String bareId;
+  final String botApiId;
+  final String title;
+  final String username;
+  final String subtitle;
+  final String about;
+  final String peerKind;
+  final bool isMuted;
+  final bool isVerified;
+  final int colorIndex;
+  final String initials;
+  final bool hasAvatar;
+  final bool isOnline;
+  final bool isForum;
+  final bool hasMainApp;
+  final String botMenuButtonText;
+  final String botMenuButtonUrl;
+  final int emojiStatusDocId;
+  final bool canJoin;
+  final bool isArchived;
+  final List<({String command, String description})> botCommands;
+}
+
+class GlobalSearchPeer {
+  const GlobalSearchPeer({
+    required this.peerId,
+    required this.title,
+    required this.username,
+    required this.peerKind,
+    required this.isVerified,
+    required this.colorIndex,
+    required this.initials,
+    required this.hasAvatar,
+  });
+
+  factory GlobalSearchPeer.fromJson(Map<String, dynamic> json) {
+    return GlobalSearchPeer(
+      peerId: int.tryParse(json['peerId'] as String? ?? '0') ?? 0,
+      title: json['title'] as String? ?? '',
+      username: json['username'] as String? ?? '',
+      peerKind: json['peerKind'] as String? ?? 'user',
+      isVerified: json['isVerified'] as bool? ?? false,
+      colorIndex: json['colorIndex'] as int? ?? 0,
+      initials: json['initials'] as String? ?? '?',
+      hasAvatar: json['hasAvatar'] as bool? ?? false,
+    );
+  }
+
+  final int peerId;
+  final String title;
+  final String username;
+  final String peerKind;
+  final bool isVerified;
+  final int colorIndex;
+  final String initials;
+  final bool hasAvatar;
+}
+
+class VoicePlaybackState {
+  const VoicePlaybackState({
+    required this.peerId,
+    required this.msgId,
+    required this.playing,
+    required this.paused,
+    required this.stopped,
+    required this.positionMs,
+    required this.durationMs,
+  });
+
+  factory VoicePlaybackState.fromJson(Map<String, dynamic> json) {
+    return VoicePlaybackState(
+      peerId: int.tryParse(json['peerId'] as String? ?? '0') ?? 0,
+      msgId: int.tryParse(json['msgId'] as String? ?? '0') ?? 0,
+      playing: json['playing'] as bool? ?? false,
+      paused: json['paused'] as bool? ?? false,
+      stopped: json['stopped'] as bool? ?? true,
+      positionMs: (json['positionMs'] as num?)?.toInt() ?? 0,
+      durationMs: (json['durationMs'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  final int peerId;
+  final int msgId;
+  final bool playing;
+  final bool paused;
+  final bool stopped;
+  final int positionMs;
+  final int durationMs;
+}
+
+class EditHistoryEntry {
+  const EditHistoryEntry({
+    required this.editedAt,
+    required this.prevText,
+    required this.prevMediaLabel,
+  });
+
+  factory EditHistoryEntry.fromJson(Map<String, dynamic> json) {
+    return EditHistoryEntry(
+      editedAt: (json['editedAt'] as num?)?.toInt() ?? 0,
+      prevText: json['prevText'] as String? ?? '',
+      prevMediaLabel: json['prevMediaLabel'] as String? ?? '',
+    );
+  }
+
+  final int editedAt;
+  final String prevText;
+  final String prevMediaLabel;
+}
+
+class AyuStats {
+  const AyuStats({
+    required this.deletedCount,
+    required this.editCount,
+    required this.mediaCacheMb,
+  });
+
+  const AyuStats.empty()
+      : deletedCount = 0,
+        editCount = 0,
+        mediaCacheMb = 0.0;
+
+  factory AyuStats.fromJson(Map<String, dynamic> json) {
+    return AyuStats(
+      deletedCount: (json['deletedCount'] as num?)?.toInt() ?? 0,
+      editCount: (json['editCount'] as num?)?.toInt() ?? 0,
+      mediaCacheMb: (json['mediaCacheMb'] as num?)?.toDouble() ?? 0.0,
+    );
+  }
+
+  final int deletedCount;
+  final int editCount;
+  final double mediaCacheMb;
+}
+
+abstract final class PowerSavingBits {
+  static const int animations = 1 << 0;
+  static const int stickersPanel = 1 << 1;
+  static const int stickersChat = 1 << 2;
+  static const int emojiPanel = 1 << 3;
+  static const int emojiReactions = 1 << 4;
+  static const int emojiChat = 1 << 5;
+  static const int chatBackground = 1 << 6;
+  static const int chatSpoiler = 1 << 7;
+  static const int calls = 1 << 8;
+  static const int emojiStatus = 1 << 9;
+  static const int chatEffects = 1 << 10;
+  static const int chatUserpics = 1 << 11;
+}
+
+class CoreSettingsState {
+  const CoreSettingsState({
+    required this.desktopNotify,
+    required this.flashBounceNotify,
+    required this.soundNotify,
+    required this.notificationsVolume,
+    required this.notifyView,
+    required this.notifyAboutPinned,
+    required this.includeMutedCounter,
+    required this.includeMutedCounterFolders,
+    required this.countUnreadMessages,
+    required this.nativeNotifications,
+    required this.sendWithCtrlEnter,
+    required this.sendSilentByDefault,
+    required this.loopAnimatedStickers,
+    required this.largeEmoji,
+    required this.replaceEmoji,
+    required this.suggestEmoji,
+    required this.adaptiveForWide,
+    required this.askDownloadPath,
+    required this.spellcheckerEnabled,
+    required this.hardwareAcceleratedVideo,
+    required this.translateButtonEnabled,
+    required this.translateChatEnabled,
+    required this.powerSavingFlags,
+  });
+
+  const CoreSettingsState.defaults()
+      : desktopNotify = true,
+        flashBounceNotify = true,
+        soundNotify = true,
+        notificationsVolume = 100,
+        notifyView = 0,
+        notifyAboutPinned = true,
+        includeMutedCounter = true,
+        includeMutedCounterFolders = true,
+        countUnreadMessages = true,
+        nativeNotifications = false,
+        sendWithCtrlEnter = false,
+        sendSilentByDefault = false,
+        loopAnimatedStickers = true,
+        largeEmoji = true,
+        replaceEmoji = true,
+        suggestEmoji = true,
+        adaptiveForWide = true,
+        askDownloadPath = false,
+        spellcheckerEnabled = true,
+        hardwareAcceleratedVideo = true,
+        translateButtonEnabled = false,
+        translateChatEnabled = true,
+        powerSavingFlags = 0;
+
+  factory CoreSettingsState.fromJson(Map<String, dynamic> json) {
+    return CoreSettingsState(
+      desktopNotify: json['desktopNotify'] as bool? ?? true,
+      flashBounceNotify: json['flashBounceNotify'] as bool? ?? true,
+      soundNotify: json['soundNotify'] as bool? ?? true,
+      notificationsVolume: json['notificationsVolume'] as int? ?? 100,
+      notifyView: json['notifyView'] as int? ?? 0,
+      notifyAboutPinned: json['notifyAboutPinned'] as bool? ?? true,
+      includeMutedCounter: json['includeMutedCounter'] as bool? ?? true,
+      includeMutedCounterFolders:
+          json['includeMutedCounterFolders'] as bool? ?? true,
+      countUnreadMessages: json['countUnreadMessages'] as bool? ?? true,
+      nativeNotifications: json['nativeNotifications'] as bool? ?? false,
+      sendWithCtrlEnter: json['sendWithCtrlEnter'] as bool? ?? false,
+      sendSilentByDefault: json['sendSilentByDefault'] as bool? ?? false,
+      loopAnimatedStickers: json['loopAnimatedStickers'] as bool? ?? true,
+      largeEmoji: json['largeEmoji'] as bool? ?? true,
+      replaceEmoji: json['replaceEmoji'] as bool? ?? true,
+      suggestEmoji: json['suggestEmoji'] as bool? ?? true,
+      adaptiveForWide: json['adaptiveForWide'] as bool? ?? true,
+      askDownloadPath: json['askDownloadPath'] as bool? ?? false,
+      spellcheckerEnabled: json['spellcheckerEnabled'] as bool? ?? true,
+      hardwareAcceleratedVideo:
+          json['hardwareAcceleratedVideo'] as bool? ?? true,
+      translateButtonEnabled: json['translateButtonEnabled'] as bool? ?? false,
+      translateChatEnabled: json['translateChatEnabled'] as bool? ?? true,
+      powerSavingFlags: json['powerSavingFlags'] as int? ?? 0,
+    );
+  }
+
+  final bool desktopNotify;
+  final bool flashBounceNotify;
+  final bool soundNotify;
+  final int notificationsVolume;
+  final int notifyView; // 0=ShowPreview, 1=ShowName, 2=ShowNothing
+  final bool notifyAboutPinned;
+  final bool includeMutedCounter;
+  final bool includeMutedCounterFolders;
+  final bool countUnreadMessages;
+  final bool nativeNotifications;
+  final bool sendWithCtrlEnter;
+  final bool sendSilentByDefault;
+  final bool loopAnimatedStickers;
+  final bool largeEmoji;
+  final bool replaceEmoji;
+  final bool suggestEmoji;
+  final bool adaptiveForWide;
+  final bool askDownloadPath;
+  final bool spellcheckerEnabled;
+  final bool hardwareAcceleratedVideo;
+  final bool translateButtonEnabled;
+  final bool translateChatEnabled;
+  final int powerSavingFlags;
+
+  bool isAnimationEnabled(int bit) => (powerSavingFlags & bit) == 0;
+}
+
+class StickerEntry {
+  const StickerEntry({
+    required this.docId,
+    required this.emoji,
+    required this.width,
+    required this.height,
+    required this.isLottie,
+    required this.isWebm,
+  });
+
+  factory StickerEntry.fromJson(Map<String, dynamic> json) {
+    return StickerEntry(
+      docId: int.tryParse(json['docId'] as String? ?? '0') ?? 0,
+      emoji: json['emoji'] as String? ?? '',
+      width: json['w'] as int? ?? 512,
+      height: json['h'] as int? ?? 512,
+      isLottie: json['isLottie'] as bool? ?? false,
+      isWebm: json['isWebm'] as bool? ?? false,
+    );
+  }
+
+  final int docId;
+  final String emoji;
+  final int width;
+  final int height;
+  final bool isLottie;
+  final bool isWebm;
+}
+
+class StickerSetItem {
+  const StickerSetItem({
+    required this.id,
+    required this.title,
+    required this.shortName,
+    required this.thumbDocId,
+    required this.stickers,
+  });
+
+  factory StickerSetItem.fromJson(Map<String, dynamic> json) {
+    final raw = json['stickers'] as List<dynamic>? ?? const [];
+    return StickerSetItem(
+      id: int.tryParse(json['id'] as String? ?? '0') ?? 0,
+      title: json['title'] as String? ?? '',
+      shortName: json['shortName'] as String? ?? '',
+      thumbDocId: int.tryParse(json['thumbDocId'] as String? ?? '0') ?? 0,
+      stickers: raw
+          .whereType<Map<String, dynamic>>()
+          .map(StickerEntry.fromJson)
+          .toList(growable: false),
+    );
+  }
+
+  final int id;
+  final String title;
+  final String shortName;
+  final int thumbDocId;
+  final List<StickerEntry> stickers;
+}
+
+class SavedGifItem {
+  const SavedGifItem({
+    required this.docId,
+    required this.width,
+    required this.height,
+    required this.mimeType,
+  });
+
+  factory SavedGifItem.fromJson(Map<String, dynamic> json) {
+    return SavedGifItem(
+      docId: int.tryParse(json['docId'] as String? ?? '0') ?? 0,
+      width: json['w'] as int? ?? 320,
+      height: json['h'] as int? ?? 240,
+      mimeType: json['mimeType'] as String? ?? 'video/mp4',
+    );
+  }
+
+  final int docId;
+  final int width;
+  final int height;
+  final String mimeType;
+}
+
+class CustomEmojiEntryItem {
+  const CustomEmojiEntryItem({
+    required this.docId,
+    required this.emoji,
+  });
+
+  factory CustomEmojiEntryItem.fromJson(Map<String, dynamic> json) {
+    return CustomEmojiEntryItem(
+      docId: int.tryParse(json['docId'] as String? ?? '0') ?? 0,
+      emoji: json['emoji'] as String? ?? '',
+    );
+  }
+
+  final int docId;
+  final String emoji;
+}
+
+class CustomEmojiSetItem {
+  const CustomEmojiSetItem({
+    required this.id,
+    required this.title,
+    required this.shortName,
+    required this.thumbDocId,
+    required this.items,
+  });
+
+  factory CustomEmojiSetItem.fromJson(Map<String, dynamic> json) {
+    final raw = json['items'] as List<dynamic>? ?? const [];
+    return CustomEmojiSetItem(
+      id: int.tryParse(json['id'] as String? ?? '0') ?? 0,
+      title: json['title'] as String? ?? '',
+      shortName: json['shortName'] as String? ?? '',
+      thumbDocId: int.tryParse(json['thumbDocId'] as String? ?? '0') ?? 0,
+      items: raw
+          .whereType<Map<String, dynamic>>()
+          .map(CustomEmojiEntryItem.fromJson)
+          .toList(growable: false),
+    );
+  }
+
+  final int id;
+  final String title;
+  final String shortName;
+  final int thumbDocId;
+  final List<CustomEmojiEntryItem> items;
+}
+
+class InlineGifResultItem {
+  const InlineGifResultItem({
+    required this.id,
+    required this.queryId,
+    required this.docId,
+    required this.width,
+    required this.height,
+    required this.mimeType,
+  });
+
+  factory InlineGifResultItem.fromJson(Map<String, dynamic> json) {
+    return InlineGifResultItem(
+      id: json['id'] as String? ?? '',
+      queryId: json['queryId'] as String? ?? '',
+      docId: int.tryParse(json['docId'] as String? ?? '0') ?? 0,
+      width: json['w'] as int? ?? 320,
+      height: json['h'] as int? ?? 240,
+      mimeType: json['mimeType'] as String? ?? 'video/mp4',
+    );
+  }
+
+  final String id;
+  final String queryId;
+  final int docId;
+  final int width;
+  final int height;
+  final String mimeType;
+}
+
+class VoiceRecordState {
+  const VoiceRecordState({
+    required this.recording,
+    required this.level,
+    required this.durationMs,
+    this.error = '',
+  });
+
+  const VoiceRecordState.idle()
+      : recording = false,
+        level = 0.0,
+        durationMs = 0,
+        error = '';
+
+  factory VoiceRecordState.fromJson(Map<String, dynamic> json) {
+    return VoiceRecordState(
+      recording: json['recording'] as bool? ?? false,
+      level: (json['level'] as num?)?.toDouble() ?? 0.0,
+      durationMs: json['durationMs'] as int? ?? 0,
+      error: json['error'] as String? ?? '',
+    );
+  }
+
+  final bool recording;
+  final double level;
+  final int durationMs;
+  final String error;
+}
+
+class ChatFolderDetail {
+  const ChatFolderDetail({
+    required this.id,
+    required this.title,
+    required this.icon,
+    required this.contacts,
+    required this.nonContacts,
+    required this.groups,
+    required this.channels,
+    required this.bots,
+    required this.excludeMuted,
+    required this.excludeRead,
+    required this.excludeArchived,
+    required this.includeCount,
+    required this.excludeCount,
+    this.includePeerIds = const <int>[],
+    this.excludePeerIds = const <int>[],
+  });
+
+  factory ChatFolderDetail.fromJson(Map<String, dynamic> json) {
+    final incRaw = json['includePeerIds'] as List<dynamic>? ?? const [];
+    final excRaw = json['excludePeerIds'] as List<dynamic>? ?? const [];
+    return ChatFolderDetail(
+      id: json['id'] as int? ?? 0,
+      title: json['title'] as String? ?? '',
+      icon: json['icon'] as String? ?? '',
+      contacts: json['contacts'] as bool? ?? false,
+      nonContacts: json['nonContacts'] as bool? ?? false,
+      groups: json['groups'] as bool? ?? false,
+      channels: json['channels'] as bool? ?? false,
+      bots: json['bots'] as bool? ?? false,
+      excludeMuted: json['excludeMuted'] as bool? ?? false,
+      excludeRead: json['excludeRead'] as bool? ?? false,
+      excludeArchived: json['excludeArchived'] as bool? ?? false,
+      includeCount: json['includeCount'] as int? ?? 0,
+      excludeCount: json['excludeCount'] as int? ?? 0,
+      includePeerIds: incRaw
+          .map((e) => int.tryParse('$e') ?? 0)
+          .where((id) => id != 0)
+          .toList(growable: false),
+      excludePeerIds: excRaw
+          .map((e) => int.tryParse('$e') ?? 0)
+          .where((id) => id != 0)
+          .toList(growable: false),
+    );
+  }
+
+  final int id;
+  final String title;
+  final String icon;
+  final bool contacts;
+  final bool nonContacts;
+  final bool groups;
+  final bool channels;
+  final bool bots;
+  final bool excludeMuted;
+  final bool excludeRead;
+  final bool excludeArchived;
+  final int includeCount;
+  final int excludeCount;
+  final List<int> includePeerIds;
+  final List<int> excludePeerIds;
+}
+
+class ContactPeerItem {
+  const ContactPeerItem({
+    required this.peerId,
+    required this.name,
+    required this.username,
+    required this.isOnline,
+    required this.onlineText,
+    required this.colorIndex,
+    required this.initials,
+    required this.hasAvatar,
+  });
+
+  factory ContactPeerItem.fromJson(Map<String, dynamic> json) {
+    return ContactPeerItem(
+      peerId: int.tryParse(json['peerId'] as String? ?? '0') ?? 0,
+      name: json['name'] as String? ?? '',
+      username: json['username'] as String? ?? '',
+      isOnline: json['isOnline'] as bool? ?? false,
+      onlineText: json['onlineText'] as String? ?? '',
+      colorIndex: json['colorIndex'] as int? ?? 0,
+      initials: json['initials'] as String? ?? '?',
+      hasAvatar: json['hasAvatar'] as bool? ?? false,
+    );
+  }
+
+  final int peerId;
+  final String name;
+  final String username;
+  final bool isOnline;
+  final String onlineText;
+  final int colorIndex;
+  final String initials;
+  final bool hasAvatar;
+}
+
+class SessionEntryItem {
+  const SessionEntryItem({
+    required this.hash,
+    required this.isCurrent,
+    required this.name,
+    this.info = '',
+    required this.platform,
+    required this.system,
+    required this.ip,
+    required this.location,
+    required this.active,
+    required this.activeTime,
+  });
+
+  factory SessionEntryItem.fromJson(Map<String, dynamic> json) {
+    return SessionEntryItem(
+      hash: json['hash'] as String? ?? '0',
+      isCurrent: json['isCurrent'] as bool? ?? false,
+      name: json['name'] as String? ?? '',
+      info: json['info'] as String? ?? '',
+      platform: json['platform'] as String? ?? '',
+      system: json['system'] as String? ?? '',
+      ip: json['ip'] as String? ?? '',
+      location: json['location'] as String? ?? '',
+      active: json['active'] as String? ?? '',
+      activeTime: json['activeTime'] as int? ?? 0,
+    );
+  }
+
+  final String hash;
+  final bool isCurrent;
+  final String name;
+  final String info;
+  final String platform;
+  final String system;
+  final String ip;
+  final String location;
+  final String active;
+  final int activeTime;
+}
+
+class BlockedPeerItem {
+  const BlockedPeerItem({
+    required this.peerId,
+    required this.title,
+    required this.username,
+    required this.colorIndex,
+    required this.initials,
+    required this.hasAvatar,
+  });
+
+  factory BlockedPeerItem.fromJson(Map<String, dynamic> json) {
+    return BlockedPeerItem(
+      peerId: int.tryParse(json['peerId'] as String? ?? '0') ?? 0,
+      title: json['title'] as String? ?? '',
+      username: json['username'] as String? ?? '',
+      colorIndex: json['colorIndex'] as int? ?? 0,
+      initials: json['initials'] as String? ?? '?',
+      hasAvatar: json['hasAvatar'] as bool? ?? false,
+    );
+  }
+
+  final int peerId;
+  final String title;
+  final String username;
+  final int colorIndex;
+  final String initials;
+  final bool hasAvatar;
+}
+
+class PrivacyTtlState {
+  const PrivacyTtlState({
+    required this.historyTtlSec,
+    required this.accountTtlDays,
+  });
+
+  const PrivacyTtlState.defaults()
+      : historyTtlSec = 0,
+        accountTtlDays = 180;
+
+  factory PrivacyTtlState.fromJson(Map<String, dynamic> json) {
+    return PrivacyTtlState(
+      historyTtlSec: json['historyTtlSec'] as int? ?? 0,
+      accountTtlDays: json['accountTtlDays'] as int? ?? 180,
+    );
+  }
+
+  final int historyTtlSec;
+  final int accountTtlDays;
+}
+
+class ProxyEntryItem {
+  const ProxyEntryItem({
+    required this.type,
+    required this.host,
+    required this.port,
+    required this.user,
+  });
+
+  factory ProxyEntryItem.fromJson(Map<String, dynamic> json) {
+    return ProxyEntryItem(
+      type: json['type'] as String? ?? 'socks5',
+      host: json['host'] as String? ?? '',
+      port: json['port'] as int? ?? 1080,
+      user: json['user'] as String? ?? '',
+    );
+  }
+
+  final String type;
+  final String host;
+  final int port;
+  final String user;
+}
+
+class ProxiesState {
+  const ProxiesState({
+    required this.mode,
+    required this.selectedIdx,
+    required this.proxies,
+  });
+
+  const ProxiesState.initial()
+      : mode = 'system',
+        selectedIdx = -1,
+        proxies = const <ProxyEntryItem>[];
+
+  factory ProxiesState.fromJson(Map<String, dynamic> json) {
+    final raw = json['proxies'] as List<dynamic>? ?? const [];
+    return ProxiesState(
+      mode: json['mode'] as String? ?? 'system',
+      selectedIdx: json['selectedIdx'] as int? ?? -1,
+      proxies: raw
+          .whereType<Map<String, dynamic>>()
+          .map(ProxyEntryItem.fromJson)
+          .toList(growable: false),
+    );
+  }
+
+  final String mode;
+  final int selectedIdx;
+  final List<ProxyEntryItem> proxies;
+}
+
+class AccountEntryItem {
+  const AccountEntryItem({
+    required this.index,
+    required this.isActive,
+    required this.userId,
+    required this.name,
+    required this.username,
+    required this.phone,
+    required this.colorIndex,
+    required this.initials,
+    required this.hasAvatar,
+  });
+
+  factory AccountEntryItem.fromJson(Map<String, dynamic> json) {
+    return AccountEntryItem(
+      index: json['index'] as int? ?? 0,
+      isActive: json['isActive'] as bool? ?? false,
+      userId: int.tryParse(json['userId'] as String? ?? '0') ?? 0,
+      name: json['name'] as String? ?? '',
+      username: json['username'] as String? ?? '',
+      phone: json['phone'] as String? ?? '',
+      colorIndex: json['colorIndex'] as int? ?? 0,
+      initials: json['initials'] as String? ?? '?',
+      hasAvatar: json['hasAvatar'] as bool? ?? false,
+    );
+  }
+
+  final int index;
+  final bool isActive;
+  final int userId;
+  final String name;
+  final String username;
+  final String phone;
+  final int colorIndex;
+  final String initials;
+  final bool hasAvatar;
+}
+
+class CallStateInfo {
+  const CallStateInfo({
+    required this.active,
+    required this.peerId,
+    required this.peerName,
+    required this.colorIndex,
+    required this.initials,
+    required this.state,
+    required this.muted,
+    required this.isIncoming,
+    this.isVideo = false,
+    this.cameraSharing = false,
+    this.remoteVideoActive = false,
+    this.playbackVolume = 100,
+    this.durationMs = 0,
+  });
+
+  const CallStateInfo.inactive()
+      : active = false,
+        peerId = 0,
+        peerName = '',
+        colorIndex = 0,
+        initials = '?',
+        state = 'ended',
+        muted = false,
+        isIncoming = false,
+        isVideo = false,
+        cameraSharing = false,
+        remoteVideoActive = false,
+        playbackVolume = 100,
+        durationMs = 0;
+
+  factory CallStateInfo.fromJson(Map<String, dynamic> json) {
+    return CallStateInfo(
+      active: json['active'] as bool? ?? false,
+      peerId: int.tryParse(json['peerId'] as String? ?? '0') ?? 0,
+      peerName: json['peerName'] as String? ?? '',
+      colorIndex: json['colorIndex'] as int? ?? 0,
+      initials: json['initials'] as String? ?? '?',
+      state: json['state'] as String? ?? 'connecting',
+      muted: json['muted'] as bool? ?? false,
+      isIncoming: json['isIncoming'] as bool? ?? false,
+      isVideo: json['isVideo'] as bool? ?? false,
+      cameraSharing: json['cameraSharing'] as bool? ?? false,
+      remoteVideoActive: json['remoteVideoActive'] as bool? ?? false,
+      playbackVolume: (json['playbackVolume'] as num?)?.toInt() ?? 100,
+      durationMs: (json['durationMs'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  final bool active;
+  final int peerId;
+  final String peerName;
+  final int colorIndex;
+  final String initials;
+  final String state;
+  final bool muted;
+  final bool isIncoming;
+  final bool isVideo;
+  final bool cameraSharing;
+  final bool remoteVideoActive;
+  final int playbackVolume;
+  final int durationMs;
+}
+
+class StorageStatsInfo {
+  const StorageStatsInfo({
+    required this.dbBytes,
+    required this.mediaBytes,
+    required this.totalBytes,
+    required this.itemCount,
+  });
+
+  const StorageStatsInfo.zero()
+      : dbBytes = 0,
+        mediaBytes = 0,
+        totalBytes = 0,
+        itemCount = 0;
+
+  factory StorageStatsInfo.fromJson(Map<String, dynamic> json) {
+    return StorageStatsInfo(
+      dbBytes: json['dbBytes'] as int? ?? 0,
+      mediaBytes: json['mediaBytes'] as int? ?? 0,
+      totalBytes: json['totalBytes'] as int? ?? 0,
+      itemCount: json['itemCount'] as int? ?? 0,
+    );
+  }
+
+  final int dbBytes;
+  final int mediaBytes;
+  final int totalBytes;
+  final int itemCount;
+}
+
+class LanguageItem {
+  const LanguageItem({
+    required this.id,
+    required this.name,
+    required this.nativeName,
+    required this.isCurrent,
+  });
+
+  factory LanguageItem.fromJson(Map<String, dynamic> json) {
+    return LanguageItem(
+      id: json['id'] as String? ?? '',
+      name: json['name'] as String? ?? '',
+      nativeName: json['nativeName'] as String? ?? '',
+      isCurrent: json['isCurrent'] as bool? ?? false,
+    );
+  }
+
+  final String id;
+  final String name;
+  final String nativeName;
+  final bool isCurrent;
+}
+
+class ForumTopicItem {
+  const ForumTopicItem({
+    required this.rootId,
+    required this.title,
+    required this.colorId,
+    required this.iconId,
+    required this.isGeneral,
+    required this.closed,
+    required this.isPinned,
+    required this.unreadCount,
+    required this.isMuted,
+    required this.lastPreview,
+    required this.lastDate,
+    required this.lastFromName,
+  });
+
+  factory ForumTopicItem.fromJson(Map<String, dynamic> json) {
+    return ForumTopicItem(
+      rootId: int.tryParse(json['rootId'] as String? ?? '0') ?? 0,
+      title: json['title'] as String? ?? '',
+      colorId: json['colorId'] as int? ?? 0,
+      iconId: int.tryParse(json['iconId'] as String? ?? '0') ?? 0,
+      isGeneral: json['isGeneral'] as bool? ?? false,
+      closed: json['closed'] as bool? ?? false,
+      isPinned: json['isPinned'] as bool? ?? false,
+      unreadCount: json['unreadCount'] as int? ?? 0,
+      isMuted: json['isMuted'] as bool? ?? false,
+      lastPreview: json['lastPreview'] as String? ?? '',
+      lastDate: json['lastDate'] as int? ?? 0,
+      lastFromName: json['lastFromName'] as String? ?? '',
+    );
+  }
+
+  final int rootId;
+  final String title;
+  final int colorId;
+  final int iconId;
+  final bool isGeneral;
+  final bool closed;
+  final bool isPinned;
+  final int unreadCount;
+  final bool isMuted;
+  final String lastPreview;
+  final int lastDate;
+  final String lastFromName;
+}
+
+class NotifyExceptionItem {
+  const NotifyExceptionItem({
+    required this.peerId,
+    required this.title,
+    required this.muted,
+  });
+
+  factory NotifyExceptionItem.fromJson(Map<String, dynamic> json) {
+    return NotifyExceptionItem(
+      peerId: int.tryParse(json['peerId'] as String? ?? '0') ?? 0,
+      title: json['title'] as String? ?? '',
+      muted: json['muted'] as bool? ?? false,
+    );
+  }
+
+  final int peerId;
+  final String title;
+  final bool muted;
+}
+
+class NotifyScopeState {
+  const NotifyScopeState({
+    required this.scope,
+    required this.enabled,
+    required this.exceptionsCount,
+    required this.exceptions,
+  });
+
+  const NotifyScopeState.defaults(this.scope)
+      : enabled = true,
+        exceptionsCount = 0,
+        exceptions = const <NotifyExceptionItem>[];
+
+  factory NotifyScopeState.fromJson(String scope, Map<String, dynamic>? json) {
+    if (json == null) {
+      return NotifyScopeState.defaults(scope);
+    }
+    final raw = json['exceptions'] as List<dynamic>? ?? const [];
+    return NotifyScopeState(
+      scope: scope,
+      enabled: json['enabled'] as bool? ?? true,
+      exceptionsCount: json['exceptionsCount'] as int? ?? 0,
+      exceptions: raw
+          .whereType<Map<String, dynamic>>()
+          .map(NotifyExceptionItem.fromJson)
+          .toList(growable: false),
+    );
+  }
+
+  final String scope;
+  final bool enabled;
+  final int exceptionsCount;
+  final List<NotifyExceptionItem> exceptions;
+}
+
+class NotificationsState {
+  const NotificationsState({
+    required this.user,
+    required this.group,
+    required this.broadcast,
+  });
+
+  const NotificationsState.defaults()
+      : user = const NotifyScopeState.defaults('user'),
+        group = const NotifyScopeState.defaults('group'),
+        broadcast = const NotifyScopeState.defaults('broadcast');
+
+  factory NotificationsState.fromJson(Map<String, dynamic> json) {
+    return NotificationsState(
+      user: NotifyScopeState.fromJson(
+        'user',
+        json['user'] as Map<String, dynamic>?,
+      ),
+      group: NotifyScopeState.fromJson(
+        'group',
+        json['group'] as Map<String, dynamic>?,
+      ),
+      broadcast: NotifyScopeState.fromJson(
+        'broadcast',
+        json['broadcast'] as Map<String, dynamic>?,
+      ),
+    );
+  }
+
+  final NotifyScopeState user;
+  final NotifyScopeState group;
+  final NotifyScopeState broadcast;
+
+  NotifyScopeState scopeFor(String scope) {
+    switch (scope) {
+      case 'group':
+        return group;
+      case 'broadcast':
+        return broadcast;
+      default:
+        return user;
+    }
+  }
+}
+
+class ExperimentalOptionItem {
+  const ExperimentalOptionItem({
+    required this.id,
+    required this.category,
+    required this.name,
+    required this.description,
+    required this.value,
+    required this.defaultValue,
+    required this.restartRequired,
+  });
+
+  factory ExperimentalOptionItem.fromJson(Map<String, dynamic> json) {
+    return ExperimentalOptionItem(
+      id: json['id'] as String? ?? '',
+      category: json['category'] as String? ?? 'Other',
+      name: json['name'] as String? ?? '',
+      description: json['description'] as String? ?? '',
+      value: json['value'] as bool? ?? false,
+      defaultValue: json['defaultValue'] as bool? ?? false,
+      restartRequired: json['restartRequired'] as bool? ?? false,
+    );
+  }
+
+  final String id;
+  final String category;
+  final String name;
+  final String description;
+  final bool value;
+  final bool defaultValue;
+  final bool restartRequired;
+}
+
+class PrivacyRuleState {
+  const PrivacyRuleState({
+    required this.key,
+    required this.option,
+    this.alwaysPeerIds = const <int>[],
+    this.alwaysNames = const <String>[],
+    this.neverPeerIds = const <int>[],
+    this.neverNames = const <String>[],
+    this.alwaysPremiums = false,
+    this.alwaysMiniapps = false,
+    this.neverMiniapps = false,
+  });
+
+  factory PrivacyRuleState.defaultFor(String key) => PrivacyRuleState(
+        key: key,
+        option: key == 'phone_number' ? 'contacts' : 'everyone',
+      );
+
+  factory PrivacyRuleState.fromJson(Map<String, dynamic> json) {
+    final alwaysIdsRaw = json['alwaysPeerIds'] as List<dynamic>? ?? const [];
+    final alwaysNamesRaw = json['alwaysNames'] as List<dynamic>? ?? const [];
+    final neverIdsRaw = json['neverPeerIds'] as List<dynamic>? ?? const [];
+    final neverNamesRaw = json['neverNames'] as List<dynamic>? ?? const [];
+
+    final alwaysPeerIds = <int>[];
+    final alwaysNames = <String>[];
+    for (var i = 0; i < alwaysIdsRaw.length; i++) {
+      final id = int.tryParse('${alwaysIdsRaw[i]}') ?? 0;
+      if (id == 0) continue;
+      alwaysPeerIds.add(id);
+      alwaysNames.add(i < alwaysNamesRaw.length ? '${alwaysNamesRaw[i]}' : '$id');
+    }
+
+    final neverPeerIds = <int>[];
+    final neverNames = <String>[];
+    for (var i = 0; i < neverIdsRaw.length; i++) {
+      final id = int.tryParse('${neverIdsRaw[i]}') ?? 0;
+      if (id == 0) continue;
+      neverPeerIds.add(id);
+      neverNames.add(i < neverNamesRaw.length ? '${neverNamesRaw[i]}' : '$id');
+    }
+
+    return PrivacyRuleState(
+      key: json['key'] as String? ?? '',
+      option: json['option'] as String? ?? 'everyone',
+      alwaysPeerIds: List<int>.unmodifiable(alwaysPeerIds),
+      alwaysNames: List<String>.unmodifiable(alwaysNames),
+      neverPeerIds: List<int>.unmodifiable(neverPeerIds),
+      neverNames: List<String>.unmodifiable(neverNames),
+      alwaysPremiums: json['alwaysPremiums'] as bool? ?? false,
+      alwaysMiniapps: json['alwaysMiniapps'] as bool? ?? false,
+      neverMiniapps: json['neverMiniapps'] as bool? ?? false,
+    );
+  }
+
+  final String key;
+  final String option; // 'everyone', 'contacts', 'close_friends', 'nobody'
+  final List<int> alwaysPeerIds;
+  final List<String> alwaysNames;
+  final List<int> neverPeerIds;
+  final List<String> neverNames;
+  final bool alwaysPremiums;
+  final bool alwaysMiniapps;
+  final bool neverMiniapps;
+
+  String get displayOption {
+    switch (option) {
+      case 'contacts':
+        return 'My Contacts';
+      case 'close_friends':
+        return 'Close Friends';
+      case 'nobody':
+        return 'Nobody';
+      default:
+        return 'Everybody';
+    }
+  }
+
+  String get summaryLabel {
+    final parts = <String>[displayOption];
+    final inc = alwaysPeerIds.length +
+        (alwaysPremiums ? 1 : 0) +
+        (alwaysMiniapps ? 1 : 0);
+    final exc = neverPeerIds.length + (neverMiniapps ? 1 : 0);
+    if (inc > 0 && exc > 0) {
+      parts.add('(+$inc, -$exc)');
+    } else if (inc > 0) {
+      parts.add('(+$inc)');
+    } else if (exc > 0) {
+      parts.add('(-$exc)');
+    }
+    return parts.join(' ');
+  }
+
+  PrivacyRuleState copyWith({
+    String? option,
+    List<int>? alwaysPeerIds,
+    List<String>? alwaysNames,
+    List<int>? neverPeerIds,
+    List<String>? neverNames,
+    bool? alwaysPremiums,
+    bool? alwaysMiniapps,
+    bool? neverMiniapps,
+  }) {
+    return PrivacyRuleState(
+      key: key,
+      option: option ?? this.option,
+      alwaysPeerIds: alwaysPeerIds ?? this.alwaysPeerIds,
+      alwaysNames: alwaysNames ?? this.alwaysNames,
+      neverPeerIds: neverPeerIds ?? this.neverPeerIds,
+      neverNames: neverNames ?? this.neverNames,
+      alwaysPremiums: alwaysPremiums ?? this.alwaysPremiums,
+      alwaysMiniapps: alwaysMiniapps ?? this.alwaysMiniapps,
+      neverMiniapps: neverMiniapps ?? this.neverMiniapps,
+    );
+  }
+}
+
+class CloudPasswordInfo {
+  const CloudPasswordInfo({
+    this.loaded = false,
+    this.hasPassword = false,
+    this.hasRecovery = false,
+    this.hint = '',
+    this.unconfirmedPattern = '',
+    this.loginEmailPattern = '',
+    this.pendingResetDate = 0,
+    this.unknownAlgorithm = false,
+  });
+
+  const CloudPasswordInfo.initial() : this();
+
+  factory CloudPasswordInfo.fromJson(Map<String, dynamic> json) {
+    return CloudPasswordInfo(
+      loaded: true,
+      hasPassword: json['hasPassword'] as bool? ?? false,
+      hasRecovery: json['hasRecovery'] as bool? ?? false,
+      hint: json['hint'] as String? ?? '',
+      unconfirmedPattern: json['unconfirmedPattern'] as String? ?? '',
+      loginEmailPattern: json['loginEmailPattern'] as String? ?? '',
+      pendingResetDate: (json['pendingResetDate'] as num?)?.toInt() ?? 0,
+      unknownAlgorithm: json['unknownAlgorithm'] as bool? ?? false,
+    );
+  }
+
+  final bool loaded;
+  final bool hasPassword;
+  final bool hasRecovery;
+  final String hint;
+  final String unconfirmedPattern;
+  final String loginEmailPattern;
+  final int pendingResetDate;
+  final bool unknownAlgorithm;
+}
+
+class CloudPasswordResult {
+  const CloudPasswordResult({
+    required this.ok,
+    required this.action,
+    this.error = '',
+    this.unconfirmedEmailLengthCode = 0,
+    this.retryDate = 0,
+    this.seq = 0,
+  });
+
+  factory CloudPasswordResult.fromJson(Map<String, dynamic> json, int seq) {
+    return CloudPasswordResult(
+      ok: json['ok'] as bool? ?? false,
+      action: json['action'] as String? ?? '',
+      error: json['error'] as String? ?? '',
+      unconfirmedEmailLengthCode:
+          (json['unconfirmedEmailLengthCode'] as num?)?.toInt() ?? 0,
+      retryDate: (json['retryDate'] as num?)?.toInt() ?? 0,
+      seq: seq,
+    );
+  }
+
+  final bool ok;
+  final String action;
+  final String error;
+  final int unconfirmedEmailLengthCode;
+  final int retryDate;
+  final int seq;
+}
+
+class LocalPasscodeState {
+  const LocalPasscodeState({
+    this.hasPasscode = false,
+    this.locked = false,
+  });
+
+  const LocalPasscodeState.initial() : this();
+
+  factory LocalPasscodeState.fromJson(Map<String, dynamic> json) {
+    return LocalPasscodeState(
+      hasPasscode: json['hasPasscode'] as bool? ?? false,
+      locked: json['locked'] as bool? ?? false,
+    );
+  }
+
+  final bool hasPasscode;
+  final bool locked;
+}
+
+class PasscodeResult {
+  const PasscodeResult({
+    required this.ok,
+    this.action = '',
+    this.error = '',
+    this.seq = 0,
+  });
+
+  factory PasscodeResult.fromJson(Map<String, dynamic> json, int seq) {
+    return PasscodeResult(
+      ok: json['ok'] as bool? ?? false,
+      action: json['action'] as String? ?? '',
+      error: json['error'] as String? ?? '',
+      seq: seq,
+    );
+  }
+
+  final bool ok;
+  final String action;
+  final String error;
+  final int seq;
+}
+
+class NativeAuthState {
+  const NativeAuthState({
+    this.step = 'idle',
+    this.url = '',
+    this.qrSize = 0,
+    this.qrBits = '',
+    this.expiresIn = 0,
+    this.phone = '',
+    this.codeLength = 5,
+    this.hint = '',
+    this.info = '',
+    this.error = '',
+  });
+
+  const NativeAuthState.initial() : this();
+
+  factory NativeAuthState.fromJson(Map<String, dynamic> json) {
+    return NativeAuthState(
+      step: json['step'] as String? ?? 'idle',
+      url: json['url'] as String? ?? '',
+      qrSize: (json['qrSize'] as num?)?.toInt() ?? 0,
+      qrBits: json['qrBits'] as String? ?? '',
+      expiresIn: (json['expiresIn'] as num?)?.toInt() ?? 0,
+      phone: json['phone'] as String? ?? '',
+      codeLength: (json['codeLength'] as num?)?.toInt() ?? 5,
+      hint: json['hint'] as String? ?? '',
+      info: json['info'] as String? ?? '',
+      error: json['error'] as String? ?? '',
+    );
+  }
+
+  final String step; // 'idle', 'qr', 'phone', 'code', 'password', 'authorized', 'error'
+  final String url;
+  final int qrSize;
+  final String qrBits;
+  final int expiresIn;
+  final String phone;
+  final int codeLength;
+  final String hint;
+  final String info;
+  final String error;
+}
+
+class ManagedStickerSet {
+  const ManagedStickerSet({
+    required this.id,
+    required this.accessHash,
+    required this.title,
+    required this.shortName,
+    required this.count,
+    required this.isEmoji,
+    required this.isArchived,
+    required this.isInstalled,
+    required this.thumbDocId,
+  });
+
+  factory ManagedStickerSet.fromJson(Map<String, dynamic> json) {
+    return ManagedStickerSet(
+      id: json['id'] as String? ?? '0',
+      accessHash: json['accessHash'] as String? ?? '0',
+      title: json['title'] as String? ?? '',
+      shortName: json['shortName'] as String? ?? '',
+      count: (json['count'] as num?)?.toInt() ?? 0,
+      isEmoji: json['isEmoji'] as bool? ?? false,
+      isArchived: json['isArchived'] as bool? ?? false,
+      isInstalled: json['isInstalled'] as bool? ?? false,
+      thumbDocId: int.tryParse(json['thumbDocId'] as String? ?? '0') ?? 0,
+    );
+  }
+
+  final String id;
+  final String accessHash;
+  final String title;
+  final String shortName;
+  final int count;
+  final bool isEmoji;
+  final bool isArchived;
+  final bool isInstalled;
+  final int thumbDocId;
+}
+
+class StickerManagerState {
+  const StickerManagerState({
+    this.installedStickers = const <ManagedStickerSet>[],
+    this.installedEmoji = const <ManagedStickerSet>[],
+    this.archivedStickers = const <ManagedStickerSet>[],
+    this.featuredStickers = const <ManagedStickerSet>[],
+  });
+
+  const StickerManagerState.empty() : this();
+
+  factory StickerManagerState.fromJson(Map<String, dynamic> json) {
+    List<ManagedStickerSet> parseList(String key) {
+      final raw = json[key] as List<dynamic>? ?? const [];
+      return raw
+          .whereType<Map<String, dynamic>>()
+          .map(ManagedStickerSet.fromJson)
+          .toList(growable: false);
+    }
+
+    return StickerManagerState(
+      installedStickers: parseList('installedStickers'),
+      installedEmoji: parseList('installedEmoji'),
+      archivedStickers: parseList('archivedStickers'),
+      featuredStickers: parseList('featuredStickers'),
+    );
+  }
+
+  final List<ManagedStickerSet> installedStickers;
+  final List<ManagedStickerSet> installedEmoji;
+  final List<ManagedStickerSet> archivedStickers;
+  final List<ManagedStickerSet> featuredStickers;
+}
+
+class PollAnswerInfo {
+  const PollAnswerInfo({
+    required this.text,
+    required this.optionHex,
+    this.votes = 0,
+    this.chosen = false,
+    this.correct = false,
+  });
+
+  factory PollAnswerInfo.fromJson(Map<String, dynamic> json) {
+    return PollAnswerInfo(
+      text: json['text'] as String? ?? '',
+      optionHex: json['optionHex'] as String? ?? '',
+      votes: (json['votes'] as num?)?.toInt() ?? 0,
+      chosen: json['chosen'] as bool? ?? false,
+      correct: json['correct'] as bool? ?? false,
+    );
+  }
+
+  final String text;
+  final String optionHex;
+  final int votes;
+  final bool chosen;
+  final bool correct;
+}
+
+class PollInfo {
+  const PollInfo({
+    required this.id,
+    required this.question,
+    this.closed = false,
+    this.quiz = false,
+    this.multiChoice = false,
+    this.publicVotes = false,
+    this.totalVoters = 0,
+    this.solution = '',
+    this.closeDate = 0,
+    this.answers = const <PollAnswerInfo>[],
+  });
+
+  factory PollInfo.fromJson(Map<String, dynamic> json) {
+    final raw = json['answers'] as List<dynamic>? ?? const [];
+    return PollInfo(
+      id: json['id'] as String? ?? '0',
+      question: json['question'] as String? ?? '',
+      closed: json['closed'] as bool? ?? false,
+      quiz: json['quiz'] as bool? ?? false,
+      multiChoice: json['multiChoice'] as bool? ?? false,
+      publicVotes: json['publicVotes'] as bool? ?? false,
+      totalVoters: (json['totalVoters'] as num?)?.toInt() ?? 0,
+      solution: json['solution'] as String? ?? '',
+      closeDate: (json['closeDate'] as num?)?.toInt() ?? 0,
+      answers: raw
+          .whereType<Map<String, dynamic>>()
+          .map(PollAnswerInfo.fromJson)
+          .toList(growable: false),
+    );
+  }
+
+  final String id;
+  final String question;
+  final bool closed;
+  final bool quiz;
+  final bool multiChoice;
+  final bool publicVotes;
+  final int totalVoters;
+  final String solution;
+  final int closeDate;
+  final List<PollAnswerInfo> answers;
+
+  bool get hasVoted => answers.any((a) => a.chosen);
+}
+
+class ChatParticipantItem {
+  const ChatParticipantItem({
+    required this.peerId,
+    required this.name,
+    this.username = '',
+    this.role = 'member',
+    this.rank = '',
+    this.canBeEdited = false,
+    this.colorIndex = 0,
+    this.initials = '?',
+    this.hasAvatar = false,
+  });
+
+  factory ChatParticipantItem.fromJson(Map<String, dynamic> json) {
+    return ChatParticipantItem(
+      peerId: int.tryParse(json['peerId'] as String? ?? '0') ?? 0,
+      name: json['name'] as String? ?? '',
+      username: json['username'] as String? ?? '',
+      role: json['role'] as String? ?? 'member',
+      rank: json['rank'] as String? ?? '',
+      canBeEdited: json['canBeEdited'] as bool? ?? false,
+      colorIndex: (json['colorIndex'] as num?)?.toInt() ?? 0,
+      initials: json['initials'] as String? ?? '?',
+      hasAvatar: json['hasAvatar'] as bool? ?? false,
+    );
+  }
+
+  final int peerId;
+  final String name;
+  final String username;
+  final String role;
+  final String rank;
+  final bool canBeEdited;
+  final int colorIndex;
+  final String initials;
+  final bool hasAvatar;
+}
+
+class InviteLinkItem {
+  const InviteLinkItem({
+    required this.link,
+    this.label = '',
+    this.usage = 0,
+    this.usageLimit = 0,
+    this.expireDate = 0,
+    this.date = 0,
+    this.permanent = false,
+    this.revoked = false,
+    this.requestApproval = false,
+    this.requested = 0,
+  });
+
+  factory InviteLinkItem.fromJson(Map<String, dynamic> json) {
+    return InviteLinkItem(
+      link: json['link'] as String? ?? '',
+      label: json['label'] as String? ?? '',
+      usage: (json['usage'] as num?)?.toInt() ?? 0,
+      usageLimit: (json['usageLimit'] as num?)?.toInt() ?? 0,
+      expireDate: (json['expireDate'] as num?)?.toInt() ?? 0,
+      date: (json['date'] as num?)?.toInt() ?? 0,
+      permanent: json['permanent'] as bool? ?? false,
+      revoked: json['revoked'] as bool? ?? false,
+      requestApproval: json['requestApproval'] as bool? ?? false,
+      requested: (json['requested'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  final String link;
+  final String label;
+  final int usage;
+  final int usageLimit;
+  final int expireDate;
+  final int date;
+  final bool permanent;
+  final bool revoked;
+  final bool requestApproval;
+  final int requested;
+}
+
+class ChatAdminState {
+  const ChatAdminState({
+    required this.peerId,
+    required this.title,
+    this.about = '',
+    this.isChannel = false,
+    this.isMegagroup = false,
+    this.isBasicGroup = false,
+    this.slowMode = 0,
+    this.membersCount = 0,
+    this.canEditInfo = false,
+    this.canManageAdmins = false,
+    this.canBanUsers = false,
+    this.canInvite = false,
+    this.defaultRightsMask = 0,
+    this.inviteLinks = const <InviteLinkItem>[],
+  });
+
+  factory ChatAdminState.fromJson(Map<String, dynamic> json) {
+    final rawLinks = json['inviteLinks'] as List<dynamic>? ?? const [];
+    return ChatAdminState(
+      peerId: int.tryParse(json['peerId'] as String? ?? '0') ?? 0,
+      title: json['title'] as String? ?? '',
+      about: json['about'] as String? ?? '',
+      isChannel: json['isChannel'] as bool? ?? false,
+      isMegagroup: json['isMegagroup'] as bool? ?? false,
+      isBasicGroup: json['isBasicGroup'] as bool? ?? false,
+      slowMode: (json['slowMode'] as num?)?.toInt() ?? 0,
+      membersCount: (json['membersCount'] as num?)?.toInt() ?? 0,
+      canEditInfo: json['canEditInfo'] as bool? ?? false,
+      canManageAdmins: json['canManageAdmins'] as bool? ?? false,
+      canBanUsers: json['canBanUsers'] as bool? ?? false,
+      canInvite: json['canInvite'] as bool? ?? false,
+      defaultRightsMask: (json['defaultRightsMask'] as num?)?.toInt() ?? 0,
+      inviteLinks: rawLinks
+          .whereType<Map<String, dynamic>>()
+          .map(InviteLinkItem.fromJson)
+          .toList(growable: false),
+    );
+  }
+
+  final int peerId;
+  final String title;
+  final String about;
+  final bool isChannel;
+  final bool isMegagroup;
+  final bool isBasicGroup;
+  final int slowMode;
+  final int membersCount;
+  final bool canEditInfo;
+  final bool canManageAdmins;
+  final bool canBanUsers;
+  final bool canInvite;
+  final int defaultRightsMask;
+  final List<InviteLinkItem> inviteLinks;
+}
+
+class ScheduledMessageItem {
+  const ScheduledMessageItem({
+    required this.localMsgId,
+    required this.remoteMsgId,
+    required this.date,
+    required this.text,
+    this.hasMedia = false,
+  });
+
+  factory ScheduledMessageItem.fromJson(Map<String, dynamic> json) {
+    return ScheduledMessageItem(
+      localMsgId: int.tryParse(json['localMsgId'] as String? ?? '0') ?? 0,
+      remoteMsgId: int.tryParse(json['remoteMsgId'] as String? ?? '0') ?? 0,
+      date: (json['date'] as num?)?.toInt() ?? 0,
+      text: json['text'] as String? ?? '',
+      hasMedia: json['hasMedia'] as bool? ?? false,
+    );
+  }
+
+  final int localMsgId;
+  final int remoteMsgId;
+  final int date;
+  final String text;
+  final bool hasMedia;
+}
+
+class StorySourceItem {
+  const StorySourceItem({
+    required this.peerId,
+    required this.name,
+    this.colorIndex = 0,
+    this.initials = '?',
+    this.hasAvatar = false,
+    this.count = 0,
+    this.unreadCount = 0,
+    this.premium = false,
+  });
+
+  factory StorySourceItem.fromJson(Map<String, dynamic> json) {
+    return StorySourceItem(
+      peerId: int.tryParse(json['peerId'] as String? ?? '0') ?? 0,
+      name: json['name'] as String? ?? '',
+      colorIndex: (json['colorIndex'] as num?)?.toInt() ?? 0,
+      initials: json['initials'] as String? ?? '?',
+      hasAvatar: json['hasAvatar'] as bool? ?? false,
+      count: (json['count'] as num?)?.toInt() ?? 0,
+      unreadCount: (json['unreadCount'] as num?)?.toInt() ?? 0,
+      premium: json['premium'] as bool? ?? false,
+    );
+  }
+
+  final int peerId;
+  final String name;
+  final int colorIndex;
+  final String initials;
+  final bool hasAvatar;
+  final int count;
+  final int unreadCount;
+  final bool premium;
+}
+
+class StoryItem {
+  const StoryItem({
+    required this.id,
+    required this.date,
+    required this.expires,
+    this.caption = '',
+    this.isVideo = false,
+    this.unread = false,
+    this.views = 0,
+    this.reactions = 0,
+    this.sentEmoji = '',
+  });
+
+  factory StoryItem.fromJson(Map<String, dynamic> json) {
+    return StoryItem(
+      id: (json['id'] as num?)?.toInt() ?? 0,
+      date: (json['date'] as num?)?.toInt() ?? 0,
+      expires: (json['expires'] as num?)?.toInt() ?? 0,
+      caption: json['caption'] as String? ?? '',
+      isVideo: json['isVideo'] as bool? ?? false,
+      unread: json['unread'] as bool? ?? false,
+      views: (json['views'] as num?)?.toInt() ?? 0,
+      reactions: (json['reactions'] as num?)?.toInt() ?? 0,
+      sentEmoji: json['sentEmoji'] as String? ?? '',
+    );
+  }
+
+  final int id;
+  final int date;
+  final int expires;
+  final String caption;
+  final bool isVideo;
+  final bool unread;
+  final int views;
+  final int reactions;
+  final String sentEmoji;
+}
+
+class GroupCallParticipantItem {
+  const GroupCallParticipantItem({
+    required this.peerId,
+    required this.name,
+    this.colorIndex = 0,
+    this.initials = '?',
+    this.hasAvatar = false,
+    this.muted = true,
+    this.speaking = false,
+    this.raisedHand = false,
+    this.volume = 10000,
+  });
+
+  factory GroupCallParticipantItem.fromJson(Map<String, dynamic> json) {
+    return GroupCallParticipantItem(
+      peerId: int.tryParse(json['peerId'] as String? ?? '0') ?? 0,
+      name: json['name'] as String? ?? '',
+      colorIndex: (json['colorIndex'] as num?)?.toInt() ?? 0,
+      initials: json['initials'] as String? ?? '?',
+      hasAvatar: json['hasAvatar'] as bool? ?? false,
+      muted: json['muted'] as bool? ?? true,
+      speaking: json['speaking'] as bool? ?? false,
+      raisedHand: json['raisedHand'] as bool? ?? false,
+      volume: (json['volume'] as num?)?.toInt() ?? 10000,
+    );
+  }
+
+  final int peerId;
+  final String name;
+  final int colorIndex;
+  final String initials;
+  final bool hasAvatar;
+  final bool muted;
+  final bool speaking;
+  final bool raisedHand;
+  final int volume;
+}
+
+class GroupCallStateInfo {
+  const GroupCallStateInfo({
+    this.active = false,
+    this.peerId = 0,
+    this.peerName = '',
+    this.title = '',
+    this.state = 'ended',
+    this.muteState = 'muted',
+    this.cameraSharing = false,
+    this.canManage = false,
+    this.participantsCount = 0,
+    this.participants = const <GroupCallParticipantItem>[],
+  });
+
+  const GroupCallStateInfo.inactive() : this();
+
+  factory GroupCallStateInfo.fromJson(Map<String, dynamic> json) {
+    final raw = json['participants'] as List<dynamic>? ?? const [];
+    return GroupCallStateInfo(
+      active: json['active'] as bool? ?? false,
+      peerId: int.tryParse(json['peerId'] as String? ?? '0') ?? 0,
+      peerName: json['peerName'] as String? ?? '',
+      title: json['title'] as String? ?? '',
+      state: json['state'] as String? ?? 'ended',
+      muteState: json['muteState'] as String? ?? 'muted',
+      cameraSharing: json['cameraSharing'] as bool? ?? false,
+      canManage: json['canManage'] as bool? ?? false,
+      participantsCount: (json['participantsCount'] as num?)?.toInt() ?? 0,
+      participants: raw
+          .whereType<Map<String, dynamic>>()
+          .map(GroupCallParticipantItem.fromJson)
+          .toList(growable: false),
+    );
+  }
+
+  final bool active;
+  final int peerId;
+  final String peerName;
+  final String title;
+  final String state;
+  final String muteState;
+  final bool cameraSharing;
+  final bool canManage;
+  final int participantsCount;
+  final List<GroupCallParticipantItem> participants;
+}
+
+class MediaDeviceItem {
+  const MediaDeviceItem({required this.id, required this.name});
+
+  factory MediaDeviceItem.fromJson(Map<String, dynamic> json) {
+    return MediaDeviceItem(
+      id: json['id'] as String? ?? '',
+      name: json['name'] as String? ?? '',
+    );
+  }
+
+  final String id;
+  final String name;
+}
+
+class MediaDevicesState {
+  const MediaDevicesState({
+    this.playback = const <MediaDeviceItem>[],
+    this.capture = const <MediaDeviceItem>[],
+    this.camera = const <MediaDeviceItem>[],
+    this.playbackId = '',
+    this.captureId = '',
+    this.cameraId = '',
+    this.callPlaybackId = '',
+    this.callCaptureId = '',
+  });
+
+  const MediaDevicesState.empty() : this();
+
+  factory MediaDevicesState.fromJson(Map<String, dynamic> json) {
+    List<MediaDeviceItem> parse(String key) {
+      final raw = json[key] as List<dynamic>? ?? const [];
+      return raw
+          .whereType<Map<String, dynamic>>()
+          .map(MediaDeviceItem.fromJson)
+          .toList(growable: false);
+    }
+
+    return MediaDevicesState(
+      playback: parse('playback'),
+      capture: parse('capture'),
+      camera: parse('camera'),
+      playbackId: json['playbackId'] as String? ?? '',
+      captureId: json['captureId'] as String? ?? '',
+      cameraId: json['cameraId'] as String? ?? '',
+      callPlaybackId: json['callPlaybackId'] as String? ?? '',
+      callCaptureId: json['callCaptureId'] as String? ?? '',
+    );
+  }
+
+  final List<MediaDeviceItem> playback;
+  final List<MediaDeviceItem> capture;
+  final List<MediaDeviceItem> camera;
+  final String playbackId;
+  final String captureId;
+  final String cameraId;
+  final String callPlaybackId;
+  final String callCaptureId;
+}
+
+class InlineMessageButton {
+  const InlineMessageButton({
+    required this.text,
+    required this.type,
+    this.url = '',
+    this.callbackData = '',
+    this.copyText = '',
+    this.switchInline = '',
+  });
+
+  factory InlineMessageButton.fromJson(Map<String, dynamic> json) {
+    return InlineMessageButton(
+      text: json['text'] as String? ?? '',
+      type: json['type'] as String? ?? 'other',
+      url: json['url'] as String? ?? '',
+      callbackData: json['callbackData'] as String? ?? '',
+      copyText: json['copyText'] as String? ?? '',
+      switchInline: json['switchInline'] as String? ?? '',
+    );
+  }
+
+  final String text;
+  final String type;
+  final String url;
+  final String callbackData;
+  final String copyText;
+  final String switchInline;
+
+  bool get isWebApp => type == 'webview' || type == 'simple_webview';
+}
+
+class PremiumOptionItem {
+  const PremiumOptionItem({
+    required this.months,
+    required this.duration,
+    required this.discount,
+    required this.costPerMonth,
+    required this.costNoDiscount,
+    required this.currency,
+    required this.total,
+    required this.botUrl,
+  });
+
+  factory PremiumOptionItem.fromJson(Map<String, dynamic> json) {
+    return PremiumOptionItem(
+      months: (json['months'] as num?)?.toInt() ?? 0,
+      duration: json['duration'] as String? ?? '',
+      discount: json['discount'] as String? ?? '',
+      costPerMonth: json['costPerMonth'] as String? ?? '',
+      costNoDiscount: json['costNoDiscount'] as String? ?? '',
+      currency: json['currency'] as String? ?? '',
+      total: json['total'] as String? ?? '',
+      botUrl: json['botUrl'] as String? ?? '',
+    );
+  }
+
+  final int months;
+  final String duration;
+  final String discount;
+  final String costPerMonth;
+  final String costNoDiscount;
+  final String currency;
+  final String total;
+  final String botUrl;
+}
+
+class StarsTransactionItem {
+  const StarsTransactionItem({
+    required this.id,
+    required this.title,
+    required this.description,
+    required this.date,
+    required this.amount,
+    required this.incoming,
+    required this.refunded,
+    required this.pending,
+    required this.failed,
+  });
+
+  factory StarsTransactionItem.fromJson(Map<String, dynamic> json) {
+    return StarsTransactionItem(
+      id: json['id'] as String? ?? '',
+      title: json['title'] as String? ?? '',
+      description: json['description'] as String? ?? '',
+      date: (json['date'] as num?)?.toInt() ?? 0,
+      amount: (json['amount'] as num?)?.toInt() ?? 0,
+      incoming: json['in'] as bool? ?? false,
+      refunded: json['refunded'] as bool? ?? false,
+      pending: json['pending'] as bool? ?? false,
+      failed: json['failed'] as bool? ?? false,
+    );
+  }
+
+  final String id;
+  final String title;
+  final String description;
+  final int date;
+  final int amount;
+  final bool incoming;
+  final bool refunded;
+  final bool pending;
+  final bool failed;
+}
+
+class PremiumStarsState {
+  const PremiumStarsState({
+    this.isPremium = false,
+    this.statusText = '',
+    this.monthlyAmount = 0,
+    this.monthlyCurrency = '',
+    this.starsBalance = 0,
+    this.starsBalanceNano = 0,
+    this.usdRate = 0.0,
+    this.options = const <PremiumOptionItem>[],
+    this.transactions = const <StarsTransactionItem>[],
+    this.loaded = false,
+  });
+
+  const PremiumStarsState.empty() : this();
+
+  factory PremiumStarsState.fromJson(Map<String, dynamic> json) {
+    final rawOpts = json['options'] as List<dynamic>? ?? const [];
+    final rawTx = json['transactions'] as List<dynamic>? ?? const [];
+    return PremiumStarsState(
+      isPremium: json['isPremium'] as bool? ?? false,
+      statusText: json['statusText'] as String? ?? '',
+      monthlyAmount: (json['monthlyAmount'] as num?)?.toInt() ?? 0,
+      monthlyCurrency: json['monthlyCurrency'] as String? ?? '',
+      starsBalance: (json['starsBalance'] as num?)?.toInt() ?? 0,
+      starsBalanceNano: (json['starsBalanceNano'] as num?)?.toInt() ?? 0,
+      usdRate: (json['usdRate'] as num?)?.toDouble() ?? 0.0,
+      options: rawOpts
+          .whereType<Map<String, dynamic>>()
+          .map(PremiumOptionItem.fromJson)
+          .toList(growable: false),
+      transactions: rawTx
+          .whereType<Map<String, dynamic>>()
+          .map(StarsTransactionItem.fromJson)
+          .toList(growable: false),
+      loaded: true,
+    );
+  }
+
+  final bool isPremium;
+  final String statusText;
+  final int monthlyAmount;
+  final String monthlyCurrency;
+  final int starsBalance;
+  final int starsBalanceNano;
+  final double usdRate;
+  final List<PremiumOptionItem> options;
+  final List<StarsTransactionItem> transactions;
+  final bool loaded;
+}
+
+class StarGiftItem {
+  const StarGiftItem({
+    required this.id,
+    required this.docId,
+    required this.stars,
+    required this.message,
+    required this.date,
+    required this.anonymous,
+    required this.pinned,
+    required this.upgradable,
+    required this.limitedCount,
+    required this.limitedLeft,
+    required this.title,
+    required this.number,
+    required this.slug,
+    required this.fromName,
+  });
+
+  factory StarGiftItem.fromJson(Map<String, dynamic> json) {
+    return StarGiftItem(
+      id: int.tryParse(json['id'] as String? ?? '0') ?? 0,
+      docId: int.tryParse(json['docId'] as String? ?? '0') ?? 0,
+      stars: (json['stars'] as num?)?.toInt() ?? 0,
+      message: json['message'] as String? ?? '',
+      date: (json['date'] as num?)?.toInt() ?? 0,
+      anonymous: json['anonymous'] as bool? ?? false,
+      pinned: json['pinned'] as bool? ?? false,
+      upgradable: json['upgradable'] as bool? ?? false,
+      limitedCount: (json['limitedCount'] as num?)?.toInt() ?? 0,
+      limitedLeft: (json['limitedLeft'] as num?)?.toInt() ?? 0,
+      title: json['title'] as String? ?? 'Star Gift',
+      number: (json['number'] as num?)?.toInt() ?? 0,
+      slug: json['slug'] as String? ?? '',
+      fromName: json['fromName'] as String? ?? 'Anonymous',
+    );
+  }
+
+  final int id;
+  final int docId;
+  final int stars;
+  final String message;
+  final int date;
+  final bool anonymous;
+  final bool pinned;
+  final bool upgradable;
+  final int limitedCount;
+  final int limitedLeft;
+  final String title;
+  final int number;
+  final String slug;
+  final String fromName;
+}
+
+class BoostSlotItem {
+  const BoostSlotItem({
+    required this.slot,
+    required this.peerId,
+    required this.peerName,
+    required this.isHere,
+    required this.isFree,
+    required this.expires,
+    required this.cooldownUntil,
+  });
+
+  factory BoostSlotItem.fromJson(Map<String, dynamic> json) {
+    return BoostSlotItem(
+      slot: (json['slot'] as num?)?.toInt() ?? 0,
+      peerId: int.tryParse(json['peerId'] as String? ?? '0') ?? 0,
+      peerName: json['peerName'] as String? ?? '',
+      isHere: json['isHere'] as bool? ?? false,
+      isFree: json['isFree'] as bool? ?? false,
+      expires: (json['expires'] as num?)?.toInt() ?? 0,
+      cooldownUntil: (json['cooldownUntil'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  final int slot;
+  final int peerId;
+  final String peerName;
+  final bool isHere;
+  final bool isFree;
+  final int expires;
+  final int cooldownUntil;
+}
+
+class BoostsState {
+  const BoostsState({
+    required this.peerId,
+    this.peerTitle = '',
+    this.level = 0,
+    this.boosts = 0,
+    this.currentLevelBoosts = 0,
+    this.nextLevelBoosts = 0,
+    this.myBoostsHere = 0,
+    this.boostUrl = '',
+    this.slots = const <BoostSlotItem>[],
+    this.error = '',
+  });
+
+  factory BoostsState.fromJson(Map<String, dynamic> json) {
+    final rawSlots = json['slots'] as List<dynamic>? ?? const [];
+    return BoostsState(
+      peerId: int.tryParse(json['peerId'] as String? ?? '0') ?? 0,
+      peerTitle: json['peerTitle'] as String? ?? '',
+      level: (json['level'] as num?)?.toInt() ?? 0,
+      boosts: (json['boosts'] as num?)?.toInt() ?? 0,
+      currentLevelBoosts: (json['currentLevelBoosts'] as num?)?.toInt() ?? 0,
+      nextLevelBoosts: (json['nextLevelBoosts'] as num?)?.toInt() ?? 0,
+      myBoostsHere: (json['myBoostsHere'] as num?)?.toInt() ?? 0,
+      boostUrl: json['boostUrl'] as String? ?? '',
+      slots: rawSlots
+          .whereType<Map<String, dynamic>>()
+          .map(BoostSlotItem.fromJson)
+          .toList(growable: false),
+      error: json['error'] as String? ?? '',
+    );
+  }
+
+  final int peerId;
+  final String peerTitle;
+  final int level;
+  final int boosts;
+  final int currentLevelBoosts;
+  final int nextLevelBoosts;
+  final int myBoostsHere;
+  final String boostUrl;
+  final List<BoostSlotItem> slots;
+  final String error;
+}
+
+class GlobalSearchMessageItem {
+  const GlobalSearchMessageItem({
+    required this.peerId,
+    required this.peerTitle,
+    required this.senderName,
+    required this.colorIndex,
+    required this.initials,
+    required this.hasAvatar,
+    required this.msgId,
+    required this.date,
+    required this.text,
+    required this.mediaType,
+  });
+
+  factory GlobalSearchMessageItem.fromJson(Map<String, dynamic> json) {
+    return GlobalSearchMessageItem(
+      peerId: int.tryParse(json['peerId'] as String? ?? '0') ?? 0,
+      peerTitle: json['peerTitle'] as String? ?? '',
+      senderName: json['senderName'] as String? ?? '',
+      colorIndex: (json['colorIndex'] as num?)?.toInt() ?? 0,
+      initials: json['initials'] as String? ?? '?',
+      hasAvatar: json['hasAvatar'] as bool? ?? false,
+      msgId: int.tryParse(json['msgId'] as String? ?? '0') ?? 0,
+      date: (json['date'] as num?)?.toInt() ?? 0,
+      text: json['text'] as String? ?? '',
+      mediaType: json['mediaType'] as String? ?? '',
+    );
+  }
+
+  final int peerId;
+  final String peerTitle;
+  final String senderName;
+  final int colorIndex;
+  final String initials;
+  final bool hasAvatar;
+  final int msgId;
+  final int date;
+  final String text;
+  final String mediaType;
+}
+
+class ChatExportProgress {
+  const ChatExportProgress({
+    this.peerId = 0,
+    this.state = 'idle',
+    this.fetched = 0,
+    this.total = 0,
+    this.path = '',
+    this.error = '',
+  });
+
+  const ChatExportProgress.idle() : this();
+
+  factory ChatExportProgress.fromJson(Map<String, dynamic> json) {
+    return ChatExportProgress(
+      peerId: int.tryParse(json['peerId'] as String? ?? '0') ?? 0,
+      state: json['state'] as String? ?? 'idle',
+      fetched: (json['fetched'] as num?)?.toInt() ?? 0,
+      total: (json['total'] as num?)?.toInt() ?? 0,
+      path: json['path'] as String? ?? '',
+      error: json['error'] as String? ?? '',
+    );
+  }
+
+  final int peerId;
+  final String state;
+  final int fetched;
+  final int total;
+  final String path;
+  final String error;
+
+  bool get isRunning => state == 'running';
+  bool get isDone => state == 'done';
+  bool get isError => state == 'error';
+  double get progress =>
+      total > 0 ? (fetched / total).clamp(0.0, 1.0) : 0.0;
+}

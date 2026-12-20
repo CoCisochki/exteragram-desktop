@@ -21,6 +21,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_user_privacy.h"
 #include "apiwrap.h"
 #include "base/unixtime.h"
+#ifdef TDESKTOP_WITH_FLUTTER
+#include "flutter_bridge/ayu_store.h"
+#endif // TDESKTOP_WITH_FLUTTER
 #include "calls/calls_instance.h"
 #include "chat_helpers/emoji_interactions.h"
 #include "chat_helpers/stickers_dice_pack.h"
@@ -1103,6 +1106,11 @@ void Updates::updateOnline(crl::time lastNonIdleTime, bool gotOtherOffline) {
 			Assert(updateIn >= 0);
 		}
 	}
+#ifdef TDESKTOP_WITH_FLUTTER
+	if (FlutterBridge::AyuShouldSuppressOnline()) {
+		isOnline = false;
+	}
+#endif // TDESKTOP_WITH_FLUTTER
 	auto ms = crl::now();
 	if (isOnline != _lastWasOnline
 		|| (isOnline && _lastSetOnline + config.onlineUpdatePeriod <= ms)
@@ -1146,6 +1154,27 @@ void Updates::updateOnline(crl::time lastNonIdleTime, bool gotOtherOffline) {
 	}
 	_onlineTimer.callOnce(updateIn);
 }
+
+#ifdef TDESKTOP_WITH_FLUTTER
+void Updates::forceOffline() {
+	api().request(base::take(_onlineRequest)).cancel();
+	_lastWasOnline = false;
+	_lastSetOnline = crl::now();
+	if (!Core::Quitting()) {
+		_onlineRequest = api().request(MTPaccount_UpdateStatus(
+			MTP_bool(true)
+		)).send();
+	}
+	const auto self = session().user();
+	self->updateLastseen(Data::LastseenStatus::OnlineTill(
+		base::unixtime::now() - 1));
+	session().changes().peerUpdated(
+		self,
+		Data::PeerUpdate::Flag::OnlineStatus);
+	api().saveCurrentDraftToCloud();
+	session().data().maybeStopWatchForOffline(self);
+}
+#endif // TDESKTOP_WITH_FLUTTER
 
 void Updates::checkIdleFinish(crl::time lastNonIdleTime) {
 	if (!lastNonIdleTime) {

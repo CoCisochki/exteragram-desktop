@@ -80,6 +80,7 @@ DeclareSetting(bool, NoStartUpdate);
 DeclareSetting(bool, StartToSettings);
 DeclareSetting(bool, DebugMode);
 DeclareSetting(bool, TestAgent);
+DeclareSetting(bool, NewUiMode);
 DeclareReadSetting(bool, ManyInstance);
 DeclareSetting(bool, Quit);
 
