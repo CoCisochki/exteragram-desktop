@@ -167,6 +167,34 @@ class _PrivacyPageState extends State<PrivacyPage> {
               ),
           ],
         ),
+        ExteraSectionHeader(
+          title: 'New Chats from Unknown Users',
+          palette: p,
+          fontFamily: widget.fontFamily,
+        ),
+        ExteraSectionCard(
+          palette: p,
+          radius: cfg.sectionRadius,
+          dividerIndent: 58,
+          children: <Widget>[
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: widget.fontFamily,
+              icon: 'archive',
+              title: 'Archive and Mute New Non-Contacts',
+              switchValue: widget.store.archiveAndMute,
+              md3Controls: cfg.md3Controls,
+              transitionMode: cfg.transitionMode,
+              onSwitchChanged: widget.store.setArchiveAndMute,
+            ),
+          ],
+        ),
+        ExteraSectionCaption(
+          text:
+              'Automatically archive and mute incoming chats from people not in your contacts.',
+          palette: p,
+          fontFamily: widget.fontFamily,
+        ),
         const SizedBox(height: 8),
         ExteraSectionCard(
           palette: p,

@@ -262,4 +262,63 @@ extension ChatStoreMedia on ChatStore {
     }
     return existing;
   }
+
+  void videoViewerOpen(int peerId, int msgId, [int docId = 0]) {
+    if (peerId == 0 && docId == 0) {
+      return;
+    }
+    bridge.videoViewerOpen(peerId, msgId, docId);
+  }
+
+  void videoViewerControl(String action, [double value = 0.0]) {
+    if (action.isEmpty) {
+      return;
+    }
+    bridge.videoViewerControl(action, value);
+    if (action == 'close') {
+      _decodingStreamFrames.remove('vview');
+      final stale = _streamFrames.remove('vview');
+      if (stale != null) {
+        _deferImageDispose(stale);
+        _streamImageNotifiers['vview']?.value++;
+      }
+      if (_videoViewerState.active) {
+        _videoViewerState = const VideoViewerState.inactive();
+        videoViewerStateNotifier.value = _videoViewerState;
+        notifyListeners();
+      }
+    }
+  }
+
+  void playerSetSpeed(double speed) {
+    if (speed <= 0) {
+      return;
+    }
+    bridge.playerSetSpeed(speed);
+  }
+
+  void playerNextPrev(int delta) {
+    if (delta == 0) {
+      return;
+    }
+    bridge.playerNextPrev(delta);
+  }
+
+  void transcribeVoice(int peerId, int msgId) {
+    if (peerId == 0 || msgId == 0) {
+      return;
+    }
+    var changed = false;
+    _messages = _messages.map((m) {
+      if (m.peerId == peerId && m.msgId == msgId && !m.transcribePending) {
+        changed = true;
+        return m.copyWith(transcribePending: true);
+      }
+      return m;
+    }).toList(growable: false);
+    if (changed) {
+      _notifyMessages();
+    }
+    bridge.transcribeVoice(peerId, msgId);
+  }
 }

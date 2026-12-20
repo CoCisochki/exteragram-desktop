@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -10,6 +11,8 @@ import '../models/chat_models.dart';
 import '../state/chat_store.dart';
 import '../theme/extera_theme.dart';
 import 'animated_media_frame.dart';
+import 'bubbles/bubble_media.dart';
+import 'bubbles/bubble_meta.dart';
 import 'extera_m3_controls.dart';
 import 'forward_picker_dialog.dart';
 import 'glass_surface.dart';
@@ -80,6 +83,9 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog> {
   late int _index;
   int _quarterTurns = 0;
   Size _viewportSize = Size.zero;
+  bool _vviewOpen = false;
+  double _lastNonZeroVolume = 1.0;
+  Offset? _doubleTapPos;
 
   static const List<String> _months = <String>[
     'Jan',
@@ -109,6 +115,7 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog> {
       _index = 0;
     }
     _prefetchCurrent();
+    _syncVideoViewerForCurrent();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         _focusNode.requestFocus();
@@ -118,10 +125,16 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog> {
 
   @override
   void dispose() {
+    _closeVideoViewerIfNeeded();
     _transformCtrl.dispose();
     _focusNode.dispose();
     super.dispose();
   }
+
+  static bool _isStreamingVideo(ChatMessage msg) =>
+      msg.mediaType == 'video' ||
+      msg.mediaType == 'video_note' ||
+      msg.mediaType == 'round';
 
   static bool _isViewableMedia(ChatMessage msg) {
     if (msg.isService) {
@@ -159,6 +172,22 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog> {
 
   ChatMessage get _current => _items[_index];
 
+  void _closeVideoViewerIfNeeded() {
+    if (_vviewOpen) {
+      widget.store.videoViewerControl('close');
+      _vviewOpen = false;
+    }
+  }
+
+  void _syncVideoViewerForCurrent() {
+    _closeVideoViewerIfNeeded();
+    final msg = _current;
+    if (_isStreamingVideo(msg)) {
+      _vviewOpen = true;
+      widget.store.videoViewerOpen(msg.peerId, msg.msgId, 0);
+    }
+  }
+
   void _prefetchCurrent() {
     final msg = _current;
     if (msg.mediaType == 'photo') {
@@ -168,16 +197,29 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog> {
     }
   }
 
-  void _step(int delta) {
-    if (_items.length <= 1) {
+  void _selectIndex(int nextIndex) {
+    if (_items.isEmpty) {
+      return;
+    }
+    final clamped = nextIndex.clamp(0, _items.length - 1);
+    if (clamped == _index) {
       return;
     }
     setState(() {
-      _index = (_index + delta + _items.length) % _items.length;
+      _index = clamped;
       _quarterTurns = 0;
       _transformCtrl.value = Matrix4.identity();
     });
     _prefetchCurrent();
+    _syncVideoViewerForCurrent();
+  }
+
+  void _step(int delta) {
+    if (_items.length <= 1) {
+      return;
+    }
+    final next = (_index + delta + _items.length) % _items.length;
+    _selectIndex(next);
   }
 
   void _rotate90() {
@@ -348,35 +390,65 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog> {
       }
     });
     if (_items.isEmpty) {
+      _closeVideoViewerIfNeeded();
       Navigator.of(context).pop();
     } else {
       _prefetchCurrent();
+      _syncVideoViewerForCurrent();
     }
   }
 
-  void _zoomBy(double factor) {
-    if (_viewportSize.isEmpty) {
-      return;
-    }
+  void _zoomAt(double factor, Offset focalPoint) {
     final currentScale = _transformCtrl.value.getMaxScaleOnAxis();
     final targetScale = (currentScale * factor).clamp(0.8, 5.0);
     final appliedFactor = targetScale / currentScale;
     if ((appliedFactor - 1.0).abs() < 0.001) {
       return;
     }
-    final center = Offset(
-      _viewportSize.width * 0.5,
-      _viewportSize.height * 0.5,
+    final toFocal = Matrix4.translationValues(
+      focalPoint.dx,
+      focalPoint.dy,
+      0.0,
     );
-    final toCenter = Matrix4.translationValues(center.dx, center.dy, 0.0);
     final scaleMat = Matrix4.diagonal3Values(appliedFactor, appliedFactor, 1.0);
-    final fromCenter = Matrix4.translationValues(-center.dx, -center.dy, 0.0);
+    final fromFocal = Matrix4.translationValues(
+      -focalPoint.dx,
+      -focalPoint.dy,
+      0.0,
+    );
     _transformCtrl.value =
-        toCenter * scaleMat * fromCenter * _transformCtrl.value;
+        toFocal * scaleMat * fromFocal * _transformCtrl.value;
+  }
+
+  void _zoomBy(double factor) {
+    if (_viewportSize.isEmpty) {
+      return;
+    }
+    _zoomAt(
+      factor,
+      Offset(_viewportSize.width * 0.5, _viewportSize.height * 0.5),
+    );
+  }
+
+  void _toggleDoubleTapZoom() {
+    final currentScale = _transformCtrl.value.getMaxScaleOnAxis();
+    if (currentScale > 1.05) {
+      _transformCtrl.value = Matrix4.identity();
+      return;
+    }
+    final focal = _doubleTapPos ??
+        Offset(_viewportSize.width * 0.5, _viewportSize.height * 0.5);
+    _zoomAt(2.0 / currentScale, focal);
   }
 
   void _resetZoom() {
     _transformCtrl.value = Matrix4.identity();
+  }
+
+  double _nextSpeed(double speed) {
+    if (speed < 1.25) return 1.5;
+    if (speed < 1.75) return 2.0;
+    return 1.0;
   }
 
   KeyEventResult _handleKeyEvent(FocusNode _, KeyEvent event) {
@@ -388,6 +460,12 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog> {
       if (event is KeyDownEvent) {
         Navigator.of(context).pop();
       }
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.space &&
+        event is KeyDownEvent &&
+        _isStreamingVideo(_current)) {
+      widget.store.videoViewerControl('toggle');
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.arrowLeft) {
@@ -511,96 +589,229 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog> {
             return LayoutBuilder(
               builder: (context, constraints) {
                 _viewportSize = constraints.biggest;
+                final isVideoMsg = _isStreamingVideo(msg);
+                final hasStrip = _items.length > 1;
+                final bottomPadding = (isVideoMsg ? 62.0 : 0.0) +
+                    (hasStrip ? 64.0 : 0.0) +
+                    (msg.text.isNotEmpty ? 72.0 : 0.0);
                 return Stack(
                   fit: StackFit.expand,
                   children: <Widget>[
                     Positioned.fill(
-                      child: InteractiveViewer(
-                        transformationController: _transformCtrl,
-                        minScale: 0.8,
-                        maxScale: 5.0,
-                        boundaryMargin: const EdgeInsets.all(240),
-                        child: SizedBox(
-                          width: constraints.maxWidth,
-                          height: constraints.maxHeight,
-                          child: Stack(
-                            fit: StackFit.expand,
-                            children: <Widget>[
-                              Positioned.fill(
-                                child: GestureDetector(
-                                  behavior: HitTestBehavior.opaque,
-                                  onTap: () => Navigator.of(context).pop(),
-                                  child: const SizedBox.expand(),
-                                ),
-                              ),
-                              Center(
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 76,
-                                    vertical: 84,
-                                  ),
+                      child: Listener(
+                        onPointerSignal: (signal) {
+                          if (signal is PointerScrollEvent &&
+                              signal.scrollDelta.dy != 0) {
+                            final factor =
+                                signal.scrollDelta.dy < 0 ? 1.15 : 0.87;
+                            _zoomAt(factor, signal.localPosition);
+                          }
+                        },
+                        child: InteractiveViewer(
+                          transformationController: _transformCtrl,
+                          minScale: 0.8,
+                          maxScale: 5.0,
+                          scaleEnabled: true,
+                          boundaryMargin: const EdgeInsets.all(240),
+                          child: SizedBox(
+                            width: constraints.maxWidth,
+                            height: constraints.maxHeight,
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: <Widget>[
+                                Positioned.fill(
                                   child: GestureDetector(
                                     behavior: HitTestBehavior.opaque,
-                                    onTap: () {},
-                                    onDoubleTap: _resetZoom,
-                                    child: RotatedBox(
-                                      quarterTurns: _quarterTurns,
-                                      child: ValueListenableBuilder<int>(
-                                valueListenable: mediaKey,
-                                builder: (context, _, __) {
-                                  final latestFull = msg.mediaType == 'photo'
-                                      ? store.photoFor(
-                                          msg.peerId,
-                                          msg.msgId,
-                                          fullSize: true,
-                                        )
-                                      : null;
-                                  final latestThumb = msg.mediaType != 'photo'
-                                      ? store.docThumbFor(msg.peerId, msg.msgId)
-                                      : store.photoFor(
-                                          msg.peerId,
-                                          msg.msgId,
-                                          fullSize: false,
-                                        );
-                                  final displayBytes =
-                                      latestFull ?? fullBytes ?? latestThumb;
-                                  final isFullPhotoLoading =
-                                      msg.mediaType == 'photo' &&
-                                          (latestFull ?? fullBytes) == null;
+                                    onTap: () => Navigator.of(context).pop(),
+                                    child: const SizedBox.expand(),
+                                  ),
+                                ),
+                                Center(
+                                  child: Padding(
+                                    padding: EdgeInsets.fromLTRB(
+                                      76,
+                                      80,
+                                      76,
+                                      math.max(84.0, 28.0 + bottomPadding),
+                                    ),
+                                    child: GestureDetector(
+                                      behavior: HitTestBehavior.opaque,
+                                      onTap: isVideoMsg
+                                          ? () => store
+                                              .videoViewerControl('toggle')
+                                          : () {},
+                                      onDoubleTapDown: (d) =>
+                                          _doubleTapPos = d.localPosition,
+                                      onDoubleTap: _toggleDoubleTapZoom,
+                                      child: RotatedBox(
+                                        quarterTurns: _quarterTurns,
+                                        child: ValueListenableBuilder<int>(
+                                  valueListenable: mediaKey,
+                                  builder: (context, _, __) {
+                                    final latestFull = msg.mediaType == 'photo'
+                                        ? store.photoFor(
+                                            msg.peerId,
+                                            msg.msgId,
+                                            fullSize: true,
+                                          )
+                                        : null;
+                                    final latestThumb = msg.mediaType != 'photo'
+                                        ? store.docThumbFor(msg.peerId, msg.msgId)
+                                        : store.photoFor(
+                                            msg.peerId,
+                                            msg.msgId,
+                                            fullSize: false,
+                                          );
+                                    final displayBytes =
+                                        latestFull ?? fullBytes ?? latestThumb;
+                                    final isFullPhotoLoading =
+                                        msg.mediaType == 'photo' &&
+                                            (latestFull ?? fullBytes) == null;
 
-                                  if (msg.mediaType == 'gif' ||
-                                      msg.mediaType == 'video' ||
-                                      msg.mediaType == 'video_note' ||
-                                      msg.mediaType == 'round' ||
-                                      msg.mediaType == 'sticker_tgs' ||
-                                      msg.mediaType == 'sticker_webm') {
-                                    return ClipRRect(
-                                      borderRadius: BorderRadius.circular(
-                                        (msg.mediaType == 'video_note' ||
-                                                msg.mediaType == 'round')
-                                            ? 999
-                                            : 14,
-                                      ),
-                                      child: ConstrainedBox(
-                                        constraints: const BoxConstraints(
-                                          maxWidth: 640,
-                                          maxHeight: 640,
+                                    if (isVideoMsg) {
+                                      final isRound =
+                                          msg.mediaType == 'video_note' ||
+                                              msg.mediaType == 'round';
+                                      return ClipRRect(
+                                        borderRadius: BorderRadius.circular(
+                                          isRound ? 999 : 14,
                                         ),
-                                        child: AnimatedMediaFrame(
-                                          store: store,
-                                          streamKey:
-                                              'lb:${msg.peerId}:${msg.msgId}',
-                                          peerId: msg.peerId,
-                                          msgId: msg.msgId,
-                                          targetSize: 640,
-                                          loop: true,
-                                          enabled: true,
-                                          fallbackBytes: displayBytes,
-                                          fit: BoxFit.contain,
+                                        child: ConstrainedBox(
+                                          constraints: const BoxConstraints(
+                                            maxWidth: 960,
+                                            maxHeight: 680,
+                                          ),
+                                          child: ValueListenableBuilder<int>(
+                                            valueListenable: store
+                                                .streamFrameNotifier('vview'),
+                                            builder: (context, _, __) {
+                                              final frame = store
+                                                  .streamFrameFor('vview');
+                                              return ValueListenableBuilder<
+                                                  VideoViewerState>(
+                                                valueListenable: store
+                                                    .videoViewerStateNotifier,
+                                                builder: (context, vs, _) {
+                                                  Widget mediaBody;
+                                                  if (frame != null) {
+                                                    mediaBody = RawImage(
+                                                      image: frame,
+                                                      fit: BoxFit.contain,
+                                                      filterQuality:
+                                                          FilterQuality.medium,
+                                                    );
+                                                  } else if (displayBytes !=
+                                                      null) {
+                                                    mediaBody = Image.memory(
+                                                      displayBytes,
+                                                      fit: BoxFit.contain,
+                                                      gaplessPlayback: true,
+                                                    );
+                                                  } else {
+                                                    mediaBody = SizedBox(
+                                                      width: 320,
+                                                      height: 220,
+                                                      child: ColoredBox(
+                                                        color: Colors.black
+                                                            .withValues(
+                                                          alpha: 0.4,
+                                                        ),
+                                                      ),
+                                                    );
+                                                  }
+                                                  return Stack(
+                                                    alignment: Alignment.center,
+                                                    children: <Widget>[
+                                                      mediaBody,
+                                                      if (frame == null ||
+                                                          vs.buffering)
+                                                        GlassSurface(
+                                                          palette: p,
+                                                          surfaceStyle:
+                                                              glassSurfaceStyle,
+                                                          outlineStyle:
+                                                              outlineStyle,
+                                                          borderRadius:
+                                                              BorderRadius
+                                                                  .circular(
+                                                            999,
+                                                          ),
+                                                          padding:
+                                                              const EdgeInsets
+                                                                  .all(10),
+                                                          child: ExteraM3Loader(
+                                                            color: p.accent,
+                                                            size: 26,
+                                                            enabled: config
+                                                                .newLoadingStyle,
+                                                          ),
+                                                        ),
+                                                      if (vs.error.isNotEmpty)
+                                                        Positioned(
+                                                          bottom: 12,
+                                                          child: GlassSurface(
+                                                            palette: p,
+                                                            surfaceStyle:
+                                                                glassSurfaceStyle,
+                                                            outlineStyle:
+                                                                outlineStyle,
+                                                            borderRadius:
+                                                                BorderRadius
+                                                                    .circular(
+                                                              12,
+                                                            ),
+                                                            padding:
+                                                                const EdgeInsets
+                                                                    .symmetric(
+                                                              horizontal: 12,
+                                                              vertical: 6,
+                                                            ),
+                                                            child: Text(
+                                                              vs.error,
+                                                              style: TextStyle(
+                                                                color: p.danger,
+                                                                fontSize: 12,
+                                                                fontFamily:
+                                                                    fontFamily,
+                                                              ),
+                                                            ),
+                                                          ),
+                                                        ),
+                                                    ],
+                                                  );
+                                                },
+                                              );
+                                            },
+                                          ),
                                         ),
-                                      ),
-                                    );
-                                  }
+                                      );
+                                    }
+
+                                    if (msg.mediaType == 'gif' ||
+                                        msg.mediaType == 'sticker_tgs' ||
+                                        msg.mediaType == 'sticker_webm') {
+                                      return ClipRRect(
+                                        borderRadius: BorderRadius.circular(14),
+                                        child: ConstrainedBox(
+                                          constraints: const BoxConstraints(
+                                            maxWidth: 640,
+                                            maxHeight: 640,
+                                          ),
+                                          child: AnimatedMediaFrame(
+                                            store: store,
+                                            streamKey:
+                                                'lb:${msg.peerId}:${msg.msgId}',
+                                            peerId: msg.peerId,
+                                            msgId: msg.msgId,
+                                            targetSize: 640,
+                                            loop: true,
+                                            enabled: true,
+                                            fallbackBytes: displayBytes,
+                                            fit: BoxFit.contain,
+                                          ),
+                                        ),
+                                      );
+                                    }
                                   if (displayBytes != null) {
                                     return Stack(
                                       alignment: Alignment.center,
@@ -667,6 +878,7 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog> {
                           ),
                         ),
                       ),
+                    ),
                     ),
                     Positioned(
                       top: 16,
@@ -796,6 +1008,21 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog> {
                                 const SizedBox(width: 4),
                                 _ViewerIconButton(
                                   palette: p,
+                                  icon: 'chat_bubble',
+                                  tooltip: 'Show in chat',
+                                  onTap: () {
+                                    Navigator.of(context).pop();
+                                    if (msg.peerId != 0 && msg.msgId != 0) {
+                                      store.jumpToMessage(
+                                        msg.peerId,
+                                        msg.msgId,
+                                      );
+                                    }
+                                  },
+                                ),
+                                const SizedBox(width: 4),
+                                _ViewerIconButton(
+                                  palette: p,
                                   icon: 'copy',
                                   tooltip: 'Copy image (Ctrl+C)',
                                   onTap: _copyCurrentImage,
@@ -880,41 +1107,121 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog> {
                         ),
                       ),
                     ],
-                    if (msg.text.isNotEmpty)
+                    if (msg.text.isNotEmpty || isVideoMsg || hasStrip)
                       Positioned(
-                        bottom: 20,
-                        left: 24,
-                        right: 24,
-                        child: Center(
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(
-                              maxWidth: 640,
-                              maxHeight: 140,
-                            ),
-                            child: GlassSurface(
-                              palette: p,
-                              surfaceStyle: glassSurfaceStyle,
-                              outlineStyle: outlineStyle,
-                              borderRadius: BorderRadius.circular(18),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 16,
-                                vertical: 11,
-                              ),
-                              child: SingleChildScrollView(
-                                child: Text(
-                                  msg.text,
-                                  style: TextStyle(
-                                    color: p.textPrimary,
-                                    fontSize: 13.5,
-                                    height: 1.38,
-                                    fontFamily: fontFamily,
-                                    fontFamilyFallback:
-                                        ExteraTypography.fallbackChain,
+                        bottom: 16,
+                        left: 20,
+                        right: 20,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            if (msg.text.isNotEmpty)
+                              ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  maxWidth: 640,
+                                  maxHeight: 112,
+                                ),
+                                child: GlassSurface(
+                                  palette: p,
+                                  surfaceStyle: glassSurfaceStyle,
+                                  outlineStyle: outlineStyle,
+                                  borderRadius: BorderRadius.circular(16),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 9,
+                                  ),
+                                  child: SingleChildScrollView(
+                                    child: SelectableText.rich(
+                                      _buildCaptionSpan(
+                                        msg,
+                                        p,
+                                        fontFamily,
+                                      ),
+                                      style: TextStyle(
+                                        color: p.textPrimary,
+                                        fontSize: 13.5,
+                                        height: 1.38,
+                                        fontFamily: fontFamily,
+                                        fontFamilyFallback:
+                                            ExteraTypography.fallbackChain,
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
-                          ),
+                            if (isVideoMsg) ...<Widget>[
+                              if (msg.text.isNotEmpty)
+                                const SizedBox(height: 8),
+                              ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  maxWidth: 640,
+                                ),
+                                child: ValueListenableBuilder<VideoViewerState>(
+                                  valueListenable:
+                                      store.videoViewerStateNotifier,
+                                  builder: (context, vs, _) {
+                                    return _VideoControlsBar(
+                                      palette: p,
+                                      surfaceStyle: glassSurfaceStyle,
+                                      outlineStyle: outlineStyle,
+                                      fontFamily: fontFamily,
+                                      state: vs,
+                                      fallbackDurationMs: msg.durationMs,
+                                      onTogglePlay: () =>
+                                          store.videoViewerControl('toggle'),
+                                      onSeekMs: (ms) =>
+                                          store.videoViewerControl(
+                                        'seek_ms',
+                                        ms.toDouble(),
+                                      ),
+                                      onToggleMute: () {
+                                        if (vs.volume <= 0.01) {
+                                          final target = _lastNonZeroVolume >
+                                                  0.05
+                                              ? _lastNonZeroVolume
+                                              : 1.0;
+                                          store.videoViewerControl(
+                                            'volume',
+                                            target,
+                                          );
+                                        } else {
+                                          _lastNonZeroVolume = vs.volume;
+                                          store.videoViewerControl(
+                                            'volume',
+                                            0.0,
+                                          );
+                                        }
+                                      },
+                                      onVolumeChanged: (v) {
+                                        if (v > 0.05) {
+                                          _lastNonZeroVolume = v;
+                                        }
+                                        store.videoViewerControl('volume', v);
+                                      },
+                                      onCycleSpeed: () =>
+                                          store.videoViewerControl(
+                                        'speed',
+                                        _nextSpeed(vs.speed),
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
+                            ],
+                            if (hasStrip) ...<Widget>[
+                              if (msg.text.isNotEmpty || isVideoMsg)
+                                const SizedBox(height: 8),
+                              _ViewerThumbStrip(
+                                store: store,
+                                palette: p,
+                                surfaceStyle: glassSurfaceStyle,
+                                outlineStyle: outlineStyle,
+                                items: _items,
+                                activeIndex: _index,
+                                onSelect: _selectIndex,
+                              ),
+                            ],
+                          ],
                         ),
                       ),
                   ],
@@ -1100,6 +1407,353 @@ class _GalleryArrowPillState extends State<_GalleryArrowPill> {
               ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+TextSpan _buildCaptionSpan(
+  ChatMessage msg,
+  ExteraPalette p,
+  String? fontFamily,
+) {
+  final text = msg.text;
+  if (msg.entities.isEmpty || text.isEmpty) {
+    return TextSpan(text: text);
+  }
+  final len = text.length;
+  final boundaries = <int>{0, len};
+  for (final e in msg.entities) {
+    final s = e.offset.clamp(0, len);
+    final end = (e.offset + e.length).clamp(0, len);
+    boundaries.add(s);
+    boundaries.add(end);
+  }
+  final pts = boundaries.toList()..sort();
+  final spans = <InlineSpan>[];
+  for (var i = 0; i < pts.length - 1; i++) {
+    final a = pts[i];
+    final b = pts[i + 1];
+    if (a >= b) continue;
+    var bold = false;
+    var italic = false;
+    var underline = false;
+    var strike = false;
+    var code = false;
+    var link = false;
+    for (final e in msg.entities) {
+      if (e.offset <= a && (e.offset + e.length) >= b) {
+        switch (e.type) {
+          case 'bold':
+            bold = true;
+            break;
+          case 'italic':
+            italic = true;
+            break;
+          case 'underline':
+            underline = true;
+            break;
+          case 'strike':
+            strike = true;
+            break;
+          case 'code':
+          case 'pre':
+            code = true;
+            break;
+          case 'url':
+          case 'text_url':
+          case 'custom_url':
+          case 'mention':
+          case 'hashtag':
+            link = true;
+            break;
+        }
+      }
+    }
+    final decs = <TextDecoration>[
+      if (underline || link) TextDecoration.underline,
+      if (strike) TextDecoration.lineThrough,
+    ];
+    spans.add(
+      TextSpan(
+        text: text.substring(a, b),
+        style: TextStyle(
+          color: link ? p.accent : p.textPrimary,
+          fontWeight: bold ? FontWeight.w700 : null,
+          fontStyle: italic ? FontStyle.italic : null,
+          fontFamily: code ? 'monospace' : fontFamily,
+          decoration:
+              decs.isEmpty ? null : TextDecoration.combine(decs),
+        ),
+      ),
+    );
+  }
+  return TextSpan(children: spans);
+}
+
+class _VideoControlsBar extends StatelessWidget {
+  const _VideoControlsBar({
+    required this.palette,
+    required this.surfaceStyle,
+    required this.outlineStyle,
+    required this.fontFamily,
+    required this.state,
+    required this.fallbackDurationMs,
+    required this.onTogglePlay,
+    required this.onSeekMs,
+    required this.onToggleMute,
+    required this.onVolumeChanged,
+    required this.onCycleSpeed,
+  });
+
+  final ExteraPalette palette;
+  final GlassSurfaceStyle surfaceStyle;
+  final GlassOutlineStyle outlineStyle;
+  final String? fontFamily;
+  final VideoViewerState state;
+  final int fallbackDurationMs;
+  final VoidCallback onTogglePlay;
+  final ValueChanged<int> onSeekMs;
+  final VoidCallback onToggleMute;
+  final ValueChanged<double> onVolumeChanged;
+  final VoidCallback onCycleSpeed;
+
+  String _speedLabel(double speed) {
+    if ((speed - 1.5).abs() < 0.1) return '1.5x';
+    if ((speed - 2.0).abs() < 0.1) return '2x';
+    return '1x';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    final durMs =
+        state.durationMs > 0 ? state.durationMs : fallbackDurationMs;
+    final posMs = durMs > 0
+        ? state.positionMs.clamp(0, durMs)
+        : math.max(0, state.positionMs);
+    final progress01 = durMs > 0 ? (posMs / durMs).clamp(0.0, 1.0) : 0.0;
+    final isPlaying = state.playing && !state.paused && !state.stopped;
+    final isMuted = state.muted || state.volume <= 0.01;
+
+    return GlassSurface(
+      palette: p,
+      surfaceStyle: surfaceStyle,
+      outlineStyle: outlineStyle,
+      borderRadius: BorderRadius.circular(16),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+      child: Row(
+        children: <Widget>[
+          _ViewerIconButton(
+            palette: p,
+            icon: isPlaying ? 'pause' : 'play',
+            tooltip: isPlaying ? 'Pause (Space)' : 'Play (Space)',
+            onTap: onTogglePlay,
+          ),
+          const SizedBox(width: 8),
+          Text(
+            '${formatMediaDurationMs(posMs)} / ${formatMediaDurationMs(durMs)}',
+            style: TextStyle(
+              color: p.textSecondary,
+              fontSize: 11.8,
+              fontWeight: FontWeight.w500,
+              fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+              fontFamily: fontFamily,
+              fontFamilyFallback: ExteraTypography.fallbackChain,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final w = constraints.maxWidth;
+                void seekAt(double dx) {
+                  if (durMs <= 0 || w <= 0) return;
+                  final ratio = (dx / w).clamp(0.0, 1.0);
+                  onSeekMs((durMs * ratio).round());
+                }
+
+                return MouseRegion(
+                  cursor: durMs > 0
+                      ? SystemMouseCursors.click
+                      : MouseCursor.defer,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTapDown: (d) => seekAt(d.localPosition.dx),
+                    onHorizontalDragUpdate: (d) => seekAt(d.localPosition.dx),
+                    child: SizedBox(
+                      height: 22,
+                      child: Center(
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(999),
+                          child: Container(
+                            height: 4,
+                            color: p.textSecondary.withValues(alpha: 0.28),
+                            alignment: Alignment.centerLeft,
+                            child: FractionallySizedBox(
+                              widthFactor: progress01,
+                              heightFactor: 1.0,
+                              child: ColoredBox(color: p.accent),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+          const SizedBox(width: 8),
+          _ViewerIconButton(
+            palette: p,
+            icon: isMuted ? 'mute' : 'unmute',
+            tooltip: isMuted ? 'Unmute' : 'Mute',
+            onTap: onToggleMute,
+          ),
+          SizedBox(
+            width: 68,
+            child: ExteraM3Slider(
+              palette: p,
+              value: isMuted ? 0.0 : state.volume.clamp(0.0, 1.0),
+              min: 0.0,
+              max: 1.0,
+              onChanged: onVolumeChanged,
+            ),
+          ),
+          const SizedBox(width: 6),
+          MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: Tooltip(
+              message: 'Playback speed',
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: onCycleSpeed,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: p.accentSoft,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    _speedLabel(state.speed),
+                    style: TextStyle(
+                      color: p.accent,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      fontFeatures: const <FontFeature>[
+                        FontFeature.tabularFigures(),
+                      ],
+                      fontFamily: fontFamily,
+                      fontFamilyFallback: ExteraTypography.fallbackChain,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ViewerThumbStrip extends StatelessWidget {
+  const _ViewerThumbStrip({
+    required this.store,
+    required this.palette,
+    required this.surfaceStyle,
+    required this.outlineStyle,
+    required this.items,
+    required this.activeIndex,
+    required this.onSelect,
+  });
+
+  final ChatStore store;
+  final ExteraPalette palette;
+  final GlassSurfaceStyle surfaceStyle;
+  final GlassOutlineStyle outlineStyle;
+  final List<ChatMessage> items;
+  final int activeIndex;
+  final ValueChanged<int> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    final maxStripW = math.min(640.0, items.length * 52.0 + 16.0);
+    return GlassSurface(
+      palette: p,
+      surfaceStyle: surfaceStyle,
+      outlineStyle: outlineStyle,
+      borderRadius: BorderRadius.circular(14),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      child: SizedBox(
+        width: maxStripW,
+        height: 44,
+        child: ListView.separated(
+          scrollDirection: Axis.horizontal,
+          itemCount: items.length,
+          separatorBuilder: (_, __) => const SizedBox(width: 6),
+          itemBuilder: (context, i) {
+            final item = items[i];
+            final selected = i == activeIndex;
+            final isPhoto = item.mediaType == 'photo';
+            final listenable = isPhoto
+                ? store.photoNotifier(item.peerId, item.msgId)
+                : store.docThumbNotifier(item.peerId, item.msgId);
+            return MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => onSelect(i),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 120),
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(9),
+                    border: Border.all(
+                      color: selected ? p.accent : Colors.transparent,
+                      width: 2,
+                    ),
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(7),
+                    child: ValueListenableBuilder<int>(
+                      valueListenable: listenable,
+                      builder: (context, _, __) {
+                        final bytes = isPhoto
+                            ? store.photoFor(item.peerId, item.msgId)
+                            : store.docThumbFor(item.peerId, item.msgId);
+                        if (bytes != null) {
+                          return Image.memory(
+                            bytes,
+                            fit: BoxFit.cover,
+                            cacheWidth: 96,
+                            gaplessPlayback: true,
+                          );
+                        }
+                        return ColoredBox(
+                          color: p.hoverRow,
+                          child: Center(
+                            child: SolarIcon(
+                              item.mediaType == 'video' ? 'video' : 'photo',
+                              size: 16,
+                              color: p.textSecondary,
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
         ),
       ),
     );

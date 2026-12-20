@@ -321,6 +321,81 @@ void DispatchWalletSend(
 	std::string commentUtf8);
 void DispatchOpenNativeWallet();
 
+// Wave A dispatches.
+void DispatchVideoViewerOpen(
+	uint64_t peerIdRaw,
+	int64_t msgId,
+	uint64_t docIdRaw);
+void DispatchVideoViewerControl(std::string actionUtf8, double value);
+void DispatchPlayerSetSpeed(double speed);
+void DispatchPlayerNextPrev(int32_t delta);
+void DispatchTranscribeVoice(uint64_t peerIdRaw, int64_t msgId);
+void DispatchSendMediaAdvanced(
+	uint64_t peerIdRaw,
+	std::string pathsCsvUtf8,
+	std::string captionUtf8,
+	bool asDocument,
+	bool spoiler,
+	int32_t ttlSeconds,
+	bool hdPhoto,
+	bool silent,
+	int32_t scheduleDate,
+	int64_t replyToMsgId,
+	int64_t topicRootId);
+void DispatchSendMessageEx(
+	uint64_t peerIdRaw,
+	std::string textUtf8,
+	int64_t replyToMsgId,
+	int64_t topicRootId,
+	std::string quoteTextUtf8,
+	int32_t quoteOffset,
+	bool silent,
+	int32_t scheduleDate,
+	bool disableWebPreview,
+	bool invertMedia);
+void DispatchToggleTodoItem(
+	uint64_t peerIdRaw,
+	int64_t msgId,
+	int32_t todoId,
+	bool completed);
+void DispatchLoadPollVoters(
+	uint64_t peerIdRaw,
+	int64_t msgId,
+	std::string optionHexUtf8);
+void DispatchUnlockPaidMedia(uint64_t peerIdRaw, int64_t msgId);
+void DispatchQueryInlineBot(
+	uint64_t peerIdRaw,
+	std::string botUsernameUtf8,
+	std::string queryUtf8,
+	std::string offsetUtf8);
+void DispatchSendInlineResult(
+	uint64_t peerIdRaw,
+	uint64_t botIdRaw,
+	uint64_t queryIdRaw,
+	std::string resultIdUtf8,
+	int64_t replyToMsgId,
+	int64_t topicRootId);
+void DispatchSearchChatMessagesEx(
+	uint64_t peerIdRaw,
+	std::string queryUtf8,
+	uint64_t fromPeerIdRaw,
+	int32_t minDate,
+	int32_t maxDate);
+void DispatchTranslateChat(
+	uint64_t peerIdRaw,
+	std::string toLangUtf8,
+	bool enabled);
+void DispatchPinDialogInFolder(
+	uint64_t peerIdRaw,
+	int32_t filterId,
+	bool pinned);
+void DispatchReorderFolders(std::string idsCsvUtf8);
+void DispatchExportFolderLink(int32_t filterId, std::string titleUtf8);
+void DispatchCheckFolderLink(std::string slugUtf8);
+void DispatchJoinFolderLink(std::string slugUtf8);
+void DispatchLoadSavedSublists();
+void DispatchSetArchiveAndMute(bool enabled);
+
 // Host window activity tracking (for online/idle handling under -new-ui).
 void SetHostWindowActive(bool active);
 bool IsHostWindowActive();

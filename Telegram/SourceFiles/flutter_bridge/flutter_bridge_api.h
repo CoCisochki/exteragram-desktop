@@ -406,6 +406,91 @@ TG_BRIDGE_EXPORT void tg_bridge_wallet_send(
 	const char *comment);
 TG_BRIDGE_EXPORT void tg_bridge_open_native_wallet(void);
 
+// Wave A: Video viewer, player speed/next/prev, transcribe, advanced send,
+// todo, poll voters, paid media, inline bots, search ex, chat translation,
+// folder pins/order/links, saved sublists & archive-and-mute.
+TG_BRIDGE_EXPORT void tg_bridge_video_viewer_open(
+	uint64_t peer_id,
+	int64_t msg_id,
+	uint64_t doc_id);
+TG_BRIDGE_EXPORT void tg_bridge_video_viewer_control(
+	const char *action,
+	double value);
+TG_BRIDGE_EXPORT void tg_bridge_player_set_speed(double speed);
+TG_BRIDGE_EXPORT void tg_bridge_player_next_prev(int32_t delta);
+TG_BRIDGE_EXPORT void tg_bridge_transcribe_voice(
+	uint64_t peer_id,
+	int64_t msg_id);
+TG_BRIDGE_EXPORT void tg_bridge_send_media_advanced(
+	uint64_t peer_id,
+	const char *paths_csv,
+	const char *caption,
+	bool as_document,
+	bool spoiler,
+	int32_t ttl_seconds,
+	bool hd_photo,
+	bool silent,
+	int32_t schedule_date,
+	int64_t reply_to_msg_id,
+	int64_t topic_root_id);
+TG_BRIDGE_EXPORT void tg_bridge_send_message_ex(
+	uint64_t peer_id,
+	const char *text,
+	int64_t reply_to_msg_id,
+	int64_t topic_root_id,
+	const char *quote_text,
+	int32_t quote_offset,
+	bool silent,
+	int32_t schedule_date,
+	bool disable_web_preview,
+	bool invert_media);
+TG_BRIDGE_EXPORT void tg_bridge_toggle_todo_item(
+	uint64_t peer_id,
+	int64_t msg_id,
+	int32_t todo_id,
+	bool completed);
+TG_BRIDGE_EXPORT void tg_bridge_load_poll_voters(
+	uint64_t peer_id,
+	int64_t msg_id,
+	const char *option_hex);
+TG_BRIDGE_EXPORT void tg_bridge_unlock_paid_media(
+	uint64_t peer_id,
+	int64_t msg_id);
+TG_BRIDGE_EXPORT void tg_bridge_query_inline_bot(
+	uint64_t peer_id,
+	const char *bot_username,
+	const char *query,
+	const char *offset);
+TG_BRIDGE_EXPORT void tg_bridge_send_inline_result(
+	uint64_t peer_id,
+	uint64_t bot_id,
+	uint64_t query_id,
+	const char *result_id,
+	int64_t reply_to_msg_id,
+	int64_t topic_root_id);
+TG_BRIDGE_EXPORT void tg_bridge_search_chat_messages_ex(
+	uint64_t peer_id,
+	const char *query,
+	uint64_t from_peer_id,
+	int32_t min_date,
+	int32_t max_date);
+TG_BRIDGE_EXPORT void tg_bridge_translate_chat(
+	uint64_t peer_id,
+	const char *to_lang,
+	bool enabled);
+TG_BRIDGE_EXPORT void tg_bridge_pin_dialog_in_folder(
+	uint64_t peer_id,
+	int32_t filter_id,
+	bool pinned);
+TG_BRIDGE_EXPORT void tg_bridge_reorder_folders(const char *ids_csv);
+TG_BRIDGE_EXPORT void tg_bridge_export_folder_link(
+	int32_t filter_id,
+	const char *title);
+TG_BRIDGE_EXPORT void tg_bridge_check_folder_link(const char *slug);
+TG_BRIDGE_EXPORT void tg_bridge_join_folder_link(const char *slug);
+TG_BRIDGE_EXPORT void tg_bridge_load_saved_sublists(void);
+TG_BRIDGE_EXPORT void tg_bridge_set_archive_and_mute(bool enabled);
+
 #ifdef __cplusplus
 } // extern "C"
 #endif

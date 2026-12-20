@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -92,9 +94,12 @@ class _BubbleReplyQuoteState extends State<BubbleReplyQuote> {
           : Colors.transparent;
     }
 
-    final previewText = msg.replyToPreview.isNotEmpty
-        ? msg.replyToPreview
-        : (msg.replyHasPhoto ? 'Photo' : '');
+    final quoteText = msg.replyQuote.trim();
+    final previewText = quoteText.isNotEmpty
+        ? quoteText
+        : (msg.replyToPreview.isNotEmpty
+            ? msg.replyToPreview
+            : (msg.replyHasPhoto ? 'Photo' : ''));
 
     if (msg.replyToAuthor.isEmpty && previewText.isEmpty) {
       return const SizedBox.shrink();
@@ -177,32 +182,47 @@ class _BubbleReplyQuoteState extends State<BubbleReplyQuote> {
                             mainAxisSize: MainAxisSize.min,
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: <Widget>[
-                              Text(
-                                msg.replyToAuthor.isNotEmpty
-                                    ? msg.replyToAuthor
-                                    : 'Reply',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: authorColor,
-                                  fontSize: 12.2,
-                                  fontWeight: FontWeight.w700,
-                                  height: 1.2,
-                                  fontFamily: fontFamily,
-                                  fontFamilyFallback:
-                                      ExteraTypography.fallbackChain,
-                                ),
+                              Row(
+                                children: <Widget>[
+                                  Expanded(
+                                    child: Text(
+                                      msg.replyToAuthor.isNotEmpty
+                                          ? msg.replyToAuthor
+                                          : 'Reply',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: authorColor,
+                                        fontSize: 12.2,
+                                        fontWeight: FontWeight.w700,
+                                        height: 1.2,
+                                        fontFamily: fontFamily,
+                                        fontFamilyFallback:
+                                            ExteraTypography.fallbackChain,
+                                      ),
+                                    ),
+                                  ),
+                                  if (quoteText.isNotEmpty)
+                                    SolarIcon(
+                                      'mini_quote',
+                                      size: 11,
+                                      color: authorColor.withValues(alpha: 0.85),
+                                    ),
+                                ],
                               ),
                               if (previewText.isNotEmpty) ...<Widget>[
                                 const SizedBox(height: 1),
                                 Text(
                                   previewText,
-                                  maxLines: 1,
+                                  maxLines: quoteText.isNotEmpty ? 2 : 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
                                     color:
                                         widget.textColor.withValues(alpha: 0.85),
                                     fontSize: 12.2,
+                                    fontStyle: quoteText.isNotEmpty
+                                        ? FontStyle.italic
+                                        : FontStyle.normal,
                                     height: 1.2,
                                     fontFamily: fontFamily,
                                     fontFamilyFallback:
@@ -631,55 +651,102 @@ class BubbleWebpagePreview extends StatelessWidget {
                   ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(11, 6, 10, 6),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
+                    child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
-                        if (message.webpageSite.isNotEmpty)
-                          Text(
-                            message.webpageSite,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: accentColor,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              fontFamily: fontFamily,
-                              fontFamilyFallback:
-                                  ExteraTypography.fallbackChain,
-                            ),
+                        Expanded(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              if (message.webpageSite.isNotEmpty)
+                                Text(
+                                  message.webpageSite,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: accentColor,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    fontFamily: fontFamily,
+                                    fontFamilyFallback:
+                                        ExteraTypography.fallbackChain,
+                                  ),
+                                ),
+                              if (message.webpageTitle.isNotEmpty) ...<Widget>[
+                                if (message.webpageSite.isNotEmpty)
+                                  const SizedBox(height: 1),
+                                Text(
+                                  message.webpageTitle,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: textColor,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                    height: 1.25,
+                                    fontFamily: fontFamily,
+                                    fontFamilyFallback:
+                                        ExteraTypography.fallbackChain,
+                                  ),
+                                ),
+                              ],
+                              if (message.webpageDescription.isNotEmpty) ...<Widget>[
+                                const SizedBox(height: 2),
+                                Text(
+                                  message.webpageDescription,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: textColor.withValues(alpha: 0.84),
+                                    fontSize: 12.2,
+                                    height: 1.26,
+                                    fontFamily: fontFamily,
+                                    fontFamilyFallback:
+                                        ExteraTypography.fallbackChain,
+                                  ),
+                                ),
+                              ],
+                            ],
                           ),
-                        if (message.webpageTitle.isNotEmpty) ...<Widget>[
-                          if (message.webpageSite.isNotEmpty)
-                            const SizedBox(height: 1),
-                          Text(
-                            message.webpageTitle,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: textColor,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                              height: 1.25,
-                              fontFamily: fontFamily,
-                              fontFamilyFallback:
-                                  ExteraTypography.fallbackChain,
-                            ),
-                          ),
-                        ],
-                        if (message.webpageDescription.isNotEmpty) ...<Widget>[
-                          const SizedBox(height: 2),
-                          Text(
-                            message.webpageDescription,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: textColor.withValues(alpha: 0.84),
-                              fontSize: 12.2,
-                              height: 1.26,
-                              fontFamily: fontFamily,
-                              fontFamilyFallback:
-                                  ExteraTypography.fallbackChain,
+                        ),
+                        if (message.webPageThumbDocId != 0) ...<Widget>[
+                          const SizedBox(width: 8),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(6),
+                            child: SizedBox(
+                              width: 52,
+                              height: 52,
+                              child: ValueListenableBuilder<int>(
+                                valueListenable: store.docThumbByIdNotifier(
+                                  message.webPageThumbDocId,
+                                ),
+                                builder: (context, _, __) {
+                                  final bytes = store.docThumbById(
+                                    message.webPageThumbDocId,
+                                  );
+                                  if (bytes != null) {
+                                    return Image.memory(
+                                      bytes,
+                                      width: 52,
+                                      height: 52,
+                                      cacheWidth: 104,
+                                      fit: BoxFit.cover,
+                                      gaplessPlayback: true,
+                                    );
+                                  }
+                                  return ColoredBox(
+                                    color: accentColor.withValues(alpha: 0.16),
+                                    child: Center(
+                                      child: SolarIcon(
+                                        'link',
+                                        size: 16,
+                                        color: accentColor,
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
                             ),
                           ),
                         ],
@@ -1001,6 +1068,534 @@ class BubbleContactCard extends StatelessWidget {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class BubbleTodoListCard extends StatelessWidget {
+  const BubbleTodoListCard({
+    super.key,
+    required this.message,
+    required this.todoList,
+    required this.palette,
+    required this.config,
+    required this.store,
+    required this.textColor,
+    required this.isOut,
+    this.forPreview = false,
+  });
+
+  final ChatMessage message;
+  final TodoListData todoList;
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final ChatStore store;
+  final Color textColor;
+  final bool isOut;
+  final bool forPreview;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final accent = isOut ? Colors.white : p.accent;
+    final doneCount = todoList.items.where((i) => i.completed).length;
+
+    return SelectionContainer.disabled(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minWidth: 220, maxWidth: 340),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                SolarIcon('check_circle', size: 15, color: accent),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    todoList.title.isNotEmpty ? todoList.title : 'Checklist',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: textColor,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      fontFamily: fontFamily,
+                      fontFamilyFallback: ExteraTypography.fallbackChain,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  '$doneCount/${todoList.items.length}',
+                  style: TextStyle(
+                    color: textColor.withValues(alpha: 0.72),
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    fontFeatures: const <FontFeature>[
+                      FontFeature.tabularFigures(),
+                    ],
+                    fontFamily: fontFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+              ],
+            ),
+            if (todoList.items.isNotEmpty) const SizedBox(height: 8),
+            for (var i = 0; i < todoList.items.length; i++) ...<Widget>[
+              if (i > 0) const SizedBox(height: 5),
+              _TodoItemRow(
+                item: todoList.items[i],
+                accent: accent,
+                textColor: textColor,
+                isOut: isOut,
+                bubbleBg: p.outBubble,
+                onAccent: p.onAccent,
+                fontFamily: fontFamily,
+                enabled: !forPreview &&
+                    (message.isOut || todoList.othersCanComplete),
+                onToggle: () => store.toggleTodoItem(
+                  message.peerId,
+                  message.msgId,
+                  todoList.items[i].id,
+                  !todoList.items[i].completed,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TodoItemRow extends StatefulWidget {
+  const _TodoItemRow({
+    required this.item,
+    required this.accent,
+    required this.textColor,
+    required this.isOut,
+    required this.bubbleBg,
+    required this.onAccent,
+    required this.fontFamily,
+    required this.enabled,
+    required this.onToggle,
+  });
+
+  final TodoItemData item;
+  final Color accent;
+  final Color textColor;
+  final bool isOut;
+  final Color bubbleBg;
+  final Color onAccent;
+  final String? fontFamily;
+  final bool enabled;
+  final VoidCallback onToggle;
+
+  @override
+  State<_TodoItemRow> createState() => _TodoItemRowState();
+}
+
+class _TodoItemRowState extends State<_TodoItemRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final done = widget.item.completed;
+    return MouseRegion(
+      cursor:
+          widget.enabled ? SystemMouseCursors.click : MouseCursor.defer,
+      onEnter: widget.enabled ? (_) => setState(() => _hovered = true) : null,
+      onExit: widget.enabled ? (_) => setState(() => _hovered = false) : null,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.enabled ? widget.onToggle : null,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+          decoration: BoxDecoration(
+            color: _hovered
+                ? widget.textColor.withValues(alpha: 0.08)
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.only(top: 1),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 120),
+                  width: 17,
+                  height: 17,
+                  decoration: BoxDecoration(
+                    color: done ? widget.accent : Colors.transparent,
+                    borderRadius: BorderRadius.circular(5),
+                    border: Border.all(
+                      color: done
+                          ? widget.accent
+                          : widget.textColor.withValues(alpha: 0.55),
+                      width: 1.5,
+                    ),
+                  ),
+                  child: done
+                      ? Center(
+                          child: SolarIcon(
+                            'check',
+                            size: 11,
+                            color: widget.isOut
+                                ? widget.bubbleBg
+                                : widget.onAccent,
+                          ),
+                        )
+                      : null,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  widget.item.title,
+                  style: TextStyle(
+                    color: done
+                        ? widget.textColor.withValues(alpha: 0.55)
+                        : widget.textColor,
+                    fontSize: 13.4,
+                    height: 1.28,
+                    decoration:
+                        done ? TextDecoration.lineThrough : TextDecoration.none,
+                    fontFamily: widget.fontFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class BubbleFactcheckCard extends StatelessWidget {
+  const BubbleFactcheckCard({
+    super.key,
+    required this.text,
+    required this.country,
+    required this.palette,
+    required this.config,
+    required this.textColor,
+    required this.isOut,
+  });
+
+  final String text;
+  final String country;
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final Color textColor;
+  final bool isOut;
+
+  static const Color _kAmber = Color(0xFFF59E0B);
+
+  @override
+  Widget build(BuildContext context) {
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final bgColor = _kAmber.withValues(alpha: isOut ? 0.18 : 0.12);
+    final labelColor =
+        isOut ? const Color(0xFFFDE68A) : const Color(0xFFD97706);
+
+    return SelectionContainer.disabled(
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(8),
+        child: ColoredBox(
+          color: bgColor,
+          child: Stack(
+            children: <Widget>[
+              const Positioned(
+                left: 0,
+                top: 0,
+                bottom: 0,
+                width: 3,
+                child: ColoredBox(color: _kAmber),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(11, 7, 10, 7),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        SolarIcon('info', size: 12.5, color: labelColor),
+                        const SizedBox(width: 5),
+                        Text(
+                          country.isNotEmpty
+                              ? 'Fact-check · ${country.toUpperCase()}'
+                              : 'Fact-check',
+                          style: TextStyle(
+                            color: labelColor,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            fontFamily: fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      text,
+                      style: TextStyle(
+                        color: textColor.withValues(alpha: 0.92),
+                        fontSize: 12.6,
+                        height: 1.32,
+                        fontFamily: fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class BubblePaidMediaCard extends StatelessWidget {
+  const BubblePaidMediaCard({
+    super.key,
+    required this.message,
+    required this.paidMedia,
+    required this.palette,
+    required this.config,
+    required this.store,
+    required this.textColor,
+    required this.isOut,
+    this.forPreview = false,
+  });
+
+  final ChatMessage message;
+  final PaidMediaData paidMedia;
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final ChatStore store;
+  final Color textColor;
+  final bool isOut;
+  final bool forPreview;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final ratio = (paidMedia.previewWidth > 0 && paidMedia.previewHeight > 0)
+        ? (paidMedia.previewWidth / paidMedia.previewHeight).clamp(0.7, 1.8)
+        : 1.33;
+    const width = 264.0;
+    final height = (width / ratio).clamp(150.0, 260.0);
+
+    if (paidMedia.unlocked) {
+      final firstPath =
+          paidMedia.localPaths.isNotEmpty ? paidMedia.localPaths.first : '';
+      final firstDocId =
+          paidMedia.docIds.isNotEmpty ? paidMedia.docIds.first : 0;
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(12),
+        child: SizedBox(
+          width: width,
+          height: height,
+          child: Stack(
+            fit: StackFit.expand,
+            children: <Widget>[
+              if (firstPath.isNotEmpty && File(firstPath).existsSync())
+                Image.file(File(firstPath), fit: BoxFit.cover)
+              else if (firstDocId != 0)
+                ValueListenableBuilder<int>(
+                  valueListenable: store.docThumbByIdNotifier(firstDocId),
+                  builder: (context, _, __) {
+                    final bytes = store.docThumbById(firstDocId);
+                    if (bytes != null) {
+                      return Image.memory(bytes, fit: BoxFit.cover);
+                    }
+                    return ColoredBox(
+                      color: p.accentSoft,
+                      child: Center(
+                        child: SolarIcon('photo', size: 28, color: p.accent),
+                      ),
+                    );
+                  },
+                )
+              else
+                ColoredBox(
+                  color: p.accentSoft,
+                  child: Center(
+                    child: SolarIcon('photo', size: 28, color: p.accent),
+                  ),
+                ),
+              Positioned(
+                left: 8,
+                top: 8,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.56),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      const SolarIcon(
+                        'star',
+                        size: 12,
+                        color: Color(0xFFFFC107),
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        paidMedia.mediaCount > 1
+                            ? '${paidMedia.mediaCount} unlocked'
+                            : 'Unlocked',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          fontFamily: fontFamily,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final firstThumbDocId =
+        paidMedia.docIds.isNotEmpty ? paidMedia.docIds.first : 0;
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(12),
+      child: SizedBox(
+        width: width,
+        height: height,
+        child: Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            if (firstThumbDocId != 0)
+              ValueListenableBuilder<int>(
+                valueListenable: store.docThumbByIdNotifier(firstThumbDocId),
+                builder: (context, _, __) {
+                  final bytes = store.docThumbById(firstThumbDocId);
+                  if (bytes != null) {
+                    return Image.memory(bytes, fit: BoxFit.cover);
+                  }
+                  return ColoredBox(color: p.accent.withValues(alpha: 0.25));
+                },
+              )
+            else
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: <Color>[
+                      p.accent.withValues(alpha: 0.35),
+                      p.elevatedBg,
+                    ],
+                  ),
+                ),
+              ),
+            BackdropFilter(
+              filter: ui.ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+              child: Container(
+                color: Colors.black.withValues(alpha: 0.36),
+                alignment: Alignment.center,
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.42),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        paidMedia.mediaCount > 1
+                            ? '${paidMedia.mediaCount} Paid Media'
+                            : 'Paid Media',
+                        style: TextStyle(
+                          color: Colors.white.withValues(alpha: 0.9),
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          fontFamily: fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    MouseRegion(
+                      cursor: forPreview
+                          ? MouseCursor.defer
+                          : SystemMouseCursors.click,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: forPreview
+                            ? null
+                            : () => store.unlockPaidMedia(
+                                  message.peerId,
+                                  message.msgId,
+                                ),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF59E0B),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              const SolarIcon(
+                                'star',
+                                size: 15,
+                                color: Colors.white,
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                'Unlock for ${paidMedia.starsAmount} Stars',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12.8,
+                                  fontWeight: FontWeight.w700,
+                                  fontFamily: fontFamily,
+                                  fontFamilyFallback:
+                                      ExteraTypography.fallbackChain,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );

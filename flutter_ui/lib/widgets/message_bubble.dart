@@ -13,6 +13,7 @@ import '../state/chat_store.dart';
 import '../state/extera_config.dart';
 import '../theme/extera_theme.dart';
 import '../utils/url_launcher.dart';
+import 'addlist_dialog.dart';
 import 'animated_custom_emoji.dart';
 import 'animated_media_frame.dart';
 import 'apple_emoji_atlas.dart';
@@ -117,6 +118,7 @@ class _MessageBubbleState extends State<MessageBubble> {
       <TapGestureRecognizer>[];
   int? _hoveredLinkEntityIndex;
   int _spoilerGeneration = 0;
+  String _selectedText = '';
 
   static final LinkedHashMap<Object, double> _metaReserveCache =
       LinkedHashMap<Object, double>();
@@ -236,6 +238,7 @@ class _MessageBubbleState extends State<MessageBubble> {
       onEditHistory: msg.editHistoryCount > 0
           ? () => showEditHistoryModal(context, widget.store, msg)
           : null,
+      selectedText: _selectedText,
     );
   }
 
@@ -871,6 +874,9 @@ class _MessageBubbleState extends State<MessageBubble> {
     final isVisualMedia = isPhoto || isGif || isVideo;
     final hasWebpage =
         msg.webpageTitle.isNotEmpty || msg.webpageSite.isNotEmpty;
+    final hasTodo = msg.todoList != null;
+    final hasPaidMedia = msg.paidMedia != null;
+    final hasFactcheck = msg.factcheckText.isNotEmpty;
     final translatedText = forPreview
         ? null
         : widget.store.translatedTextFor(msg.peerId, msg.msgId);
@@ -879,8 +885,12 @@ class _MessageBubbleState extends State<MessageBubble> {
     final hasText = msg.text.isNotEmpty;
     final hasReactions = msg.reactions.isNotEmpty;
     final hasOtherMedia = !isVisualMedia && msg.mediaType != 'none';
-    final isVisualOnly =
-        isVisualMedia && !hasText && !hasWebpage && !hasTranslation;
+    final hasExtraCards = hasTodo || hasPaidMedia || hasFactcheck;
+    final isVisualOnly = isVisualMedia &&
+        !hasText &&
+        !hasWebpage &&
+        !hasTranslation &&
+        !hasExtraCards;
     final showSenderName = widget.isGroup &&
         !isOut &&
         widget.isFirstInGroup &&
@@ -950,18 +960,20 @@ class _MessageBubbleState extends State<MessageBubble> {
     final embedMetaInTranslation = showOverlayTimeInBubble &&
         hasTranslation &&
         !hasWebpage &&
+        !hasExtraCards &&
         !hasReactions;
     final embedMetaInLastText = showOverlayTimeInBubble &&
         hasText &&
         !hasTranslation &&
         !hasWebpage &&
+        !hasExtraCards &&
         !hasReactions &&
         lastSegmentIsText;
     final renderBottomFlowMeta = showOverlayTimeInBubble &&
         !embedMetaInTranslation &&
         !embedMetaInLastText &&
         !hasReactions &&
-        (hasWebpage || (hasText && !lastSegmentIsText));
+        (hasWebpage || hasExtraCards || (hasText && !lastSegmentIsText));
     final usePositionedOverlayMeta = showOverlayTimeInBubble &&
         !embedMetaInTranslation &&
         !embedMetaInLastText &&
@@ -1151,6 +1163,7 @@ class _MessageBubbleState extends State<MessageBubble> {
                   hasFooterBelow: hasText ||
                       hasTranslation ||
                       hasWebpage ||
+                      hasExtraCards ||
                       hasReactions ||
                       hasCommentsFooter,
                   showTimePill: isVisualOnly,
@@ -1168,10 +1181,53 @@ class _MessageBubbleState extends State<MessageBubble> {
                   hasFooterBelow: hasText ||
                       hasTranslation ||
                       hasWebpage ||
+                      hasExtraCards ||
                       hasReactions ||
                       hasCommentsFooter,
                   metaReserveWidth: metaReserveWidth,
                   forPreview: forPreview,
+                ),
+              if (hasPaidMedia)
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    10,
+                    (hasHeaderAbove || isVisualMedia || hasOtherMedia) ? 4 : 7,
+                    10,
+                    (hasText || hasTodo || hasFactcheck || hasTranslation || hasWebpage || hasReactions)
+                        ? 5
+                        : 6,
+                  ),
+                  child: BubblePaidMediaCard(
+                    message: msg,
+                    paidMedia: msg.paidMedia!,
+                    palette: p,
+                    config: config,
+                    store: widget.store,
+                    textColor: textColor,
+                    isOut: isOut,
+                    forPreview: forPreview,
+                  ),
+                ),
+              if (hasTodo)
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    10,
+                    (hasHeaderAbove || isVisualMedia || hasOtherMedia || hasPaidMedia) ? 4 : 7,
+                    10,
+                    (hasText || hasFactcheck || hasTranslation || hasWebpage || hasReactions)
+                        ? 5
+                        : 6,
+                  ),
+                  child: BubbleTodoListCard(
+                    message: msg,
+                    todoList: msg.todoList!,
+                    palette: p,
+                    config: config,
+                    store: widget.store,
+                    textColor: textColor,
+                    isOut: isOut,
+                    forPreview: forPreview,
+                  ),
                 ),
               if (hasText)
                 Padding(
@@ -1218,25 +1274,47 @@ class _MessageBubbleState extends State<MessageBubble> {
                   ),
                 ),
               if (hasTranslation)
+                AnimatedSize(
+                  duration: const Duration(milliseconds: 180),
+                  curve: Curves.easeOutCubic,
+                  alignment: Alignment.topCenter,
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      10,
+                      hasText ? 1 : 6,
+                      10,
+                      (hasWebpage || hasFactcheck || hasReactions) ? 5 : 6,
+                    ),
+                    child: BubbleTranslationCard(
+                      translatedText: translatedText,
+                      palette: p,
+                      config: config,
+                      textColor: textColor,
+                      isOut: isOut,
+                      onClear: () => widget.store.clearTranslation(
+                        msg.peerId,
+                        msg.msgId,
+                      ),
+                      inlineMeta:
+                          embedMetaInTranslation ? inlineMetaWidget : null,
+                    ),
+                  ),
+                ),
+              if (hasFactcheck)
                 Padding(
                   padding: EdgeInsets.fromLTRB(
                     10,
-                    hasText ? 1 : 6,
+                    (hasHeaderAbove || hasText || hasTranslation) ? 2 : 6,
                     10,
                     (hasWebpage || hasReactions) ? 5 : 6,
                   ),
-                  child: BubbleTranslationCard(
-                    translatedText: translatedText,
+                  child: BubbleFactcheckCard(
+                    text: msg.factcheckText,
+                    country: msg.factcheckCountry,
                     palette: p,
                     config: config,
                     textColor: textColor,
                     isOut: isOut,
-                    onClear: () => widget.store.clearTranslation(
-                      msg.peerId,
-                      msg.msgId,
-                    ),
-                    inlineMeta:
-                        embedMetaInTranslation ? inlineMetaWidget : null,
                   ),
                 ),
               if (hasWebpage)
@@ -1274,8 +1352,11 @@ class _MessageBubbleState extends State<MessageBubble> {
               if (!hasHeaderAbove &&
                   !isVisualMedia &&
                   !hasOtherMedia &&
+                  !hasPaidMedia &&
+                  !hasTodo &&
                   !hasText &&
                   !hasTranslation &&
+                  !hasFactcheck &&
                   !hasWebpage &&
                   !hasReactions)
                 SizedBox(
@@ -1491,6 +1572,9 @@ class _MessageBubbleState extends State<MessageBubble> {
           return textNode;
         }
         return SelectionArea(
+          onSelectionChanged: (content) {
+            _selectedText = content?.plainText ?? '';
+          },
           contextMenuBuilder: (context, selectableRegionState) =>
               const SizedBox.shrink(),
           child: textNode,
@@ -1678,6 +1762,27 @@ class _MessageBubbleState extends State<MessageBubble> {
           store: widget.store,
           textColor: textColor,
           isOut: isOut,
+          forPreview: forPreview,
+        ),
+      );
+    }
+    if (msg.mediaType == 'audio') {
+      return Padding(
+        padding: EdgeInsets.fromLTRB(
+          10,
+          hasHeaderAbove ? 0 : 7,
+          10,
+          hasFooterBelow ? 5 : 7,
+        ),
+        child: BubbleAudioCard(
+          message: msg,
+          palette: p,
+          config: config,
+          store: widget.store,
+          textColor: textColor,
+          isOut: isOut,
+          reserveBottomRightMeta: !hasFooterBelow,
+          metaReserveWidth: metaReserveWidth,
           forPreview: forPreview,
         ),
       );
@@ -2566,9 +2671,20 @@ class _MessageBubbleState extends State<MessageBubble> {
           return;
         }
       }
+      if (uri.scheme == 'tg' && uri.host == 'addlist') {
+        final slug = uri.queryParameters['slug']?.trim() ?? '';
+        if (slug.isNotEmpty) {
+          showAddlistFolderDialog(context, widget.store, slug);
+          return;
+        }
+      }
       final host = uri.host.toLowerCase();
       if (host == 't.me' || host == 'telegram.me') {
         final segs = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+        if (segs.length >= 2 && segs.first.toLowerCase() == 'addlist') {
+          showAddlistFolderDialog(context, widget.store, segs[1]);
+          return;
+        }
         const reserved = <String>{
           'joinchat',
           'addstickers',

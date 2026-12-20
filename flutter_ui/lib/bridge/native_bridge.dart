@@ -213,6 +213,133 @@ typedef _WalletTxNative = Void Function(
 typedef _WalletTxDart = void Function(
     Pointer<Utf8>, int, Pointer<Utf8>);
 
+typedef _VideoViewerOpenNative = Void Function(Uint64, Int64, Uint64);
+typedef _VideoViewerOpenDart = void Function(int, int, int);
+
+typedef _VideoViewerControlNative = Void Function(Pointer<Utf8>, Double);
+typedef _VideoViewerControlDart = void Function(Pointer<Utf8>, double);
+
+typedef _DoubleCallNative = Void Function(Double);
+typedef _DoubleCallDart = void Function(double);
+
+typedef _Uint64Int64Native = Void Function(Uint64, Int64);
+typedef _Uint64Int64Dart = void Function(int, int);
+
+typedef _SendMediaAdvancedNative = Void Function(
+  Uint64,
+  Pointer<Utf8>,
+  Pointer<Utf8>,
+  Bool,
+  Bool,
+  Int32,
+  Bool,
+  Bool,
+  Int32,
+  Int64,
+  Int64,
+);
+typedef _SendMediaAdvancedDart = void Function(
+  int,
+  Pointer<Utf8>,
+  Pointer<Utf8>,
+  bool,
+  bool,
+  int,
+  bool,
+  bool,
+  int,
+  int,
+  int,
+);
+
+typedef _SendMessageExNative = Void Function(
+  Uint64,
+  Pointer<Utf8>,
+  Int64,
+  Int64,
+  Pointer<Utf8>,
+  Int32,
+  Bool,
+  Int32,
+  Bool,
+  Bool,
+);
+typedef _SendMessageExDart = void Function(
+  int,
+  Pointer<Utf8>,
+  int,
+  int,
+  Pointer<Utf8>,
+  int,
+  bool,
+  int,
+  bool,
+  bool,
+);
+
+typedef _ToggleTodoItemNative = Void Function(Uint64, Int64, Int32, Bool);
+typedef _ToggleTodoItemDart = void Function(int, int, int, bool);
+
+typedef _LoadPollVotersNative = Void Function(Uint64, Int64, Pointer<Utf8>);
+typedef _LoadPollVotersDart = void Function(int, int, Pointer<Utf8>);
+
+typedef _QueryInlineBotNative = Void Function(
+  Uint64,
+  Pointer<Utf8>,
+  Pointer<Utf8>,
+  Pointer<Utf8>,
+);
+typedef _QueryInlineBotDart = void Function(
+  int,
+  Pointer<Utf8>,
+  Pointer<Utf8>,
+  Pointer<Utf8>,
+);
+
+typedef _SendInlineResultNative = Void Function(
+  Uint64,
+  Uint64,
+  Uint64,
+  Pointer<Utf8>,
+  Int64,
+  Int64,
+);
+typedef _SendInlineResultDart = void Function(
+  int,
+  int,
+  int,
+  Pointer<Utf8>,
+  int,
+  int,
+);
+
+typedef _SearchChatMessagesExNative = Void Function(
+  Uint64,
+  Pointer<Utf8>,
+  Uint64,
+  Int32,
+  Int32,
+);
+typedef _SearchChatMessagesExDart = void Function(
+  int,
+  Pointer<Utf8>,
+  int,
+  int,
+  int,
+);
+
+typedef _TranslateChatNative = Void Function(Uint64, Pointer<Utf8>, Bool);
+typedef _TranslateChatDart = void Function(int, Pointer<Utf8>, bool);
+
+typedef _PinDialogInFolderNative = Void Function(Uint64, Int32, Bool);
+typedef _PinDialogInFolderDart = void Function(int, int, bool);
+
+typedef _ExportFolderLinkNative = Void Function(Int32, Pointer<Utf8>);
+typedef _ExportFolderLinkDart = void Function(int, Pointer<Utf8>);
+
+typedef _BoolCallNative = Void Function(Bool);
+typedef _BoolCallDart = void Function(bool);
+
 class NativeBridge {
   NativeBridge() {
     _bind();
@@ -409,6 +536,27 @@ class NativeBridge {
   _WalletTxDart? _walletEstimateFee;
   _WalletTxDart? _walletSend;
   _VoidCall2Dart? _openNativeWallet;
+  _VideoViewerOpenDart? _videoViewerOpen;
+  _VideoViewerControlDart? _videoViewerControl;
+  _DoubleCallDart? _playerSetSpeed;
+  _Int32CallDart? _playerNextPrev;
+  _Uint64Int64Dart? _transcribeVoice;
+  _SendMediaAdvancedDart? _sendMediaAdvanced;
+  _SendMessageExDart? _sendMessageEx;
+  _ToggleTodoItemDart? _toggleTodoItem;
+  _LoadPollVotersDart? _loadPollVoters;
+  _Uint64Int64Dart? _unlockPaidMedia;
+  _QueryInlineBotDart? _queryInlineBot;
+  _SendInlineResultDart? _sendInlineResult;
+  _SearchChatMessagesExDart? _searchChatMessagesEx;
+  _TranslateChatDart? _translateChat;
+  _PinDialogInFolderDart? _pinDialogInFolder;
+  _SetSearchDart? _reorderFolders;
+  _ExportFolderLinkDart? _exportFolderLink;
+  _SetSearchDart? _checkFolderLink;
+  _SetSearchDart? _joinFolderLink;
+  _VoidCall2Dart? _loadSavedSublists;
+  _BoolCallDart? _setArchiveAndMute;
 
   void _bind() {
     try {
@@ -2114,6 +2262,99 @@ class NativeBridge {
       (n) => lib.lookupFunction<_VoidCall2Native, _VoidCall2Dart>(n),
       'tg_bridge_open_native_wallet',
     );
+    _videoViewerOpen = tryLookup(
+      (n) => lib.lookupFunction<_VideoViewerOpenNative, _VideoViewerOpenDart>(n),
+      'tg_bridge_video_viewer_open',
+    );
+    _videoViewerControl = tryLookup(
+      (n) => lib
+          .lookupFunction<_VideoViewerControlNative, _VideoViewerControlDart>(
+              n),
+      'tg_bridge_video_viewer_control',
+    );
+    _playerSetSpeed = tryLookup(
+      (n) => lib.lookupFunction<_DoubleCallNative, _DoubleCallDart>(n),
+      'tg_bridge_player_set_speed',
+    );
+    _playerNextPrev = tryLookup(
+      (n) => lib.lookupFunction<_Int32CallNative, _Int32CallDart>(n),
+      'tg_bridge_player_next_prev',
+    );
+    _transcribeVoice = tryLookup(
+      (n) => lib.lookupFunction<_Uint64Int64Native, _Uint64Int64Dart>(n),
+      'tg_bridge_transcribe_voice',
+    );
+    _sendMediaAdvanced = tryLookup(
+      (n) =>
+          lib.lookupFunction<_SendMediaAdvancedNative, _SendMediaAdvancedDart>(
+              n),
+      'tg_bridge_send_media_advanced',
+    );
+    _sendMessageEx = tryLookup(
+      (n) => lib.lookupFunction<_SendMessageExNative, _SendMessageExDart>(n),
+      'tg_bridge_send_message_ex',
+    );
+    _toggleTodoItem = tryLookup(
+      (n) => lib.lookupFunction<_ToggleTodoItemNative, _ToggleTodoItemDart>(n),
+      'tg_bridge_toggle_todo_item',
+    );
+    _loadPollVoters = tryLookup(
+      (n) => lib.lookupFunction<_LoadPollVotersNative, _LoadPollVotersDart>(n),
+      'tg_bridge_load_poll_voters',
+    );
+    _unlockPaidMedia = tryLookup(
+      (n) => lib.lookupFunction<_Uint64Int64Native, _Uint64Int64Dart>(n),
+      'tg_bridge_unlock_paid_media',
+    );
+    _queryInlineBot = tryLookup(
+      (n) => lib.lookupFunction<_QueryInlineBotNative, _QueryInlineBotDart>(n),
+      'tg_bridge_query_inline_bot',
+    );
+    _sendInlineResult = tryLookup(
+      (n) =>
+          lib.lookupFunction<_SendInlineResultNative, _SendInlineResultDart>(n),
+      'tg_bridge_send_inline_result',
+    );
+    _searchChatMessagesEx = tryLookup(
+      (n) => lib.lookupFunction<_SearchChatMessagesExNative,
+          _SearchChatMessagesExDart>(n),
+      'tg_bridge_search_chat_messages_ex',
+    );
+    _translateChat = tryLookup(
+      (n) => lib.lookupFunction<_TranslateChatNative, _TranslateChatDart>(n),
+      'tg_bridge_translate_chat',
+    );
+    _pinDialogInFolder = tryLookup(
+      (n) =>
+          lib.lookupFunction<_PinDialogInFolderNative, _PinDialogInFolderDart>(
+              n),
+      'tg_bridge_pin_dialog_in_folder',
+    );
+    _reorderFolders = tryLookup(
+      (n) => lib.lookupFunction<_SetSearchNative, _SetSearchDart>(n),
+      'tg_bridge_reorder_folders',
+    );
+    _exportFolderLink = tryLookup(
+      (n) =>
+          lib.lookupFunction<_ExportFolderLinkNative, _ExportFolderLinkDart>(n),
+      'tg_bridge_export_folder_link',
+    );
+    _checkFolderLink = tryLookup(
+      (n) => lib.lookupFunction<_SetSearchNative, _SetSearchDart>(n),
+      'tg_bridge_check_folder_link',
+    );
+    _joinFolderLink = tryLookup(
+      (n) => lib.lookupFunction<_SetSearchNative, _SetSearchDart>(n),
+      'tg_bridge_join_folder_link',
+    );
+    _loadSavedSublists = tryLookup(
+      (n) => lib.lookupFunction<_VoidCall2Native, _VoidCall2Dart>(n),
+      'tg_bridge_load_saved_sublists',
+    );
+    _setArchiveAndMute = tryLookup(
+      (n) => lib.lookupFunction<_BoolCallNative, _BoolCallDart>(n),
+      'tg_bridge_set_archive_and_mute',
+    );
   }
 
   void loadAvailableReactions(int peerId) {
@@ -2237,6 +2478,293 @@ class NativeBridge {
   void openNativeWallet() {
     if (_connected) {
       _openNativeWallet?.call();
+    }
+  }
+
+  void videoViewerOpen(int peerId, int msgId, int docId) {
+    if (_connected && (peerId != 0 || docId != 0)) {
+      _videoViewerOpen?.call(peerId, msgId, docId);
+    }
+  }
+
+  void videoViewerControl(String action, [double value = 0.0]) {
+    final fn = _videoViewerControl;
+    if (!_connected || fn == null || action.isEmpty) {
+      return;
+    }
+    final actionPtr = action.toNativeUtf8();
+    try {
+      fn(actionPtr, value);
+    } finally {
+      calloc.free(actionPtr);
+    }
+  }
+
+  void playerSetSpeed(double speed) {
+    if (_connected && speed > 0) {
+      _playerSetSpeed?.call(speed);
+    }
+  }
+
+  void playerNextPrev(int delta) {
+    if (_connected && delta != 0) {
+      _playerNextPrev?.call(delta);
+    }
+  }
+
+  void transcribeVoice(int peerId, int msgId) {
+    if (_connected && peerId != 0 && msgId != 0) {
+      _transcribeVoice?.call(peerId, msgId);
+    }
+  }
+
+  void sendMediaAdvanced(
+    int peerId,
+    String pathsCsv, {
+    String caption = '',
+    bool asDocument = false,
+    bool spoiler = false,
+    int ttlSeconds = 0,
+    bool hdPhoto = false,
+    bool silent = false,
+    int scheduleDate = 0,
+    int replyToMsgId = 0,
+    int topicRootId = 0,
+  }) {
+    final fn = _sendMediaAdvanced;
+    if (!_connected || fn == null || peerId == 0 || pathsCsv.isEmpty) {
+      return;
+    }
+    final pathsPtr = pathsCsv.toNativeUtf8();
+    final capPtr = caption.toNativeUtf8();
+    try {
+      fn(
+        peerId,
+        pathsPtr,
+        capPtr,
+        asDocument,
+        spoiler,
+        ttlSeconds,
+        hdPhoto,
+        silent,
+        scheduleDate,
+        replyToMsgId,
+        topicRootId,
+      );
+    } finally {
+      calloc.free(pathsPtr);
+      calloc.free(capPtr);
+    }
+  }
+
+  void sendMessageEx(
+    int peerId,
+    String text, {
+    int replyToMsgId = 0,
+    int topicRootId = 0,
+    String quoteText = '',
+    int quoteOffset = 0,
+    bool silent = false,
+    int scheduleDate = 0,
+    bool disableWebPagePreview = false,
+    bool invertMedia = false,
+  }) {
+    final fn = _sendMessageEx;
+    if (!_connected || fn == null || peerId == 0) {
+      return;
+    }
+    final textPtr = text.toNativeUtf8();
+    final quotePtr = quoteText.toNativeUtf8();
+    try {
+      fn(
+        peerId,
+        textPtr,
+        replyToMsgId,
+        topicRootId,
+        quotePtr,
+        quoteOffset,
+        silent,
+        scheduleDate,
+        disableWebPagePreview,
+        invertMedia,
+      );
+    } finally {
+      calloc.free(textPtr);
+      calloc.free(quotePtr);
+    }
+  }
+
+  void toggleTodoItem(int peerId, int msgId, int todoId, bool completed) {
+    if (_connected && peerId != 0 && msgId != 0) {
+      _toggleTodoItem?.call(peerId, msgId, todoId, completed);
+    }
+  }
+
+  void loadPollVoters(int peerId, int msgId, String optionHex) {
+    final fn = _loadPollVoters;
+    if (!_connected || fn == null || peerId == 0 || msgId == 0) {
+      return;
+    }
+    final optPtr = optionHex.toNativeUtf8();
+    try {
+      fn(peerId, msgId, optPtr);
+    } finally {
+      calloc.free(optPtr);
+    }
+  }
+
+  void unlockPaidMedia(int peerId, int msgId) {
+    if (_connected && peerId != 0 && msgId != 0) {
+      _unlockPaidMedia?.call(peerId, msgId);
+    }
+  }
+
+  void queryInlineBot(
+    int peerId,
+    String botUsername,
+    String query, [
+    String offset = '',
+  ]) {
+    final fn = _queryInlineBot;
+    if (!_connected || fn == null || peerId == 0 || botUsername.isEmpty) {
+      return;
+    }
+    final botPtr = botUsername.toNativeUtf8();
+    final queryPtr = query.toNativeUtf8();
+    final offsetPtr = offset.toNativeUtf8();
+    try {
+      fn(peerId, botPtr, queryPtr, offsetPtr);
+    } finally {
+      calloc.free(botPtr);
+      calloc.free(queryPtr);
+      calloc.free(offsetPtr);
+    }
+  }
+
+  void sendInlineResult(
+    int peerId,
+    int botId,
+    int queryId,
+    String resultId, [
+    int replyToMsgId = 0,
+    int topicRootId = 0,
+  ]) {
+    final fn = _sendInlineResult;
+    if (!_connected ||
+        fn == null ||
+        peerId == 0 ||
+        botId == 0 ||
+        queryId == 0 ||
+        resultId.isEmpty) {
+      return;
+    }
+    final resPtr = resultId.toNativeUtf8();
+    try {
+      fn(peerId, botId, queryId, resPtr, replyToMsgId, topicRootId);
+    } finally {
+      calloc.free(resPtr);
+    }
+  }
+
+  void searchChatMessagesEx(
+    int peerId,
+    String query, [
+    int fromPeerId = 0,
+    int minDate = 0,
+    int maxDate = 0,
+  ]) {
+    final fn = _searchChatMessagesEx;
+    if (!_connected || fn == null || peerId == 0) {
+      return;
+    }
+    final queryPtr = query.toNativeUtf8();
+    try {
+      fn(peerId, queryPtr, fromPeerId, minDate, maxDate);
+    } finally {
+      calloc.free(queryPtr);
+    }
+  }
+
+  void translateChat(int peerId, String toLang, bool enabled) {
+    final fn = _translateChat;
+    if (!_connected || fn == null || peerId == 0) {
+      return;
+    }
+    final langPtr = toLang.toNativeUtf8();
+    try {
+      fn(peerId, langPtr, enabled);
+    } finally {
+      calloc.free(langPtr);
+    }
+  }
+
+  void pinDialogInFolder(int peerId, int filterId, bool pinned) {
+    if (_connected && peerId != 0) {
+      _pinDialogInFolder?.call(peerId, filterId, pinned);
+    }
+  }
+
+  void reorderFolders(List<int> ids) {
+    final fn = _reorderFolders;
+    if (!_connected || fn == null || ids.isEmpty) {
+      return;
+    }
+    final idsPtr = ids.join(',').toNativeUtf8();
+    try {
+      fn(idsPtr);
+    } finally {
+      calloc.free(idsPtr);
+    }
+  }
+
+  void exportFolderLink(int filterId, String title) {
+    final fn = _exportFolderLink;
+    if (!_connected || fn == null || filterId == 0) {
+      return;
+    }
+    final titlePtr = title.toNativeUtf8();
+    try {
+      fn(filterId, titlePtr);
+    } finally {
+      calloc.free(titlePtr);
+    }
+  }
+
+  void checkFolderLink(String slug) {
+    final fn = _checkFolderLink;
+    if (!_connected || fn == null || slug.isEmpty) {
+      return;
+    }
+    final slugPtr = slug.toNativeUtf8();
+    try {
+      fn(slugPtr);
+    } finally {
+      calloc.free(slugPtr);
+    }
+  }
+
+  void joinFolderLink(String slug) {
+    final fn = _joinFolderLink;
+    if (!_connected || fn == null || slug.isEmpty) {
+      return;
+    }
+    final slugPtr = slug.toNativeUtf8();
+    try {
+      fn(slugPtr);
+    } finally {
+      calloc.free(slugPtr);
+    }
+  }
+
+  void loadSavedSublists() {
+    if (_connected) {
+      _loadSavedSublists?.call();
+    }
+  }
+
+  void setArchiveAndMute(bool enabled) {
+    if (_connected) {
+      _setArchiveAndMute?.call(enabled);
     }
   }
 

@@ -49,6 +49,7 @@ class ChatViewActionScope extends InheritedWidget {
     this.onMessageUnpinned,
     this.isMessagePinned,
     this.onSelectMessage,
+    this.onQuoteMessage,
     required super.child,
   });
 
@@ -56,6 +57,7 @@ class ChatViewActionScope extends InheritedWidget {
   final ValueChanged<ChatMessage>? onMessageUnpinned;
   final bool Function(ChatMessage)? isMessagePinned;
   final ValueChanged<ChatMessage>? onSelectMessage;
+  final void Function(ChatMessage message, String quote)? onQuoteMessage;
 
   static ChatViewActionScope? maybeOf(BuildContext context) {
     return context.dependOnInheritedWidgetOfExactType<ChatViewActionScope>();
@@ -66,7 +68,8 @@ class ChatViewActionScope extends InheritedWidget {
     return oldWidget.onMessagePinned != onMessagePinned ||
         oldWidget.onMessageUnpinned != onMessageUnpinned ||
         oldWidget.isMessagePinned != isMessagePinned ||
-        oldWidget.onSelectMessage != onSelectMessage;
+        oldWidget.onSelectMessage != onSelectMessage ||
+        oldWidget.onQuoteMessage != onQuoteMessage;
   }
 }
 
@@ -169,6 +172,8 @@ Future<void> showMessageContextMenu({
   VoidCallback? onEditHistory,
   VoidCallback? onSaveToDownloads,
   VoidCallback? onSelect,
+  String? selectedText,
+  ValueChanged<String>? onQuote,
 }) {
   final scope = ChatViewActionScope.maybeOf(context);
   final config = store.config;
@@ -177,6 +182,26 @@ Future<void> showMessageContextMenu({
   final isElevated = config.elevatedMessageMenu && bubbleRect != null;
   final isPinned = (scope?.isMessagePinned?.call(message) ?? false) ||
       store.pinnedMessagesFor(message.peerId).any((m) => m.msgId == message.msgId);
+
+  String resolveQuoteSnippet() {
+    final sel = (selectedText ?? '').trim();
+    if (sel.isNotEmpty) {
+      return sel.length > 220 ? sel.substring(0, 220) : sel;
+    }
+    final firstLine = message.text
+        .split('\n')
+        .map((l) => l.trim())
+        .firstWhere((l) => l.isNotEmpty, orElse: () => message.text.trim());
+    return firstLine.length > 140 ? firstLine.substring(0, 140) : firstLine;
+  }
+
+  final effectiveQuote = hasText
+      ? (onQuote != null
+          ? () => onQuote(resolveQuoteSnippet())
+          : (scope?.onQuoteMessage != null
+              ? () => scope!.onQuoteMessage!(message, resolveQuoteSnippet())
+              : null))
+      : null;
 
   final effectivePin = onPin == null
       ? null
@@ -245,6 +270,7 @@ Future<void> showMessageContextMenu({
         groupMenu: config.groupMessageMenu,
         fontFamily: ExteraTypography.fontFamily(config.fontMode),
         onReply: onReply,
+        onQuote: effectiveQuote,
         onCopy: () {
           Clipboard.setData(ClipboardData(text: message.text));
           store.showToast('Copied to clipboard');
@@ -310,6 +336,7 @@ class _MessageContextMenuOverlay extends StatefulWidget {
     required this.groupMenu,
     required this.fontFamily,
     required this.onReply,
+    this.onQuote,
     required this.onCopy,
     this.onCopyImage,
     this.onCopyLink,
@@ -345,6 +372,7 @@ class _MessageContextMenuOverlay extends StatefulWidget {
   final bool groupMenu;
   final String fontFamily;
   final VoidCallback onReply;
+  final VoidCallback? onQuote;
   final VoidCallback onCopy;
   final VoidCallback? onCopyImage;
   final VoidCallback? onCopyLink;
@@ -433,6 +461,14 @@ class _MessageContextMenuOverlayState extends State<_MessageContextMenuOverlay>
           color: p.textPrimary,
           hoverColor: p.hoverRow,
           onTap: () => _closeAndRun(widget.onReply),
+        ),
+      if (widget.onQuote != null)
+        _MenuActionSpec(
+          icon: 'mini_quote',
+          label: 'Quote',
+          color: p.textPrimary,
+          hoverColor: p.hoverRow,
+          onTap: () => _closeAndRun(widget.onQuote),
         ),
       if (!grouped && widget.hasText)
         _MenuActionSpec(

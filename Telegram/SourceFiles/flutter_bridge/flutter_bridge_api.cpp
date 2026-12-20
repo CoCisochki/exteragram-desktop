@@ -1153,4 +1153,191 @@ void tg_bridge_open_native_wallet(void) {
 	FlutterBridge::DispatchOpenNativeWallet();
 }
 
+void tg_bridge_video_viewer_open(
+		uint64_t peer_id,
+		int64_t msg_id,
+		uint64_t doc_id) {
+	FlutterBridge::DispatchVideoViewerOpen(peer_id, msg_id, doc_id);
+}
+
+void tg_bridge_video_viewer_control(const char *action, double value) {
+	FlutterBridge::DispatchVideoViewerControl(
+		std::string(action ? action : ""),
+		value);
+}
+
+void tg_bridge_player_set_speed(double speed) {
+	FlutterBridge::DispatchPlayerSetSpeed(speed);
+}
+
+void tg_bridge_player_next_prev(int32_t delta) {
+	FlutterBridge::DispatchPlayerNextPrev(delta);
+}
+
+void tg_bridge_transcribe_voice(uint64_t peer_id, int64_t msg_id) {
+	FlutterBridge::DispatchTranscribeVoice(peer_id, msg_id);
+}
+
+void tg_bridge_send_media_advanced(
+		uint64_t peer_id,
+		const char *paths_csv,
+		const char *caption,
+		bool as_document,
+		bool spoiler,
+		int32_t ttl_seconds,
+		bool hd_photo,
+		bool silent,
+		int32_t schedule_date,
+		int64_t reply_to_msg_id,
+		int64_t topic_root_id) {
+	FlutterBridge::DispatchSendMediaAdvanced(
+		peer_id,
+		std::string(paths_csv ? paths_csv : ""),
+		std::string(caption ? caption : ""),
+		as_document,
+		spoiler,
+		ttl_seconds,
+		hd_photo,
+		silent,
+		schedule_date,
+		reply_to_msg_id,
+		topic_root_id);
+}
+
+void tg_bridge_send_message_ex(
+		uint64_t peer_id,
+		const char *text,
+		int64_t reply_to_msg_id,
+		int64_t topic_root_id,
+		const char *quote_text,
+		int32_t quote_offset,
+		bool silent,
+		int32_t schedule_date,
+		bool disable_web_preview,
+		bool invert_media) {
+	FlutterBridge::DispatchSendMessageEx(
+		peer_id,
+		std::string(text ? text : ""),
+		reply_to_msg_id,
+		topic_root_id,
+		std::string(quote_text ? quote_text : ""),
+		quote_offset,
+		silent,
+		schedule_date,
+		disable_web_preview,
+		invert_media);
+}
+
+void tg_bridge_toggle_todo_item(
+		uint64_t peer_id,
+		int64_t msg_id,
+		int32_t todo_id,
+		bool completed) {
+	FlutterBridge::DispatchToggleTodoItem(
+		peer_id,
+		msg_id,
+		todo_id,
+		completed);
+}
+
+void tg_bridge_load_poll_voters(
+		uint64_t peer_id,
+		int64_t msg_id,
+		const char *option_hex) {
+	FlutterBridge::DispatchLoadPollVoters(
+		peer_id,
+		msg_id,
+		std::string(option_hex ? option_hex : ""));
+}
+
+void tg_bridge_unlock_paid_media(uint64_t peer_id, int64_t msg_id) {
+	FlutterBridge::DispatchUnlockPaidMedia(peer_id, msg_id);
+}
+
+void tg_bridge_query_inline_bot(
+		uint64_t peer_id,
+		const char *bot_username,
+		const char *query,
+		const char *offset) {
+	FlutterBridge::DispatchQueryInlineBot(
+		peer_id,
+		std::string(bot_username ? bot_username : ""),
+		std::string(query ? query : ""),
+		std::string(offset ? offset : ""));
+}
+
+void tg_bridge_send_inline_result(
+		uint64_t peer_id,
+		uint64_t bot_id,
+		uint64_t query_id,
+		const char *result_id,
+		int64_t reply_to_msg_id,
+		int64_t topic_root_id) {
+	FlutterBridge::DispatchSendInlineResult(
+		peer_id,
+		bot_id,
+		query_id,
+		std::string(result_id ? result_id : ""),
+		reply_to_msg_id,
+		topic_root_id);
+}
+
+void tg_bridge_search_chat_messages_ex(
+		uint64_t peer_id,
+		const char *query,
+		uint64_t from_peer_id,
+		int32_t min_date,
+		int32_t max_date) {
+	FlutterBridge::DispatchSearchChatMessagesEx(
+		peer_id,
+		std::string(query ? query : ""),
+		from_peer_id,
+		min_date,
+		max_date);
+}
+
+void tg_bridge_translate_chat(
+		uint64_t peer_id,
+		const char *to_lang,
+		bool enabled) {
+	FlutterBridge::DispatchTranslateChat(
+		peer_id,
+		std::string(to_lang ? to_lang : ""),
+		enabled);
+}
+
+void tg_bridge_pin_dialog_in_folder(
+		uint64_t peer_id,
+		int32_t filter_id,
+		bool pinned) {
+	FlutterBridge::DispatchPinDialogInFolder(peer_id, filter_id, pinned);
+}
+
+void tg_bridge_reorder_folders(const char *ids_csv) {
+	FlutterBridge::DispatchReorderFolders(
+		std::string(ids_csv ? ids_csv : ""));
+}
+
+void tg_bridge_export_folder_link(int32_t filter_id, const char *title) {
+	FlutterBridge::DispatchExportFolderLink(
+		filter_id,
+		std::string(title ? title : ""));
+}
+
+void tg_bridge_check_folder_link(const char *slug) {
+	FlutterBridge::DispatchCheckFolderLink(std::string(slug ? slug : ""));
+}
+
+void tg_bridge_join_folder_link(const char *slug) {
+	FlutterBridge::DispatchJoinFolderLink(std::string(slug ? slug : ""));
+}
+
+void tg_bridge_load_saved_sublists(void) {
+	FlutterBridge::DispatchLoadSavedSublists();
+}
+
+void tg_bridge_set_archive_and_mute(bool enabled) {
+	FlutterBridge::DispatchSetArchiveAndMute(enabled);
+}
+
 } // extern "C"

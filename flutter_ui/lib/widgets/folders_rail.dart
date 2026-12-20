@@ -99,10 +99,12 @@ class FoldersRail extends StatelessWidget {
                     );
                   }
                   final folder = visibleFolders[index];
+                  final isArchive = folder.kind == 1;
+                  final effectiveFilterId = isArchive ? 0 : folder.filterId;
                   final active = folder.kind == store.activeFolderKind &&
-                      folder.filterId == store.activeFilterId;
+                      effectiveFilterId == store.activeFilterId;
                   return _FolderItemButton(
-                    key: ValueKey<String>('${folder.kind}:${folder.filterId}'),
+                    key: ValueKey<String>('${folder.kind}:$effectiveFilterId'),
                     store: store,
                     palette: p,
                     config: config,
@@ -110,7 +112,7 @@ class FoldersRail extends StatelessWidget {
                     active: active,
                     onTap: () => store.selectFolder(
                       folder.kind,
-                      folder.filterId,
+                      effectiveFilterId,
                     ),
                   );
                 },
@@ -458,10 +460,21 @@ class _FolderItemButtonState extends State<_FolderItemButton> {
       standardMs: 130,
     );
 
+    final tagColor = widget.folder.colorIndex >= 0
+        ? ExteraTokens.peerColor(widget.folder.colorIndex)
+        : null;
     final fg = active ? p.accent : (_hovered ? p.iconPrimary : p.iconSecondary);
-    final bg = active
+    final baseBg = active
         ? p.railActiveBg
         : (_hovered ? p.hoverRow : Colors.transparent);
+    final bg = tagColor != null
+        ? Color.alphaBlend(
+            tagColor.withValues(
+              alpha: active ? (p.isDark ? 0.18 : 0.14) : (_hovered ? 0.08 : 0.04),
+            ),
+            baseBg,
+          )
+        : baseBg;
     final cutoutColor = Color.alphaBlend(bg, p.railBg);
     final iconName = _resolveIconName(active);
     final badge = _resolveBadge(p);
@@ -552,6 +565,19 @@ class _FolderItemButtonState extends State<_FolderItemButton> {
                 clipBehavior: Clip.none,
                 children: <Widget>[
                   Center(child: content),
+                  if (tagColor != null)
+                    Positioned(
+                      top: 6,
+                      left: 6,
+                      child: Container(
+                        width: 6,
+                        height: 6,
+                        decoration: BoxDecoration(
+                          color: tagColor,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                    ),
                   if (badge.count > 0)
                     Positioned(
                       top: tabMode == TabIconsMode.titlesOnly ? 2 : 3,

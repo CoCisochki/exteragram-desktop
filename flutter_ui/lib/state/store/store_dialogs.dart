@@ -53,6 +53,7 @@ extension ChatStoreDialogs on ChatStore {
     _activeTopicTitle = '';
     _activeTopicColorId = 0;
     _messages = const <ChatMessage>[];
+    _readInboxMaxId = 0;
     _hasMoreOlder = false;
     _replyingTo = null;
     _editingMessage = null;
@@ -113,6 +114,7 @@ extension ChatStoreDialogs on ChatStore {
     _activeTopicTitle = topic.title;
     _activeTopicColorId = topic.colorId;
     _messages = const <ChatMessage>[];
+    _readInboxMaxId = 0;
     _hasMoreOlder = false;
     _replyingTo = null;
     _editingMessage = null;
@@ -144,6 +146,7 @@ extension ChatStoreDialogs on ChatStore {
     _activeTopicTitle = '';
     _activeTopicColorId = 0;
     _messages = const <ChatMessage>[];
+    _readInboxMaxId = 0;
     _hasMoreOlder = false;
     _hasMoreNewer = false;
     _replyKeyboard = const <List<String>>[];
@@ -169,6 +172,7 @@ extension ChatStoreDialogs on ChatStore {
     _activeTopicTitle = '';
     _activeTopicColorId = 0;
     _messages = const <ChatMessage>[];
+    _readInboxMaxId = 0;
     _hasMoreOlder = false;
     _hasMoreNewer = false;
     _replyKeyboard = const <List<String>>[];
@@ -414,5 +418,49 @@ extension ChatStoreDialogs on ChatStore {
     final prev = openSearchQueryNotifier.value;
     openSearchQueryNotifier.value = (query: q, seq: prev.seq + 1);
     requestFocusDialogsSearch();
+  }
+
+  void pinDialogInFolder(int peerId, int filterId, bool pinned) {
+    if (peerId == 0) {
+      return;
+    }
+    bridge.pinDialogInFolder(peerId, filterId, pinned);
+    showToast(pinned ? 'Chat pinned in folder' : 'Chat unpinned from folder');
+  }
+
+  void reorderFolders(List<int> ids) {
+    if (ids.isEmpty) {
+      return;
+    }
+    bridge.reorderFolders(ids);
+  }
+
+  void exportFolderLink(int filterId, String title) {
+    if (filterId == 0) {
+      return;
+    }
+    bridge.exportFolderLink(filterId, title);
+  }
+
+  void checkFolderLink(String slug) {
+    final clean = slug.trim();
+    if (clean.isEmpty) {
+      return;
+    }
+    _folderInviteInfo = null;
+    bridge.checkFolderLink(clean);
+    notifyListeners();
+  }
+
+  void joinFolderLink(String slug) {
+    final clean = slug.trim();
+    if (clean.isEmpty) {
+      return;
+    }
+    bridge.joinFolderLink(clean);
+  }
+
+  void loadSavedSublists() {
+    bridge.loadSavedSublists();
   }
 }

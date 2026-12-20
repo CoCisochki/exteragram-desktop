@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../kit/extera_kit.dart';
 import '../../models/chat_models.dart';
@@ -120,10 +121,71 @@ class FoldersPage extends StatefulWidget {
 }
 
 class _FoldersPageState extends State<FoldersPage> {
+  int _lastExportedSeq = 0;
+  List<ChatFolderDetail>? _optimisticFolders;
+  String _lastServerIdsKey = '';
+
   @override
   void initState() {
     super.initState();
+    _lastExportedSeq = widget.store.exportedFolderLinkNotifier.value?.seq ?? 0;
+    widget.store.exportedFolderLinkNotifier.addListener(_onExportedFolderLink);
     widget.store.loadFoldersDetail();
+  }
+
+  @override
+  void dispose() {
+    widget.store.exportedFolderLinkNotifier
+        .removeListener(_onExportedFolderLink);
+    super.dispose();
+  }
+
+  void _onExportedFolderLink() {
+    final val = widget.store.exportedFolderLinkNotifier.value;
+    if (!mounted || val == null || val.seq == _lastExportedSeq) {
+      return;
+    }
+    _lastExportedSeq = val.seq;
+    if (val.error.isEmpty && val.link.isNotEmpty) {
+      Clipboard.setData(ClipboardData(text: val.link));
+      widget.store.showToast('Copied folder link: ${val.link}');
+    }
+  }
+
+  List<ChatFolderDetail> _resolvedFolders() {
+    final server = widget.store.foldersDetail;
+    final serverKey = server.map((f) => '${f.id}:${f.title}:${f.colorIndex}').join('|');
+    if (serverKey != _lastServerIdsKey) {
+      _lastServerIdsKey = serverKey;
+      _optimisticFolders = null;
+    }
+    return _optimisticFolders ?? server;
+  }
+
+  void _onReorderFolders(
+    List<ChatFolderDetail> current,
+    int oldIndex,
+    int newIndex,
+  ) {
+    if (newIndex > oldIndex) {
+      newIndex -= 1;
+    }
+    if (oldIndex == newIndex ||
+        oldIndex < 0 ||
+        oldIndex >= current.length ||
+        newIndex < 0 ||
+        newIndex >= current.length) {
+      return;
+    }
+    final next = List<ChatFolderDetail>.from(current);
+    final moved = next.removeAt(oldIndex);
+    next.insert(newIndex, moved);
+    setState(() {
+      _optimisticFolders = next;
+    });
+    final ids =
+        next.map((f) => f.id).where((id) => id != 0).toList(growable: false);
+    widget.store.reorderFolders(ids);
   }
 
   bool _hasFolderNamed(String name) {
@@ -226,8 +288,9 @@ class _FoldersPageState extends State<FoldersPage> {
     final p = widget.palette;
     final cfg = widget.config;
     final ff = widget.fontFamily;
-    final folders = widget.store.foldersDetail;
+    final folders = _resolvedFolders();
     final radius = cfg.sectionRadius;
+    final dividerColor = p.divider.withValues(alpha: p.isDark ? 0.36 : 0.72);
 
     final showUnreadRec = !_hasFolderNamed('Unread');
     final showPersonalRec = !_hasFolderNamed('Personal');
@@ -335,35 +398,113 @@ class _FoldersPageState extends State<FoldersPage> {
                 ),
               ),
             ),
-            for (final f in folders)
-              ExteraSettingsRow(
-                palette: p,
-                fontFamily: ff,
-                icon: _resolveFolderIconName(f.icon, iconEmoji: f.iconEmoji),
-                iconColor: p.accent,
-                title: f.title,
-                subtitle: _folderSummary(f),
-                onTap: () => _openFolderEditor(context, existing: f),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    _FolderRowIconButton(
-                      palette: p,
-                      icon: 'edit',
-                      color: p.accent,
-                      tooltip: 'Edit folder',
-                      onTap: () => _openFolderEditor(context, existing: f),
+            if (folders.isNotEmpty)
+              ReorderableListView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                buildDefaultDragHandles: false,
+                proxyDecorator: (child, index, animation) {
+                  return Material(
+                    type: MaterialType.transparency,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: p.settingsCard,
+                        borderRadius: BorderRadius.circular(14),
+                        boxShadow: <BoxShadow>[
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.22),
+                            blurRadius: 14,
+                            offset: const Offset(0, 6),
+                          ),
+                        ],
+                      ),
+                      child: child,
                     ),
-                    const SizedBox(width: 4),
-                    _FolderRowIconButton(
-                      palette: p,
-                      icon: 'delete',
-                      color: p.danger,
-                      tooltip: 'Delete folder',
-                      onTap: () => _confirmDeleteFolder(context, f),
-                    ),
-                  ],
-                ),
+                  );
+                },
+                onReorder: (oldIndex, newIndex) =>
+                    _onReorderFolders(folders, oldIndex, newIndex),
+                itemCount: folders.length,
+                itemBuilder: (context, index) {
+                  final f = folders[index];
+                  final tagColor = f.colorIndex >= 0
+                      ? ExteraTokens.peerColor(f.colorIndex)
+                      : null;
+                  return Column(
+                    key: ValueKey<int>(f.id),
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      ExteraSettingsRow(
+                        palette: p,
+                        fontFamily: ff,
+                        icon: _resolveFolderIconName(
+                          f.icon,
+                          iconEmoji: f.iconEmoji,
+                        ),
+                        iconColor: tagColor ?? p.accent,
+                        title: f.title,
+                        subtitle: _folderSummary(f),
+                        onTap: () => _openFolderEditor(context, existing: f),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            _FolderRowIconButton(
+                              palette: p,
+                              icon: 'link',
+                              color: p.accent,
+                              tooltip: 'Share Folder Link',
+                              onTap: () =>
+                                  widget.store.exportFolderLink(f.id, f.title),
+                            ),
+                            const SizedBox(width: 2),
+                            _FolderRowIconButton(
+                              palette: p,
+                              icon: 'edit',
+                              color: p.accent,
+                              tooltip: 'Edit folder',
+                              onTap: () =>
+                                  _openFolderEditor(context, existing: f),
+                            ),
+                            const SizedBox(width: 2),
+                            _FolderRowIconButton(
+                              palette: p,
+                              icon: 'delete',
+                              color: p.danger,
+                              tooltip: 'Delete folder',
+                              onTap: () => _confirmDeleteFolder(context, f),
+                            ),
+                            const SizedBox(width: 2),
+                            ReorderableDragStartListener(
+                              index: index,
+                              child: MouseRegion(
+                                cursor: SystemMouseCursors.grab,
+                                child: Padding(
+                                  padding: const EdgeInsets.all(6),
+                                  child: SolarIcon(
+                                    'menu',
+                                    size: 16,
+                                    color: p.textMuted,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (index < folders.length - 1)
+                        Padding(
+                          padding: const EdgeInsets.only(left: 58.0),
+                          child: ColoredBox(
+                            color: dividerColor,
+                            child: const SizedBox(
+                              width: double.infinity,
+                              height: 0.75,
+                            ),
+                          ),
+                        ),
+                    ],
+                  );
+                },
               ),
             ExteraSettingsRow(
               palette: p,
@@ -523,6 +664,7 @@ class _FolderEditorDialogState extends State<_FolderEditorDialog> {
   late final TextEditingController _excludeSearchCtrl;
 
   late String _selectedIcon;
+  late int _colorIndex;
   late bool _contacts;
   late bool _nonContacts;
   late bool _groups;
@@ -548,6 +690,7 @@ class _FolderEditorDialogState extends State<_FolderEditorDialog> {
       f?.icon ?? '',
       iconEmoji: f?.iconEmoji ?? '',
     );
+    _colorIndex = f?.colorIndex ?? -1;
     _contacts = f?.contacts ?? true;
     _nonContacts = f?.nonContacts ?? true;
     _groups = f?.groups ?? true;
@@ -560,6 +703,7 @@ class _FolderEditorDialogState extends State<_FolderEditorDialog> {
       _includedPeerIds.addAll(f.includePeerIds);
       _excludedPeerIds.addAll(f.excludePeerIds);
     }
+    widget.store.loadContacts();
   }
 
   @override
@@ -570,16 +714,117 @@ class _FolderEditorDialogState extends State<_FolderEditorDialog> {
     super.dispose();
   }
 
-  List<DialogItem> _filterDialogs(String query) {
+  List<({int peerId, String title, String subtitle, int colorIndex, String initials, bool hasAvatar})>
+      _filterPeers(String query, Set<int> selectedSet) {
     final q = query.trim().toLowerCase();
-    final dialogs = widget.store.dialogs;
-    if (q.isEmpty) {
-      return dialogs.take(24).toList(growable: false);
+    final qClean = q.startsWith('@') ? q.substring(1) : q;
+    final seen = <int>{};
+    final all = <({
+      int peerId,
+      String title,
+      String subtitle,
+      int colorIndex,
+      String initials,
+      bool hasAvatar,
+    })>[];
+
+    void addPeer({
+      required int peerId,
+      required String title,
+      required String subtitle,
+      required int colorIndex,
+      required String initials,
+      required bool hasAvatar,
+    }) {
+      if (peerId == 0 || !seen.add(peerId)) {
+        return;
+      }
+      all.add((
+        peerId: peerId,
+        title: title,
+        subtitle: subtitle,
+        colorIndex: colorIndex,
+        initials: initials,
+        hasAvatar: hasAvatar,
+      ));
     }
-    return dialogs
-        .where((d) => d.title.toLowerCase().contains(q))
-        .take(24)
-        .toList(growable: false);
+
+    for (final d in widget.store.dialogs) {
+      addPeer(
+        peerId: d.peerId,
+        title: d.title,
+        subtitle: '',
+        colorIndex: d.colorIndex,
+        initials: d.initials,
+        hasAvatar: d.hasAvatar,
+      );
+    }
+    for (final c in widget.store.contacts) {
+      addPeer(
+        peerId: c.peerId,
+        title: c.name,
+        subtitle: c.username,
+        colorIndex: c.colorIndex,
+        initials: c.initials,
+        hasAvatar: c.hasAvatar,
+      );
+    }
+    if (q.isNotEmpty) {
+      for (final g in widget.store.globalSearchResults) {
+        addPeer(
+          peerId: g.peerId,
+          title: g.title,
+          subtitle: g.username,
+          colorIndex: g.colorIndex,
+          initials: g.initials,
+          hasAvatar: g.hasAvatar,
+        );
+      }
+    }
+
+    if (q.isEmpty) {
+      final selected = <({
+        int peerId,
+        String title,
+        String subtitle,
+        int colorIndex,
+        String initials,
+        bool hasAvatar,
+      })>[];
+      final rest = <({
+        int peerId,
+        String title,
+        String subtitle,
+        int colorIndex,
+        String initials,
+        bool hasAvatar,
+      })>[];
+      for (final p in all) {
+        if (selectedSet.contains(p.peerId)) {
+          selected.add(p);
+        } else {
+          rest.add(p);
+        }
+      }
+      return <({
+        int peerId,
+        String title,
+        String subtitle,
+        int colorIndex,
+        String initials,
+        bool hasAvatar,
+      })>[...selected, ...rest];
+    }
+
+    return all.where((p) {
+      if (p.title.toLowerCase().contains(q)) {
+        return true;
+      }
+      if (qClean.isNotEmpty && p.subtitle.toLowerCase().contains(qClean)) {
+        return true;
+      }
+      return false;
+    }).toList(growable: false);
   }
 
   Widget _toggleRow(String title, bool value, ValueChanged<bool> onChanged) {
@@ -605,7 +850,7 @@ class _FolderEditorDialogState extends State<_FolderEditorDialog> {
   }) {
     final p = widget.palette;
     final ff = widget.fontFamily;
-    final peers = _filterDialogs(query);
+    final peers = _filterPeers(query, selectedSet);
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
@@ -618,7 +863,10 @@ class _FolderEditorDialogState extends State<_FolderEditorDialog> {
             palette: p,
             fontFamily: ff,
             hintText: hintText,
-            onChanged: onQueryChanged,
+            onChanged: (q) {
+              onQueryChanged(q);
+              widget.store.searchGlobalDebounced(q);
+            },
           ),
           const SizedBox(height: 8),
           if (peers.isEmpty)
@@ -636,7 +884,7 @@ class _FolderEditorDialogState extends State<_FolderEditorDialog> {
             )
           else
             SizedBox(
-              height: math.min(220.0, peers.length * 44.0),
+              height: math.min(240.0, peers.length * 44.0),
               child: ListView.builder(
                 itemExtent: 44.0,
                 itemCount: peers.length,
@@ -724,6 +972,7 @@ class _FolderEditorDialogState extends State<_FolderEditorDialog> {
       'id': widget.existing?.id ?? 0,
       'title': name,
       'icon': _kFolderFilterIconToEmoji[_selectedIcon] ?? '📁',
+      'colorIndex': _colorIndex,
       'contacts': _contacts,
       'nonContacts': _nonContacts,
       'groups': _groups,
@@ -744,6 +993,107 @@ class _FolderEditorDialogState extends State<_FolderEditorDialog> {
     Navigator.of(context).pop();
   }
 
+  Widget _buildColorTagPicker(ExteraPalette p, String? ff) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 2),
+      child: Row(
+        children: <Widget>[
+          Text(
+            'Tag Color',
+            style: TextStyle(
+              color: p.textSecondary,
+              fontSize: 12.5,
+              fontWeight: FontWeight.w500,
+              fontFamily: ff,
+              fontFamilyFallback: ExteraTypography.fallbackChain,
+            ),
+          ),
+          const SizedBox(width: 10),
+          MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => setState(() => _colorIndex = -1),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 110),
+                height: 26,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                decoration: BoxDecoration(
+                  color: _colorIndex < 0 ? p.accentSoft : p.settingsCard,
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: _colorIndex < 0
+                        ? p.accent
+                        : p.divider.withValues(alpha: 0.4),
+                    width: _colorIndex < 0 ? 1.5 : 0.75,
+                  ),
+                ),
+                alignment: Alignment.center,
+                child: Text(
+                  'None',
+                  style: TextStyle(
+                    color: _colorIndex < 0 ? p.accent : p.textSecondary,
+                    fontSize: 11.8,
+                    fontWeight: FontWeight.w500,
+                    fontFamily: ff,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Wrap(
+              spacing: 7,
+              runSpacing: 6,
+              children: <Widget>[
+                for (var i = 0; i < ExteraTokens.peerColors.length; i++)
+                  MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => setState(() => _colorIndex = i),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 110),
+                        width: 24,
+                        height: 24,
+                        decoration: BoxDecoration(
+                          color: ExteraTokens.peerColors[i],
+                          shape: BoxShape.circle,
+                          border: _colorIndex == i
+                              ? Border.all(color: Colors.white, width: 2.0)
+                              : null,
+                          boxShadow: _colorIndex == i
+                              ? <BoxShadow>[
+                                  BoxShadow(
+                                    color: ExteraTokens.peerColors[i]
+                                        .withValues(alpha: 0.55),
+                                    blurRadius: 6,
+                                  ),
+                                ]
+                              : null,
+                        ),
+                        child: _colorIndex == i
+                            ? const Center(
+                                child: SolarIcon(
+                                  'check',
+                                  size: 13,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : null,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
@@ -752,79 +1102,110 @@ class _FolderEditorDialogState extends State<_FolderEditorDialog> {
     final isEdit = widget.existing != null;
     final radius = cfg.sectionRadius;
 
-    return ExteraDialogShell(
-      palette: p,
-      config: cfg,
-      fontFamily: ff,
-      title: isEdit ? 'Edit Folder' : 'New Folder',
-      width: 470,
-      maxHeight: 650,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Flexible(
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(0, 8, 0, 12),
-              children: <Widget>[
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  child: ExteraTextField(
-                    controller: _titleCtrl,
-                    palette: p,
-                    fontFamily: ff,
-                    labelText: 'Folder Name',
-                    hintText: 'Work, News, Friends...',
-                    autofocus: !isEdit,
-                    onSubmitted: (_) => _save(),
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 2),
-                  child: SizedBox(
-                    height: 38,
-                    child: ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      itemCount: _kFolderFilterIcons.length,
-                      separatorBuilder: (_, __) => const SizedBox(width: 6),
-                      itemBuilder: (context, idx) {
-                        final iconName = _kFolderFilterIcons[idx];
-                        final selected = _selectedIcon == iconName;
-                        return MouseRegion(
-                          cursor: SystemMouseCursors.click,
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: () =>
-                                setState(() => _selectedIcon = iconName),
-                            child: AnimatedContainer(
-                              duration: const Duration(milliseconds: 110),
-                              width: 36,
-                              height: 36,
-                              decoration: BoxDecoration(
-                                color: selected
-                                    ? p.accentSoft
-                                    : p.settingsCard,
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(
-                                  color: selected
-                                      ? p.accent
-                                      : p.divider.withValues(alpha: 0.4),
-                                  width: selected ? 1.5 : 0.75,
-                                ),
-                              ),
-                              alignment: Alignment.center,
-                              child: SolarIcon(
-                                iconName,
-                                size: 19,
-                                color: selected ? p.accent : p.iconSecondary,
-                              ),
-                            ),
-                          ),
-                        );
-                      },
+    return ListenableBuilder(
+      listenable: widget.store,
+      builder: (context, _) => ExteraDialogShell(
+        palette: p,
+        config: cfg,
+        fontFamily: ff,
+        title: isEdit ? 'Edit Folder' : 'New Folder',
+        width: 470,
+        maxHeight: 670,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Flexible(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(0, 8, 0, 12),
+                children: <Widget>[
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    child: ExteraTextField(
+                      controller: _titleCtrl,
+                      palette: p,
+                      fontFamily: ff,
+                      labelText: 'Folder Name',
+                      hintText: 'Work, News, Friends...',
+                      autofocus: !isEdit,
+                      onSubmitted: (_) => _save(),
                     ),
                   ),
-                ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 10, 14, 2),
+                    child: SizedBox(
+                      height: 38,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: _kFolderFilterIcons.length,
+                        separatorBuilder: (_, __) => const SizedBox(width: 6),
+                        itemBuilder: (context, idx) {
+                          final iconName = _kFolderFilterIcons[idx];
+                          final selected = _selectedIcon == iconName;
+                          return MouseRegion(
+                            cursor: SystemMouseCursors.click,
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () =>
+                                  setState(() => _selectedIcon = iconName),
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 110),
+                                width: 36,
+                                height: 36,
+                                decoration: BoxDecoration(
+                                  color: selected
+                                      ? p.accentSoft
+                                      : p.settingsCard,
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: selected
+                                        ? p.accent
+                                        : p.divider.withValues(alpha: 0.4),
+                                    width: selected ? 1.5 : 0.75,
+                                  ),
+                                ),
+                                alignment: Alignment.center,
+                                child: SolarIcon(
+                                  iconName,
+                                  size: 19,
+                                  color: selected ? p.accent : p.iconSecondary,
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                  _buildColorTagPicker(p, ff),
+                  if (isEdit && widget.existing!.id > 0) ...<Widget>[
+                    const SizedBox(height: 8),
+                    ExteraSectionCard(
+                      palette: p,
+                      radius: radius,
+                      dividerIndent: 58.0,
+                      children: <Widget>[
+                        ExteraSettingsRow(
+                          palette: p,
+                          fontFamily: ff,
+                          icon: 'link',
+                          iconColor: p.accent,
+                          title: 'Share Folder Link',
+                          titleColor: p.accent,
+                          subtitle: 'Create an invite link for this folder',
+                          onTap: () {
+                            final title = _titleCtrl.text.trim().isNotEmpty
+                                ? _titleCtrl.text.trim()
+                                : widget.existing!.title;
+                            widget.store.exportFolderLink(
+                              widget.existing!.id,
+                              title,
+                            );
+                          },
+                        ),
+                      ],
+                    ),
+                  ],
                 ExteraSectionHeader(
                   title: _includedPeerIds.isEmpty
                       ? 'Included Chats'
@@ -936,7 +1317,8 @@ class _FolderEditorDialogState extends State<_FolderEditorDialog> {
               ],
             ),
           ),
-        ],
+          ],
+        ),
       ),
     );
   }

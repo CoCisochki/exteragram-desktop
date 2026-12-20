@@ -1,5 +1,6 @@
 #include "flutter_bridge/bridge_controller.h"
 
+#include "api/api_global_privacy.h"
 #include "lang/lang_keys.h"
 
 #include <cstring>
@@ -50,6 +51,19 @@ bool ParseNotifyScope(const QString &scope, Data::DefaultNotify *out) {
 		return true;
 	}
 	return false;
+}
+
+void EmitPrivacySettings(Main::Session *session) {
+	if (!session) {
+		return;
+	}
+	const auto &gp = session->api().globalPrivacy();
+	QJsonObject out;
+	out[u"archiveAndMute"_q] = gp.archiveAndMuteCurrent();
+	out[u"hideReadTime"_q] = gp.hideReadTimeCurrent();
+	out[u"newRequirePremium"_q] = gp.newRequirePremiumCurrent();
+	out[u"newChargeStars"_q] = gp.newChargeStarsCurrent();
+	PostJsonEvent("privacy_settings", ToUtf8Json(out));
 }
 
 } // namespace
@@ -140,8 +154,24 @@ void CoreBridgeController::LoadPrivacy() {
 	_session->api().authorizations().reload();
 	_session->api().blockedPeers().reload();
 	_session->api().selfDestruct().reload();
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+	_session->api().globalPrivacy().reload([this, alive, capturedSession] {
+		if (*alive && _session == capturedSession && _session) {
+			EmitPrivacySettings(_session);
+		}
+	});
 	EmitSessionsList(_session->api().authorizations().list());
 	EmitPrivacyTtl();
+	EmitPrivacySettings(_session);
+}
+
+void CoreBridgeController::SetArchiveAndMute(bool enabled) {
+	if (!_session) {
+		return;
+	}
+	_session->api().globalPrivacy().updateArchiveAndMute(enabled);
+	EmitPrivacySettings(_session);
 }
 
 void CoreBridgeController::TerminateSession(const std::string &hashStrUtf8) {

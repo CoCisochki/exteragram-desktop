@@ -198,4 +198,10 @@ extension ChatStoreEcosystem on ChatStore {
   }
 
   void openNativeWallet() => bridge.openNativeWallet();
+
+  void setArchiveAndMute(bool enabled) {
+    _archiveAndMute = enabled;
+    bridge.setArchiveAndMute(enabled);
+    notifyListeners();
+  }
 }

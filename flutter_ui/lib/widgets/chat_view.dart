@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui';
@@ -7,12 +8,14 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../kit/extera_kit.dart';
 import '../models/chat_models.dart';
 import '../state/chat_store.dart';
 import '../state/extera_config.dart';
 import '../theme/extera_theme.dart';
 import 'animated_custom_emoji.dart';
 import 'attachment_preview_dialog.dart';
+import 'audio_player_bar.dart';
 import 'boosts_modal.dart';
 import 'chat_export_modal.dart';
 import 'chat_wallpaper.dart';
@@ -32,6 +35,7 @@ import 'message_context_menu.dart';
 import 'peer_avatar.dart';
 import 'profile_modal.dart';
 import 'progressive_blur_bar.dart';
+import 'saved_sublists_pane.dart';
 import 'scheduled_messages_modal.dart';
 import 'solar_icon.dart';
 import 'window_caption_controls.dart';
@@ -113,6 +117,17 @@ class _ChatViewState extends State<ChatView> {
   int _memoPinnedPeerId = 0;
   int _memoPinnedVersion = -1;
   List<ChatMessage>? _memoPinnedMessagesRef;
+
+  String _replyQuoteText = '';
+  bool _disableWebPreview = false;
+  bool _invertMedia = false;
+  int _searchFromPeerId = 0;
+  String _searchFromPeerName = '';
+  int _searchMinDate = 0;
+  int _searchMaxDate = 0;
+  String _searchDateLabel = '';
+  bool _savedSublistsOpen = false;
+  final Set<int> _translationBarDismissedPeers = <int>{};
   List<ChatMessage>? _memoServerPinnedRef;
   List<ChatMessage> _memoPinnedMessages = const <ChatMessage>[];
 
@@ -732,7 +747,25 @@ class _ChatViewState extends State<ChatView> {
     if (widget.store.editingMessage == null) {
       final parsed = _parseComposerFormatting(text, _customEmojiSpans);
       _customEmojiSpans.clear();
-      if (parsed.entities.isNotEmpty && parsed.text.trim().isNotEmpty) {
+      final useEx = _disableWebPreview ||
+          _invertMedia ||
+          _replyQuoteText.isNotEmpty;
+      if (useEx) {
+        final finalStr =
+            parsed.text.trim().isNotEmpty ? parsed.text : text;
+        widget.store.sendMessageEx(
+          widget.store.activePeerId,
+          finalStr,
+          replyToMsgId: widget.store.replyingTo?.msgId ?? 0,
+          topicRootId: widget.store.activeTopicRootId,
+          quoteText: _replyQuoteText,
+          disableWebPagePreview: _disableWebPreview,
+          invertMedia: _invertMedia,
+        );
+        _replyQuoteText = '';
+        _disableWebPreview = false;
+        _invertMedia = false;
+      } else if (parsed.entities.isNotEmpty && parsed.text.trim().isNotEmpty) {
         widget.store.sendTextWithEntities(parsed.text, parsed.entities);
       } else {
         widget.store.sendText(text);
@@ -773,12 +806,30 @@ class _ChatViewState extends State<ChatView> {
     if (!mounted || scheduledAt == null) {
       return;
     }
-    widget.store.sendScheduledText(
-      peerId,
-      text,
-      scheduledAt,
-      replyToMsgId: widget.store.replyingTo?.msgId ?? 0,
-    );
+    if (_disableWebPreview || _invertMedia || _replyQuoteText.isNotEmpty) {
+      final parsed = _parseComposerFormatting(text, _customEmojiSpans);
+      _customEmojiSpans.clear();
+      widget.store.sendMessageEx(
+        peerId,
+        parsed.text.trim().isNotEmpty ? parsed.text : text,
+        replyToMsgId: widget.store.replyingTo?.msgId ?? 0,
+        topicRootId: widget.store.activeTopicRootId,
+        quoteText: _replyQuoteText,
+        scheduleDate: scheduledAt,
+        disableWebPagePreview: _disableWebPreview,
+        invertMedia: _invertMedia,
+      );
+      _replyQuoteText = '';
+      _disableWebPreview = false;
+      _invertMedia = false;
+    } else {
+      widget.store.sendScheduledText(
+        peerId,
+        text,
+        scheduledAt,
+        replyToMsgId: widget.store.replyingTo?.msgId ?? 0,
+      );
+    }
     _draftSaveTimer?.cancel();
     _suppressDraftSave = true;
     _composerController.clear();
@@ -794,6 +845,41 @@ class _ChatViewState extends State<ChatView> {
 
   void _sendSilent() {
     final store = widget.store;
+    final raw = _composerController.text;
+    if (raw.trim().isNotEmpty &&
+        store.editingMessage == null &&
+        (_disableWebPreview || _invertMedia || _replyQuoteText.isNotEmpty)) {
+      final parsed = _parseComposerFormatting(raw, _customEmojiSpans);
+      _customEmojiSpans.clear();
+      store.sendMessageEx(
+        store.activePeerId,
+        parsed.text.trim().isNotEmpty ? parsed.text : raw,
+        replyToMsgId: store.replyingTo?.msgId ?? 0,
+        topicRootId: store.activeTopicRootId,
+        quoteText: _replyQuoteText,
+        silent: true,
+        disableWebPagePreview: _disableWebPreview,
+        invertMedia: _invertMedia,
+      );
+      _replyQuoteText = '';
+      _disableWebPreview = false;
+      _invertMedia = false;
+      _draftSaveTimer?.cancel();
+      _suppressDraftSave = true;
+      _suppressEntitySync = true;
+      _composerController.clear();
+      _lastTrackedComposerText = '';
+      _suppressEntitySync = false;
+      _suppressDraftSave = false;
+      store.saveDraft(
+        store.activePeerId,
+        '',
+        topicRootId: store.activeTopicRootId,
+      );
+      _composerFocus.requestFocus();
+      store.showToast('Sent without sound');
+      return;
+    }
     final wasSilent = store.coreSettings.sendSilentByDefault;
     if (!wasSilent) {
       store.setCoreBool('sendSilentByDefault', true);
@@ -1333,12 +1419,25 @@ class _ChatViewState extends State<ChatView> {
     );
   }
 
-  void _onSearchQueryChanged(
+  void _runInChatSearch(
     String value,
     ChatStore store,
     List<ChatMessage> messages,
   ) {
-    store.setInChatSearchQuery(value);
+    final hasFilters = _searchFromPeerId != 0 ||
+        _searchMinDate != 0 ||
+        _searchMaxDate != 0;
+    if (hasFilters) {
+      store.searchChatMessagesEx(
+        store.activePeerId,
+        value,
+        fromPeerId: _searchFromPeerId,
+        minDate: _searchMinDate,
+        maxDate: _searchMaxDate,
+      );
+    } else {
+      store.setInChatSearchQuery(value);
+    }
     final nextMatches = _collectMergedMatches(
       messages,
       store.chatSearchResults,
@@ -1346,7 +1445,7 @@ class _ChatViewState extends State<ChatView> {
     );
     setState(() {
       _matchCursor = 0;
-      if (value.trim().isEmpty) {
+      if (value.trim().isEmpty && !hasFilters) {
         _searchJumpListOpen = false;
       }
     });
@@ -1357,6 +1456,67 @@ class _ChatViewState extends State<ChatView> {
         }
       });
     }
+  }
+
+  void _onSearchQueryChanged(
+    String value,
+    ChatStore store,
+    List<ChatMessage> messages,
+  ) {
+    _runInChatSearch(value, store, messages);
+  }
+
+  Future<void> _openSearchSenderPicker(
+    ChatStore store,
+    List<ChatMessage> messages,
+  ) async {
+    final seen = <int, ({int id, String name, int colorIndex, bool hasAvatar})>{};
+    for (final m in messages.reversed) {
+      if (m.fromId != 0 && !seen.containsKey(m.fromId)) {
+        final name = m.fromName.trim().isNotEmpty
+            ? m.fromName.trim()
+            : 'User ${m.fromId}';
+        seen[m.fromId] = (
+          id: m.fromId,
+          name: name,
+          colorIndex: m.fromColorIndex,
+          hasAvatar: m.fromHasAvatar,
+        );
+      }
+      if (seen.length >= 40) break;
+    }
+    final senders = seen.values.toList(growable: false);
+    final chosen = await _showSearchSenderPickerDialog(
+      context,
+      store,
+      senders,
+      _searchFromPeerId,
+    );
+    if (!mounted || chosen == null) return;
+    setState(() {
+      _searchFromPeerId = chosen.id;
+      _searchFromPeerName = chosen.name;
+    });
+    _runInChatSearch(_searchController.text, store, messages);
+  }
+
+  Future<void> _openSearchDatePicker(
+    ChatStore store,
+    List<ChatMessage> messages,
+  ) async {
+    final chosen = await _showSearchDatePickerDialog(
+      context,
+      store.palette,
+      store.config,
+      initialMinDate: _searchMinDate,
+    );
+    if (!mounted || chosen == null) return;
+    setState(() {
+      _searchMinDate = chosen.minDate;
+      _searchMaxDate = chosen.maxDate;
+      _searchDateLabel = chosen.label;
+    });
+    _runInChatSearch(_searchController.text, store, messages);
   }
 
   @override
@@ -1370,6 +1530,15 @@ class _ChatViewState extends State<ChatView> {
       _showScrollToBottom = false;
       _matchCursor = 0;
       _mountedMessageContexts.clear();
+      _replyQuoteText = '';
+      _disableWebPreview = false;
+      _invertMedia = false;
+      _searchFromPeerId = 0;
+      _searchFromPeerName = '';
+      _searchMinDate = 0;
+      _searchMaxDate = 0;
+      _searchDateLabel = '';
+      _savedSublistsOpen = false;
       if (store.activePeerId != 0) {
         _startInitialHistoryWindow();
       } else {
@@ -1406,6 +1575,11 @@ class _ChatViewState extends State<ChatView> {
         _matchCursor = 0;
         _searchJumpListOpen = false;
         _pendingJumpMsgId = null;
+        _searchFromPeerId = 0;
+        _searchFromPeerName = '';
+        _searchMinDate = 0;
+        _searchMaxDate = 0;
+        _searchDateLabel = '';
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted && _searchController.text.isNotEmpty) {
             _searchController.clear();
@@ -1474,9 +1648,20 @@ class _ChatViewState extends State<ChatView> {
 
     final double pinnedExtra = hasPinnedBar ? 46.0 : 0.0;
     final double searchExtra = store.inChatSearchOpen ? 50.0 : 0.0;
+    final isSavedMessages = store.activePeerId != 0 &&
+        store.activePeerId == store.session.selfId;
+    final translationEnabled =
+        store.chatTranslationEnabledFor(store.activePeerId);
+    final showTranslationBar = store.activePeerId != 0 &&
+        (translationEnabled ||
+            (store.coreSettings.translateChatEnabled &&
+                !_translationBarDismissedPeers.contains(store.activePeerId) &&
+                messages.any((m) => !m.isOut && m.text.isNotEmpty)));
+    final double translationExtra = showTranslationBar ? 38.0 : 0.0;
+    final double audioExtra = store.audioPlayerState.active ? 56.0 : 0.0;
     final double baseTopOffset = isHeaderSolid
-        ? 10.0
-        : (72.0 + pinnedExtra + searchExtra);
+        ? (10.0 + translationExtra + audioExtra)
+        : (72.0 + pinnedExtra + searchExtra + translationExtra + audioExtra);
     final double streamTopPadding =
         baseTopOffset + (hasFilterPill ? 38.0 : 0.0);
     final double streamBottomPadding = switch (config.composerStyle) {
@@ -1525,11 +1710,48 @@ class _ChatViewState extends State<ChatView> {
             _onSearchQueryChanged(value, store, messages),
         onClearSearch: () {
           _searchController.clear();
+          _searchFromPeerId = 0;
+          _searchFromPeerName = '';
+          _searchMinDate = 0;
+          _searchMaxDate = 0;
+          _searchDateLabel = '';
           _onSearchQueryChanged('', store, messages);
           _searchFocus.requestFocus();
         },
         onSearchPrevious: () => _stepSearchMatch(messages, matches, 1),
         onSearchNext: () => _stepSearchMatch(messages, matches, -1),
+        searchFromName: _searchFromPeerName,
+        searchDateLabel: _searchDateLabel,
+        onPickSearchSender: () => _openSearchSenderPicker(store, messages),
+        onClearSearchSender: () {
+          setState(() {
+            _searchFromPeerId = 0;
+            _searchFromPeerName = '';
+          });
+          _runInChatSearch(_searchController.text, store, messages);
+        },
+        onPickSearchDate: () => _openSearchDatePicker(store, messages),
+        onClearSearchDate: () {
+          setState(() {
+            _searchMinDate = 0;
+            _searchMaxDate = 0;
+            _searchDateLabel = '';
+          });
+          _runInChatSearch(_searchController.text, store, messages);
+        },
+        isSavedMessages: isSavedMessages,
+        savedSublistsOpen: _savedSublistsOpen,
+        onToggleSavedSublists: () =>
+            setState(() => _savedSublistsOpen = !_savedSublistsOpen),
+        onToggleTranslateBar: () {
+          final peerId = store.activePeerId;
+          if (peerId == 0) return;
+          setState(() => _translationBarDismissedPeers.remove(peerId));
+          final lang = store.currentLanguageId.isNotEmpty
+              ? store.currentLanguageId
+              : 'en';
+          store.translateChat(peerId, lang, !translationEnabled);
+        },
       ),
     );
 
@@ -1571,7 +1793,19 @@ class _ChatViewState extends State<ChatView> {
               focusNode: _composerFocus,
               replyingTo: store.replyingTo,
               replyThumb: replyThumb,
-              onCancelReply: () => store.setReplyingTo(null),
+              onCancelReply: () {
+                store.setReplyingTo(null);
+                if (_replyQuoteText.isNotEmpty) {
+                  setState(() => _replyQuoteText = '');
+                }
+              },
+              replyQuote: store.replyingTo != null ? _replyQuoteText : '',
+              onClearReplyQuote: () => setState(() => _replyQuoteText = ''),
+              disableWebPreview: _disableWebPreview,
+              onToggleDisableWebPreview: (v) =>
+                  setState(() => _disableWebPreview = v),
+              invertMedia: _invertMedia,
+              onToggleInvertMedia: (v) => setState(() => _invertMedia = v),
               onSend: _send,
               onSendSilent: _sendSilent,
               onScheduleSend: _scheduleSend,
@@ -1662,6 +1896,19 @@ class _ChatViewState extends State<ChatView> {
     } else {
       final entries = _memoTimelineEntries;
       final showTopLoader = store.hasMoreOlder;
+      final readInboxMaxId = store.readInboxMaxId;
+      int? firstUnreadEntryIndex;
+      if (readInboxMaxId > 0) {
+        for (var ei = 0; ei < entries.length; ei++) {
+          final e = entries[ei];
+          if (e.first.msgId > readInboxMaxId &&
+              !e.first.isOut &&
+              !e.first.isService) {
+            firstUnreadEntryIndex = ei;
+            break;
+          }
+        }
+      }
       viewportContent = RepaintBoundary(
         child: ListView.builder(
           controller: _scrollController,
@@ -1804,6 +2051,11 @@ class _ChatViewState extends State<ChatView> {
                     unixSec: entry.first.date,
                     palette: p,
                   ),
+                if (firstUnreadEntryIndex == entryIndex)
+                  _UnreadMessagesDivider(
+                    palette: p,
+                    config: config,
+                  ),
                 highlightedBubble,
               ],
             );
@@ -1838,13 +2090,13 @@ class _ChatViewState extends State<ChatView> {
           )
         : null;
 
-    final double filterPillTopOffset = isHeaderSolid
-        ? 10.0
-        : (70.0 + pinnedExtra + searchExtra);
-    final double toastTopOffset = (isHeaderSolid
-            ? 12.0
-            : (72.0 + pinnedExtra + searchExtra)) +
-        (hasFilterPill ? 38.0 : 0.0);
+    final double topStackOffset = isHeaderSolid
+        ? 8.0
+        : (72.0 + pinnedExtra + searchExtra);
+    final double filterPillTopOffset =
+        topStackOffset + translationExtra + audioExtra;
+    final double toastTopOffset =
+        filterPillTopOffset + (hasFilterPill ? 38.0 : 0.0);
     final double jumpListTopOffset =
         isHeaderSolid ? 6.0 : (118.0 + pinnedExtra);
 
@@ -1853,6 +2105,11 @@ class _ChatViewState extends State<ChatView> {
       onMessageUnpinned: _unregisterPinnedMessage,
       isMessagePinned: _isMessagePinned,
       onSelectMessage: _enterSelectionWith,
+      onQuoteMessage: (msg, quote) {
+        store.setReplyingTo(msg);
+        setState(() => _replyQuoteText = quote);
+        _composerFocus.requestFocus();
+      },
       child: Focus(
         onKeyEvent: (_, event) {
           if (_selectionMode &&
@@ -1890,6 +2147,62 @@ class _ChatViewState extends State<ChatView> {
                           left: 0,
                           right: 0,
                           child: topChrome,
+                        ),
+                      if (showTranslationBar || store.audioPlayerState.active)
+                        Positioned(
+                          top: topStackOffset,
+                          left: 0,
+                          right: 0,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              if (showTranslationBar)
+                                _ChatTranslationBar(
+                                  palette: p,
+                                  config: config,
+                                  enabled: translationEnabled,
+                                  targetLang: store.currentLanguageId.isNotEmpty
+                                      ? store.currentLanguageId
+                                      : 'en',
+                                  onToggle: () {
+                                    final lang =
+                                        store.currentLanguageId.isNotEmpty
+                                            ? store.currentLanguageId
+                                            : 'en';
+                                    store.translateChat(
+                                      store.activePeerId,
+                                      lang,
+                                      !translationEnabled,
+                                    );
+                                  },
+                                  onDismiss: () {
+                                    if (translationEnabled) {
+                                      final lang =
+                                          store.currentLanguageId.isNotEmpty
+                                              ? store.currentLanguageId
+                                              : 'en';
+                                      store.translateChat(
+                                        store.activePeerId,
+                                        lang,
+                                        false,
+                                      );
+                                    }
+                                    setState(
+                                      () => _translationBarDismissedPeers
+                                          .add(store.activePeerId),
+                                    );
+                                  },
+                                ),
+                              if (showTranslationBar &&
+                                  store.audioPlayerState.active)
+                                const SizedBox(height: 6),
+                              AudioPlayerBar(
+                                store: store,
+                                palette: p,
+                                config: config,
+                              ),
+                            ],
+                          ),
                         ),
                       if (hasFilterPill)
                         _FilteredMessagesPillOverlay(
@@ -2005,17 +2318,31 @@ class _ChatViewState extends State<ChatView> {
                 if (!isComposerFloating) bottomBarWidget,
               ],
             ),
+            if (_savedSublistsOpen && isSavedMessages)
+              Positioned.fill(
+                child: SavedSublistsPane(
+                  store: store,
+                  onClose: () => setState(() => _savedSublistsOpen = false),
+                ),
+              ),
             if (_attachmentPreviewOpen && store.pendingAttachments.isNotEmpty)
               Positioned.fill(
                 child: AttachmentPreviewDialog(
                   palette: p,
                   config: config,
+                  store: store,
                   paths: store.pendingAttachments,
                   onRemove: (idx) {
                     store.removePendingAttachment(idx);
                     if (store.pendingAttachments.isEmpty && mounted) {
                       setState(() => _attachmentPreviewOpen = false);
                     }
+                  },
+                  onSent: () {
+                    if (mounted) {
+                      setState(() => _attachmentPreviewOpen = false);
+                    }
+                    _composerFocus.requestFocus();
                   },
                   onSend: (caption, compress) {
                     setState(() => _attachmentPreviewOpen = false);
@@ -2215,6 +2542,16 @@ class _ChatHeaderChrome extends StatelessWidget {
     required this.onClearSearch,
     required this.onSearchPrevious,
     required this.onSearchNext,
+    this.searchFromName = '',
+    this.searchDateLabel = '',
+    this.onPickSearchSender,
+    this.onClearSearchSender,
+    this.onPickSearchDate,
+    this.onClearSearchDate,
+    this.isSavedMessages = false,
+    this.savedSublistsOpen = false,
+    this.onToggleSavedSublists,
+    this.onToggleTranslateBar,
   });
 
   final ChatStore store;
@@ -2242,6 +2579,16 @@ class _ChatHeaderChrome extends StatelessWidget {
   final VoidCallback onClearSearch;
   final VoidCallback onSearchPrevious;
   final VoidCallback onSearchNext;
+  final String searchFromName;
+  final String searchDateLabel;
+  final VoidCallback? onPickSearchSender;
+  final VoidCallback? onClearSearchSender;
+  final VoidCallback? onPickSearchDate;
+  final VoidCallback? onClearSearchDate;
+  final bool isSavedMessages;
+  final bool savedSublistsOpen;
+  final VoidCallback? onToggleSavedSublists;
+  final VoidCallback? onToggleTranslateBar;
 
   ({String text, bool isAccent}) _resolveSubtitle(PeerInfo info) {
     final typing = store.typingFor(info.peerId);
@@ -2375,6 +2722,22 @@ class _ChatHeaderChrome extends StatelessWidget {
             icon: 'video',
           ),
         ],
+        if (peerId != 0 && onToggleTranslateBar != null)
+          (
+            value: 'translate_chat',
+            label: store.chatTranslationEnabledFor(peerId)
+                ? 'Show Original Chat'
+                : 'Translate Chat',
+            selected: store.chatTranslationEnabledFor(peerId),
+            icon: 'translate',
+          ),
+        if (isSavedMessages && onToggleSavedSublists != null)
+          (
+            value: 'saved_sublists',
+            label: savedSublistsOpen ? 'View as Messages' : 'View as Chats',
+            selected: savedSublistsOpen,
+            icon: 'contacts',
+          ),
         (
           value: 'select_messages',
           label: selectionMode ? 'Cancel Selection' : 'Select Messages',
@@ -2442,6 +2805,12 @@ class _ChatHeaderChrome extends StatelessWidget {
         break;
       case 'select_messages':
         onToggleSelectionMode();
+        break;
+      case 'translate_chat':
+        onToggleTranslateBar?.call();
+        break;
+      case 'saved_sublists':
+        onToggleSavedSublists?.call();
         break;
       case 'boosts':
         if (peerId != 0) {
@@ -2582,6 +2951,17 @@ class _ChatHeaderChrome extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
+        if (isSavedMessages && onToggleSavedSublists != null) ...<Widget>[
+          _HeaderIconButton(
+            tooltip: savedSublistsOpen ? 'View as Messages' : 'View as Chats',
+            icon: 'contacts',
+            active: savedSublistsOpen,
+            round: roundButtons,
+            palette: p,
+            onTap: onToggleSavedSublists!,
+          ),
+          const SizedBox(width: 2),
+        ],
         _HeaderIconButton(
           tooltip: 'Search messages',
           icon: 'search',
@@ -2747,6 +3127,12 @@ class _ChatHeaderChrome extends StatelessWidget {
                   onPrevious: onSearchPrevious,
                   onNext: onSearchNext,
                   onClose: store.toggleInChatSearch,
+                  fromName: searchFromName,
+                  dateLabel: searchDateLabel,
+                  onPickSender: onPickSearchSender,
+                  onClearSender: onClearSearchSender,
+                  onPickDate: onPickSearchDate,
+                  onClearDate: onClearSearchDate,
                 ),
               ),
           ],
@@ -2876,6 +3262,12 @@ class _ChatHeaderChrome extends StatelessWidget {
                   onPrevious: onSearchPrevious,
                   onNext: onSearchNext,
                   onClose: store.toggleInChatSearch,
+                  fromName: searchFromName,
+                  dateLabel: searchDateLabel,
+                  onPickSender: onPickSearchSender,
+                  onClearSender: onClearSearchSender,
+                  onPickDate: onPickSearchDate,
+                  onClearDate: onClearSearchDate,
                 ),
               ),
           ],
@@ -3088,6 +3480,12 @@ class _ChatHeaderChrome extends StatelessWidget {
             onPrevious: onSearchPrevious,
             onNext: onSearchNext,
             onClose: store.toggleInChatSearch,
+            fromName: searchFromName,
+            dateLabel: searchDateLabel,
+            onPickSender: onPickSearchSender,
+            onClearSender: onClearSearchSender,
+            onPickDate: onPickSearchDate,
+            onClearDate: onClearSearchDate,
           ),
       ],
     );
@@ -3388,6 +3786,12 @@ class _InChatSearchBar extends StatelessWidget {
     required this.onPrevious,
     required this.onNext,
     required this.onClose,
+    this.fromName = '',
+    this.dateLabel = '',
+    this.onPickSender,
+    this.onClearSender,
+    this.onPickDate,
+    this.onClearDate,
   });
 
   final ExteraPalette palette;
@@ -3406,6 +3810,12 @@ class _InChatSearchBar extends StatelessWidget {
   final VoidCallback onPrevious;
   final VoidCallback onNext;
   final VoidCallback onClose;
+  final String fromName;
+  final String dateLabel;
+  final VoidCallback? onPickSender;
+  final VoidCallback? onClearSender;
+  final VoidCallback? onPickDate;
+  final VoidCallback? onClearDate;
 
   @override
   Widget build(BuildContext context) {
@@ -3415,7 +3825,9 @@ class _InChatSearchBar extends StatelessWidget {
     final row = ValueListenableBuilder<TextEditingValue>(
       valueListenable: controller,
       builder: (context, value, _) {
-        final hasQuery = value.text.trim().isNotEmpty;
+        final hasQuery = value.text.trim().isNotEmpty ||
+            fromName.isNotEmpty ||
+            dateLabel.isNotEmpty;
         final countLabel = matchCount > 0
             ? '$activeMatchIndex / $matchCount'
             : '0 / 0';
@@ -3459,6 +3871,31 @@ class _InChatSearchBar extends StatelessWidget {
                 ),
               ),
             ),
+            if (onPickSender != null) ...<Widget>[
+              const SizedBox(width: 6),
+              _SearchFilterChip(
+                palette: p,
+                fontFamily: fontFamily,
+                icon: 'profile',
+                label: fromName.isNotEmpty ? fromName : 'From',
+                active: fromName.isNotEmpty,
+                onTap: onPickSender!,
+                onClear: fromName.isNotEmpty ? onClearSender : null,
+              ),
+            ],
+            if (onPickDate != null) ...<Widget>[
+              const SizedBox(width: 5),
+              _SearchFilterChip(
+                palette: p,
+                fontFamily: fontFamily,
+                icon: 'history',
+                label: dateLabel.isNotEmpty ? dateLabel : 'Date',
+                active: dateLabel.isNotEmpty,
+                onTap: onPickDate!,
+                onClear: dateLabel.isNotEmpty ? onClearDate : null,
+              ),
+            ],
+            const SizedBox(width: 4),
             if (hasQuery) ...<Widget>[
               MouseRegion(
                 cursor: SystemMouseCursors.click,
@@ -5299,4 +5736,595 @@ class _JoinPeerBottomBarState extends State<_JoinPeerBottomBar> {
       ),
     );
   }
+}
+
+class _UnreadMessagesDivider extends StatelessWidget {
+  const _UnreadMessagesDivider({
+    required this.palette,
+    required this.config,
+  });
+
+  final ExteraPalette palette;
+  final ExteraConfig config;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        children: <Widget>[
+          Expanded(
+            child: Container(
+              height: 1,
+              color: p.accent.withValues(alpha: 0.28),
+            ),
+          ),
+          Container(
+            margin: const EdgeInsets.symmetric(horizontal: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+            decoration: BoxDecoration(
+              color: p.serviceBg,
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(
+              'Unread Messages',
+              style: TextStyle(
+                color: p.accent,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                fontFamily: fontFamily,
+                fontFamilyFallback: ExteraTypography.fallbackChain,
+              ),
+            ),
+          ),
+          Expanded(
+            child: Container(
+              height: 1,
+              color: p.accent.withValues(alpha: 0.28),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ChatTranslationBar extends StatelessWidget {
+  const _ChatTranslationBar({
+    required this.palette,
+    required this.config,
+    required this.enabled,
+    required this.targetLang,
+    required this.onToggle,
+    required this.onDismiss,
+  });
+
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final bool enabled;
+  final String targetLang;
+  final VoidCallback onToggle;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final surfaceStyle = config.glassSurfaceStyle == GlassSurfaceStyle.solid
+        ? GlassSurfaceStyle.frosted
+        : config.glassSurfaceStyle;
+    final outlineStyle = config.glassOutlineStyle == GlassOutlineStyle.hidden
+        ? GlassOutlineStyle.glare
+        : config.glassOutlineStyle;
+
+    return SelectionContainer.disabled(
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 520),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: GlassSurface(
+              palette: p,
+              baseColor: p.headerBg,
+              surfaceStyle: surfaceStyle,
+              outlineStyle: outlineStyle,
+              borderRadius: BorderRadius.circular(999),
+              padding: const EdgeInsets.fromLTRB(12, 5, 8, 5),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  SolarIcon('translate', size: 15, color: p.accent),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      enabled
+                          ? 'Translated to ${targetLang.toUpperCase()}'
+                          : 'Translate messages to ${targetLang.toUpperCase()}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: p.textPrimary,
+                        fontSize: 12.2,
+                        fontWeight: FontWeight.w500,
+                        fontFamily: fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: onToggle,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: enabled ? p.hoverRow : p.accentSoft,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          enabled ? 'Show Original' : 'Translate',
+                          style: TextStyle(
+                            color: enabled ? p.textPrimary : p.accent,
+                            fontSize: 11.8,
+                            fontWeight: FontWeight.w600,
+                            fontFamily: fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: onDismiss,
+                      child: Padding(
+                        padding: const EdgeInsets.all(4),
+                        child: SolarIcon(
+                          'close',
+                          size: 13,
+                          color: p.textSecondary,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SearchFilterChip extends StatefulWidget {
+  const _SearchFilterChip({
+    required this.palette,
+    required this.fontFamily,
+    required this.icon,
+    required this.label,
+    required this.active,
+    required this.onTap,
+    this.onClear,
+  });
+
+  final ExteraPalette palette;
+  final String? fontFamily;
+  final String icon;
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+  final VoidCallback? onClear;
+
+  @override
+  State<_SearchFilterChip> createState() => _SearchFilterChipState();
+}
+
+class _SearchFilterChipState extends State<_SearchFilterChip> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 110),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(
+            color: widget.active
+                ? p.accentSoft
+                : (_hovered ? p.hoverRow : p.searchBg.withValues(alpha: 0.65)),
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              SolarIcon(
+                widget.icon,
+                size: 12.5,
+                color: widget.active ? p.accent : p.textSecondary,
+              ),
+              const SizedBox(width: 4),
+              Flexible(
+                child: Text(
+                  widget.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: widget.active ? p.accent : p.textPrimary,
+                    fontSize: 11.5,
+                    fontWeight: widget.active ? FontWeight.w600 : FontWeight.w500,
+                    fontFamily: widget.fontFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+              ),
+              if (widget.onClear != null) ...<Widget>[
+                const SizedBox(width: 4),
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: widget.onClear,
+                  child: SolarIcon('close', size: 11, color: p.accent),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+Future<({int id, String name})?> _showSearchSenderPickerDialog(
+  BuildContext context,
+  ChatStore store,
+  List<({int id, String name, int colorIndex, bool hasAvatar})> senders,
+  int selectedId,
+) {
+  final p = store.palette;
+  final config = store.config;
+  final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+  return showDialog<({int id, String name})>(
+    context: context,
+    barrierColor: Colors.black54,
+    builder: (dialogCtx) {
+      return ExteraDialogShell(
+        palette: p,
+        config: config,
+        title: 'Filter by Sender',
+        width: 360,
+        maxHeight: 460,
+        fontFamily: fontFamily,
+        child: ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+          children: <Widget>[
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => Navigator.of(dialogCtx).pop((id: 0, name: '')),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: selectedId == 0 ? p.accentSoft : p.searchBg.withValues(alpha: 0.45),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  'All Senders',
+                  style: TextStyle(
+                    color: selectedId == 0 ? p.accent : p.textPrimary,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    fontFamily: fontFamily,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            for (final s in senders) ...<Widget>[
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () =>
+                    Navigator.of(dialogCtx).pop((id: s.id, name: s.name)),
+                child: Container(
+                  margin: const EdgeInsets.only(bottom: 4),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 7,
+                  ),
+                  decoration: BoxDecoration(
+                    color: selectedId == s.id ? p.accentSoft : Colors.transparent,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    children: <Widget>[
+                      PeerAvatar(
+                        size: 30,
+                        colorIndex: s.colorIndex,
+                        initials: s.name.isNotEmpty
+                            ? s.name.characters.first.toUpperCase()
+                            : '?',
+                        store: store,
+                        peerId: s.id,
+                        hasAvatar: s.hasAvatar,
+                        avatarCorners: config.avatarCorners,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          config.ayuStreamerMode
+                              ? store.redactForStreamer(s.name)
+                              : s.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: selectedId == s.id ? p.accent : p.textPrimary,
+                            fontSize: 13.2,
+                            fontWeight: FontWeight.w500,
+                            fontFamily: fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      );
+    },
+  );
+}
+
+Future<({int minDate, int maxDate, String label})?> _showSearchDatePickerDialog(
+  BuildContext context,
+  ExteraPalette palette,
+  ExteraConfig config, {
+  int initialMinDate = 0,
+}) {
+  final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+  final now = DateTime.now();
+  var displayMonth = initialMinDate > 0
+      ? DateTime.fromMillisecondsSinceEpoch(initialMinDate * 1000).toLocal()
+      : now;
+  displayMonth = DateTime(displayMonth.year, displayMonth.month, 1);
+
+  const months = <String>[
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+
+  ({int minDate, int maxDate, String label}) rangeForDay(DateTime day) {
+    final start = DateTime(day.year, day.month, day.day);
+    final end = DateTime(day.year, day.month, day.day, 23, 59, 59);
+    return (
+      minDate: start.millisecondsSinceEpoch ~/ 1000,
+      maxDate: end.millisecondsSinceEpoch ~/ 1000,
+      label: '${months[day.month - 1]} ${day.day}',
+    );
+  }
+
+  return showDialog<({int minDate, int maxDate, String label})>(
+    context: context,
+    barrierColor: Colors.black54,
+    builder: (dialogCtx) {
+      return StatefulBuilder(
+        builder: (context, setDialogState) {
+          final daysInMonth =
+              DateTime(displayMonth.year, displayMonth.month + 1, 0).day;
+          final firstWeekday =
+              DateTime(displayMonth.year, displayMonth.month, 1).weekday; // 1=Mon
+          final leadingEmpty = firstWeekday - 1;
+
+          return ExteraDialogShell(
+            palette: palette,
+            config: config,
+            title: 'Filter by Date',
+            width: 340,
+            maxHeight: 420,
+            fontFamily: fontFamily,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 8, 14, 14),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => setDialogState(() {
+                          displayMonth = DateTime(
+                            displayMonth.year,
+                            displayMonth.month - 1,
+                            1,
+                          );
+                        }),
+                        child: Padding(
+                          padding: const EdgeInsets.all(6),
+                          child: SolarIcon(
+                            'back',
+                            size: 16,
+                            color: palette.textSecondary,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        child: Text(
+                          '${months[displayMonth.month - 1]} ${displayMonth.year}',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: palette.textPrimary,
+                            fontSize: 13.8,
+                            fontWeight: FontWeight.w600,
+                            fontFamily: fontFamily,
+                          ),
+                        ),
+                      ),
+                      GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => setDialogState(() {
+                          displayMonth = DateTime(
+                            displayMonth.year,
+                            displayMonth.month + 1,
+                            1,
+                          );
+                        }),
+                        child: Padding(
+                          padding: const EdgeInsets.all(6),
+                          child: SolarIcon(
+                            'chevron_right',
+                            size: 16,
+                            color: palette.textSecondary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: <Widget>[
+                      for (final w in const <String>[
+                        'M',
+                        'T',
+                        'W',
+                        'T',
+                        'F',
+                        'S',
+                        'S',
+                      ])
+                        Expanded(
+                          child: Text(
+                            w,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: palette.textMuted,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              fontFamily: fontFamily,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  GridView.builder(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    gridDelegate:
+                        const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 7,
+                      mainAxisSpacing: 4,
+                      crossAxisSpacing: 4,
+                    ),
+                    itemCount: leadingEmpty + daysInMonth,
+                    itemBuilder: (context, idx) {
+                      if (idx < leadingEmpty) {
+                        return const SizedBox.shrink();
+                      }
+                      final dayNum = idx - leadingEmpty + 1;
+                      final date = DateTime(
+                        displayMonth.year,
+                        displayMonth.month,
+                        dayNum,
+                      );
+                      final isFuture = date.isAfter(now);
+                      final isToday = date.year == now.year &&
+                          date.month == now.month &&
+                          date.day == now.day;
+                      return GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: isFuture
+                            ? null
+                            : () =>
+                                Navigator.of(dialogCtx).pop(rangeForDay(date)),
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: isToday
+                                ? palette.accentSoft
+                                : palette.searchBg.withValues(alpha: 0.45),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          alignment: Alignment.center,
+                          child: Text(
+                            '$dayNum',
+                            style: TextStyle(
+                              color: isFuture
+                                  ? palette.textMuted.withValues(alpha: 0.4)
+                                  : (isToday
+                                      ? palette.accent
+                                      : palette.textPrimary),
+                              fontSize: 12,
+                              fontWeight:
+                                  isToday ? FontWeight.w700 : FontWeight.w500,
+                              fontFamily: fontFamily,
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: <Widget>[
+                      GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => Navigator.of(dialogCtx)
+                            .pop((minDate: 0, maxDate: 0, label: '')),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
+                          ),
+                          child: Text(
+                            'Clear Date',
+                            style: TextStyle(
+                              color: palette.danger,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              fontFamily: fontFamily,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      );
+    },
+  );
 }

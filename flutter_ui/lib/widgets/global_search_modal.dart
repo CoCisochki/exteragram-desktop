@@ -424,7 +424,11 @@ class _GlobalSearchDialogState extends State<_GlobalSearchDialog> {
                   item: item,
                   avatarCorners: avatarCorners,
                   onTap: () {
-                    store.openChat(item.peerId);
+                    if (item.msgId != 0) {
+                      store.jumpToMessage(item.peerId, item.msgId);
+                    } else if (item.peerId != 0) {
+                      store.openChat(item.peerId);
+                    }
                     Navigator.of(context).pop();
                   },
                 ),

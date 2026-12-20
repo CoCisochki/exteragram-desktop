@@ -2,6 +2,101 @@
 #include "storage/localimageloader.h"
 
 namespace FlutterBridge::detail {
+namespace {
+
+void EmitRgbaFrame(
+		const std::string &fullChannelKey,
+		QImage img,
+		int maxDim = 0) {
+	if (img.isNull()) {
+		return;
+	}
+	if (maxDim > 0 && (img.width() > maxDim || img.height() > maxDim)) {
+		img = img.scaled(
+			maxDim,
+			maxDim,
+			Qt::KeepAspectRatio,
+			Qt::SmoothTransformation);
+	}
+	if (img.format() != QImage::Format_RGBA8888) {
+		img = img.convertToFormat(QImage::Format_RGBA8888);
+	}
+	const uint32_t w = static_cast<uint32_t>(img.width());
+	const uint32_t h = static_cast<uint32_t>(img.height());
+	if (w == 0 || h == 0) {
+		return;
+	}
+	QByteArray payload;
+	const size_t rowBytes = static_cast<size_t>(w) * 4;
+	payload.resize(8 + static_cast<int>(rowBytes * h));
+	auto *hdr = reinterpret_cast<uint32_t*>(payload.data());
+	hdr[0] = w;
+	hdr[1] = h;
+	auto *dst = reinterpret_cast<uint8_t*>(payload.data() + 8);
+	for (uint32_t y = 0; y < h; ++y) {
+		std::memcpy(
+			dst + y * rowBytes,
+			img.constScanLine(static_cast<int>(y)),
+			rowBytes);
+	}
+	PostMediaBytesEvent(
+		fullChannelKey,
+		reinterpret_cast<const uint8_t*>(payload.constData()),
+		static_cast<size_t>(payload.size()));
+}
+
+PhotoData *ResolveItemPhoto(not_null<HistoryItem*> item) {
+	const auto *media = item->media();
+	if (!media) {
+		return nullptr;
+	}
+	if (auto *photo = media->photo()) {
+		return photo;
+	}
+	if (const auto *wp = media->webpage()) {
+		return wp->photo;
+	}
+	return nullptr;
+}
+
+void ExtractWebDocInfo(
+		const MTPWebDocument &wd,
+		QString &urlOut,
+		int &wOut,
+		int &hOut,
+		int &durationOut) {
+	const auto parseAttrs = [&](const MTPVector<MTPDocumentAttribute> &attrs) {
+		for (const auto &attr : attrs.v) {
+			attr.match([&](const MTPDdocumentAttributeImageSize &sz) {
+				if (wOut == 0) {
+					wOut = sz.vw().v;
+					hOut = sz.vh().v;
+				}
+			}, [&](const MTPDdocumentAttributeVideo &vid) {
+				if (wOut == 0) {
+					wOut = vid.vw().v;
+					hOut = vid.vh().v;
+				}
+				if (durationOut == 0) {
+					durationOut = static_cast<int>(vid.vduration().v);
+				}
+			}, [](const auto &) {});
+		}
+	};
+	wd.match([&](const MTPDwebDocument &d) {
+		if (urlOut.isEmpty()) {
+			urlOut = qs(d.vurl());
+		}
+		parseAttrs(d.vattributes());
+	}, [&](const MTPDwebDocumentNoProxy &d) {
+		if (urlOut.isEmpty()) {
+			urlOut = qs(d.vurl());
+		}
+		parseAttrs(d.vattributes());
+	});
+}
+
+} // namespace
 
 void CoreBridgeController::SendFile(
 		int64_t peerIdRaw,
@@ -306,18 +401,27 @@ void CoreBridgeController::SaveMediaToDownloads(int64_t peerIdRaw, int64_t msgId
 }
 
 void CoreBridgeController::VoicePlayPause(int64_t peerIdRaw, int64_t msgId) {
-	if (!_session || peerIdRaw == 0 || msgId <= 0) {
+	if (!_session || peerIdRaw == 0 || msgId == 0) {
 		return;
 	}
+	EnsurePlayerSubscribed();
 	const auto fullId = FullMsgId(
 		PeerId(static_cast<uint64>(peerIdRaw)),
 		MsgId(msgId));
 	auto *item = _session->data().message(fullId);
-	if (!item || !item->media() || !item->media()->document()) {
+	if (!item || !item->media()) {
 		return;
 	}
 	auto *doc = item->media()->document();
-	if (!doc->isVoiceMessage()) {
+	if (!doc) {
+		if (const auto *wp = item->media()->webpage()) {
+			doc = wp->document;
+		}
+	}
+	if (!doc
+			|| (!doc->isVoiceMessage()
+				&& !doc->isVideoMessage()
+				&& !doc->isAudioFile())) {
 		return;
 	}
 	const auto player = Media::Player::instance();
@@ -325,24 +429,550 @@ void CoreBridgeController::VoicePlayPause(int64_t peerIdRaw, int64_t msgId) {
 }
 
 void CoreBridgeController::VoiceSeek(int64_t peerIdRaw, int64_t msgId, double progress01) {
-	if (!_session || peerIdRaw == 0 || msgId <= 0) {
+	if (!_session || peerIdRaw == 0 || msgId == 0) {
 		return;
 	}
+	EnsurePlayerSubscribed();
 	const auto fullId = FullMsgId(
 		PeerId(static_cast<uint64>(peerIdRaw)),
 		MsgId(msgId));
 	const auto player = Media::Player::instance();
-	const auto current = player->current(AudioMsgId::Type::Voice);
-	if (current.contextId() != fullId) {
-		if (auto *item = _session->data().message(fullId)) {
-			if (item->media() && item->media()->document()
-					&& item->media()->document()->isVoiceMessage()) {
-				player->play(AudioMsgId(item->media()->document(), fullId));
+	auto type = AudioMsgId::Type::Voice;
+	DocumentData *doc = nullptr;
+	if (auto *item = _session->data().message(fullId)) {
+		if (item->media()) {
+			doc = item->media()->document();
+			if (!doc && item->media()->webpage()) {
+				doc = item->media()->webpage()->document;
+			}
+			if (doc && doc->isAudioFile()
+					&& !doc->isVoiceMessage()
+					&& !doc->isVideoMessage()) {
+				type = AudioMsgId::Type::Song;
+			}
+		}
+	} else if (player->current(AudioMsgId::Type::Song).contextId() == fullId) {
+		type = AudioMsgId::Type::Song;
+	}
+	const auto current = player->current(type);
+	if (current.contextId() != fullId && doc
+			&& (doc->isVoiceMessage()
+				|| doc->isVideoMessage()
+				|| doc->isAudioFile())) {
+		player->play(AudioMsgId(doc, fullId));
+	}
+	const auto clamped = std::clamp(progress01, 0.0, 1.0);
+	player->finishSeeking(type, clamped);
+}
+
+void CoreBridgeController::PlayerSetSpeed(double speed) {
+	EnsurePlayerSubscribed();
+	const double clamped = std::clamp(speed, Media::kSpeedMin, Media::kSpeedMax);
+	const auto player = Media::Player::instance();
+	const auto type = player->getActiveType();
+	auto &settings = Core::App().settings();
+	if (type == AudioMsgId::Type::Song) {
+		settings.setAudioPlaybackSpeed(clamped);
+	} else {
+		settings.setVoicePlaybackSpeed(clamped);
+	}
+	Core::App().saveSettingsDelayed();
+	player->setPlaybackSpeed(clamped);
+	const auto state = player->getState(type);
+	if (state.id) {
+		EmitPlayerState(state);
+	}
+}
+
+void CoreBridgeController::PlayerNextPrev(int32_t delta) {
+	EnsurePlayerSubscribed();
+	const auto player = Media::Player::instance();
+	const auto type = player->getActiveType();
+	if (delta >= 0) {
+		player->next(type);
+	} else {
+		player->previous(type);
+	}
+}
+
+void CoreBridgeController::EnsurePlayerSubscribed() {
+	if (_playerSubscribed) {
+		return;
+	}
+	_playerSubscribed = true;
+	const auto player = Media::Player::instance();
+	player->updatedNotifier(
+	) | rpl::on_next([this](const Media::Player::TrackState &state) {
+		if (state.id.type() == AudioMsgId::Type::Voice
+				|| state.id.type() == AudioMsgId::Type::Song) {
+			EmitPlayerState(state);
+		}
+	}, _playerLifetime);
+}
+
+void CoreBridgeController::EmitPlayerState(
+		const Media::Player::TrackState &state) {
+	const auto type = state.id.type();
+	auto *doc = state.id.audio();
+	const auto ctx = state.id.contextId();
+	const int64 freq = (state.frequency > 0)
+		? state.frequency
+		: Media::Player::kDefaultFrequency;
+	const qint64 posMs = (state.position > 0 && state.position != Media::kTimeUnknown)
+		? static_cast<qint64>((state.position * 1000) / freq)
+		: 0;
+	const qint64 durMs = (state.length > 0 && state.length != Media::kTimeUnknown)
+		? static_cast<qint64>((state.length * 1000) / freq)
+		: (doc ? static_cast<qint64>(std::max<crl::time>(0, doc->duration())) : 0);
+
+	QString typeStr = u"voice"_q;
+	QString title;
+	QString performer;
+	if (type == AudioMsgId::Type::Song) {
+		typeStr = u"song"_q;
+		if (doc) {
+			if (const auto *song = doc->song()) {
+				title = song->title;
+				performer = song->performer;
+			}
+			if (title.isEmpty()) {
+				title = doc->filename();
+			}
+		}
+	} else if (doc && doc->isVideoMessage()) {
+		typeStr = u"video_note"_q;
+	}
+	const auto &settings = Core::App().settings();
+	const double speed = (type == AudioMsgId::Type::Song)
+		? settings.audioPlaybackSpeed()
+		: settings.voicePlaybackSpeed();
+	const auto player = Media::Player::instance();
+	const bool stopped = Media::Player::IsStopped(state.state);
+	const bool playing = Media::Player::IsActive(state.state);
+	const bool paused = Media::Player::IsPaused(state.state);
+
+	QJsonObject ps;
+	ps[u"type"_q] = typeStr;
+	ps[u"active"_q] = (!stopped || playing || paused);
+	ps[u"peerId"_q] = QString::number(ctx.peer.value);
+	ps[u"msgId"_q] = QString::number(ctx.msg.bare);
+	ps[u"docId"_q] = doc ? QString::number(doc->id) : u"0"_q;
+	ps[u"title"_q] = title;
+	ps[u"performer"_q] = performer;
+	ps[u"isVoice"_q] = (type == AudioMsgId::Type::Voice);
+	ps[u"playing"_q] = playing;
+	ps[u"paused"_q] = paused;
+	ps[u"stopped"_q] = stopped;
+	ps[u"positionMs"_q] = posMs;
+	ps[u"durationMs"_q] = durMs;
+	ps[u"speed"_q] = speed;
+	ps[u"canNext"_q] = player->nextAvailable(type);
+	ps[u"canPrev"_q] = player->previousAvailable(type);
+	PostJsonEvent("player_state", ToUtf8Json(ps));
+
+	if (type == AudioMsgId::Type::Voice
+			&& doc
+			&& doc->isVideoMessage()
+			&& playing
+			&& _session
+			&& ctx) {
+		if (auto *item = _session->data().message(ctx)) {
+			if (auto *streamed = player->roundVideoStreamed(item)) {
+				if (streamed->player().ready()
+						&& !streamed->player().videoSize().isEmpty()) {
+					auto req = Media::Streaming::FrameRequest::NonStrict();
+					req.requireARGB32 = true;
+					QImage img = streamed->frame(req);
+					streamed->markFrameShown();
+					if (!img.isNull()) {
+						EmitRgbaFrame(
+							"frame:vnote:"
+								+ std::to_string(ctx.peer.value)
+								+ ":"
+								+ std::to_string(ctx.msg.bare),
+							std::move(img),
+							480);
+					}
+				}
 			}
 		}
 	}
-	const auto clamped = std::clamp(progress01, 0.0, 1.0);
-	player->finishSeeking(AudioMsgId::Type::Voice, clamped);
+}
+
+void CoreBridgeController::EnsureTranscribeSubscribed() {
+	if (!_session || _transcribeSubscribedSession == _session) {
+		return;
+	}
+	_transcribeLifetime.destroy();
+	_transcribeSubscribedSession = _session;
+	_session->data().itemResizeRequest(
+	) | rpl::on_next([this](not_null<const HistoryItem*> item) {
+		if (!_session) {
+			return;
+		}
+		auto *mutableItem = const_cast<HistoryItem*>(item.get());
+		const auto *media = mutableItem->media();
+		const auto *doc = media ? media->document() : nullptr;
+		if (!doc || (!doc->isVoiceMessage() && !doc->isVideoMessage())) {
+			return;
+		}
+		const auto &entry = _session->api().transcribes().entry(mutableItem);
+		if (!entry.shown
+				&& !entry.pending
+				&& !entry.failed
+				&& entry.requestId == 0
+				&& entry.result.isEmpty()) {
+			return;
+		}
+		EmitTranscribeUpdate(mutableItem, entry);
+	}, _transcribeLifetime);
+}
+
+void CoreBridgeController::EmitTranscribeUpdate(
+		not_null<HistoryItem*> item,
+		const Api::Transcribes::Entry &entry) {
+	QJsonObject out;
+	out[u"peerId"_q] = QString::number(item->history()->peer->id.value);
+	out[u"msgId"_q] = QString::number(item->id.bare);
+	out[u"text"_q] = entry.shown ? entry.result : QString();
+	out[u"pending"_q] = entry.pending || (entry.requestId != 0);
+	out[u"failed"_q] = entry.failed;
+	out[u"shown"_q] = entry.shown;
+	if (entry.failed) {
+		out[u"error"_q] = entry.toolong
+			? u"Voice message too long to transcribe"_q
+			: u"Transcription failed"_q;
+	}
+	PostJsonEvent("transcribe_update", ToUtf8Json(out));
+}
+
+void CoreBridgeController::TranscribeVoice(uint64_t peerIdRaw, int64_t msgId) {
+	if (!_session || peerIdRaw == 0 || msgId == 0) {
+		return;
+	}
+	EnsureTranscribeSubscribed();
+	const auto fullId = FullMsgId(
+		PeerId(peerIdRaw),
+		MsgId(msgId));
+	auto *item = _session->data().message(fullId);
+	if (!item) {
+		return;
+	}
+	_session->api().transcribes().toggle(item);
+	EmitTranscribeUpdate(item, _session->api().transcribes().entry(item));
+}
+
+void CoreBridgeController::VideoViewerOpen(
+		uint64_t peerIdRaw,
+		int64_t msgId,
+		uint64_t docIdRaw) {
+	if (!_session || (peerIdRaw == 0 && docIdRaw == 0)) {
+		return;
+	}
+	_videoViewerLifetime.destroy();
+	if (_videoViewer) {
+		_videoViewer->stop();
+		_videoViewer.reset();
+	}
+	DocumentData *doc = nullptr;
+	Data::FileOrigin origin;
+	FullMsgId fullId;
+	_videoViewerCaption.clear();
+	if (peerIdRaw != 0 && msgId != 0) {
+		fullId = FullMsgId(PeerId(peerIdRaw), MsgId(msgId));
+		if (auto *item = _session->data().message(fullId)) {
+			if (const auto *media = item->media()) {
+				doc = media->document();
+				if (!doc && media->webpage()) {
+					doc = media->webpage()->document;
+				}
+			}
+			_videoViewerCaption = item->originalText().text;
+			origin = Data::FileOrigin(fullId);
+		}
+	}
+	if (!doc && docIdRaw != 0) {
+		doc = LookupDocById(static_cast<DocumentId>(docIdRaw));
+		if (!doc) {
+			doc = _session->data().document(static_cast<DocumentId>(docIdRaw));
+		}
+		if (doc && doc->isNull()) {
+			doc = nullptr;
+		}
+	}
+	_videoViewerPeerId = peerIdRaw;
+	_videoViewerMsgId = msgId;
+	if (!doc) {
+		_videoViewerDocId = docIdRaw;
+		_videoViewerFileName.clear();
+		_videoViewerLocalPath.clear();
+		_videoViewerDocDurationMs = 0;
+		_videoViewerDefaultW = 0;
+		_videoViewerDefaultH = 0;
+		EmitVideoViewerState(true, u"Video document not found"_q);
+		return;
+	}
+	if (!origin) {
+		origin = doc->stickerOrGifOrigin();
+	}
+	_videoViewerDocId = static_cast<uint64_t>(doc->id);
+	_videoViewerFileName = doc->filename();
+	_videoViewerLocalPath = ResolveDocLocalPath(doc);
+	_videoViewerDocDurationMs = std::max<crl::time>(0, doc->duration());
+	_videoViewerDefaultW = doc->dimensions.width();
+	_videoViewerDefaultH = doc->dimensions.height();
+	_videoViewerLastStateMs = 0;
+
+	_videoViewerOptions = Media::Streaming::PlaybackOptions{
+		.mode = Media::Streaming::Mode::Both,
+		.position = 0,
+		.speed = std::clamp(
+			Core::App().settings().videoPlaybackSpeed(),
+			Media::kSpeedMin,
+			Media::kSpeedMax),
+		.volume = std::clamp(_videoViewerOptions.volume, 0.0, 1.0),
+		.audioId = AudioMsgId(not_null<DocumentData*>(doc), fullId),
+		.syncVideoByAudio = true,
+		.seekable = true,
+		.loop = false,
+	};
+
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+	_videoViewer = std::make_unique<Media::Streaming::Instance>(
+		not_null<DocumentData*>(doc),
+		origin,
+		[this, alive, capturedSession] {
+			if (*alive && _session == capturedSession && _videoViewer) {
+				EmitVideoViewerState(true);
+			}
+		});
+	_videoViewer->player().updates(
+	) | rpl::on_next_error([this, alive, capturedSession](
+			Media::Streaming::Update &&upd) {
+		if (!*alive || _session != capturedSession || !_videoViewer) {
+			return;
+		}
+		using namespace Media::Streaming;
+		v::match(upd.data, [&](const Information &) {
+			EmitVideoViewerState(true);
+			PumpVideoViewerFrame();
+		}, [&](UpdateVideo) {
+			PumpVideoViewerFrame();
+			EmitVideoViewerState(false);
+		}, [&](UpdateAudio) {
+			EmitVideoViewerState(false);
+		}, [&](PreloadedVideo) {
+			EmitVideoViewerState(true);
+		}, [&](PreloadedAudio) {
+			EmitVideoViewerState(true);
+		}, [&](WaitingForData) {
+			EmitVideoViewerState(true);
+		}, [](SpeedEstimate) {
+		}, [](MutedByOther) {
+		}, [&](Finished) {
+			EmitVideoViewerState(true);
+		});
+	}, [this, alive, capturedSession](Media::Streaming::Error err) {
+		if (!*alive || _session != capturedSession) {
+			return;
+		}
+		QString errMsg = u"Streaming error"_q;
+		switch (err) {
+		case Media::Streaming::Error::OpenFailed:
+			errMsg = u"Failed to open video"_q;
+			break;
+		case Media::Streaming::Error::LoadFailed:
+			errMsg = u"Failed to load video"_q;
+			break;
+		case Media::Streaming::Error::InvalidData:
+			errMsg = u"Invalid video data"_q;
+			break;
+		case Media::Streaming::Error::NotStreamable:
+			errMsg = u"Video is not streamable"_q;
+			break;
+		}
+		EmitVideoViewerState(true, errMsg);
+	}, _videoViewerLifetime);
+
+	_videoViewer->play(_videoViewerOptions);
+	EmitVideoViewerState(true);
+}
+
+void CoreBridgeController::VideoViewerControl(
+		const std::string &action,
+		double value) {
+	if (action == "close") {
+		_videoViewerLifetime.destroy();
+		if (_videoViewer) {
+			_videoViewer->stop();
+			_videoViewer.reset();
+		}
+		_videoViewerPeerId = 0;
+		_videoViewerMsgId = 0;
+		_videoViewerDocId = 0;
+		_videoViewerFileName.clear();
+		_videoViewerCaption.clear();
+		_videoViewerLocalPath.clear();
+		_videoViewerDocDurationMs = 0;
+		_videoViewerDefaultW = 0;
+		_videoViewerDefaultH = 0;
+		EmitVideoViewerState(true);
+		return;
+	}
+	if (!_videoViewer) {
+		return;
+	}
+	if (action == "play") {
+		if (_videoViewer->paused()) {
+			_videoViewer->resume();
+		} else if (!_videoViewer->active()) {
+			_videoViewer->play(_videoViewerOptions);
+		}
+		EmitVideoViewerState(true);
+	} else if (action == "pause") {
+		_videoViewer->pause();
+		EmitVideoViewerState(true);
+	} else if (action == "resume") {
+		_videoViewer->resume();
+		EmitVideoViewerState(true);
+	} else if (action == "toggle") {
+		if (_videoViewer->paused()) {
+			_videoViewer->resume();
+		} else if (_videoViewer->active()) {
+			_videoViewer->pause();
+		} else {
+			_videoViewer->play(_videoViewerOptions);
+		}
+		EmitVideoViewerState(true);
+	} else if (action == "seek_ms") {
+		const bool wasPaused = _videoViewer->paused();
+		_videoViewerOptions.position = std::max<crl::time>(
+			0,
+			static_cast<crl::time>(value));
+		_videoViewer->play(_videoViewerOptions);
+		if (wasPaused && _videoViewer->active()) {
+			_videoViewer->pause();
+		}
+		EmitVideoViewerState(true);
+	} else if (action == "speed") {
+		const double clamped = std::clamp(
+			value,
+			Media::kSpeedMin,
+			Media::kSpeedMax);
+		_videoViewerOptions.speed = clamped;
+		Core::App().settings().setVideoPlaybackSpeed(clamped);
+		Core::App().saveSettingsDelayed();
+		_videoViewer->setSpeed(clamped);
+		EmitVideoViewerState(true);
+	} else if (action == "volume") {
+		const double clamped = std::clamp(value, 0.0, 1.0);
+		_videoViewerOptions.volume = clamped;
+		_videoViewer->setVolume(clamped);
+		EmitVideoViewerState(true);
+	}
+}
+
+void CoreBridgeController::PumpVideoViewerFrame() {
+	if (!_videoViewer || !FlutterBridge::IsHostWindowActive()) {
+		return;
+	}
+	const auto &player = _videoViewer->player();
+	if (!player.ready()) {
+		return;
+	}
+	const QSize videoSz = player.videoSize();
+	if (videoSz.isEmpty()) {
+		return;
+	}
+	const QSize targetSz = (videoSz.width() > 1280 || videoSz.height() > 1280)
+		? videoSz.scaled(1280, 1280, Qt::KeepAspectRatio)
+		: videoSz;
+	Media::Streaming::FrameRequest req;
+	req.resize = targetSz;
+	req.outer = targetSz;
+	req.requireARGB32 = true;
+	req.strict = false;
+	QImage img = _videoViewer->frame(req);
+	_videoViewer->markFrameShown();
+	if (!img.isNull()) {
+		EmitRgbaFrame("frame:vview", std::move(img), 1280);
+	}
+}
+
+void CoreBridgeController::EmitVideoViewerState(
+		bool force,
+		const QString &error) {
+	const auto now = crl::now();
+	if (!force && (now - _videoViewerLastStateMs) < 100) {
+		return;
+	}
+	_videoViewerLastStateMs = now;
+
+	bool active = (_videoViewer != nullptr);
+	bool playing = false;
+	bool paused = false;
+	bool buffering = false;
+	bool finished = false;
+	bool stopped = !active;
+	qint64 positionMs = 0;
+	qint64 durationMs = static_cast<qint64>(_videoViewerDocDurationMs);
+	double speed = _videoViewerOptions.speed;
+	double volume = _videoViewerOptions.volume;
+	int width = _videoViewerDefaultW;
+	int height = _videoViewerDefaultH;
+
+	if (_videoViewer) {
+		const auto &p = _videoViewer->player();
+		playing = p.playing() && !p.buffering();
+		paused = p.paused();
+		buffering = p.buffering();
+		finished = p.finished();
+		stopped = !p.active();
+		speed = p.speed();
+		const auto vs = p.videoSize();
+		if (!vs.isEmpty()) {
+			width = vs.width();
+			height = vs.height();
+		}
+		const auto st = p.prepareLegacyState();
+		const int64 freq = (st.frequency > 0)
+			? st.frequency
+			: Media::Player::kDefaultFrequency;
+		if (st.position > 0 && st.position != Media::kTimeUnknown) {
+			positionMs = static_cast<qint64>((st.position * 1000) / freq);
+		}
+		if (st.length > 0 && st.length != Media::kTimeUnknown) {
+			durationMs = static_cast<qint64>((st.length * 1000) / freq);
+		}
+		if (finished && durationMs > 0) {
+			positionMs = durationMs;
+		}
+	}
+
+	QJsonObject o;
+	o[u"active"_q] = active;
+	o[u"peerId"_q] = QString::number(static_cast<qulonglong>(_videoViewerPeerId));
+	o[u"msgId"_q] = QString::number(_videoViewerMsgId);
+	o[u"docId"_q] = QString::number(static_cast<qulonglong>(_videoViewerDocId));
+	o[u"fileName"_q] = _videoViewerFileName;
+	o[u"caption"_q] = _videoViewerCaption;
+	o[u"localPath"_q] = _videoViewerLocalPath;
+	o[u"playing"_q] = playing;
+	o[u"paused"_q] = paused;
+	o[u"buffering"_q] = buffering;
+	o[u"finished"_q] = finished;
+	o[u"stopped"_q] = stopped;
+	o[u"muted"_q] = (volume <= 0.001);
+	o[u"loop"_q] = _videoViewerOptions.loop;
+	o[u"positionMs"_q] = positionMs;
+	o[u"durationMs"_q] = durationMs;
+	o[u"speed"_q] = speed;
+	o[u"volume"_q] = volume;
+	o[u"width"_q] = width;
+	o[u"height"_q] = height;
+	o[u"error"_q] = error;
+	PostJsonEvent("video_viewer_state", ToUtf8Json(o));
 }
 
 void CoreBridgeController::LoadSharedMedia(
@@ -865,7 +1495,8 @@ void CoreBridgeController::RequestPhoto(int64_t peerIdRaw, int64_t msgId, bool f
 		PeerId(static_cast<uint64>(peerIdRaw)),
 		MsgId(msgId));
 	auto *item = _session->data().message(fullId);
-	if (!item || !item->media() || !item->media()->photo()) {
+	auto *photo = item ? ResolveItemPhoto(item) : nullptr;
+	if (!item || !photo) {
 		const auto deleted = FlutterBridge::AyuLoadDeletedInRange(
 			static_cast<uint64_t>(peerIdRaw),
 			msgId,
@@ -888,7 +1519,6 @@ void CoreBridgeController::RequestPhoto(int64_t peerIdRaw, int64_t msgId, bool f
 		}
 		return;
 	}
-	auto *photo = item->media()->photo();
 	auto &entry = TouchPhotoEntry(fullId, photo);
 	// Always fetch Large so chat bubbles are sharp; use Thumbnail only as placeholder.
 	entry.media->wanted(Data::PhotoSize::Large, fullId);
@@ -1091,31 +1721,7 @@ void CoreBridgeController::TickMediaStream(const std::string &streamKey) {
 	if (frame.image.isNull()) {
 		return;
 	}
-	QImage img = frame.image;
-	if (img.format() != QImage::Format_RGBA8888) {
-		img = img.convertToFormat(QImage::Format_RGBA8888);
-	}
-	const uint32_t w = static_cast<uint32_t>(img.width());
-	const uint32_t h = static_cast<uint32_t>(img.height());
-	if (w > 0 && h > 0) {
-		QByteArray payload;
-		const size_t rowBytes = static_cast<size_t>(w) * 4;
-		payload.resize(8 + static_cast<int>(rowBytes * h));
-		auto *hdr = reinterpret_cast<uint32_t*>(payload.data());
-		hdr[0] = w;
-		hdr[1] = h;
-		auto *dst = reinterpret_cast<uint8_t*>(payload.data() + 8);
-		for (uint32_t y = 0; y < h; ++y) {
-			std::memcpy(
-				dst + y * rowBytes,
-				img.constScanLine(static_cast<int>(y)),
-				rowBytes);
-		}
-		PostMediaBytesEvent(
-			"frame:" + streamKey,
-			reinterpret_cast<const uint8_t*>(payload.constData()),
-			static_cast<size_t>(payload.size()));
-	}
+	EmitRgbaFrame("frame:" + streamKey, frame.image);
 	entry.storage = std::move(frame.image);
 	if (frame.last) {
 		if (!entry.loop) {
@@ -1163,31 +1769,9 @@ void CoreBridgeController::PaintCustomEmoji(DocumentId docId) {
 	if (!entry.emoji->ready()) {
 		return;
 	}
-	if (img.format() != QImage::Format_RGBA8888) {
-		img = img.convertToFormat(QImage::Format_RGBA8888);
-	}
-	const uint32_t w = static_cast<uint32_t>(img.width());
-	const uint32_t h = static_cast<uint32_t>(img.height());
-	if (w == 0 || h == 0) {
-		return;
-	}
-	QByteArray payload;
-	const size_t rowBytes = static_cast<size_t>(w) * 4;
-	payload.resize(8 + static_cast<int>(rowBytes * h));
-	auto *hdr = reinterpret_cast<uint32_t*>(payload.data());
-	hdr[0] = w;
-	hdr[1] = h;
-	auto *dst = reinterpret_cast<uint8_t*>(payload.data() + 8);
-	for (uint32_t y = 0; y < h; ++y) {
-		std::memcpy(
-			dst + y * rowBytes,
-			img.constScanLine(static_cast<int>(y)),
-			rowBytes);
-	}
-	PostMediaBytesEvent(
+	EmitRgbaFrame(
 		"cemoji_frame:" + std::to_string(static_cast<uint64>(docId)),
-		reinterpret_cast<const uint8_t*>(payload.constData()),
-		static_cast<size_t>(payload.size()));
+		std::move(img));
 }
 
 void CoreBridgeController::ResumeCustomEmojis() {
@@ -1558,6 +2142,320 @@ void CoreBridgeController::SendInlineGif(
 	}).send();
 }
 
+void CoreBridgeController::EmitInlineBotEmpty(
+		uint64_t peerIdRaw,
+		const QString &botUsername,
+		const QString &error) {
+	QJsonObject out;
+	out[u"peerId"_q] = QString::number(static_cast<qulonglong>(peerIdRaw));
+	out[u"botId"_q] = u"0"_q;
+	out[u"botUsername"_q] = botUsername;
+	out[u"queryId"_q] = u"0"_q;
+	out[u"nextOffset"_q] = QString();
+	out[u"isGallery"_q] = false;
+	out[u"switchPmText"_q] = QString();
+	out[u"switchPmParam"_q] = QString();
+	out[u"results"_q] = QJsonArray();
+	if (!error.isEmpty()) {
+		out[u"error"_q] = error;
+	}
+	PostJsonEvent("inline_bot_results", ToUtf8Json(out));
+}
+
+void CoreBridgeController::QueryInlineBot(
+		uint64_t peerIdRaw,
+		const std::string &botUsername,
+		const std::string &query,
+		const std::string &offset) {
+	if (!_session) {
+		return;
+	}
+	auto cleanUsername = QString::fromStdString(botUsername).trimmed();
+	while (cleanUsername.startsWith(QLatin1Char('@'))) {
+		cleanUsername.remove(0, 1);
+	}
+	if (cleanUsername.isEmpty()) {
+		EmitInlineBotEmpty(peerIdRaw, QString());
+		return;
+	}
+	if (_inlineBotReqId) {
+		_session->api().request(base::take(_inlineBotReqId)).cancel();
+	}
+	if (auto *peer = _session->data().peerByUsername(cleanUsername)) {
+		if (auto *botUser = peer->asUser(); botUser && botUser->isBot()) {
+			SendInlineBotQuery(peerIdRaw, botUser, cleanUsername, query, offset);
+			return;
+		}
+		EmitInlineBotEmpty(peerIdRaw, cleanUsername, u"Not a bot"_q);
+		return;
+	}
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+	_inlineBotReqId = _session->api().request(MTPcontacts_ResolveUsername(
+		MTP_flags(0),
+		MTP_string(cleanUsername),
+		MTP_string()
+	)).done([this, alive, capturedSession, peerIdRaw, cleanUsername, query, offset](
+			const MTPcontacts_ResolvedPeer &result) {
+		if (!*alive || _session != capturedSession || !_session) {
+			return;
+		}
+		_inlineBotReqId = 0;
+		const auto &data = result.data();
+		_session->data().processUsers(data.vusers());
+		_session->data().processChats(data.vchats());
+		auto *peer = _session->data().peerLoaded(peerFromMTP(data.vpeer()));
+		auto *botUser = peer ? peer->asUser() : nullptr;
+		if (!botUser || !botUser->isBot()) {
+			EmitInlineBotEmpty(peerIdRaw, cleanUsername, u"Bot not found"_q);
+			return;
+		}
+		SendInlineBotQuery(peerIdRaw, botUser, cleanUsername, query, offset);
+	}).fail([this, alive, capturedSession, peerIdRaw, cleanUsername](
+			const MTP::Error &error) {
+		if (!*alive || _session != capturedSession) {
+			return;
+		}
+		_inlineBotReqId = 0;
+		EmitInlineBotEmpty(peerIdRaw, cleanUsername, error.type());
+	}).send();
+}
+
+void CoreBridgeController::SendInlineBotQuery(
+		uint64_t peerIdRaw,
+		not_null<UserData*> botUser,
+		const QString &botUsername,
+		const std::string &query,
+		const std::string &offset) {
+	if (!_session) {
+		return;
+	}
+	if (_inlineBotReqId) {
+		_session->api().request(base::take(_inlineBotReqId)).cancel();
+	}
+	auto *targetPeer = (peerIdRaw != 0)
+		? _session->data().peerLoaded(PeerId(peerIdRaw))
+		: nullptr;
+	const auto inputPeer = targetPeer
+		? targetPeer->input()
+		: MTP_inputPeerEmpty();
+	const auto q = QString::fromStdString(query);
+	const auto off = QString::fromStdString(offset);
+	const auto botIdRaw = static_cast<uint64_t>(botUser->id.value);
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+	_inlineBotReqId = _session->api().request(MTPmessages_GetInlineBotResults(
+		MTP_flags(0),
+		botUser->inputUser(),
+		inputPeer,
+		MTPInputGeoPoint(),
+		MTP_string(q),
+		MTP_string(off)
+	)).done([this, alive, capturedSession, peerIdRaw, botIdRaw, botUsername, q](
+			const MTPmessages_BotResults &result) {
+		if (!*alive || _session != capturedSession || !_session) {
+			return;
+		}
+		_inlineBotReqId = 0;
+		_inlineBotResults.clear();
+
+		QJsonArray resultsArr;
+		uint64 queryId = 0;
+		QString nextOffset;
+		bool isGallery = false;
+		QString switchPmText;
+		QString switchPmParam;
+
+		if (result.type() == mtpc_messages_botResults) {
+			const auto &d = result.c_messages_botResults();
+			_session->data().processUsers(d.vusers());
+			queryId = d.vquery_id().v;
+			nextOffset = qs(d.vnext_offset().value_or_empty());
+			isGallery = d.is_gallery();
+			if (const auto switchPm = d.vswitch_pm()) {
+				switchPmText = qs(switchPm->data().vtext());
+				switchPmParam = qs(switchPm->data().vstart_param());
+			}
+			for (const auto &res : d.vresults().v) {
+				auto parsed = InlineBots::Result::Create(_session, queryId, res);
+				QString id;
+				QString type;
+				QString title;
+				QString description;
+				QString url;
+				QString thumbUrl;
+				QString sendText;
+				int width = 0;
+				int height = 0;
+				int duration = 0;
+
+				res.match([&](const MTPDbotInlineResult &r) {
+					id = qs(r.vid());
+					type = qs(r.vtype());
+					title = r.vtitle() ? qs(*r.vtitle()) : QString();
+					description = r.vdescription()
+						? qs(*r.vdescription())
+						: QString();
+					url = r.vurl() ? qs(*r.vurl()) : QString();
+					if (const auto thumb = r.vthumb()) {
+						ExtractWebDocInfo(*thumb, thumbUrl, width, height, duration);
+					}
+					if (const auto content = r.vcontent()) {
+						ExtractWebDocInfo(*content, thumbUrl, width, height, duration);
+					}
+					r.vsend_message().match([&](const MTPDbotInlineMessageText &m) {
+						sendText = qs(m.vmessage());
+					}, [&](const MTPDbotInlineMessageMediaAuto &m) {
+						sendText = qs(m.vmessage());
+					}, [&](const MTPDbotInlineMessageMediaWebPage &m) {
+						sendText = qs(m.vmessage());
+					}, [&](const auto &) {});
+				}, [&](const MTPDbotInlineMediaResult &r) {
+					id = qs(r.vid());
+					type = qs(r.vtype());
+					title = r.vtitle() ? qs(*r.vtitle()) : QString();
+					description = r.vdescription()
+						? qs(*r.vdescription())
+						: QString();
+					if (const auto pOpt = r.vphoto()) {
+						const auto photo = _session->data().processPhoto(*pOpt);
+						if (!photo->isNull()) {
+							width = photo->width();
+							height = photo->height();
+						}
+					}
+					r.vsend_message().match([&](const MTPDbotInlineMessageText &m) {
+						sendText = qs(m.vmessage());
+					}, [&](const MTPDbotInlineMessageMediaAuto &m) {
+						sendText = qs(m.vmessage());
+					}, [&](const MTPDbotInlineMessageMediaWebPage &m) {
+						sendText = qs(m.vmessage());
+					}, [&](const auto &) {});
+				});
+
+				DocumentData *doc = parsed ? parsed->document() : nullptr;
+				if (parsed) {
+					if (title.isEmpty()) {
+						title = parsed->getLayoutTitle();
+					}
+					if (description.isEmpty()) {
+						description = parsed->getLayoutDescription();
+					}
+					if (url.isEmpty()) {
+						url = parsed->contentUrl();
+					}
+					_inlineBotResults.push_back(std::move(parsed));
+				}
+				if (doc && !doc->isNull()) {
+					RegisterDoc(doc);
+					auto &entry = TouchPickerDocEntry(doc->id, doc);
+					if (!EmitDocThumbForDoc(
+							"docid:" + std::to_string(static_cast<uint64>(doc->id)),
+							Data::FileOrigin(),
+							doc,
+							entry)) {
+						_pendingPickerDocs.insert(doc->id);
+					}
+					if (width == 0 && doc->dimensions.width() > 0) {
+						width = doc->dimensions.width();
+						height = doc->dimensions.height();
+					}
+					if (duration == 0 && doc->duration() > 0) {
+						duration = static_cast<int>(doc->duration() / 1000);
+					}
+				}
+
+				QJsonObject itemObj;
+				itemObj[u"id"_q] = id;
+				itemObj[u"type"_q] = type;
+				itemObj[u"title"_q] = title;
+				itemObj[u"description"_q] = description;
+				itemObj[u"url"_q] = url;
+				itemObj[u"thumbUrl"_q] = thumbUrl;
+				itemObj[u"sendText"_q] = sendText;
+				itemObj[u"docId"_q] = doc
+					? QString::number(doc->id)
+					: u"0"_q;
+				itemObj[u"width"_q] = width;
+				itemObj[u"height"_q] = height;
+				itemObj[u"duration"_q] = duration;
+				resultsArr.append(itemObj);
+			}
+		}
+
+		QJsonObject out;
+		out[u"peerId"_q] = QString::number(static_cast<qulonglong>(peerIdRaw));
+		out[u"botId"_q] = QString::number(static_cast<qulonglong>(botIdRaw));
+		out[u"botUsername"_q] = botUsername;
+		out[u"queryId"_q] = QString::number(static_cast<qulonglong>(queryId));
+		out[u"query"_q] = q;
+		out[u"nextOffset"_q] = nextOffset;
+		out[u"isGallery"_q] = isGallery;
+		out[u"switchPmText"_q] = switchPmText;
+		out[u"switchPmParam"_q] = switchPmParam;
+		out[u"results"_q] = resultsArr;
+		PostJsonEvent("inline_bot_results", ToUtf8Json(out));
+	}).fail([this, alive, capturedSession, peerIdRaw, botUsername](
+			const MTP::Error &error) {
+		if (!*alive || _session != capturedSession) {
+			return;
+		}
+		_inlineBotReqId = 0;
+		EmitInlineBotEmpty(peerIdRaw, botUsername, error.type());
+	}).send();
+}
+
+void CoreBridgeController::SendInlineResult(
+		uint64_t peerIdRaw,
+		uint64_t botIdRaw,
+		uint64_t queryIdRaw,
+		const std::string &resultId,
+		int64_t replyToMsgId,
+		int64_t topicRootId) {
+	Q_UNUSED(botIdRaw);
+	if (!_session || peerIdRaw == 0 || queryIdRaw == 0 || resultId.empty()) {
+		return;
+	}
+	const auto peerId = PeerId(peerIdRaw);
+	const auto history = _session->data().history(peerId);
+	auto *peer = history->peer.get();
+	using SendFlag = MTPmessages_SendInlineBotResult::Flag;
+	auto flags = MTPmessages_SendInlineBotResult::Flags(0);
+	FullReplyTo replyTo;
+	const auto effectiveTopic = (topicRootId != 0)
+		? MsgId(topicRootId)
+		: _activeTopicRootId;
+	if (replyToMsgId != 0 || effectiveTopic != 0) {
+		flags |= SendFlag::f_reply_to;
+		replyTo.messageId = FullMsgId(
+			peerId,
+			(replyToMsgId != 0) ? MsgId(replyToMsgId) : effectiveTopic);
+		replyTo.topicRootId = effectiveTopic;
+	}
+	if (Core::App().settings().sendSilentByDefault()) {
+		flags |= SendFlag::f_silent;
+	}
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+	_session->api().request(MTPmessages_SendInlineBotResult(
+		MTP_flags(flags),
+		peer->input(),
+		Data::ReplyToForMTP(history, replyTo),
+		MTP_long(base::RandomValue<uint64>()),
+		MTP_long(static_cast<int64>(queryIdRaw)),
+		MTP_string(QString::fromStdString(resultId)),
+		MTP_int(0),
+		MTP_inputPeerEmpty(),
+		MTPInputQuickReplyShortcut(),
+		MTP_long(0)
+	)).done([this, alive, capturedSession](const MTPUpdates &result) {
+		if (*alive && _session == capturedSession && _session) {
+			_session->api().applyUpdates(result);
+			ScheduleHistoryEmit();
+		}
+	}).send();
+}
+
 void CoreBridgeController::EmitSavedGifs() {
 	if (!_session) {
 		return;
@@ -1685,7 +2583,8 @@ void CoreBridgeController::FlushPendingMedia() {
 			const bool fullSize = qIt->second;
 			_pendingPhotos.erase(qIt);
 			auto *item = _session->data().message(fullId);
-			if (!item || !item->media() || !item->media()->photo()) {
+			auto *photo = item ? ResolveItemPhoto(item) : nullptr;
+			if (!item || !photo) {
 				continue;
 			}
 			auto it = _photoViews.find(fullId);
@@ -1699,7 +2598,7 @@ void CoreBridgeController::FlushPendingMedia() {
 					: QByteArray();
 				if (needArchive && !fullJpg.isEmpty()) {
 					FlutterBridge::AyuArchiveMediaBytes(
-						static_cast<int64_t>(item->media()->photo()->id),
+						static_cast<int64_t>(photo->id),
 						reinterpret_cast<const uint8_t*>(fullJpg.constData()),
 						static_cast<size_t>(fullJpg.size()),
 						".jpg");
@@ -2220,6 +3119,93 @@ void DispatchResumeCustomEmojis() {
 	DispatchOnQtMain([] {
 		if (auto *c = TryController()) {
 			c->ResumeCustomEmojis();
+		}
+	});
+}
+
+void DispatchVideoViewerOpen(
+		uint64_t peerIdRaw,
+		int64_t msgId,
+		uint64_t docIdRaw) {
+	DispatchOnQtMain([peerIdRaw, msgId, docIdRaw] {
+		if (auto *c = TryController()) {
+			c->VideoViewerOpen(peerIdRaw, msgId, docIdRaw);
+		}
+	});
+}
+
+void DispatchVideoViewerControl(std::string actionUtf8, double value) {
+	DispatchOnQtMain([actionUtf8 = std::move(actionUtf8), value] {
+		if (auto *c = TryController()) {
+			c->VideoViewerControl(actionUtf8, value);
+		}
+	});
+}
+
+void DispatchPlayerSetSpeed(double speed) {
+	DispatchOnQtMain([speed] {
+		if (auto *c = TryController()) {
+			c->PlayerSetSpeed(speed);
+		}
+	});
+}
+
+void DispatchPlayerNextPrev(int32_t delta) {
+	DispatchOnQtMain([delta] {
+		if (auto *c = TryController()) {
+			c->PlayerNextPrev(delta);
+		}
+	});
+}
+
+void DispatchTranscribeVoice(uint64_t peerIdRaw, int64_t msgId) {
+	DispatchOnQtMain([peerIdRaw, msgId] {
+		if (auto *c = TryController()) {
+			c->TranscribeVoice(peerIdRaw, msgId);
+		}
+	});
+}
+
+void DispatchQueryInlineBot(
+		uint64_t peerIdRaw,
+		std::string botUsernameUtf8,
+		std::string queryUtf8,
+		std::string offsetUtf8) {
+	DispatchOnQtMain([peerIdRaw,
+			botUsernameUtf8 = std::move(botUsernameUtf8),
+			queryUtf8 = std::move(queryUtf8),
+			offsetUtf8 = std::move(offsetUtf8)] {
+		if (auto *c = TryController()) {
+			c->QueryInlineBot(
+				peerIdRaw,
+				botUsernameUtf8,
+				queryUtf8,
+				offsetUtf8);
+		}
+	});
+}
+
+void DispatchSendInlineResult(
+		uint64_t peerIdRaw,
+		uint64_t botIdRaw,
+		uint64_t queryIdRaw,
+		std::string resultIdUtf8,
+		int64_t replyToMsgId,
+		int64_t topicRootId) {
+	DispatchOnQtMain([peerIdRaw,
+			botIdRaw,
+			queryIdRaw,
+			resultIdUtf8 = std::move(resultIdUtf8),
+			replyToMsgId,
+			topicRootId] {
+		if (auto *c = TryController()) {
+			c->SendInlineResult(
+				peerIdRaw,
+				botIdRaw,
+				queryIdRaw,
+				resultIdUtf8,
+				replyToMsgId,
+				topicRootId);
 		}
 	});
 }

@@ -3,6 +3,7 @@
 #include "chat_helpers/stickers_dice_pack.h"
 #include "chat_helpers/stickers_gift_box_pack.h"
 #include "data/data_message_reactions.h"
+#include "data/data_todo_list.h"
 
 namespace FlutterBridge::detail {
 
@@ -1071,6 +1072,7 @@ QJsonObject CoreBridgeController::SerializeMessage(
 	} else {
 		mObj[u"replyToMsgId"_q] = u"0"_q;
 	}
+	mObj[u"replyQuote"_q] = replyQuoteText;
 
 	// Reactions
 	QJsonArray reactArr;
@@ -1103,6 +1105,15 @@ QJsonObject CoreBridgeController::SerializeMessage(
 	QString webpageTitle;
 	QString webpageSite;
 	QString webpageDescription;
+	QString webPageThumbDocId = u"0"_q;
+	bool webPageHasPhoto = false;
+	QString audioTitle;
+	QString audioPerformer;
+	qint64 audioDuration = 0;
+	QString docIdStr = u"0"_q;
+	QString transcribedText;
+	bool transcribePending = false;
+	bool mediaSpoiler = false;
 	QString contactName;
 	QString contactPhone;
 	QString venueTitle;
@@ -1147,11 +1158,14 @@ QJsonObject CoreBridgeController::SerializeMessage(
 	mObj[u"hasComments"_q] = hasComments;
 
 	if (const auto *media = item->media()) {
+		mediaSpoiler = media->hasSpoiler();
 		if (auto *photo = media->photo()) {
 			mediaType = u"photo"_q;
 			mediaW = photo->width();
 			mediaH = photo->height();
 		} else if (auto *doc = media->document()) {
+			RegisterDoc(doc);
+			docIdStr = QString::number(doc->id);
 			fileName = doc->filename();
 			fileSize = static_cast<qint64>(doc->size);
 			mimeType = doc->mimeString();
@@ -1184,15 +1198,37 @@ QJsonObject CoreBridgeController::SerializeMessage(
 						waveformArr.append(std::clamp<int>(sample, 0, 31));
 					}
 				}
+				const auto &tr = _session->api().transcribes().entry(item);
+				transcribedText = tr.shown ? tr.result : QString();
+				transcribePending = tr.pending || (tr.requestId != 0);
 			} else if (doc->isVideoMessage()) {
 				mediaType = u"video_note"_q;
 				mediaLabel = u"Video message "_q
 					+ FormatDuration(doc->duration());
+				const auto &tr = _session->api().transcribes().entry(item);
+				transcribedText = tr.shown ? tr.result : QString();
+				transcribePending = tr.pending || (tr.requestId != 0);
 			} else if (doc->isVideoFile()) {
 				mediaType = u"video"_q;
 				mediaLabel = fileName.isEmpty()
 					? u"Video "_q + FormatDuration(doc->duration())
 					: fileName;
+			} else if (doc->isAudioFile()) {
+				mediaType = u"audio"_q;
+				if (const auto *song = doc->song()) {
+					audioTitle = song->title;
+					audioPerformer = song->performer;
+				}
+				audioDuration = static_cast<qint64>(doc->duration());
+				if (!audioTitle.isEmpty() && !audioPerformer.isEmpty()) {
+					mediaLabel = audioPerformer + u" - "_q + audioTitle;
+				} else if (!audioTitle.isEmpty()) {
+					mediaLabel = audioTitle;
+				} else {
+					mediaLabel = fileName.isEmpty()
+						? u"Audio "_q + FormatDuration(doc->duration())
+						: fileName;
+				}
 			} else {
 				mediaType = u"document"_q;
 				mediaLabel = fileName.isEmpty() ? u"File"_q : fileName;
@@ -1206,6 +1242,87 @@ QJsonObject CoreBridgeController::SerializeMessage(
 			webpageTitle = wp->title;
 			webpageSite = wp->siteName;
 			webpageDescription = wp->description.text.left(240);
+			if (wp->document && !wp->document->isNull()) {
+				RegisterDoc(wp->document);
+				TouchPickerDocEntry(wp->document->id, wp->document);
+				webPageThumbDocId = QString::number(wp->document->id);
+			}
+			if (wp->photo && !wp->photo->isNull()) {
+				webPageHasPhoto = true;
+			}
+		}
+		if (const auto *tl = media->todolist()) {
+			if (mediaType == u"none"_q) {
+				mediaType = u"todolist"_q;
+			}
+			QJsonObject tObj;
+			tObj[u"id"_q] = QString::number(static_cast<qulonglong>(tl->id.msg.bare));
+			tObj[u"title"_q] = tl->title.text;
+			tObj[u"othersCanAppend"_q] = tl->othersCanAppend();
+			tObj[u"othersCanComplete"_q] = tl->othersCanComplete();
+			QJsonArray tItems;
+			for (const auto &ti : tl->items) {
+				QJsonObject tiObj;
+				tiObj[u"id"_q] = ti.id;
+				tiObj[u"title"_q] = ti.text.text;
+				tiObj[u"text"_q] = ti.text.text;
+				tiObj[u"completed"_q] = (ti.completedBy != nullptr
+					|| ti.completionDate != 0);
+				tiObj[u"completedByPeerId"_q] = ti.completedBy
+					? QString::number(ti.completedBy->id.value)
+					: u"0"_q;
+				tiObj[u"completedAt"_q] = static_cast<qint64>(ti.completionDate);
+				tItems.append(tiObj);
+			}
+			tObj[u"items"_q] = tItems;
+			mObj[u"todoList"_q] = tObj;
+			if (mediaLabel.isEmpty()) {
+				mediaLabel = tl->title.text;
+			}
+		}
+		if (const auto *inv = media->invoice(); inv && inv->isPaidMedia) {
+			mediaType = u"paid_media"_q;
+			const bool purchased = !Data::HasUnpaidMedia(*inv);
+			QJsonObject pmObj;
+			pmObj[u"stars"_q] = static_cast<qint64>(inv->amount);
+			pmObj[u"starsAmount"_q] = static_cast<qint64>(inv->amount);
+			pmObj[u"purchased"_q] = purchased;
+			pmObj[u"unlocked"_q] = purchased;
+			pmObj[u"mediaCount"_q] = static_cast<int>(inv->extendedMedia.size());
+			QJsonArray docIdsArr;
+			QJsonArray localPathsArr;
+			int previewW = 0;
+			int previewH = 0;
+			for (const auto &em : inv->extendedMedia) {
+				if (!em) {
+					continue;
+				}
+				if (auto *p = em->photo()) {
+					if (previewW == 0) {
+						previewW = p->width();
+						previewH = p->height();
+					}
+				} else if (auto *d = em->document()) {
+					RegisterDoc(d);
+					docIdsArr.append(QString::number(d->id));
+					const auto lp = ResolveDocLocalPath(d);
+					if (!lp.isEmpty()) {
+						localPathsArr.append(lp);
+					}
+					if (previewW == 0) {
+						previewW = d->dimensions.width();
+						previewH = d->dimensions.height();
+					}
+				}
+			}
+			pmObj[u"previewWidth"_q] = previewW;
+			pmObj[u"previewHeight"_q] = previewH;
+			pmObj[u"docIds"_q] = docIdsArr;
+			pmObj[u"localPaths"_q] = localPathsArr;
+			mObj[u"paidMedia"_q] = pmObj;
+			if (mediaLabel.isEmpty()) {
+				mediaLabel = u"Paid media (%1 Stars)"_q.arg(inv->amount);
+			}
 		}
 		if (const auto *poll = media->poll()) {
 			mediaType = u"poll"_q;
@@ -1489,6 +1606,23 @@ QJsonObject CoreBridgeController::SerializeMessage(
 	mObj[u"webpageTitle"_q] = webpageTitle;
 	mObj[u"webpageSite"_q] = webpageSite;
 	mObj[u"webpageDescription"_q] = webpageDescription;
+	mObj[u"webPageThumbDocId"_q] = webPageThumbDocId;
+	mObj[u"webPageHasPhoto"_q] = webPageHasPhoto;
+	mObj[u"docId"_q] = docIdStr;
+	mObj[u"audioTitle"_q] = audioTitle;
+	mObj[u"audioPerformer"_q] = audioPerformer;
+	mObj[u"duration"_q] = audioDuration;
+	mObj[u"mediaSpoiler"_q] = mediaSpoiler;
+	mObj[u"transcribedText"_q] = transcribedText;
+	mObj[u"transcribePending"_q] = transcribePending;
+	if (const auto *fc = item->Get<HistoryMessageFactcheck>();
+			fc && !fc->data.empty()) {
+		mObj[u"factcheckText"_q] = fc->data.text.text;
+		mObj[u"factcheckCountry"_q] = fc->data.country;
+	} else {
+		mObj[u"factcheckText"_q] = QString();
+		mObj[u"factcheckCountry"_q] = QString();
+	}
 	mObj[u"editHistoryCount"_q] = (precomputedEditCount >= 0)
 		? precomputedEditCount
 		: FlutterBridge::AyuCountEditHistory(
@@ -1558,6 +1692,9 @@ void CoreBridgeController::EmitHistorySlice() {
 	}
 	payload[u"hasMoreOlder"_q] = _hasMoreOlder;
 	payload[u"hasMoreNewer"_q] = _hasMoreNewer;
+	payload[u"readInboxMaxId"_q] = _activeHistory
+		? QString::number(_activeHistory->inboxReadTillId().bare)
+		: u"0"_q;
 	QJsonArray rkRows;
 	if (_session && _activeHistory && _activeHistory->lastKeyboardId > 0) {
 		if (auto *kbItem = _session->data().message(
@@ -1747,6 +1884,486 @@ void CoreBridgeController::EmitHistorySlice() {
 		jObj[u"msgId"_q] = QString::number(notifyId.bare);
 		PostJsonEvent("jump_ready", ToUtf8Json(jObj));
 	}
+}
+
+void CoreBridgeController::SendMediaAdvanced(
+		uint64_t peerIdRaw,
+		const std::string &pathsCsv,
+		const std::string &caption,
+		bool asDocument,
+		bool spoiler,
+		int32_t ttlSeconds,
+		bool hdPhoto,
+		bool silent,
+		int32_t scheduleDate,
+		int64_t replyToMsgId,
+		int64_t topicRootId) {
+	if (!_session || peerIdRaw == 0 || pathsCsv.empty()) {
+		return;
+	}
+	QStringList paths;
+	const auto rawQ = QString::fromStdString(pathsCsv).trimmed();
+	if (rawQ.startsWith(QLatin1Char('['))) {
+		const auto doc = QJsonDocument::fromJson(rawQ.toUtf8());
+		if (doc.isArray()) {
+			for (const auto &v : doc.array()) {
+				const auto p = v.toString().trimmed();
+				if (!p.isEmpty() && QFileInfo::exists(p)) {
+					paths.append(p);
+					if (paths.size() >= 10) {
+						break;
+					}
+				}
+			}
+		}
+	} else {
+		for (const auto &part : rawQ.split(QLatin1Char(','), Qt::SkipEmptyParts)) {
+			const auto p = part.trimmed();
+			if (!p.isEmpty() && QFileInfo::exists(p)) {
+				paths.append(p);
+				if (paths.size() >= 10) {
+					break;
+				}
+			}
+		}
+	}
+	if (paths.isEmpty()) {
+		return;
+	}
+	auto list = Storage::PrepareMediaList(
+		paths,
+		320,
+		_session->premium());
+	if (list.files.empty()) {
+		return;
+	}
+	const auto captionQ = QString::fromStdString(caption);
+	if (!captionQ.trimmed().isEmpty()) {
+		list.files.front().caption = TextWithTags{ captionQ, {} };
+	}
+	for (auto &file : list.files) {
+		file.spoiler = spoiler;
+		if (ttlSeconds > 0 && scheduleDate <= 0) {
+			file.ttlSeconds = ttlSeconds;
+		}
+		file.sendLargePhotos = hdPhoto;
+	}
+	const auto peerId = PeerId(peerIdRaw);
+	const auto history = _session->data().history(peerId);
+	Api::SendAction action(history);
+	action.options.silent = silent;
+	if (scheduleDate > 0) {
+		action.options.scheduled = TimeId(scheduleDate);
+	}
+	const auto effectiveTopic = (topicRootId != 0)
+		? MsgId(topicRootId)
+		: _activeTopicRootId;
+	if (replyToMsgId != 0 || effectiveTopic != 0) {
+		action.replyTo = FullReplyTo{
+			.messageId = FullMsgId(
+				peerId,
+				(replyToMsgId != 0) ? MsgId(replyToMsgId) : effectiveTopic),
+			.topicRootId = effectiveTopic,
+		};
+	}
+	const auto album = (list.files.size() > 1)
+		? std::make_shared<SendingAlbum>()
+		: nullptr;
+	_session->api().sendFiles(
+		std::move(list),
+		asDocument ? SendMediaType::File : SendMediaType::Photo,
+		album,
+		std::move(action));
+}
+
+void CoreBridgeController::SendMessageEx(
+		uint64_t peerIdRaw,
+		const std::string &text,
+		int64_t replyToMsgId,
+		int64_t topicRootId,
+		const std::string &quoteText,
+		int32_t quoteOffset,
+		bool silent,
+		int32_t scheduleDate,
+		bool disableWebPreview,
+		bool invertMedia) {
+	if (!_session || peerIdRaw == 0) {
+		return;
+	}
+	const auto textQ = QString::fromStdString(text);
+	if (textQ.trimmed().isEmpty()) {
+		return;
+	}
+	const auto peerId = PeerId(peerIdRaw);
+	const auto history = _session->data().history(peerId);
+	Api::SendAction action(history);
+	action.clearDraft = (scheduleDate <= 0);
+	action.options.silent = silent;
+	if (scheduleDate > 0) {
+		action.options.scheduled = TimeId(scheduleDate);
+	}
+	action.options.invertCaption = invertMedia;
+	const auto effectiveTopic = (topicRootId != 0)
+		? MsgId(topicRootId)
+		: _activeTopicRootId;
+	const auto quoteQ = QString::fromStdString(quoteText);
+	if (replyToMsgId != 0 || effectiveTopic != 0 || !quoteQ.isEmpty()) {
+		action.replyTo = FullReplyTo{
+			.messageId = FullMsgId(
+				peerId,
+				(replyToMsgId != 0) ? MsgId(replyToMsgId) : effectiveTopic),
+			.quote = TextWithEntities{ quoteQ, {} },
+			.topicRootId = effectiveTopic,
+			.quoteOffset = std::max<int>(0, quoteOffset),
+		};
+	}
+	Api::MessageToSend message(action);
+	message.textWithTags = TextWithTags{ textQ, {} };
+	message.webPage.removed = disableWebPreview;
+	message.webPage.invert = invertMedia;
+	if (scheduleDate <= 0 && quoteQ.isEmpty() && Api::SendDice(message)) {
+		return;
+	}
+	_session->api().sendMessage(std::move(message));
+}
+
+void CoreBridgeController::ToggleTodoItem(
+		uint64_t peerIdRaw,
+		int64_t msgId,
+		int32_t todoId,
+		bool completed) {
+	if (!_session || peerIdRaw == 0 || msgId == 0 || todoId <= 0) {
+		return;
+	}
+	const auto fullId = FullMsgId(PeerId(peerIdRaw), MsgId(msgId));
+	_session->api().todoLists().toggleCompletion(fullId, todoId, completed);
+}
+
+void CoreBridgeController::LoadPollVoters(
+		uint64_t peerIdRaw,
+		int64_t msgId,
+		const std::string &optionHex) {
+	if (!_session || peerIdRaw == 0 || msgId == 0) {
+		return;
+	}
+	const auto fullId = FullMsgId(PeerId(peerIdRaw), MsgId(msgId));
+	auto *item = _session->data().message(fullId);
+	if (!item || !item->isRegular()) {
+		return;
+	}
+	const auto optionBytes = QByteArray::fromHex(
+		QByteArray::fromStdString(optionHex));
+	using Flag = MTPmessages_GetPollVotes::Flag;
+	const auto flags = optionBytes.isEmpty()
+		? Flag(0)
+		: Flag::f_option;
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+	_session->api().request(MTPmessages_GetPollVotes(
+		MTP_flags(flags),
+		item->history()->peer->input(),
+		MTP_int(item->id),
+		MTP_bytes(optionBytes),
+		MTP_string(),
+		MTP_int(50)
+	)).done([this, alive, capturedSession, peerIdRaw, msgId, optionHex](
+			const MTPmessages_VotesList &result) {
+		if (!*alive || _session != capturedSession || !_session) {
+			return;
+		}
+		QJsonArray votersArr;
+		int count = 0;
+		result.match([&](const MTPDmessages_votesList &data) {
+			count = data.vcount().v;
+			auto &owner = _session->data();
+			owner.processUsers(data.vusers());
+			owner.processChats(data.vchats());
+			for (const auto &vote : data.vvotes().v) {
+				vote.match([&](const auto &v) {
+					const auto peer = owner.peer(peerFromMTP(v.vpeer()));
+					QJsonObject vo;
+					vo[u"peerId"_q] = QString::number(peer->id.value);
+					vo[u"name"_q] = peer->name();
+					vo[u"username"_q] = peer->username();
+					vo[u"colorIndex"_q] = static_cast<int>(peer->colorIndex());
+					vo[u"initials"_q] = PeerInitials(peer->name());
+					vo[u"hasAvatar"_q] = peer->hasUserpic();
+					vo[u"date"_q] = static_cast<qint64>(v.vdate().v);
+					votersArr.append(vo);
+				});
+			}
+		});
+		QJsonObject out;
+		out[u"peerId"_q] = QString::number(static_cast<qulonglong>(peerIdRaw));
+		out[u"msgId"_q] = QString::number(msgId);
+		out[u"optionHex"_q] = QString::fromStdString(optionHex);
+		out[u"count"_q] = count;
+		out[u"voters"_q] = votersArr;
+		PostJsonEvent("poll_voters", ToUtf8Json(out));
+	}).send();
+}
+
+void CoreBridgeController::UnlockPaidMedia(
+		uint64_t peerIdRaw,
+		int64_t msgId) {
+	if (!_session || peerIdRaw == 0 || msgId == 0) {
+		return;
+	}
+	const auto fullId = FullMsgId(PeerId(peerIdRaw), MsgId(msgId));
+	auto *item = _session->data().message(fullId);
+	if (!item) {
+		return;
+	}
+	const auto invoice = MTP_inputInvoiceMessage(
+		item->history()->peer->input(),
+		MTP_int(item->id.bare));
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+	const auto emitDone = [peerIdRaw, msgId](
+			bool ok,
+			const QString &err = QString()) {
+		QJsonObject out;
+		out[u"ok"_q] = ok;
+		out[u"peerId"_q] = QString::number(static_cast<qulonglong>(peerIdRaw));
+		out[u"msgId"_q] = QString::number(msgId);
+		if (!err.isEmpty()) {
+			out[u"error"_q] = err;
+		}
+		PostJsonEvent("paid_media_unlocked", ToUtf8Json(out));
+	};
+	_session->api().request(MTPpayments_GetPaymentForm(
+		MTP_flags(0),
+		invoice,
+		MTPDataJSON()
+	)).done([this, alive, capturedSession, invoice, emitDone](
+			const MTPpayments_PaymentForm &result) {
+		if (!*alive || _session != capturedSession || !_session) {
+			return;
+		}
+		int64 formId = 0;
+		bool hasForm = false;
+		result.match([&](const MTPDpayments_paymentFormStars &data) {
+			formId = data.vform_id().v;
+			hasForm = true;
+		}, [&](const MTPDpayments_paymentFormStarGift &data) {
+			formId = data.vform_id().v;
+			hasForm = true;
+		}, [](const MTPDpayments_paymentForm &) {});
+		if (!hasForm) {
+			emitDone(false, u"UNEXPECTED_PAYMENT_FORM"_q);
+			return;
+		}
+		capturedSession->api().request(MTPpayments_SendStarsForm(
+			MTP_long(formId),
+			invoice
+		)).done([this, alive, capturedSession, emitDone](
+				const MTPpayments_PaymentResult &payResult) {
+			if (!*alive || _session != capturedSession || !_session) {
+				return;
+			}
+			payResult.match([&](const MTPDpayments_paymentResult &data) {
+				capturedSession->api().applyUpdates(data.vupdates());
+				capturedSession->credits().load(true);
+				ScheduleHistoryEmit();
+				emitDone(true);
+			}, [&](const MTPDpayments_paymentVerificationNeeded &) {
+				emitDone(false, u"VERIFICATION_NEEDED"_q);
+			});
+		}).fail([alive, emitDone](const MTP::Error &error) {
+			if (!*alive) {
+				return;
+			}
+			emitDone(false, error.type());
+		}).send();
+	}).fail([alive, emitDone](const MTP::Error &error) {
+		if (!*alive) {
+			return;
+		}
+		emitDone(false, error.type());
+	}).send();
+}
+
+void CoreBridgeController::SearchChatMessagesEx(
+		uint64_t peerIdRaw,
+		const std::string &query,
+		uint64_t fromPeerIdRaw,
+		int32_t minDate,
+		int32_t maxDate) {
+	if (!_session || peerIdRaw == 0) {
+		return;
+	}
+	auto *peer = _session->data().peerLoaded(PeerId(peerIdRaw));
+	if (!peer) {
+		return;
+	}
+	const auto q = QString::fromStdString(query).trimmed();
+	PeerData *fromPeer = (fromPeerIdRaw != 0)
+		? _session->data().peerLoaded(PeerId(fromPeerIdRaw))
+		: nullptr;
+	if (q.isEmpty() && !fromPeer && minDate <= 0 && maxDate <= 0) {
+		return;
+	}
+	using Flag = MTPmessages_Search::Flag;
+	auto flags = MTPmessages_Search::Flags(0);
+	if (fromPeer) {
+		flags |= Flag::f_from_id;
+	}
+	auto req = MTPmessages_Search(
+		MTP_flags(flags),
+		peer->input(),
+		MTP_string(q),
+		fromPeer ? fromPeer->input() : MTP_inputPeerEmpty(),
+		MTPInputPeer(),
+		MTPVector<MTPReaction>(),
+		MTP_int(0),
+		MTP_inputMessagesFilterEmpty(),
+		MTP_int(std::max(0, minDate)),
+		MTP_int(std::max(0, maxDate)),
+		MTP_int(0),
+		MTP_int(0),
+		MTP_int(50),
+		MTP_int(0),
+		MTP_int(0),
+		MTP_long(0));
+	const auto peerId = peer->id;
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+	_session->api().request(std::move(req)).done(
+		[this, alive, capturedSession, peerId, peerIdRaw, q](
+				const Api::SearchRequestResult &result) {
+			if (!*alive || _session != capturedSession || !_session) {
+				return;
+			}
+			auto *loadedPeer = _session->data().peerLoaded(peerId);
+			if (!loadedPeer) {
+				return;
+			}
+			const auto parsed = Api::ParseSearchResult(
+				loadedPeer,
+				Storage::SharedMediaType::kCount,
+				MsgId(0),
+				Data::LoadDirection::Before,
+				result);
+			QJsonArray arr;
+			for (const auto &id : parsed.messageIds) {
+				if (auto *item = _session->data().message(loadedPeer->id, id)) {
+					arr.append(SerializeMessage(item, loadedPeer->id));
+				}
+			}
+			QJsonObject out;
+			out[u"peerId"_q] = QString::number(static_cast<qulonglong>(peerIdRaw));
+			out[u"query"_q] = q;
+			out[u"fullCount"_q] = parsed.fullCount;
+			out[u"messages"_q] = arr;
+			PostJsonEvent("chat_search_results", ToUtf8Json(out));
+		}).send();
+}
+
+void CoreBridgeController::TranslateChat(
+		uint64_t peerIdRaw,
+		const std::string &toLang,
+		bool enabled) {
+	if (!_session || peerIdRaw == 0) {
+		return;
+	}
+	auto *peer = _session->data().peerLoaded(PeerId(peerIdRaw));
+	if (!peer) {
+		return;
+	}
+	peer->saveTranslationDisabled(!enabled);
+
+	auto toLangQ = QString::fromStdString(toLang).trimmed();
+	if (toLangQ.isEmpty()) {
+		toLangQ = Lang::GetInstance().id();
+		if (toLangQ.isEmpty()) {
+			toLangQ = u"en"_q;
+		}
+	}
+	const auto dash = toLangQ.indexOf(QLatin1Char('-'));
+	if (dash > 0) {
+		toLangQ = toLangQ.left(dash);
+	}
+
+	if (!enabled) {
+		QJsonObject out;
+		out[u"peerId"_q] = QString::number(static_cast<qulonglong>(peerIdRaw));
+		out[u"enabled"_q] = false;
+		out[u"lang"_q] = toLangQ;
+		out[u"translations"_q] = QJsonObject();
+		PostJsonEvent("chat_translation_state", ToUtf8Json(out));
+		return;
+	}
+
+	QVector<MTPint> mtpIds;
+	std::vector<int64_t> msgIds;
+	if (_activePeerId == peer->id && !_lastSliceIds.empty()) {
+		for (auto it = _lastSliceIds.rbegin();
+				it != _lastSliceIds.rend() && msgIds.size() < 30;
+				++it) {
+			if (auto *item = _session->data().message(*it)) {
+				if (!item->isService()
+						&& item->isRegular()
+						&& !item->originalText().text.trimmed().isEmpty()) {
+					mtpIds.append(MTP_int(item->id.bare));
+					msgIds.push_back(item->id.bare);
+				}
+			}
+		}
+	}
+	if (mtpIds.isEmpty()) {
+		QJsonObject out;
+		out[u"peerId"_q] = QString::number(static_cast<qulonglong>(peerIdRaw));
+		out[u"enabled"_q] = true;
+		out[u"lang"_q] = toLangQ;
+		out[u"translations"_q] = QJsonObject();
+		PostJsonEvent("chat_translation_state", ToUtf8Json(out));
+		return;
+	}
+
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+	using Flag = MTPmessages_TranslateText::Flag;
+	_session->api().request(MTPmessages_TranslateText(
+		MTP_flags(Flag::f_peer | Flag::f_id),
+		peer->input(),
+		MTP_vector<MTPint>(mtpIds),
+		MTPVector<MTPTextWithEntities>(),
+		MTP_string(toLangQ),
+		MTPstring()
+	)).done([this, alive, capturedSession, peerIdRaw, msgIds, toLangQ](
+			const MTPmessages_TranslatedText &result) {
+		if (!*alive || _session != capturedSession || !_session) {
+			return;
+		}
+		QJsonObject translations;
+		const auto &vec = result.data().vresult().v;
+		const auto count = std::min<int>(
+			vec.size(),
+			static_cast<int>(msgIds.size()));
+		for (int i = 0; i < count; ++i) {
+			const auto txt = Api::ParseTextWithEntities(_session, vec[i]).text;
+			if (!txt.isEmpty()) {
+				translations[QString::number(msgIds[i])] = txt;
+			}
+		}
+		QJsonObject out;
+		out[u"peerId"_q] = QString::number(static_cast<qulonglong>(peerIdRaw));
+		out[u"enabled"_q] = true;
+		out[u"lang"_q] = toLangQ;
+		out[u"translations"_q] = translations;
+		PostJsonEvent("chat_translation_state", ToUtf8Json(out));
+	}).fail([this, alive, peerIdRaw, toLangQ](const MTP::Error &error) {
+		if (!*alive) {
+			return;
+		}
+		QJsonObject out;
+		out[u"peerId"_q] = QString::number(static_cast<qulonglong>(peerIdRaw));
+		out[u"enabled"_q] = true;
+		out[u"lang"_q] = toLangQ;
+		out[u"error"_q] = error.type();
+		out[u"translations"_q] = QJsonObject();
+		PostJsonEvent("chat_translation_state", ToUtf8Json(out));
+	}).send();
 }
 
 } // namespace FlutterBridge::detail
@@ -1967,6 +2584,147 @@ void DispatchForwardMessagesBatch(
 				toPeerIdRaw,
 				hideSender,
 				commentUtf8);
+		}
+	});
+}
+
+void DispatchSendMediaAdvanced(
+		uint64_t peerIdRaw,
+		std::string pathsCsvUtf8,
+		std::string captionUtf8,
+		bool asDocument,
+		bool spoiler,
+		int32_t ttlSeconds,
+		bool hdPhoto,
+		bool silent,
+		int32_t scheduleDate,
+		int64_t replyToMsgId,
+		int64_t topicRootId) {
+	DispatchOnQtMain([peerIdRaw,
+			pathsCsvUtf8 = std::move(pathsCsvUtf8),
+			captionUtf8 = std::move(captionUtf8),
+			asDocument,
+			spoiler,
+			ttlSeconds,
+			hdPhoto,
+			silent,
+			scheduleDate,
+			replyToMsgId,
+			topicRootId] {
+		if (auto *c = TryController()) {
+			c->SendMediaAdvanced(
+				peerIdRaw,
+				pathsCsvUtf8,
+				captionUtf8,
+				asDocument,
+				spoiler,
+				ttlSeconds,
+				hdPhoto,
+				silent,
+				scheduleDate,
+				replyToMsgId,
+				topicRootId);
+		}
+	});
+}
+
+void DispatchSendMessageEx(
+		uint64_t peerIdRaw,
+		std::string textUtf8,
+		int64_t replyToMsgId,
+		int64_t topicRootId,
+		std::string quoteTextUtf8,
+		int32_t quoteOffset,
+		bool silent,
+		int32_t scheduleDate,
+		bool disableWebPreview,
+		bool invertMedia) {
+	DispatchOnQtMain([peerIdRaw,
+			textUtf8 = std::move(textUtf8),
+			replyToMsgId,
+			topicRootId,
+			quoteTextUtf8 = std::move(quoteTextUtf8),
+			quoteOffset,
+			silent,
+			scheduleDate,
+			disableWebPreview,
+			invertMedia] {
+		if (auto *c = TryController()) {
+			c->SendMessageEx(
+				peerIdRaw,
+				textUtf8,
+				replyToMsgId,
+				topicRootId,
+				quoteTextUtf8,
+				quoteOffset,
+				silent,
+				scheduleDate,
+				disableWebPreview,
+				invertMedia);
+		}
+	});
+}
+
+void DispatchToggleTodoItem(
+		uint64_t peerIdRaw,
+		int64_t msgId,
+		int32_t todoId,
+		bool completed) {
+	DispatchOnQtMain([peerIdRaw, msgId, todoId, completed] {
+		if (auto *c = TryController()) {
+			c->ToggleTodoItem(peerIdRaw, msgId, todoId, completed);
+		}
+	});
+}
+
+void DispatchLoadPollVoters(
+		uint64_t peerIdRaw,
+		int64_t msgId,
+		std::string optionHexUtf8) {
+	DispatchOnQtMain([peerIdRaw, msgId, optionHexUtf8 = std::move(optionHexUtf8)] {
+		if (auto *c = TryController()) {
+			c->LoadPollVoters(peerIdRaw, msgId, optionHexUtf8);
+		}
+	});
+}
+
+void DispatchUnlockPaidMedia(uint64_t peerIdRaw, int64_t msgId) {
+	DispatchOnQtMain([peerIdRaw, msgId] {
+		if (auto *c = TryController()) {
+			c->UnlockPaidMedia(peerIdRaw, msgId);
+		}
+	});
+}
+
+void DispatchSearchChatMessagesEx(
+		uint64_t peerIdRaw,
+		std::string queryUtf8,
+		uint64_t fromPeerIdRaw,
+		int32_t minDate,
+		int32_t maxDate) {
+	DispatchOnQtMain([peerIdRaw,
+			queryUtf8 = std::move(queryUtf8),
+			fromPeerIdRaw,
+			minDate,
+			maxDate] {
+		if (auto *c = TryController()) {
+			c->SearchChatMessagesEx(
+				peerIdRaw,
+				queryUtf8,
+				fromPeerIdRaw,
+				minDate,
+				maxDate);
+		}
+	});
+}
+
+void DispatchTranslateChat(
+		uint64_t peerIdRaw,
+		std::string toLangUtf8,
+		bool enabled) {
+	DispatchOnQtMain([peerIdRaw, toLangUtf8 = std::move(toLangUtf8), enabled] {
+		if (auto *c = TryController()) {
+			c->TranslateChat(peerIdRaw, toLangUtf8, enabled);
 		}
 	});
 }

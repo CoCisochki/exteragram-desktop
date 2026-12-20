@@ -637,7 +637,7 @@ class _MainMenuDrawerState extends State<MainMenuDrawer> {
                                     )
                                   : null,
                               onTap: () {
-                                store.selectFolder(1, 1);
+                                store.selectFolder(1, 0);
                                 store.closeDrawer();
                               },
                             ),
@@ -1008,6 +1008,36 @@ class _InlineAccountRowState extends State<_InlineAccountRow> {
                     ],
                   ),
                 ),
+                if (acc.unreadCount > 0) ...<Widget>[
+                  const SizedBox(width: 6),
+                  Container(
+                    height: 18,
+                    constraints: const BoxConstraints(minWidth: 18),
+                    padding: const EdgeInsets.symmetric(horizontal: 5.5),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: acc.isActive ? p.accent : p.unreadBadge,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      acc.unreadCount >= 10000 &&
+                              !widget.config.disableNumberRounding
+                          ? '${(acc.unreadCount / 1000).toStringAsFixed(1)}K'
+                          : '${acc.unreadCount}',
+                      textHeightBehavior: const TextHeightBehavior(
+                        applyHeightToFirstAscent: false,
+                        applyHeightToLastDescent: false,
+                      ),
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 10.8,
+                        fontWeight: FontWeight.w600,
+                        fontFamily: widget.fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                  ),
+                ],
                 if (acc.isActive) ...<Widget>[
                   const SizedBox(width: 6),
                   SolarIcon('check', size: 15, color: p.accent),

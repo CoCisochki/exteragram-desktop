@@ -80,6 +80,16 @@ class ChatStore extends ChangeNotifier {
       ({bool ok, int peerId, int giftId, String error, int seq})?>
       starGiftSendResultNotifier = ValueNotifier<
           ({bool ok, int peerId, int giftId, String error, int seq})?>(null);
+  final ValueNotifier<VideoViewerState> videoViewerStateNotifier =
+      ValueNotifier<VideoViewerState>(const VideoViewerState.inactive());
+  final ValueNotifier<AudioPlayerState> audioPlayerStateNotifier =
+      ValueNotifier<AudioPlayerState>(const AudioPlayerState.stopped());
+  final ValueNotifier<({int filterId, String link, String error, int seq})?>
+      exportedFolderLinkNotifier = ValueNotifier<
+          ({int filterId, String link, String error, int seq})?>(null);
+  final ValueNotifier<({String slug, bool ok, String error, int seq})?>
+      folderLinkJoinResultNotifier = ValueNotifier<
+          ({String slug, bool ok, String error, int seq})?>(null);
 
   final Map<int, ValueNotifier<int>> _avatarNotifiers =
       <int, ValueNotifier<int>>{};
@@ -555,8 +565,50 @@ class ChatStore extends ChangeNotifier {
   ChatExportProgress get exportProgress => _exportProgress;
 
   final Map<String, String> _translatedMessages = <String, String>{};
-  String? translatedTextFor(int peerId, int msgId) =>
-      _translatedMessages['$peerId:$msgId'];
+  final Map<String, String> _chatTranslatedMessages = <String, String>{};
+  final Map<int, bool> _chatTranslationEnabled = <int, bool>{};
+
+  bool chatTranslationEnabledFor(int peerId) =>
+      _chatTranslationEnabled[peerId] ?? false;
+
+  String? translatedTextFor(int peerIdOrMsgId, [int? msgId]) {
+    if (msgId != null) {
+      final key = '$peerIdOrMsgId:$msgId';
+      return _translatedMessages[key] ?? _chatTranslatedMessages[key];
+    }
+    final key = '$_activePeerId:$peerIdOrMsgId';
+    return _chatTranslatedMessages[key] ?? _translatedMessages[key];
+  }
+
+  VideoViewerState _videoViewerState = const VideoViewerState.inactive();
+  VideoViewerState get videoViewerState => _videoViewerState;
+
+  AudioPlayerState _audioPlayerState = const AudioPlayerState.stopped();
+  AudioPlayerState get audioPlayerState => _audioPlayerState;
+
+  int _readInboxMaxId = 0;
+  int get readInboxMaxId => _readInboxMaxId;
+
+  final Map<String, List<PollVoterItem>> _pollVoters =
+      <String, List<PollVoterItem>>{};
+  List<PollVoterItem> pollVotersFor(int msgId, String optionHex) =>
+      _pollVoters['$msgId:$optionHex'] ?? const <PollVoterItem>[];
+
+  bool _inlineBotAppending = false;
+  InlineBotResultsState _inlineBotResults =
+      const InlineBotResultsState.empty();
+  InlineBotResultsState get inlineBotResults => _inlineBotResults;
+
+  FolderInviteInfo? _folderInviteInfo;
+  FolderInviteInfo? get folderInviteInfo => _folderInviteInfo;
+  int _exportedFolderLinkSeq = 0;
+  int _folderLinkJoinSeq = 0;
+
+  List<SavedSublistItem> _savedSublists = const <SavedSublistItem>[];
+  List<SavedSublistItem> get savedSublists => _savedSublists;
+
+  bool _archiveAndMute = false;
+  bool get archiveAndMute => _archiveAndMute;
 
   AyuStats _ayuStats = const AyuStats.empty();
   AyuStats get ayuStats => _ayuStats;
@@ -693,6 +745,7 @@ class ChatStore extends ChangeNotifier {
           _archiveUnmutedCount = 0;
           _dialogs = const <DialogItem>[];
           _messages = const <ChatMessage>[];
+          _readInboxMaxId = 0;
           _hasMoreOlder = false;
           _hasMoreNewer = false;
           _replyKeyboard = const <List<String>>[];
@@ -703,6 +756,20 @@ class ChatStore extends ChangeNotifier {
           _replyingTo = null;
           _editingMessage = null;
           _voicePlayback = null;
+          _videoViewerState = const VideoViewerState.inactive();
+          videoViewerStateNotifier.value = _videoViewerState;
+          _audioPlayerState = const AudioPlayerState.stopped();
+          audioPlayerStateNotifier.value = _audioPlayerState;
+          _readInboxMaxId = 0;
+          _pollVoters.clear();
+          _inlineBotAppending = false;
+          _inlineBotResults = const InlineBotResultsState.empty();
+          _chatTranslationEnabled.clear();
+          _chatTranslatedMessages.clear();
+          _folderInviteInfo = null;
+          folderLinkJoinResultNotifier.value = null;
+          _savedSublists = const <SavedSublistItem>[];
+          _archiveAndMute = false;
           _peerOnline.clear();
           _peerOnlineText.clear();
           _peerTyping.clear();
@@ -801,6 +868,7 @@ class ChatStore extends ChangeNotifier {
           _activeTopicTitle = '';
           _activeTopicColorId = 0;
           _messages = const <ChatMessage>[];
+          _readInboxMaxId = 0;
           _hasMoreOlder = false;
           _hasMoreNewer = false;
           _replyKeyboard = const <List<String>>[];
@@ -833,6 +901,7 @@ class ChatStore extends ChangeNotifier {
             parseUint64Id(event.payload['draftReplyId']);
         _draftPendingForActiveThread = false;
         _draftSyncSeq++;
+        _readInboxMaxId = parseUint64Id(event.payload['readInboxMaxId']);
         _hasMoreOlder = event.payload['hasMoreOlder'] as bool? ?? false;
         _hasMoreNewer = event.payload['hasMoreNewer'] as bool? ?? false;
         final rawRk = event.payload['replyKeyboard'] as List<dynamic>? ?? const [];
@@ -1629,6 +1698,238 @@ class ChatStore extends ChangeNotifier {
         }
         notifyListeners();
         break;
+      case 'video_viewer_state':
+        _videoViewerState = VideoViewerState.fromJson(event.payload);
+        if (!_videoViewerState.active || _videoViewerState.stopped) {
+          _decodingStreamFrames.remove('vview');
+          final stale = _streamFrames.remove('vview');
+          if (stale != null) {
+            _deferImageDispose(stale);
+            _streamImageNotifiers['vview']?.value++;
+          }
+        }
+        videoViewerStateNotifier.value = _videoViewerState;
+        notifyListeners();
+        break;
+      case 'player_state':
+      case 'voice_state':
+        final payload = event.kind == 'voice_state' &&
+                !event.payload.containsKey('isVoice')
+            ? <String, dynamic>{...event.payload, 'isVoice': true}
+            : event.payload;
+        _audioPlayerState = AudioPlayerState.fromJson(payload);
+        final activeVnoteKey = (_audioPlayerState.active &&
+                !_audioPlayerState.stopped &&
+                _audioPlayerState.type == 'video_note')
+            ? 'vnote:${_audioPlayerState.peerId}:${_audioPlayerState.msgId}'
+            : null;
+        final staleVnoteKeys = _streamFrames.keys
+            .where((k) => k.startsWith('vnote:') && k != activeVnoteKey)
+            .toList(growable: false);
+        for (final k in staleVnoteKeys) {
+          _decodingStreamFrames.remove(k);
+          final stale = _streamFrames.remove(k);
+          _deferImageDispose(stale);
+          _streamImageNotifiers[k]?.value++;
+        }
+        audioPlayerStateNotifier.value = _audioPlayerState;
+        notifyListeners();
+        break;
+      case 'transcribe_update':
+        final peerId = parseUint64Id(event.payload['peerId']);
+        final msgId = parseUint64Id(event.payload['msgId']);
+        final text = event.payload['text'] as String? ?? '';
+        final pending = event.payload['pending'] as bool? ?? false;
+        final err = event.payload['error'] as String? ?? '';
+        if (err.isNotEmpty) {
+          showToast(err);
+        }
+        if (peerId != 0 && msgId != 0) {
+          var updated = false;
+          _messages = _messages.map((m) {
+            if (m.peerId == peerId && m.msgId == msgId) {
+              updated = true;
+              return m.copyWith(
+                transcribedText:
+                    text.isNotEmpty || !pending ? text : m.transcribedText,
+                transcribePending: err.isNotEmpty ? false : pending,
+              );
+            }
+            return m;
+          }).toList(growable: false);
+          if (updated) {
+            _notifyMessages();
+          }
+        }
+        break;
+      case 'poll_voters':
+        final msgId = parseUint64Id(event.payload['msgId']);
+        final optionHex = event.payload['optionHex'] as String? ?? '';
+        final rawVoters = event.payload['voters'] as List<dynamic>? ?? const [];
+        if (msgId != 0) {
+          _pollVoters['$msgId:$optionHex'] = rawVoters
+              .whereType<Map<String, dynamic>>()
+              .map(PollVoterItem.fromJson)
+              .toList(growable: false);
+          _notifyMessages();
+        }
+        break;
+      case 'inline_bot_results':
+        final wasAppending = _inlineBotAppending;
+        _inlineBotAppending = false;
+        final incoming = InlineBotResultsState.fromJson(event.payload);
+        if (wasAppending &&
+            incoming.error.isEmpty &&
+            incoming.peerId == _inlineBotResults.peerId &&
+            incoming.botUsername == _inlineBotResults.botUsername &&
+            incoming.query == _inlineBotResults.query &&
+            _inlineBotResults.results.isNotEmpty) {
+          final seen = _inlineBotResults.results.map((r) => r.id).toSet();
+          final merged = <InlineBotResultItem>[
+            ..._inlineBotResults.results,
+            ...incoming.results.where((r) => r.id.isEmpty || !seen.contains(r.id)),
+          ];
+          _inlineBotResults = InlineBotResultsState(
+            peerId: incoming.peerId,
+            botId: incoming.botId,
+            queryId: incoming.queryId,
+            botUsername: incoming.botUsername,
+            query: incoming.query,
+            nextOffset: incoming.nextOffset,
+            isGallery: incoming.isGallery,
+            switchPmText: incoming.switchPmText,
+            switchPmParam: incoming.switchPmParam,
+            results: merged,
+            loading: false,
+            error: incoming.error,
+          );
+        } else {
+          _inlineBotResults = incoming;
+        }
+        if (_inlineBotResults.error.isNotEmpty) {
+          showToast(_inlineBotResults.error);
+        }
+        _notifyComposer();
+        notifyListeners();
+        break;
+      case 'chat_translation_state':
+        final peerId = parseUint64Id(event.payload['peerId']);
+        final enabled = event.payload['enabled'] as bool? ?? false;
+        final err = event.payload['error'] as String? ?? '';
+        if (err.isNotEmpty) {
+          showToast(err);
+        }
+        if (peerId != 0) {
+          _chatTranslationEnabled[peerId] = enabled;
+          if (!enabled) {
+            final prefix = '$peerId:';
+            _chatTranslatedMessages.removeWhere((k, _) => k.startsWith(prefix));
+          }
+        }
+        if (enabled && peerId != 0) {
+          final rawMap = event.payload['translations'];
+          if (rawMap is Map<String, dynamic>) {
+            rawMap.forEach((k, v) {
+              final msgId = parseUint64Id(k);
+              final txt = v?.toString() ?? '';
+              if (msgId != 0 && txt.isNotEmpty) {
+                _chatTranslatedMessages['$peerId:$msgId'] = txt;
+              }
+            });
+          } else if (rawMap is List<dynamic>) {
+            for (final item in rawMap.whereType<Map<String, dynamic>>()) {
+              final msgId = parseUint64Id(item['msgId']);
+              final txt = item['text'] as String? ?? '';
+              if (msgId != 0 && txt.isNotEmpty) {
+                _chatTranslatedMessages['$peerId:$msgId'] = txt;
+              }
+            }
+          }
+        }
+        _notifyMessages();
+        break;
+      case 'paid_media_unlocked':
+        final ok = event.payload['ok'] as bool? ?? false;
+        final peerId = parseUint64Id(event.payload['peerId']);
+        final msgId = parseUint64Id(event.payload['msgId']);
+        final err = event.payload['error'] as String? ?? '';
+        if (!ok) {
+          if (err.isNotEmpty) {
+            showToast(err);
+          }
+        } else if (peerId != 0 && msgId != 0) {
+          var updated = false;
+          _messages = _messages.map((m) {
+            if (m.peerId == peerId && m.msgId == msgId && m.paidMedia != null) {
+              updated = true;
+              return m.copyWith(
+                paidMedia: m.paidMedia!.copyWith(unlocked: true),
+              );
+            }
+            return m;
+          }).toList(growable: false);
+          if (updated) {
+            _notifyMessages();
+          }
+        }
+        break;
+      case 'exported_folder_link':
+      case 'folder_link_exported':
+        final filterId = (event.payload['filterId'] as num?)?.toInt() ?? 0;
+        final link = event.payload['link'] as String? ??
+            event.payload['url'] as String? ??
+            '';
+        final err = event.payload['error'] as String? ?? '';
+        _exportedFolderLinkSeq++;
+        exportedFolderLinkNotifier.value = (
+          filterId: filterId,
+          link: link,
+          error: err,
+          seq: _exportedFolderLinkSeq,
+        );
+        if (err.isNotEmpty) {
+          showToast(err);
+        }
+        notifyListeners();
+        break;
+      case 'folder_invite_info':
+      case 'folder_link_info':
+        _folderInviteInfo = FolderInviteInfo.fromJson(event.payload);
+        if (_folderInviteInfo!.error.isNotEmpty) {
+          showToast(_folderInviteInfo!.error);
+        }
+        notifyListeners();
+        break;
+      case 'folder_link_joined':
+        final slug = event.payload['slug'] as String? ?? '';
+        final ok = event.payload['ok'] as bool? ?? false;
+        final err = event.payload['error'] as String? ?? '';
+        _folderLinkJoinSeq++;
+        folderLinkJoinResultNotifier.value = (
+          slug: slug,
+          ok: ok,
+          error: err,
+          seq: _folderLinkJoinSeq,
+        );
+        if (!ok && err.isNotEmpty) {
+          showToast(err);
+        }
+        notifyListeners();
+        break;
+      case 'saved_sublists':
+        final rawSublists = event.payload['sublists'] as List<dynamic>? ??
+            event.payload['items'] as List<dynamic>? ??
+            const [];
+        _savedSublists = rawSublists
+            .whereType<Map<String, dynamic>>()
+            .map(SavedSublistItem.fromJson)
+            .toList(growable: false);
+        _notifyDialogs();
+        break;
+      case 'privacy_settings':
+        _archiveAndMute = event.payload['archiveAndMute'] as bool? ?? false;
+        notifyListeners();
+        break;
     }
   }
 
@@ -1736,7 +2037,8 @@ class ChatStore extends ChangeNotifier {
       _storyMediaNotifiers[key]?.value++;
     } else if (event.key.startsWith('frame:')) {
       final key = event.key.substring(6);
-      if ((_streamRefCounts[key] ?? 0) <= 0 ||
+      final isPushStream = key == 'vview' || key.startsWith('vnote:');
+      if ((!isPushStream && (_streamRefCounts[key] ?? 0) <= 0) ||
           _decodingStreamFrames.contains(key) ||
           event.bytes.lengthInBytes <= 8) {
         return;
@@ -1760,7 +2062,8 @@ class ChatStore extends ChangeNotifier {
         ui.PixelFormat.rgba8888,
         (ui.Image img) {
           _decodingStreamFrames.remove(key);
-          if ((_streamRefCounts[key] ?? 0) <= 0) {
+          if (_disposed ||
+              (!isPushStream && (_streamRefCounts[key] ?? 0) <= 0)) {
             img.dispose();
             return;
           }
@@ -1844,6 +2147,9 @@ class ChatStore extends ChangeNotifier {
     openSearchQueryNotifier.dispose();
     botCallbackAlertNotifier.dispose();
     starGiftSendResultNotifier.dispose();
+    videoViewerStateNotifier.dispose();
+    audioPlayerStateNotifier.dispose();
+    exportedFolderLinkNotifier.dispose();
     _config.saveSync();
     _jsonSub?.cancel();
     _mediaSub?.cancel();

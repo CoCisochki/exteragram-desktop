@@ -20,6 +20,8 @@
 #include "api/api_send_progress.h"
 #include "api/api_sending.h"
 #include "api/api_text_entities.h"
+#include "api/api_todo_lists.h"
+#include "api/api_transcribes.h"
 #include "api/api_updates.h"
 #include "api/api_user_privacy.h"
 #include "apiwrap.h"
@@ -89,6 +91,7 @@
 #include "history/history_item_reply_markup.h"
 #include "history/history_item.h"
 #include "history/history_item_components.h"
+#include "inline_bots/inline_bot_result.h"
 #include "lang/lang_cloud_manager.h"
 #include "lang/lang_instance.h"
 #include "lottie/lottie_animation.h"
@@ -100,7 +103,11 @@
 #include "media/audio/media_audio.h"
 #include "media/audio/media_audio_capture.h"
 #include "media/audio/media_audio_capture_common.h"
+#include "media/media_common.h"
 #include "media/player/media_player_instance.h"
+#include "media/streaming/media_streaming_common.h"
+#include "media/streaming/media_streaming_instance.h"
+#include "media/streaming/media_streaming_player.h"
 #include "mtproto/facade.h"
 #include "mtproto/mtproto_config.h"
 #include "mtproto/mtp_instance.h"
@@ -595,6 +602,96 @@ public:
 			bool muted);
 	void EmitLanguagesList();
 
+	// Wave A methods.
+	void VideoViewerOpen(uint64_t peerIdRaw, int64_t msgId, uint64_t docIdRaw);
+	void VideoViewerControl(const std::string &action, double value);
+	void PlayerSetSpeed(double speed);
+	void PlayerNextPrev(int32_t delta);
+	void TranscribeVoice(uint64_t peerIdRaw, int64_t msgId);
+	void SendMediaAdvanced(
+			uint64_t peerIdRaw,
+			const std::string &pathsCsv,
+			const std::string &caption,
+			bool asDocument,
+			bool spoiler,
+			int32_t ttlSeconds,
+			bool hdPhoto,
+			bool silent,
+			int32_t scheduleDate,
+			int64_t replyToMsgId,
+			int64_t topicRootId);
+	void SendMessageEx(
+			uint64_t peerIdRaw,
+			const std::string &text,
+			int64_t replyToMsgId,
+			int64_t topicRootId,
+			const std::string &quoteText,
+			int32_t quoteOffset,
+			bool silent,
+			int32_t scheduleDate,
+			bool disableWebPreview,
+			bool invertMedia);
+	void ToggleTodoItem(
+			uint64_t peerIdRaw,
+			int64_t msgId,
+			int32_t todoId,
+			bool completed);
+	void LoadPollVoters(
+			uint64_t peerIdRaw,
+			int64_t msgId,
+			const std::string &optionHex);
+	void UnlockPaidMedia(uint64_t peerIdRaw, int64_t msgId);
+	void QueryInlineBot(
+			uint64_t peerIdRaw,
+			const std::string &botUsername,
+			const std::string &query,
+			const std::string &offset);
+	void SendInlineResult(
+			uint64_t peerIdRaw,
+			uint64_t botIdRaw,
+			uint64_t queryIdRaw,
+			const std::string &resultId,
+			int64_t replyToMsgId,
+			int64_t topicRootId);
+	void SearchChatMessagesEx(
+			uint64_t peerIdRaw,
+			const std::string &query,
+			uint64_t fromPeerIdRaw,
+			int32_t minDate,
+			int32_t maxDate);
+	void TranslateChat(
+			uint64_t peerIdRaw,
+			const std::string &toLang,
+			bool enabled);
+	void PinDialogInFolder(uint64_t peerIdRaw, int32_t filterId, bool pinned);
+	void ReorderFolders(const std::string &idsCsv);
+	void ExportFolderLink(int32_t filterId, const std::string &title);
+	void CheckFolderLink(const std::string &slug);
+	void JoinFolderLink(const std::string &slug);
+	void LoadSavedSublists();
+	void SetArchiveAndMute(bool enabled);
+
+	void EnsurePlayerSubscribed();
+	void EnsureTranscribeSubscribed();
+	void EmitPlayerState(const Media::Player::TrackState &state);
+	void EmitTranscribeUpdate(
+			not_null<HistoryItem*> item,
+			const Api::Transcribes::Entry &entry);
+	void EmitVideoViewerState(
+			bool force = false,
+			const QString &error = QString());
+	void PumpVideoViewerFrame();
+	void SendInlineBotQuery(
+			uint64_t peerIdRaw,
+			not_null<UserData*> botUser,
+			const QString &botUsername,
+			const std::string &query,
+			const std::string &offset);
+	void EmitInlineBotEmpty(
+			uint64_t peerIdRaw,
+			const QString &botUsername,
+			const QString &error = QString());
+
 private:
 	bool _started = false;
 	bool _didFirstShow = false;
@@ -708,6 +805,28 @@ private:
 	bool _exportCancel = false;
 	uint64_t _exportGen = 0;
 	base::Timer _exportTimer;
+	size_t _dialogsLimit = 200;
+
+	std::unique_ptr<Media::Streaming::Instance> _videoViewer;
+	Media::Streaming::PlaybackOptions _videoViewerOptions;
+	rpl::lifetime _videoViewerLifetime;
+	uint64_t _videoViewerPeerId = 0;
+	int64_t _videoViewerMsgId = 0;
+	uint64_t _videoViewerDocId = 0;
+	QString _videoViewerFileName;
+	QString _videoViewerCaption;
+	QString _videoViewerLocalPath;
+	crl::time _videoViewerDocDurationMs = 0;
+	int _videoViewerDefaultW = 0;
+	int _videoViewerDefaultH = 0;
+	crl::time _videoViewerLastStateMs = 0;
+
+	rpl::lifetime _playerLifetime;
+	bool _playerSubscribed = false;
+	Main::Session *_transcribeSubscribedSession = nullptr;
+	rpl::lifetime _transcribeLifetime;
+	mtpRequestId _inlineBotReqId = 0;
+	std::vector<std::shared_ptr<InlineBots::Result>> _inlineBotResults;
 };
 
 CoreBridgeController *TryController();

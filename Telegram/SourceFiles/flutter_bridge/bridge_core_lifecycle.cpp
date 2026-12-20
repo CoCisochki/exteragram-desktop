@@ -286,6 +286,11 @@ bool CoreBridgeController::EnsureStarted() {
 		EmitAccountsList();
 	}, _domainLifetime);
 
+	Core::App().domain().unreadBadgeChanges(
+	) | rpl::on_next([this] {
+		EmitAccountsList();
+	}, _domainLifetime);
+
 	Core::App().calls().currentCallValue(
 	) | rpl::on_next([this](Calls::Call *call) {
 		BindActiveCall(call);
@@ -683,6 +688,28 @@ void CoreBridgeController::OnSessionChanged(Main::Session *session) {
 	_pendingSaveDownloads.clear();
 	_pendingSavePhotos.clear();
 	_autoCachePending.clear();
+	_videoViewerLifetime.destroy();
+	if (_videoViewer) {
+		_videoViewer->stop();
+		_videoViewer.reset();
+	}
+	_videoViewerPeerId = 0;
+	_videoViewerMsgId = 0;
+	_videoViewerDocId = 0;
+	_videoViewerFileName.clear();
+	_videoViewerCaption.clear();
+	_videoViewerLocalPath.clear();
+	_videoViewerDocDurationMs = 0;
+	_videoViewerDefaultW = 0;
+	_videoViewerDefaultH = 0;
+	_videoViewerLastStateMs = 0;
+	if (_session && _inlineBotReqId) {
+		_session->api().request(base::take(_inlineBotReqId)).cancel();
+	}
+	_inlineBotReqId = 0;
+	_inlineBotResults.clear();
+	_transcribeLifetime.destroy();
+	_transcribeSubscribedSession = nullptr;
 	_activeHistory = nullptr;
 	_commentReplies.reset();
 	_activePeerId = PeerId();
@@ -698,6 +725,7 @@ void CoreBridgeController::OnSessionChanged(Main::Session *session) {
 	_historyLimitAfter = 10;
 	_folderKind = 0;
 	_filterId = 0;
+	_dialogsLimit = 200;
 	_session = session;
 	FlutterBridge::AyuUpdateCurrentUserId(
 		_session ? _session->userId().bare : 0);
@@ -1065,6 +1093,7 @@ void CoreBridgeController::EmitAccountsList() {
 			o[u"colorIndex"_q] = static_cast<int>(self->colorIndex());
 			o[u"initials"_q] = PeerInitials(self->name());
 			o[u"hasAvatar"_q] = self->hasUserpic();
+			o[u"unreadCount"_q] = acc->session().data().unreadBadge();
 		} else {
 			o[u"userId"_q] = u"0"_q;
 			o[u"name"_q] = u"Pending account"_q;
@@ -1073,6 +1102,7 @@ void CoreBridgeController::EmitAccountsList() {
 			o[u"colorIndex"_q] = entry.index;
 			o[u"initials"_q] = u"?"_q;
 			o[u"hasAvatar"_q] = false;
+			o[u"unreadCount"_q] = 0;
 		}
 		arr.append(o);
 	}
@@ -1253,6 +1283,65 @@ void DispatchOpenNativeWallet() {
 	DispatchOnQtMain([] {
 		if (auto *c = TryController()) {
 			c->OpenNativeWallet();
+		}
+	});
+}
+
+void DispatchPinDialogInFolder(
+		uint64_t peerIdRaw,
+		int32_t filterId,
+		bool pinned) {
+	DispatchOnQtMain([peerIdRaw, filterId, pinned] {
+		if (auto *c = TryController()) {
+			c->PinDialogInFolder(peerIdRaw, filterId, pinned);
+		}
+	});
+}
+
+void DispatchReorderFolders(std::string idsCsv) {
+	DispatchOnQtMain([idsCsv = std::move(idsCsv)] {
+		if (auto *c = TryController()) {
+			c->ReorderFolders(idsCsv);
+		}
+	});
+}
+
+void DispatchExportFolderLink(int32_t filterId, std::string title) {
+	DispatchOnQtMain([filterId, title = std::move(title)] {
+		if (auto *c = TryController()) {
+			c->ExportFolderLink(filterId, title);
+		}
+	});
+}
+
+void DispatchCheckFolderLink(std::string slug) {
+	DispatchOnQtMain([slug = std::move(slug)] {
+		if (auto *c = TryController()) {
+			c->CheckFolderLink(slug);
+		}
+	});
+}
+
+void DispatchJoinFolderLink(std::string slug) {
+	DispatchOnQtMain([slug = std::move(slug)] {
+		if (auto *c = TryController()) {
+			c->JoinFolderLink(slug);
+		}
+	});
+}
+
+void DispatchLoadSavedSublists() {
+	DispatchOnQtMain([] {
+		if (auto *c = TryController()) {
+			c->LoadSavedSublists();
+		}
+	});
+}
+
+void DispatchSetArchiveAndMute(bool enabled) {
+	DispatchOnQtMain([enabled] {
+		if (auto *c = TryController()) {
+			c->SetArchiveAndMute(enabled);
 		}
 	});
 }

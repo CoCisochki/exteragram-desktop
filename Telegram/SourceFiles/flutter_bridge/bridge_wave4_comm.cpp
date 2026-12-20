@@ -1027,29 +1027,42 @@ void CoreBridgeController::SaveDraft(
 		}
 	}
 	const auto text = QString::fromStdString(textUtf8);
-	if (text.trimmed().isEmpty()) {
+	if (text.trimmed().isEmpty() && replyToMsgId <= 0) {
 		history->clearLocalDraft(rootId, PeerId());
 		history->clearCloudDraft(rootId, PeerId());
 	} else {
+		const auto *existing = history->localDraft(rootId, PeerId());
+		if (!existing || Data::DraftIsNull(existing)) {
+			existing = history->cloudDraft(rootId, PeerId());
+		}
 		FullReplyTo reply;
 		reply.topicRootId = rootId;
 		if (replyToMsgId > 0) {
 			reply.messageId = FullMsgId(peer->id, MsgId(replyToMsgId));
+			if (existing && existing->reply.messageId == reply.messageId) {
+				reply.quote = existing->reply.quote;
+				reply.quoteOffset = existing->reply.quoteOffset;
+				reply.storyId = existing->reply.storyId;
+				reply.todoItemId = existing->reply.todoItemId;
+				reply.pollOption = existing->reply.pollOption;
+				reply.richQuote = existing->reply.richQuote;
+			}
 		}
 		auto draft = std::make_unique<Data::Draft>(
 			TextWithTags{ text, TextWithTags::Tags() },
 			reply,
-			SuggestOptions(),
+			existing ? existing->suggest : SuggestOptions(),
 			MessageCursor{
 				static_cast<int>(text.size()),
 				static_cast<int>(text.size()),
 				static_cast<int>(text.size()),
 			},
-			Data::WebPageDraft());
+			existing ? existing->webpage : Data::WebPageDraft());
 		history->setLocalDraft(std::move(draft));
 	}
 	_session->local().writeDrafts(history);
 	_session->api().saveDraftToCloudDelayed(thread);
+	EmitFoldersAndDialogs();
 }
 
 // ---------------------------------------------------------------------------

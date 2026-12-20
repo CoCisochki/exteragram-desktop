@@ -52,6 +52,12 @@ class ComposerBar extends StatefulWidget {
     this.onEditLastMessage,
     this.suggestEmoji = true,
     this.stagedCustomEmojis = const <({int docId, String fallback})>[],
+    this.replyQuote = '',
+    this.onClearReplyQuote,
+    this.disableWebPreview = false,
+    this.onToggleDisableWebPreview,
+    this.invertMedia = false,
+    this.onToggleInvertMedia,
   });
 
   final ExteraPalette palette;
@@ -86,21 +92,49 @@ class ComposerBar extends StatefulWidget {
   final VoidCallback? onEditLastMessage;
   final bool suggestEmoji;
   final List<({int docId, String fallback})> stagedCustomEmojis;
+  final String replyQuote;
+  final VoidCallback? onClearReplyQuote;
+  final bool disableWebPreview;
+  final ValueChanged<bool>? onToggleDisableWebPreview;
+  final bool invertMedia;
+  final ValueChanged<bool>? onToggleInvertMedia;
 
   @override
   State<ComposerBar> createState() => _ComposerBarState();
 }
 
 class _ComposerBarState extends State<ComposerBar> {
+  static final RegExp _kInlineBotPattern =
+      RegExp(r'^@([a-zA-Z0-9_]{3,})\s+(.*)$', dotAll: true);
+
   bool _formattingBarOpen = false;
   bool _replyKeyboardExpanded = true;
   int _lastReplyKbPeerId = 0;
   int _autocompleteIndex = 0;
   String _dismissedAutocompleteSignature = '';
 
+  Timer? _slowmodeTimer;
+  int _slowmodeRemaining = 0;
+  int _lastSyncedSlowmodePeerId = 0;
+
+  Timer? _inlineDebounceTimer;
+  String _lastInlineQueryKey = '';
+  bool _inlinePopupActive = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_onControllerChangedForInline);
+    _syncSlowmodeFromPeerInfo(force: true);
+  }
+
   @override
   void didUpdateWidget(covariant ComposerBar oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_onControllerChangedForInline);
+      widget.controller.addListener(_onControllerChangedForInline);
+    }
     final nextPeerId =
         widget.peerInfo?.peerId ?? widget.store?.activePeerId ?? 0;
     if (nextPeerId != _lastReplyKbPeerId) {
@@ -108,7 +142,125 @@ class _ComposerBarState extends State<ComposerBar> {
       _replyKeyboardExpanded = true;
       _autocompleteIndex = 0;
       _dismissedAutocompleteSignature = '';
+      _lastInlineQueryKey = '';
+      _inlinePopupActive = false;
+      _inlineDebounceTimer?.cancel();
+      widget.store?.clearInlineBotResults();
     }
+    _syncSlowmodeFromPeerInfo(
+      force: nextPeerId != _lastSyncedSlowmodePeerId ||
+          oldWidget.peerInfo?.slowmodeSecondsLeft !=
+              widget.peerInfo?.slowmodeSecondsLeft,
+    );
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_onControllerChangedForInline);
+    _slowmodeTimer?.cancel();
+    _inlineDebounceTimer?.cancel();
+    super.dispose();
+  }
+
+  void _syncSlowmodeFromPeerInfo({bool force = false}) {
+    final info = widget.peerInfo;
+    final peerId = info?.peerId ?? widget.store?.activePeerId ?? 0;
+    if (peerId != _lastSyncedSlowmodePeerId) {
+      _lastSyncedSlowmodePeerId = peerId;
+      _slowmodeTimer?.cancel();
+      _slowmodeRemaining = info?.slowmodeSecondsLeft ?? 0;
+      if (_slowmodeRemaining > 0) {
+        _startSlowmodeTimer();
+      }
+      return;
+    }
+    if (force && info != null && info.slowmodeSecondsLeft > 0) {
+      if (info.slowmodeSecondsLeft > _slowmodeRemaining) {
+        _slowmodeRemaining = info.slowmodeSecondsLeft;
+        _startSlowmodeTimer();
+      }
+    }
+  }
+
+  void _startSlowmodeTimer([int? initialSeconds]) {
+    if (initialSeconds != null && initialSeconds > 0) {
+      _slowmodeRemaining = initialSeconds;
+    }
+    _slowmodeTimer?.cancel();
+    if (_slowmodeRemaining <= 0) {
+      return;
+    }
+    _slowmodeTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      if (_slowmodeRemaining <= 1) {
+        timer.cancel();
+        setState(() => _slowmodeRemaining = 0);
+      } else {
+        setState(() => _slowmodeRemaining--);
+      }
+    });
+  }
+
+  static String _formatSlowmode(int sec) {
+    final m = sec ~/ 60;
+    final s = sec % 60;
+    return '$m:${s.toString().padLeft(2, '0')}';
+  }
+
+  void _handleSend() {
+    if (_slowmodeRemaining > 0 && widget.editingMessage == null) {
+      widget.onToast?.call(
+        'Slowmode active (${_formatSlowmode(_slowmodeRemaining)})',
+      );
+      return;
+    }
+    widget.onSend();
+    final sm = widget.peerInfo?.slowmodeSeconds ?? 0;
+    if (sm > 0 && widget.editingMessage == null) {
+      setState(() => _slowmodeRemaining = sm);
+      _startSlowmodeTimer();
+    }
+  }
+
+  void _onControllerChangedForInline() {
+    final store = widget.store;
+    final peerId = widget.peerInfo?.peerId ?? store?.activePeerId ?? 0;
+    if (store == null || peerId == 0 || widget.editingMessage != null) {
+      if (_inlinePopupActive) {
+        _inlinePopupActive = false;
+        _lastInlineQueryKey = '';
+        _inlineDebounceTimer?.cancel();
+        store?.clearInlineBotResults();
+      }
+      return;
+    }
+    final text = widget.controller.text;
+    final match = _kInlineBotPattern.firstMatch(text);
+    if (match == null) {
+      if (_inlinePopupActive) {
+        _inlinePopupActive = false;
+        _lastInlineQueryKey = '';
+        _inlineDebounceTimer?.cancel();
+        store.clearInlineBotResults();
+      }
+      return;
+    }
+    final bot = match.group(1)!;
+    final query = match.group(2) ?? '';
+    final key = '$peerId:$bot:$query';
+    _inlinePopupActive = true;
+    if (key == _lastInlineQueryKey) {
+      return;
+    }
+    _lastInlineQueryKey = key;
+    _inlineDebounceTimer?.cancel();
+    _inlineDebounceTimer = Timer(const Duration(milliseconds: 320), () {
+      if (!mounted) return;
+      store.queryInlineBot(peerId, bot, query);
+    });
   }
 
   void _toggleReplyKeyboard() {
@@ -517,6 +669,20 @@ class _ComposerBarState extends State<ComposerBar> {
             selected: false,
             icon: 'info',
           ),
+        if (widget.onToggleDisableWebPreview != null)
+          (
+            value: 'toggle_web_preview',
+            label: 'Disable Link Preview',
+            selected: widget.disableWebPreview,
+            icon: 'link',
+          ),
+        if (widget.onToggleInvertMedia != null)
+          (
+            value: 'toggle_invert_media',
+            label: 'Media Above Text',
+            selected: widget.invertMedia,
+            icon: 'photo',
+          ),
         const (
           value: 'copy_draft',
           label: 'Copy Draft',
@@ -530,13 +696,13 @@ class _ComposerBarState extends State<ComposerBar> {
     }
     switch (choice) {
       case 'send':
-        widget.onSend();
+        _handleSend();
         break;
       case 'silent':
         if (widget.onSendSilent != null) {
           widget.onSendSilent!();
         } else {
-          widget.onSend();
+          _handleSend();
           widget.onToast?.call('Sent without sound');
         }
         break;
@@ -548,6 +714,12 @@ class _ComposerBarState extends State<ComposerBar> {
         break;
       case 'create_poll':
         widget.onCreatePoll?.call();
+        break;
+      case 'toggle_web_preview':
+        widget.onToggleDisableWebPreview?.call(!widget.disableWebPreview);
+        break;
+      case 'toggle_invert_media':
+        widget.onToggleInvertMedia?.call(!widget.invertMedia);
         break;
       case 'copy_draft':
         Clipboard.setData(ClipboardData(text: widget.controller.text));
@@ -577,7 +749,7 @@ class _ComposerBarState extends State<ComposerBar> {
       editingMessage: widget.editingMessage,
       onCancelReply: widget.onCancelReply,
       onCancelEdit: widget.onCancelEdit,
-      onSend: widget.onSend,
+      onSend: _handleSend,
       onPasteImage: widget.onPasteImage,
       onTyping: widget.onTyping,
       onFormatWrap: _applyWrapFormat,
@@ -760,6 +932,8 @@ class _ComposerBarState extends State<ComposerBar> {
         store: widget.store,
         message: widget.replyingTo!,
         replyThumb: widget.replyThumb,
+        replyQuote: widget.replyQuote,
+        onClearQuote: widget.onClearReplyQuote,
         floating: false,
         hasTopDivider: hasTopDivider,
         onCancel: widget.onCancelReply,
@@ -882,10 +1056,14 @@ class _ComposerBarState extends State<ComposerBar> {
                                   ),
                                   palette: p,
                                   icon: isEditing ? 'check' : 'send',
-                                  tooltip: isEditing
-                                      ? 'Save changes'
-                                      : 'Send (right-click for options)',
-                                  onTap: widget.onSend,
+                                  tooltip: (_slowmodeRemaining > 0 && !isEditing)
+                                      ? 'Slowmode ${_formatSlowmode(_slowmodeRemaining)}'
+                                      : (isEditing
+                                          ? 'Save changes'
+                                          : 'Send (right-click for options)'),
+                                  onTap: (_slowmodeRemaining > 0 && !isEditing)
+                                      ? null
+                                      : _handleSend,
                                   onSecondaryTapDown: hasText && !isEditing
                                       ? (d) => _openSendOptionsMenu(ctx, d)
                                       : null,
@@ -954,6 +1132,8 @@ class _ComposerBarState extends State<ComposerBar> {
                       store: widget.store,
                       message: widget.replyingTo!,
                       replyThumb: widget.replyThumb,
+                      replyQuote: widget.replyQuote,
+                      onClearQuote: widget.onClearReplyQuote,
                       floating: true,
                       onCancel: widget.onCancelReply,
                     ),
@@ -1082,10 +1262,14 @@ class _ComposerBarState extends State<ComposerBar> {
                                   ),
                                   accentColor: p.accent,
                                   icon: isEditing ? 'check' : 'send',
-                                  tooltip: isEditing
-                                      ? 'Save changes'
-                                      : 'Send (right-click for options)',
-                                  onTap: widget.onSend,
+                                  tooltip: (_slowmodeRemaining > 0 && !isEditing)
+                                      ? 'Slowmode ${_formatSlowmode(_slowmodeRemaining)}'
+                                      : (isEditing
+                                          ? 'Save changes'
+                                          : 'Send (right-click for options)'),
+                                  onTap: (_slowmodeRemaining > 0 && !isEditing)
+                                      ? null
+                                      : _handleSend,
                                   onSecondaryTapDown: hasText && !isEditing
                                       ? (d) => _openSendOptionsMenu(ctx, d)
                                       : null,
@@ -1143,6 +1327,8 @@ class _ComposerBarState extends State<ComposerBar> {
         store: widget.store,
         message: widget.replyingTo!,
         replyThumb: widget.replyThumb,
+        replyQuote: widget.replyQuote,
+        onClearQuote: widget.onClearReplyQuote,
         onCancel: widget.onCancelReply,
       );
     }
@@ -1297,11 +1483,18 @@ class _ComposerBarState extends State<ComposerBar> {
                                       palette: p,
                                       config: config,
                                       icon: isEditing ? 'check' : 'send',
-                                      tooltip: isEditing
-                                          ? 'Save changes'
-                                          : 'Send (right-click for options)',
-                                      accentTinted: true,
-                                      onTap: widget.onSend,
+                                      tooltip: (_slowmodeRemaining > 0 &&
+                                              !isEditing)
+                                          ? 'Slowmode ${_formatSlowmode(_slowmodeRemaining)}'
+                                          : (isEditing
+                                              ? 'Save changes'
+                                              : 'Send (right-click for options)'),
+                                      accentTinted:
+                                          !(_slowmodeRemaining > 0 && !isEditing),
+                                      onTap: (_slowmodeRemaining > 0 &&
+                                              !isEditing)
+                                          ? null
+                                          : _handleSend,
                                       onSecondaryTapDown: hasText && !isEditing
                                           ? (d) => _openSendOptionsMenu(ctx, d)
                                           : null,
@@ -1384,9 +1577,86 @@ class _ComposerBarState extends State<ComposerBar> {
           )
         : coreBar;
 
+    final hasModifiers = (_slowmodeRemaining > 0 && widget.editingMessage == null) ||
+        widget.disableWebPreview ||
+        widget.invertMedia;
+    final Widget withModifiers = hasModifiers
+        ? Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              _ComposerStatusStrip(
+                palette: p,
+                config: config,
+                slowmodeLabel: _slowmodeRemaining > 0
+                    ? 'Slowmode ${_formatSlowmode(_slowmodeRemaining)}'
+                    : '',
+                disableWebPreview: widget.disableWebPreview,
+                onClearWebPreview: widget.onToggleDisableWebPreview != null
+                    ? () => widget.onToggleDisableWebPreview!(false)
+                    : null,
+                invertMedia: widget.invertMedia,
+                onClearInvertMedia: widget.onToggleInvertMedia != null
+                    ? () => widget.onToggleInvertMedia!(false)
+                    : null,
+              ),
+              withReplyKb,
+            ],
+          )
+        : withReplyKb;
+
     return ValueListenableBuilder<TextEditingValue>(
       valueListenable: widget.controller,
       builder: (context, value, child) {
+        final store = widget.store;
+        final inlineMatch = _kInlineBotPattern.firstMatch(value.text);
+        if (store != null &&
+            inlineMatch != null &&
+            widget.editingMessage == null) {
+          final inlineState = store.inlineBotResults;
+          if (inlineState.loading ||
+              inlineState.results.isNotEmpty ||
+              inlineState.botUsername.isNotEmpty) {
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                _InlineBotPopup(
+                  palette: p,
+                  config: config,
+                  store: store,
+                  state: inlineState,
+                  onPick: (item) {
+                    final peerId = widget.peerInfo?.peerId ?? store.activePeerId;
+                    store.sendInlineResult(
+                      peerId,
+                      inlineState.botId,
+                      inlineState.queryId,
+                      item.id,
+                    );
+                    widget.controller.clear();
+                    widget.focusNode.requestFocus();
+                  },
+                  onLoadMore: inlineState.nextOffset.isNotEmpty
+                      ? () {
+                          final peerId =
+                              widget.peerInfo?.peerId ?? store.activePeerId;
+                          store.queryInlineBot(
+                            peerId,
+                            inlineState.botUsername,
+                            inlineState.query,
+                            offset: inlineState.nextOffset,
+                          );
+                        }
+                      : null,
+                  onClose: () => store.clearInlineBotResults(),
+                ),
+                child!,
+              ],
+            );
+          }
+        }
+
         final tok = _ComposerAutocompleteHelper.match(
           value.text,
           value.selection,
@@ -1437,7 +1707,7 @@ class _ComposerBarState extends State<ComposerBar> {
           ],
         );
       },
-      child: withReplyKb,
+      child: withModifiers,
     );
   }
 }
@@ -2083,6 +2353,8 @@ class _IntegratedReplyBanner extends StatelessWidget {
     required this.onCancel,
     this.store,
     this.replyThumb,
+    this.replyQuote = '',
+    this.onClearQuote,
   });
 
   final ExteraPalette palette;
@@ -2091,6 +2363,8 @@ class _IntegratedReplyBanner extends StatelessWidget {
   final ChatMessage message;
   final VoidCallback onCancel;
   final Uint8List? replyThumb;
+  final String replyQuote;
+  final VoidCallback? onClearQuote;
 
   @override
   Widget build(BuildContext context) {
@@ -2101,9 +2375,12 @@ class _IntegratedReplyBanner extends StatelessWidget {
         ? ExteraTokens.peerColor(msg.fromColorIndex)
         : p.accent;
     final authorName = msg.fromName.isNotEmpty ? msg.fromName : 'Message';
-    final snippet = msg.text.isNotEmpty
-        ? msg.text
-        : (msg.mediaLabel.isNotEmpty ? msg.mediaLabel : msg.mediaType);
+    final hasQuote = replyQuote.trim().isNotEmpty;
+    final snippet = hasQuote
+        ? replyQuote.trim()
+        : (msg.text.isNotEmpty
+            ? msg.text
+            : (msg.mediaLabel.isNotEmpty ? msg.mediaLabel : msg.mediaType));
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -2131,17 +2408,29 @@ class _IntegratedReplyBanner extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
-                    Text(
-                      'Reply to $authorName',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: authorColor,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        fontFamily: fontFamily,
-                        fontFamilyFallback: ExteraTypography.fallbackChain,
-                      ),
+                    Row(
+                      children: <Widget>[
+                        Flexible(
+                          child: Text(
+                            hasQuote
+                                ? 'Quote from $authorName'
+                                : 'Reply to $authorName',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: authorColor,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              fontFamily: fontFamily,
+                              fontFamilyFallback: ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                        ),
+                        if (hasQuote) ...<Widget>[
+                          const SizedBox(width: 5),
+                          SolarIcon('mini_quote', size: 11, color: authorColor),
+                        ],
+                      ],
                     ),
                     if (snippet.isNotEmpty)
                       Text(
@@ -2151,6 +2440,8 @@ class _IntegratedReplyBanner extends StatelessWidget {
                         style: TextStyle(
                           color: p.textSecondary,
                           fontSize: 12,
+                          fontStyle:
+                              hasQuote ? FontStyle.italic : FontStyle.normal,
                           fontFamily: fontFamily,
                           fontFamilyFallback: ExteraTypography.fallbackChain,
                         ),
@@ -2158,6 +2449,14 @@ class _IntegratedReplyBanner extends StatelessWidget {
                   ],
                 ),
               ),
+              if (hasQuote && onClearQuote != null) ...<Widget>[
+                const SizedBox(width: 4),
+                _BannerCloseButton(
+                  palette: p,
+                  tooltip: 'Clear quote',
+                  onTap: onClearQuote!,
+                ),
+              ],
               const SizedBox(width: 4),
               _BannerCloseButton(
                 palette: p,
@@ -2254,6 +2553,8 @@ class _ReplyDockStrip extends StatelessWidget {
     required this.onCancel,
     this.store,
     this.replyThumb,
+    this.replyQuote = '',
+    this.onClearQuote,
     this.hasTopDivider = true,
     this.floatingBorder,
   });
@@ -2265,6 +2566,8 @@ class _ReplyDockStrip extends StatelessWidget {
   final bool floating;
   final VoidCallback onCancel;
   final Uint8List? replyThumb;
+  final String replyQuote;
+  final VoidCallback? onClearQuote;
   final bool hasTopDivider;
   final Border? floatingBorder;
 
@@ -2277,9 +2580,12 @@ class _ReplyDockStrip extends StatelessWidget {
         ? ExteraTokens.peerColor(msg.fromColorIndex)
         : p.accent;
     final authorName = msg.fromName.isNotEmpty ? msg.fromName : 'Message';
-    final snippet = msg.text.isNotEmpty
-        ? msg.text
-        : (msg.mediaLabel.isNotEmpty ? msg.mediaLabel : msg.mediaType);
+    final hasQuote = replyQuote.trim().isNotEmpty;
+    final snippet = hasQuote
+        ? replyQuote.trim()
+        : (msg.text.isNotEmpty
+            ? msg.text
+            : (msg.mediaLabel.isNotEmpty ? msg.mediaLabel : msg.mediaType));
 
     final row = Row(
       children: <Widget>[
@@ -2302,17 +2608,29 @@ class _ReplyDockStrip extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              Text(
-                'Reply to $authorName',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: authorColor,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  fontFamily: fontFamily,
-                  fontFamilyFallback: ExteraTypography.fallbackChain,
-                ),
+              Row(
+                children: <Widget>[
+                  Flexible(
+                    child: Text(
+                      hasQuote
+                          ? 'Quote from $authorName'
+                          : 'Reply to $authorName',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: authorColor,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        fontFamily: fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                  ),
+                  if (hasQuote) ...<Widget>[
+                    const SizedBox(width: 5),
+                    SolarIcon('mini_quote', size: 11, color: authorColor),
+                  ],
+                ],
               ),
               if (snippet.isNotEmpty)
                 Text(
@@ -2322,6 +2640,7 @@ class _ReplyDockStrip extends StatelessWidget {
                   style: TextStyle(
                     color: p.textSecondary,
                     fontSize: 12,
+                    fontStyle: hasQuote ? FontStyle.italic : FontStyle.normal,
                     fontFamily: fontFamily,
                     fontFamilyFallback: ExteraTypography.fallbackChain,
                   ),
@@ -2329,6 +2648,14 @@ class _ReplyDockStrip extends StatelessWidget {
             ],
           ),
         ),
+        if (hasQuote && onClearQuote != null) ...<Widget>[
+          const SizedBox(width: 4),
+          _BannerCloseButton(
+            palette: p,
+            tooltip: 'Clear quote',
+            onTap: onClearQuote!,
+          ),
+        ],
         const SizedBox(width: 4),
         _BannerCloseButton(
           palette: p,
@@ -2531,7 +2858,7 @@ class _ClassicSendButton extends StatefulWidget {
   });
 
   final ExteraPalette palette;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
   final GestureTapDownCallback? onSecondaryTapDown;
   final String icon;
   final String tooltip;
@@ -2546,10 +2873,11 @@ class _ClassicSendButtonState extends State<_ClassicSendButton> {
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
+    final enabled = widget.onTap != null;
     return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
+      cursor: enabled ? SystemMouseCursors.click : MouseCursor.defer,
+      onEnter: enabled ? (_) => setState(() => _hovered = true) : null,
+      onExit: enabled ? (_) => setState(() => _hovered = false) : null,
       child: Tooltip(
         message: widget.tooltip,
         child: GestureDetector(
@@ -2562,14 +2890,14 @@ class _ClassicSendButtonState extends State<_ClassicSendButton> {
             width: 34,
             height: 34,
             decoration: BoxDecoration(
-              color: _hovered ? p.accentSoft : Colors.transparent,
+              color: enabled && _hovered ? p.accentSoft : Colors.transparent,
               shape: BoxShape.circle,
             ),
             alignment: Alignment.center,
             child: SolarIcon(
               widget.icon,
               size: 20,
-              color: p.accent,
+              color: enabled ? p.accent : p.textMuted.withValues(alpha: 0.45),
             ),
           ),
         ),
@@ -2659,7 +2987,7 @@ class _FloatingSendCircle extends StatefulWidget {
   });
 
   final Color accentColor;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
   final GestureTapDownCallback? onSecondaryTapDown;
   final String icon;
   final String tooltip;
@@ -2673,10 +3001,16 @@ class _FloatingSendCircleState extends State<_FloatingSendCircle> {
 
   @override
   Widget build(BuildContext context) {
+    final enabled = widget.onTap != null;
+    final bg = enabled
+        ? (_hovered
+            ? Color.lerp(widget.accentColor, Colors.white, 0.12)!
+            : widget.accentColor)
+        : widget.accentColor.withValues(alpha: 0.42);
     return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
+      cursor: enabled ? SystemMouseCursors.click : MouseCursor.defer,
+      onEnter: enabled ? (_) => setState(() => _hovered = true) : null,
+      onExit: enabled ? (_) => setState(() => _hovered = false) : null,
       child: Tooltip(
         message: widget.tooltip,
         child: GestureDetector(
@@ -2684,7 +3018,7 @@ class _FloatingSendCircleState extends State<_FloatingSendCircle> {
           onTap: widget.onTap,
           onSecondaryTapDown: widget.onSecondaryTapDown,
           child: AnimatedScale(
-            scale: _hovered ? 1.06 : 1.0,
+            scale: enabled && _hovered ? 1.06 : 1.0,
             duration: const Duration(milliseconds: 140),
             curve: Curves.easeOutCubic,
             child: AnimatedContainer(
@@ -2693,16 +3027,14 @@ class _FloatingSendCircleState extends State<_FloatingSendCircle> {
               width: 44,
               height: 44,
               decoration: BoxDecoration(
-                color: _hovered
-                    ? Color.lerp(widget.accentColor, Colors.white, 0.12)!
-                    : widget.accentColor,
+                color: bg,
                 shape: BoxShape.circle,
               ),
               alignment: Alignment.center,
               child: SolarIcon(
                 widget.icon,
                 size: 19,
-                color: Colors.white,
+                color: Colors.white.withValues(alpha: enabled ? 1.0 : 0.65),
               ),
             ),
           ),
@@ -3868,6 +4200,588 @@ class _ComposerMenuRowState extends State<_ComposerMenuRow> {
                   ),
                 ),
               ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ComposerStatusStrip extends StatelessWidget {
+  const _ComposerStatusStrip({
+    required this.palette,
+    required this.config,
+    required this.slowmodeLabel,
+    required this.disableWebPreview,
+    this.onClearWebPreview,
+    required this.invertMedia,
+    this.onClearInvertMedia,
+  });
+
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final String slowmodeLabel;
+  final bool disableWebPreview;
+  final VoidCallback? onClearWebPreview;
+  final bool invertMedia;
+  final VoidCallback? onClearInvertMedia;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final surfaceStyle = config.glassSurfaceStyle == GlassSurfaceStyle.solid
+        ? GlassSurfaceStyle.frosted
+        : config.glassSurfaceStyle;
+    final outlineStyle = config.glassOutlineStyle == GlassOutlineStyle.hidden
+        ? GlassOutlineStyle.glare
+        : config.glassOutlineStyle;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+      child: Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        children: <Widget>[
+          if (slowmodeLabel.isNotEmpty)
+            GlassSurface(
+              palette: p,
+              baseColor: p.elevatedBg,
+              surfaceStyle: surfaceStyle,
+              outlineStyle: outlineStyle,
+              borderRadius: BorderRadius.circular(999),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  SolarIcon('history', size: 12.5, color: p.danger),
+                  const SizedBox(width: 5),
+                  Text(
+                    slowmodeLabel,
+                    style: TextStyle(
+                      color: p.danger,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      fontFeatures: const <FontFeature>[
+                        FontFeature.tabularFigures(),
+                      ],
+                      fontFamily: fontFamily,
+                      fontFamilyFallback: ExteraTypography.fallbackChain,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          if (disableWebPreview)
+            _StatusModifierChip(
+              palette: p,
+              surfaceStyle: surfaceStyle,
+              outlineStyle: outlineStyle,
+              fontFamily: fontFamily,
+              icon: 'link',
+              label: 'No link preview',
+              onClear: onClearWebPreview,
+            ),
+          if (invertMedia)
+            _StatusModifierChip(
+              palette: p,
+              surfaceStyle: surfaceStyle,
+              outlineStyle: outlineStyle,
+              fontFamily: fontFamily,
+              icon: 'photo',
+              label: 'Media above text',
+              onClear: onClearInvertMedia,
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _StatusModifierChip extends StatelessWidget {
+  const _StatusModifierChip({
+    required this.palette,
+    required this.surfaceStyle,
+    required this.outlineStyle,
+    required this.fontFamily,
+    required this.icon,
+    required this.label,
+    this.onClear,
+  });
+
+  final ExteraPalette palette;
+  final GlassSurfaceStyle surfaceStyle;
+  final GlassOutlineStyle outlineStyle;
+  final String? fontFamily;
+  final String icon;
+  final String label;
+  final VoidCallback? onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    return MouseRegion(
+      cursor: onClear != null ? SystemMouseCursors.click : MouseCursor.defer,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onClear,
+        child: GlassSurface(
+          palette: p,
+          baseColor: p.elevatedBg,
+          surfaceStyle: surfaceStyle,
+          outlineStyle: outlineStyle,
+          borderRadius: BorderRadius.circular(999),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              SolarIcon(icon, size: 12.5, color: p.accent),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                style: TextStyle(
+                  color: p.textPrimary,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w500,
+                  fontFamily: fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+              if (onClear != null) ...<Widget>[
+                const SizedBox(width: 5),
+                SolarIcon('close', size: 11, color: p.textSecondary),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _InlineBotPopup extends StatelessWidget {
+  const _InlineBotPopup({
+    required this.palette,
+    required this.config,
+    required this.store,
+    required this.state,
+    required this.onPick,
+    this.onLoadMore,
+    required this.onClose,
+  });
+
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final ChatStore store;
+  final InlineBotResultsState state;
+  final ValueChanged<InlineBotResultItem> onPick;
+  final VoidCallback? onLoadMore;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final surfaceStyle = config.glassSurfaceStyle == GlassSurfaceStyle.solid
+        ? GlassSurfaceStyle.frosted
+        : config.glassSurfaceStyle;
+    final outlineStyle = config.glassOutlineStyle == GlassOutlineStyle.hidden
+        ? GlassOutlineStyle.glare
+        : config.glassOutlineStyle;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: 280),
+        child: GlassSurface(
+          palette: p,
+          baseColor: p.elevatedBg,
+          surfaceStyle: surfaceStyle,
+          outlineStyle: outlineStyle,
+          borderRadius: BorderRadius.circular(18),
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+          shadows: <BoxShadow>[
+            BoxShadow(
+              color: p.isDark
+                  ? const Color(0x42000000)
+                  : const Color(0x1E000000),
+              blurRadius: 18,
+              offset: const Offset(0, 6),
+            ),
+          ],
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Row(
+                children: <Widget>[
+                  SolarIcon('bot', size: 15, color: p.accent),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      state.botUsername.isNotEmpty
+                          ? '@${state.botUsername}'
+                          : 'Inline Bot',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: p.textPrimary,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        fontFamily: fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                  ),
+                  if (state.loading) ...<Widget>[
+                    ExteraM3Loader(
+                      color: p.accent,
+                      size: 14,
+                      enabled: config.newLoadingStyle,
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: onClose,
+                      child: Padding(
+                        padding: const EdgeInsets.all(4),
+                        child: SolarIcon(
+                          'close',
+                          size: 14,
+                          color: p.textSecondary,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (state.switchPmText.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 6),
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () {
+                    if (state.botId != 0) {
+                      store.openChat(state.botId);
+                    }
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: p.accentSoft,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      state.switchPmText,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: p.accent,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        fontFamily: fontFamily,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 6),
+              if (state.results.isEmpty && !state.loading)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  child: Text(
+                    'No results',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: p.textSecondary,
+                      fontSize: 12.5,
+                      fontFamily: fontFamily,
+                    ),
+                  ),
+                )
+              else if (state.isGallery)
+                Flexible(
+                  child: GridView.builder(
+                    shrinkWrap: true,
+                    gridDelegate:
+                        const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 4,
+                      mainAxisSpacing: 6,
+                      crossAxisSpacing: 6,
+                      childAspectRatio: 1.0,
+                    ),
+                    itemCount: state.results.length,
+                    itemBuilder: (context, idx) {
+                      final item = state.results[idx];
+                      return _InlineGalleryTile(
+                        palette: p,
+                        store: store,
+                        item: item,
+                        fontFamily: fontFamily,
+                        onTap: () => onPick(item),
+                      );
+                    },
+                  ),
+                )
+              else
+                Flexible(
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: state.results.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 4),
+                    itemBuilder: (context, idx) {
+                      final item = state.results[idx];
+                      return _InlineListRow(
+                        palette: p,
+                        store: store,
+                        item: item,
+                        fontFamily: fontFamily,
+                        onTap: () => onPick(item),
+                      );
+                    },
+                  ),
+                ),
+              if (onLoadMore != null && !state.loading) ...<Widget>[
+                const SizedBox(height: 6),
+                MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: onLoadMore,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(vertical: 5),
+                      decoration: BoxDecoration(
+                        color: p.searchBg.withValues(alpha: 0.6),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      alignment: Alignment.center,
+                      child: Text(
+                        'Load more',
+                        style: TextStyle(
+                          color: p.accent,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          fontFamily: fontFamily,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _InlineGalleryTile extends StatefulWidget {
+  const _InlineGalleryTile({
+    required this.palette,
+    required this.store,
+    required this.item,
+    required this.fontFamily,
+    required this.onTap,
+  });
+
+  final ExteraPalette palette;
+  final ChatStore store;
+  final InlineBotResultItem item;
+  final String? fontFamily;
+  final VoidCallback onTap;
+
+  @override
+  State<_InlineGalleryTile> createState() => _InlineGalleryTileState();
+}
+
+class _InlineGalleryTileState extends State<_InlineGalleryTile> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final item = widget.item;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(10),
+          child: Container(
+            decoration: BoxDecoration(
+              color: p.searchBg.withValues(alpha: 0.7),
+              border: Border.all(
+                color: _hovered ? p.accent : Colors.transparent,
+                width: 1.5,
+              ),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: item.docId != 0
+                ? ValueListenableBuilder<int>(
+                    valueListenable:
+                        widget.store.docThumbByIdNotifier(item.docId),
+                    builder: (context, _, __) {
+                      final bytes = widget.store.docThumbById(item.docId);
+                      if (bytes != null) {
+                        return Image.memory(
+                          bytes,
+                          fit: BoxFit.cover,
+                          gaplessPlayback: true,
+                        );
+                      }
+                      return Center(
+                        child: SolarIcon(
+                          item.type == 'gif' ? 'gif' : 'photo',
+                          size: 20,
+                          color: p.textSecondary,
+                        ),
+                      );
+                    },
+                  )
+                : Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(6),
+                      child: Text(
+                        item.title.isNotEmpty ? item.title : item.type,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: p.textPrimary,
+                          fontSize: 11,
+                          fontFamily: widget.fontFamily,
+                        ),
+                      ),
+                    ),
+                  ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _InlineListRow extends StatefulWidget {
+  const _InlineListRow({
+    required this.palette,
+    required this.store,
+    required this.item,
+    required this.fontFamily,
+    required this.onTap,
+  });
+
+  final ExteraPalette palette;
+  final ChatStore store;
+  final InlineBotResultItem item;
+  final String? fontFamily;
+  final VoidCallback onTap;
+
+  @override
+  State<_InlineListRow> createState() => _InlineListRowState();
+}
+
+class _InlineListRowState extends State<_InlineListRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final item = widget.item;
+    final title = item.title.isNotEmpty
+        ? item.title
+        : (item.sendText.isNotEmpty ? item.sendText : item.type);
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          decoration: BoxDecoration(
+            color: _hovered ? p.hoverRow : Colors.transparent,
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Row(
+            children: <Widget>[
+              if (item.docId != 0) ...<Widget>[
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: SizedBox(
+                    width: 40,
+                    height: 40,
+                    child: ValueListenableBuilder<int>(
+                      valueListenable:
+                          widget.store.docThumbByIdNotifier(item.docId),
+                      builder: (context, _, __) {
+                        final bytes = widget.store.docThumbById(item.docId);
+                        if (bytes != null) {
+                          return Image.memory(
+                            bytes,
+                            fit: BoxFit.cover,
+                            gaplessPlayback: true,
+                          );
+                        }
+                        return ColoredBox(
+                          color: p.accentSoft,
+                          child: Center(
+                            child: SolarIcon(
+                              'photo',
+                              size: 16,
+                              color: p.accent,
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+              ],
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: p.textPrimary,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        fontFamily: widget.fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                    if (item.description.isNotEmpty)
+                      Text(
+                        item.description,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: p.textSecondary,
+                          fontSize: 11.8,
+                          fontFamily: widget.fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
             ],
           ),
         ),

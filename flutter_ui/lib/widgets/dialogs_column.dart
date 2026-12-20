@@ -200,11 +200,11 @@ class _DialogsColumnState extends State<DialogsColumn> {
   }
 
   void _onScroll() {
-    if (!_scrollController.hasClients) {
+    if (!_scrollController.hasClients || widget.store.dialogSearch.isNotEmpty) {
       return;
     }
     final pos = _scrollController.position;
-    if (pos.pixels >= pos.maxScrollExtent - 280) {
+    if (pos.pixels >= pos.maxScrollExtent - 300) {
       final now = DateTime.now();
       if (now.difference(_lastLoadMoreAt).inMilliseconds >= 400) {
         _lastLoadMoreAt = now;
@@ -1622,7 +1622,7 @@ class _DialogRowState extends State<_DialogRow> {
     final c = widget.config;
     final ff = widget.fontFamily;
     final idStr = _formatPeerIdForCopy(d.peerId, c.showIdMode);
-    final isArchived = store.activeFolderKind == 1;
+    final isArchived = d.isArchived;
     final leaveLabel = d.peerKind == 'channel'
         ? 'Leave Channel'
         : (d.peerKind == 'group' ? 'Leave Group' : 'Delete Chat');
@@ -1655,7 +1655,14 @@ class _DialogRowState extends State<_DialogRow> {
         _DialogMenuAction(
           icon: d.isPinned ? 'unpin' : 'pin',
           label: d.isPinned ? 'Unpin' : 'Pin',
-          onTap: () => store.pinDialog(d.peerId, !d.isPinned),
+          onTap: () {
+            if (store.activeFolderKind == 2 && store.activeFilterId != 0) {
+              store.pinDialogInFolder(
+                  d.peerId, store.activeFilterId, !d.isPinned);
+            } else {
+              store.pinDialog(d.peerId, !d.isPinned);
+            }
+          },
         ),
         _DialogMenuAction(
           icon: 'archive',
@@ -1764,6 +1771,15 @@ class _DialogRowState extends State<_DialogRow> {
 
     final previewMaxLines = c.useThreeLinesLayout ? 2 : 1;
     final hasSender = d.lastSenderName.isNotEmpty;
+    final rawDraft = d.draftText.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final draftSnippet = rawDraft.isEmpty
+        ? ''
+        : (c.ayuStreamerMode
+            ? widget.store.redactForStreamer(
+                rawDraft,
+                fallback: 'Draft hidden',
+              )
+            : rawDraft);
     final previewText = c.ayuStreamerMode
         ? widget.store.redactForStreamer(
             d.lastPreview,
@@ -1772,6 +1788,31 @@ class _DialogRowState extends State<_DialogRow> {
         : d.lastPreview;
 
     Widget buildStaticPreview() {
+      if (draftSnippet.isNotEmpty) {
+        return Text.rich(
+          TextSpan(
+            children: <InlineSpan>[
+              TextSpan(
+                text: 'Draft: ',
+                style: TextStyle(
+                  color: selectedSolid ? Colors.white : p.danger,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              TextSpan(text: draftSnippet),
+            ],
+          ),
+          maxLines: previewMaxLines,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: previewColor,
+            fontSize: 13.2,
+            height: 1.26,
+            fontFamily: widget.fontFamily,
+            fontFamilyFallback: ExteraTypography.fallbackChain,
+          ),
+        );
+      }
       if (hasSender && c.senderMiniAvatars) {
         return Row(
           crossAxisAlignment: CrossAxisAlignment.start,

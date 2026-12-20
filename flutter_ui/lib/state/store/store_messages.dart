@@ -240,7 +240,10 @@ extension ChatStoreMessages on ChatStore {
   }
 
   void clearTranslation(int peerId, int msgId) {
-    if (_translatedMessages.remove('$peerId:$msgId') != null) {
+    final key = '$peerId:$msgId';
+    final removedSingle = _translatedMessages.remove(key) != null;
+    final removedChat = _chatTranslatedMessages.remove(key) != null;
+    if (removedSingle || removedChat) {
       _notify();
     }
   }
@@ -368,5 +371,211 @@ extension ChatStoreMessages on ChatStore {
       _replyingTo = null;
       _notify();
     }
+  }
+
+  void sendMediaAdvanced(
+    int peerId,
+    String pathsCsv, {
+    String caption = '',
+    bool asDocument = false,
+    bool spoiler = false,
+    int ttlSeconds = 0,
+    bool hdPhoto = false,
+    bool silent = false,
+    int scheduleDate = 0,
+    int replyToMsgId = 0,
+    int topicRootId = 0,
+  }) {
+    final trimmed = pathsCsv.trim();
+    if (peerId == 0 || trimmed.isEmpty) {
+      return;
+    }
+    final resolvedReply =
+        replyToMsgId != 0 ? replyToMsgId : (_replyingTo?.msgId ?? 0);
+    final resolvedTopic =
+        topicRootId != 0 ? topicRootId : _activeTopicRootId;
+    bridge.sendMediaAdvanced(
+      peerId,
+      trimmed,
+      caption: caption,
+      asDocument: asDocument,
+      spoiler: spoiler,
+      ttlSeconds: ttlSeconds,
+      hdPhoto: hdPhoto,
+      silent: silent,
+      scheduleDate: scheduleDate,
+      replyToMsgId: resolvedReply,
+      topicRootId: resolvedTopic,
+    );
+    if (_replyingTo != null) {
+      _replyingTo = null;
+      _notify();
+    }
+  }
+
+  void sendMessageEx(
+    int peerId,
+    String text, {
+    int replyToMsgId = 0,
+    int topicRootId = 0,
+    String quoteText = '',
+    int quoteOffset = 0,
+    bool silent = false,
+    int scheduleDate = 0,
+    bool disableWebPagePreview = false,
+    bool invertMedia = false,
+  }) {
+    if (peerId == 0) {
+      return;
+    }
+    final resolvedReply =
+        replyToMsgId != 0 ? replyToMsgId : (_replyingTo?.msgId ?? 0);
+    final resolvedTopic =
+        topicRootId != 0 ? topicRootId : _activeTopicRootId;
+    bridge.sendMessageEx(
+      peerId,
+      text,
+      replyToMsgId: resolvedReply,
+      topicRootId: resolvedTopic,
+      quoteText: quoteText,
+      quoteOffset: quoteOffset,
+      silent: silent,
+      scheduleDate: scheduleDate,
+      disableWebPagePreview: disableWebPagePreview,
+      invertMedia: invertMedia,
+    );
+    if (_replyingTo != null) {
+      _replyingTo = null;
+      _notify();
+    }
+  }
+
+  void toggleTodoItem(int peerId, int msgId, int todoId, bool completed) {
+    if (peerId == 0 || msgId == 0) {
+      return;
+    }
+    var updated = false;
+    _messages = _messages.map((m) {
+      if (m.peerId == peerId && m.msgId == msgId && m.todoList != null) {
+        updated = true;
+        return m.copyWith(
+          todoList: m.todoList!.withItemCompleted(todoId, completed),
+        );
+      }
+      return m;
+    }).toList(growable: false);
+    if (updated) {
+      _notifyMessages();
+    }
+    bridge.toggleTodoItem(peerId, msgId, todoId, completed);
+  }
+
+  void loadPollVoters(int peerId, int msgId, String optionHex) {
+    if (peerId == 0 || msgId == 0) {
+      return;
+    }
+    bridge.loadPollVoters(peerId, msgId, optionHex);
+  }
+
+  void unlockPaidMedia(int peerId, int msgId) {
+    if (peerId == 0 || msgId == 0) {
+      return;
+    }
+    bridge.unlockPaidMedia(peerId, msgId);
+  }
+
+  void queryInlineBot(
+    int peerId,
+    String botUsername,
+    String query, {
+    String offset = '',
+  }) {
+    final bot = botUsername.trim();
+    if (peerId == 0 || bot.isEmpty) {
+      return;
+    }
+    _inlineBotAppending = offset.isNotEmpty;
+    _inlineBotResults = InlineBotResultsState(
+      peerId: peerId,
+      botId: _inlineBotResults.botId,
+      queryId: _inlineBotResults.queryId,
+      botUsername: bot,
+      query: query,
+      nextOffset: offset,
+      results: offset.isEmpty ? const <InlineBotResultItem>[] : _inlineBotResults.results,
+      loading: true,
+    );
+    _notifyComposer();
+    bridge.queryInlineBot(peerId, bot, query, offset);
+  }
+
+  void clearInlineBotResults() {
+    if (_inlineBotResults.results.isEmpty &&
+        !_inlineBotResults.loading &&
+        _inlineBotResults.botUsername.isEmpty) {
+      return;
+    }
+    _inlineBotAppending = false;
+    _inlineBotResults = const InlineBotResultsState.empty();
+    _notifyComposer();
+  }
+
+  void sendInlineResult(
+    int peerId,
+    int botId,
+    int queryId,
+    String resultId, {
+    int? replyToMsgId,
+    int? topicRootId,
+  }) {
+    if (peerId == 0 || botId == 0 || queryId == 0 || resultId.isEmpty) {
+      return;
+    }
+    final resolvedReply = replyToMsgId ?? (_replyingTo?.msgId ?? 0);
+    final resolvedTopic = topicRootId ?? _activeTopicRootId;
+    bridge.sendInlineResult(
+      peerId,
+      botId,
+      queryId,
+      resultId,
+      resolvedReply,
+      resolvedTopic,
+    );
+    _inlineBotAppending = false;
+    _inlineBotResults = const InlineBotResultsState.empty();
+    if (_replyingTo != null) {
+      _replyingTo = null;
+    }
+    _notify();
+  }
+
+  void searchChatMessagesEx(
+    int peerId,
+    String query, {
+    int fromPeerId = 0,
+    int minDate = 0,
+    int maxDate = 0,
+  }) {
+    if (peerId == 0) {
+      return;
+    }
+    _inChatSearchQuery = query;
+    bridge.searchChatMessagesEx(
+      peerId,
+      query.trim(),
+      fromPeerId,
+      minDate,
+      maxDate,
+    );
+    _notify();
+  }
+
+  void translateChat(int peerId, String toLang, bool enabled) {
+    if (peerId == 0) {
+      return;
+    }
+    _chatTranslationEnabled[peerId] = enabled;
+    bridge.translateChat(peerId, toLang, enabled);
+    _notifyMessages();
   }
 }

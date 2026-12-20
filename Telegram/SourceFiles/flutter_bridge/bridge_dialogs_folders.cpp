@@ -1,6 +1,9 @@
 #include "flutter_bridge/bridge_controller.h"
 
+#include "api/api_chat_filters.h"
 #include "data/data_birthday.h"
+#include "data/data_saved_messages.h"
+#include "data/data_saved_sublist.h"
 #include "ui/filter_icons.h"
 
 namespace FlutterBridge::detail {
@@ -94,11 +97,81 @@ QString FilterEmojiFromIconInput(const QString &icon) {
 	return icon;
 }
 
+QString NormalizeFolderLinkSlug(const std::string &slugUtf8) {
+	auto slug = QString::fromStdString(slugUtf8).trimmed();
+	const auto idx = slug.indexOf(u"/addlist/"_q, 0, Qt::CaseInsensitive);
+	if (idx >= 0) {
+		slug = slug.mid(idx + 9);
+	}
+	if (const auto qIdx = slug.indexOf(QLatin1Char('?')); qIdx >= 0) {
+		slug = slug.left(qIdx);
+	}
+	if (const auto sIdx = slug.indexOf(QLatin1Char('/')); sIdx >= 0) {
+		slug = slug.left(sIdx);
+	}
+	return slug.trimmed();
+}
+
+bool CanShareHistoryInFolderLink(not_null<History*> history) {
+	const auto peer = history->peer;
+	if (peer->isUser()) {
+		return false;
+	} else if (const auto chat = peer->asChat()) {
+		return chat->canHaveInviteLink();
+	} else if (const auto channel = peer->asChannel()) {
+		return channel->canHaveInviteLink()
+			|| (channel->hasUsername() && !channel->requestToJoin());
+	}
+	return false;
+}
+
+struct CachedFolderLink {
+	uint64_t selfUserId = 0;
+	FilterId filterId = 0;
+	bool alreadyJoined = false;
+	std::vector<PeerId> peerIds;
+};
+
+std::unordered_map<std::string, CachedFolderLink> gPendingFolderLinks;
+std::weak_ptr<bool> gSavedSublistsSubToken;
+
+void EmitSavedSublists(not_null<Main::Session*> session) {
+	auto &saved = session->data().savedMessages();
+	QJsonArray arr;
+	for (const auto &row : saved.chatsList()->indexed()->all()) {
+		auto *sublist = row->sublist();
+		if (!sublist) {
+			continue;
+		}
+		const auto peer = sublist->sublistPeer();
+		QJsonObject o;
+		o[u"peerId"_q] = QString::number(peer->id.value);
+		o[u"title"_q] = peer->name();
+		if (auto *last = sublist->lastMessage()) {
+			o[u"lastPreview"_q] = last->notificationText().text.left(140);
+			o[u"lastDate"_q] = static_cast<qint64>(last->date());
+		} else {
+			o[u"lastPreview"_q] = QString();
+			o[u"lastDate"_q] = static_cast<qint64>(
+				sublist->adjustedChatListTimeId());
+		}
+		o[u"colorIndex"_q] = static_cast<int>(peer->colorIndex());
+		o[u"initials"_q] = PeerInitials(peer->name());
+		o[u"hasAvatar"_q] = peer->hasUserpic();
+		arr.append(o);
+	}
+	QJsonObject out;
+	out[u"sublists"_q] = arr;
+	out[u"supported"_q] = saved.supported();
+	PostJsonEvent("saved_sublists", ToUtf8Json(out));
+}
+
 } // namespace
 
 void CoreBridgeController::SelectFolder(int32_t folderKind, int32_t filterId) {
 	_folderKind = folderKind;
 	_filterId = filterId;
+	_dialogsLimit = 200;
 	EmitFoldersAndDialogs();
 }
 
@@ -106,11 +179,13 @@ void CoreBridgeController::LoadMoreDialogs() {
 	if (!_session) {
 		return;
 	}
+	_dialogsLimit += 150;
 	Data::Folder *folder = nullptr;
 	if (_folderKind == 1) {
 		folder = _session->data().folderLoaded(Data::Folder::kId);
 	}
 	_session->api().requestDialogs(folder);
+	EmitFoldersAndDialogs();
 }
 
 void CoreBridgeController::SetDialogSearch(const std::string &queryUtf8) {
@@ -339,10 +414,19 @@ void CoreBridgeController::SaveFolder(const std::string &jsonUtf8) {
 			| Flag::Bots;
 	}
 
+	if (o.contains(u"colorIndex"_q)) {
+		const auto ci = o.value(u"colorIndex"_q).toInt(-1);
+		if (ci >= 0 && ci <= 255) {
+			colorIndex = static_cast<uint8>(ci);
+		} else {
+			colorIndex = std::nullopt;
+		}
+	}
+
 	Data::ChatFilterTitle title;
 	title.text = TextWithEntities{ titleStr, {} };
 	title.isStatic = false;
-	const Data::ChatFilter filter(
+	const auto filter = Data::ChatFilter(
 		filterId,
 		title,
 		iconEmoji,
@@ -350,7 +434,7 @@ void CoreBridgeController::SaveFolder(const std::string &jsonUtf8) {
 		flags,
 		std::move(always),
 		std::move(pinned),
-		std::move(never));
+		std::move(never)).withColorIndex(colorIndex);
 	filters.set(filter);
 
 	const auto alive = _aliveToken;
@@ -644,6 +728,9 @@ void CoreBridgeController::EmitFoldersAndDialogs() {
 			fObj[u"filterId"_q] = static_cast<int>(fid);
 			fObj[u"title"_q] = title;
 			fObj[u"icon"_q] = FilterIconKey(filter);
+			fObj[u"colorIndex"_q] = filter.colorIndex()
+				? static_cast<int>(*filter.colorIndex())
+				: -1;
 			appendUnread(fObj, filterList->unreadState());
 			foldersArray.append(fObj);
 		}
@@ -654,7 +741,7 @@ void CoreBridgeController::EmitFoldersAndDialogs() {
 			const auto activeFilterId = (_folderKind == 2)
 				? FilterId(_filterId)
 				: FilterId(0);
-			int emitted = 0;
+			size_t emitted = 0;
 			for (const auto &row : list->indexed()->all()) {
 				History *h = row->history();
 				if (!h) {
@@ -686,7 +773,15 @@ void CoreBridgeController::EmitFoldersAndDialogs() {
 				dObj[u"initials"_q] = PeerInitials(title);
 				dObj[u"hasAvatar"_q] = peer->hasUserpic();
 				dObj[u"isPinned"_q] = row->entry()->isPinnedDialog(activeFilterId);
+				dObj[u"isArchived"_q] = (h->folder() != nullptr);
 				dObj[u"isMuted"_q] = _session->data().notifySettings().isMuted(peer);
+				const auto *draft = h->localDraft(MsgId(), PeerId());
+				if (!draft || Data::DraftIsNull(draft)) {
+					draft = h->cloudDraft(MsgId(), PeerId());
+				}
+				dObj[u"draftText"_q] = (draft && !Data::DraftIsNull(draft))
+					? draft->textWithTags.text
+					: QString();
 				const auto unread = h->chatListUnreadState();
 				dObj[u"unreadCount"_q] = unread.messages + (unread.marks > 0 && unread.messages == 0 ? 1 : 0);
 				dObj[u"unreadMentions"_q] = unread.mentions;
@@ -719,7 +814,7 @@ void CoreBridgeController::EmitFoldersAndDialogs() {
 				}
 
 				dialogsArray.append(dObj);
-				if (++emitted >= kMaxDialogsEmit) {
+				if (++emitted >= _dialogsLimit) {
 					break;
 				}
 			}
@@ -811,6 +906,8 @@ QJsonObject CoreBridgeController::BuildPeerInfoObject(
 	const auto *peerHistory = _session->data().historyLoaded(peer->id);
 	obj[u"isArchived"_q] = (peerHistory && peerHistory->folder() != nullptr);
 	obj[u"canJoin"_q] = (channel != nullptr && !channel->amIn());
+	obj[u"slowmodeSeconds"_q] = channel ? channel->slowmodeSeconds() : 0;
+	obj[u"slowmodeSecondsLeft"_q] = peer->slowmodeSecondsLeft();
 	const auto emojiStatus = peer->emojiStatusId();
 	const auto emojiStatusDocId = emojiStatus.collectible
 		? emojiStatus.collectible->documentId
@@ -982,6 +1079,9 @@ void CoreBridgeController::EmitFoldersDetail() {
 		o[u"title"_q] = f.titleText().text;
 		o[u"icon"_q] = FilterIconKey(f);
 		o[u"iconEmoji"_q] = f.iconEmoji();
+		o[u"colorIndex"_q] = f.colorIndex()
+			? static_cast<int>(*f.colorIndex())
+			: -1;
 		o[u"contacts"_q] = static_cast<bool>(flags & Flag::Contacts);
 		o[u"nonContacts"_q] = static_cast<bool>(flags & Flag::NonContacts);
 		o[u"groups"_q] = static_cast<bool>(flags & Flag::Groups);
@@ -1290,6 +1390,434 @@ void CoreBridgeController::ResolveUsername(const std::string &usernameUtf8) {
 		out[u"error"_q] = error.type();
 		PostJsonEvent("wave5_action_result", ToUtf8Json(out));
 	}).send();
+}
+
+void CoreBridgeController::PinDialogInFolder(
+		uint64_t peerIdRaw,
+		int32_t filterId,
+		bool pinned) {
+	if (!_session || peerIdRaw == 0) {
+		return;
+	}
+	if (filterId == 0) {
+		PinDialog(static_cast<int64_t>(peerIdRaw), pinned);
+		return;
+	}
+	const auto peerId = PeerId(peerIdRaw);
+	const auto history = _session->data().history(peerId);
+	if (!history->folderKnown()) {
+		return;
+	}
+	const auto fid = static_cast<FilterId>(filterId);
+	if (!ranges::contains(
+			_session->data().chatsFilters().list(),
+			fid,
+			&Data::ChatFilter::id)) {
+		return;
+	}
+	_session->data().setChatPinned(history, fid, pinned);
+	Api::SaveNewFilterPinned(_session, fid);
+	EmitFoldersAndDialogs();
+}
+
+void CoreBridgeController::ReorderFolders(const std::string &idsCsv) {
+	if (!_session) {
+		return;
+	}
+	auto &filters = _session->data().chatsFilters();
+	const auto &current = filters.list();
+	if (current.empty()) {
+		return;
+	}
+	std::vector<FilterId> parsed;
+	const auto parts = QString::fromStdString(idsCsv).split(
+		QLatin1Char(','),
+		Qt::SkipEmptyParts);
+	for (const auto &part : parts) {
+		bool ok = false;
+		const auto id = static_cast<FilterId>(part.trimmed().toInt(&ok));
+		if (!ok) {
+			continue;
+		}
+		if (ranges::contains(current, id, &Data::ChatFilter::id)
+				&& !ranges::contains(parsed, id)) {
+			parsed.push_back(id);
+		}
+	}
+	std::vector<FilterId> order;
+	order.reserve(current.size());
+	const bool hasZero = ranges::contains(
+		current,
+		FilterId(0),
+		&Data::ChatFilter::id);
+	if (hasZero && !ranges::contains(parsed, FilterId(0))) {
+		order.push_back(FilterId(0));
+	}
+	for (const auto id : parsed) {
+		order.push_back(id);
+	}
+	for (const auto &f : current) {
+		if (!ranges::contains(order, f.id())) {
+			order.push_back(f.id());
+		}
+	}
+	filters.saveOrder(order);
+	EmitFoldersAndDialogs();
+	EmitFoldersDetail();
+}
+
+void CoreBridgeController::ExportFolderLink(
+		int32_t filterId,
+		const std::string &title) {
+	if (!_session) {
+		return;
+	}
+	const auto emitError = [&](const QString &err) {
+		QJsonObject out;
+		out[u"filterId"_q] = filterId;
+		out[u"url"_q] = QString();
+		out[u"error"_q] = err;
+		PostJsonEvent("folder_link_exported", ToUtf8Json(out));
+	};
+	const auto fid = static_cast<FilterId>(filterId);
+	const auto &list = _session->data().chatsFilters().list();
+	const auto it = ranges::find(list, fid, &Data::ChatFilter::id);
+	if (fid <= 0 || it == end(list)) {
+		emitError(u"FILTER_NOT_FOUND"_q);
+		return;
+	}
+	if (!it->chosenChatsOnly()) {
+		emitError(u"FILTER_NOT_SHAREABLE"_q);
+		return;
+	}
+	QVector<MTPInputPeer> mtpPeers;
+	std::unordered_set<uint64> seen;
+	const auto appendHistory = [&](not_null<History*> h) {
+		if (!CanShareHistoryInFolderLink(h)) {
+			return;
+		}
+		if (seen.insert(h->peer->id.value).second) {
+			mtpPeers.push_back(MTPInputPeer(h->peer->input()));
+		}
+	};
+	for (const auto &h : it->pinned()) {
+		appendHistory(h);
+	}
+	for (const auto &h : it->always()) {
+		appendHistory(h);
+	}
+	if (mtpPeers.isEmpty()) {
+		emitError(u"NO_SHAREABLE_CHATS"_q);
+		return;
+	}
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+	_session->api().request(MTPchatlists_ExportChatlistInvite(
+		MTP_inputChatlistDialogFilter(MTP_int(filterId)),
+		MTP_string(QString::fromStdString(title).trimmed()),
+		MTP_vector<MTPInputPeer>(std::move(mtpPeers))
+	)).done([this, alive, capturedSession, filterId, fid](
+			const MTPchatlists_ExportedChatlistInvite &result) {
+		if (!*alive || _session != capturedSession || !_session) {
+			return;
+		}
+		const auto &data = result.data();
+		_session->data().chatsFilters().apply(MTP_updateDialogFilter(
+			MTP_flags(MTPDupdateDialogFilter::Flag::f_filter),
+			MTP_int(fid),
+			data.vfilter()));
+		const auto link = _session->data().chatsFilters().add(
+			fid,
+			data.vinvite());
+		QJsonObject out;
+		out[u"filterId"_q] = filterId;
+		out[u"url"_q] = link.url;
+		out[u"title"_q] = link.title;
+		out[u"error"_q] = QString();
+		PostJsonEvent("folder_link_exported", ToUtf8Json(out));
+		EmitFoldersDetail();
+	}).fail([this, alive, filterId](const MTP::Error &error) {
+		if (!*alive) {
+			return;
+		}
+		QJsonObject out;
+		out[u"filterId"_q] = filterId;
+		out[u"url"_q] = QString();
+		out[u"error"_q] = error.type();
+		PostJsonEvent("folder_link_exported", ToUtf8Json(out));
+	}).send();
+}
+
+void CoreBridgeController::CheckFolderLink(const std::string &slug) {
+	if (!_session) {
+		return;
+	}
+	const auto slugQ = NormalizeFolderLinkSlug(slug);
+	if (slugQ.isEmpty()) {
+		QJsonObject out;
+		out[u"slug"_q] = slugQ;
+		out[u"title"_q] = QString();
+		out[u"alreadyJoined"_q] = false;
+		out[u"peers"_q] = QJsonArray();
+		out[u"error"_q] = u"INVITE_SLUG_INVALID"_q;
+		PostJsonEvent("folder_link_info", ToUtf8Json(out));
+		return;
+	}
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+	const auto selfUserId = _session->userId().bare;
+	_session->api().request(MTPchatlists_CheckChatlistInvite(
+		MTP_string(slugQ)
+	)).done([this, alive, capturedSession, slugQ, selfUserId](
+			const MTPchatlists_ChatlistInvite &result) {
+		if (!*alive || _session != capturedSession || !_session) {
+			return;
+		}
+		auto &owner = _session->data();
+		result.match([&](const auto &data) {
+			owner.processUsers(data.vusers());
+			owner.processChats(data.vchats());
+		});
+		QString title;
+		QString iconEmoji;
+		FilterId filterId = 0;
+		bool alreadyJoined = false;
+		QJsonArray peersArr;
+		std::vector<PeerId> joinPeerIds;
+
+		const auto appendPeer = [&](const MTPPeer &mtpPeer, bool added) {
+			const auto pid = peerFromMTP(mtpPeer);
+			if (!pid) {
+				return;
+			}
+			const auto peer = owner.peer(pid);
+			if (!added) {
+				joinPeerIds.push_back(pid);
+			}
+			QJsonObject p;
+			p[u"peerId"_q] = QString::number(peer->id.value);
+			p[u"title"_q] = peer->name();
+			p[u"username"_q] = peer->username();
+			p[u"peerKind"_q] = PeerKindString(peer);
+			p[u"colorIndex"_q] = static_cast<int>(peer->colorIndex());
+			p[u"initials"_q] = PeerInitials(peer->name());
+			p[u"hasAvatar"_q] = peer->hasUserpic();
+			p[u"alreadyAdded"_q] = added;
+			peersArr.append(p);
+		};
+
+		result.match([&](const MTPDchatlists_chatlistInvite &data) {
+			title = Api::ParseTextWithEntities(_session, data.vtitle()).text;
+			iconEmoji = data.vemoticon().value_or_empty();
+			for (const auto &p : data.vpeers().v) {
+				appendPeer(p, false);
+			}
+		}, [&](const MTPDchatlists_chatlistInviteAlready &data) {
+			alreadyJoined = true;
+			filterId = data.vfilter_id().v;
+			for (const auto &f : owner.chatsFilters().list()) {
+				if (f.id() == filterId) {
+					title = f.titleText().text;
+					iconEmoji = f.iconEmoji();
+					break;
+				}
+			}
+			for (const auto &p : data.vmissing_peers().v) {
+				appendPeer(p, false);
+			}
+			for (const auto &p : data.valready_peers().v) {
+				appendPeer(p, true);
+			}
+		});
+
+		gPendingFolderLinks[slugQ.toStdString()] = CachedFolderLink{
+			.selfUserId = selfUserId,
+			.filterId = filterId,
+			.alreadyJoined = alreadyJoined,
+			.peerIds = std::move(joinPeerIds),
+		};
+
+		QJsonObject out;
+		out[u"slug"_q] = slugQ;
+		out[u"title"_q] = title;
+		out[u"iconEmoji"_q] = iconEmoji;
+		out[u"alreadyJoined"_q] = alreadyJoined;
+		out[u"filterId"_q] = static_cast<int>(filterId);
+		out[u"peers"_q] = peersArr;
+		out[u"error"_q] = QString();
+		PostJsonEvent("folder_link_info", ToUtf8Json(out));
+	}).fail([this, alive, slugQ](const MTP::Error &error) {
+		if (!*alive) {
+			return;
+		}
+		QJsonObject out;
+		out[u"slug"_q] = slugQ;
+		out[u"title"_q] = QString();
+		out[u"alreadyJoined"_q] = false;
+		out[u"peers"_q] = QJsonArray();
+		out[u"error"_q] = error.type();
+		PostJsonEvent("folder_link_info", ToUtf8Json(out));
+	}).send();
+}
+
+void CoreBridgeController::JoinFolderLink(const std::string &slug) {
+	if (!_session) {
+		return;
+	}
+	const auto slugQ = NormalizeFolderLinkSlug(slug);
+	const auto emitJoined = [&](bool ok, const QString &err) {
+		QJsonObject out;
+		out[u"slug"_q] = slugQ;
+		out[u"ok"_q] = ok;
+		out[u"error"_q] = err;
+		PostJsonEvent("folder_link_joined", ToUtf8Json(out));
+	};
+	if (slugQ.isEmpty()) {
+		emitJoined(false, u"INVITE_SLUG_INVALID"_q);
+		return;
+	}
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+	const auto selfUserId = _session->userId().bare;
+
+	const auto executeJoin = [this, alive, capturedSession, slugQ](
+			FilterId filterId,
+			bool alreadyJoined,
+			const std::vector<PeerId> &peerIds) {
+		if (!*alive || _session != capturedSession || !_session) {
+			return;
+		}
+		QVector<MTPInputPeer> inputs;
+		inputs.reserve(static_cast<int>(peerIds.size()));
+		for (const auto pid : peerIds) {
+			if (auto *peer = _session->data().peerLoaded(pid)) {
+				inputs.push_back(MTPInputPeer(peer->input()));
+			}
+		}
+		if (inputs.isEmpty()) {
+			QJsonObject out;
+			out[u"slug"_q] = slugQ;
+			out[u"ok"_q] = alreadyJoined;
+			out[u"error"_q] = alreadyJoined ? QString() : u"PEERS_EMPTY"_q;
+			PostJsonEvent("folder_link_joined", ToUtf8Json(out));
+			return;
+		}
+		const auto onDone = [this, alive, capturedSession, slugQ](
+				const MTPUpdates &result) {
+			if (!*alive || _session != capturedSession || !_session) {
+				return;
+			}
+			_session->api().applyUpdates(result);
+			_session->data().chatsFilters().reload();
+			EmitFoldersAndDialogs();
+			EmitFoldersDetail();
+			QJsonObject out;
+			out[u"slug"_q] = slugQ;
+			out[u"ok"_q] = true;
+			out[u"error"_q] = QString();
+			PostJsonEvent("folder_link_joined", ToUtf8Json(out));
+		};
+		const auto onFail = [this, alive, slugQ](const MTP::Error &error) {
+			if (!*alive) {
+				return;
+			}
+			QJsonObject out;
+			out[u"slug"_q] = slugQ;
+			out[u"ok"_q] = false;
+			out[u"error"_q] = error.type();
+			PostJsonEvent("folder_link_joined", ToUtf8Json(out));
+		};
+		if (alreadyJoined && filterId > 0) {
+			_session->api().request(MTPchatlists_JoinChatlistUpdates(
+				MTP_inputChatlistDialogFilter(MTP_int(filterId)),
+				MTP_vector<MTPInputPeer>(std::move(inputs))
+			)).done(onDone).fail(onFail).send();
+		} else {
+			_session->api().request(MTPchatlists_JoinChatlistInvite(
+				MTP_string(slugQ),
+				MTP_vector<MTPInputPeer>(std::move(inputs))
+			)).done(onDone).fail(onFail).send();
+		}
+	};
+
+	const auto cachedIt = gPendingFolderLinks.find(slugQ.toStdString());
+	if (cachedIt != gPendingFolderLinks.end()
+			&& cachedIt->second.selfUserId == selfUserId
+			&& (!cachedIt->second.peerIds.empty()
+				|| cachedIt->second.alreadyJoined)) {
+		const auto cached = cachedIt->second;
+		gPendingFolderLinks.erase(cachedIt);
+		executeJoin(cached.filterId, cached.alreadyJoined, cached.peerIds);
+		return;
+	}
+
+	_session->api().request(MTPchatlists_CheckChatlistInvite(
+		MTP_string(slugQ)
+	)).done([this, alive, capturedSession, slugQ, executeJoin](
+			const MTPchatlists_ChatlistInvite &result) {
+		if (!*alive || _session != capturedSession || !_session) {
+			return;
+		}
+		auto &owner = _session->data();
+		result.match([&](const auto &data) {
+			owner.processUsers(data.vusers());
+			owner.processChats(data.vchats());
+		});
+		FilterId filterId = 0;
+		bool alreadyJoined = false;
+		std::vector<PeerId> peerIds;
+		result.match([&](const MTPDchatlists_chatlistInvite &data) {
+			for (const auto &p : data.vpeers().v) {
+				if (const auto pid = peerFromMTP(p)) {
+					peerIds.push_back(pid);
+				}
+			}
+		}, [&](const MTPDchatlists_chatlistInviteAlready &data) {
+			alreadyJoined = true;
+			filterId = data.vfilter_id().v;
+			for (const auto &p : data.vmissing_peers().v) {
+				if (const auto pid = peerFromMTP(p)) {
+					peerIds.push_back(pid);
+				}
+			}
+		});
+		executeJoin(filterId, alreadyJoined, peerIds);
+	}).fail([this, alive, slugQ](const MTP::Error &error) {
+		if (!*alive) {
+			return;
+		}
+		QJsonObject out;
+		out[u"slug"_q] = slugQ;
+		out[u"ok"_q] = false;
+		out[u"error"_q] = error.type();
+		PostJsonEvent("folder_link_joined", ToUtf8Json(out));
+	}).send();
+}
+
+void CoreBridgeController::LoadSavedSublists() {
+	if (!_session) {
+		return;
+	}
+	auto &saved = _session->data().savedMessages();
+	if (gSavedSublistsSubToken.expired()) {
+		auto token = std::make_shared<bool>(true);
+		gSavedSublistsSubToken = token;
+		const auto alive = _aliveToken;
+		auto *capturedSession = _session;
+		saved.chatsListChanges(
+		) | rpl::on_next([this, alive, capturedSession, token] {
+			Q_UNUSED(token);
+			if (!*alive || _session != capturedSession || !_session) {
+				return;
+			}
+			EmitSavedSublists(_session);
+		}, _sessionLifetime);
+	}
+	saved.preloadSublists();
+	if (!saved.chatsList()->loaded()) {
+		saved.loadMore();
+	}
+	EmitSavedSublists(_session);
 }
 
 } // namespace FlutterBridge::detail

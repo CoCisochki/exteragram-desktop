@@ -7,6 +7,8 @@ import '../../models/chat_models.dart';
 import '../../state/chat_store.dart';
 import '../../state/extera_config.dart';
 import '../../theme/extera_theme.dart';
+import '../extera_m3_controls.dart';
+import '../peer_avatar.dart';
 import '../settings/settings_routes.dart';
 import '../solar_icon.dart';
 
@@ -215,6 +217,11 @@ class _PollBubbleState extends State<PollBubble> {
               animDuration: animDuration,
               animCurve: animCurve,
               onTap: showResults ? null : () => _onOptionTap(poll.answers[i]),
+              onViewVoters: (showResults &&
+                      poll.publicVotes &&
+                      poll.answers[i].votes > 0)
+                  ? () => _showPollVotersDialog(context, poll.answers[i])
+                  : null,
             ),
             if (i < poll.answers.length - 1) const SizedBox(height: 6),
           ],
@@ -289,6 +296,135 @@ class _PollBubbleState extends State<PollBubble> {
       ),
     );
   }
+
+  void _showPollVotersDialog(BuildContext context, PollAnswerInfo option) {
+    final store = widget.store;
+    final msg = widget.message;
+    store.loadPollVoters(msg.peerId, msg.msgId, option.optionHex);
+    showDialog<void>(
+      context: context,
+      barrierColor: Colors.black54,
+      builder: (dialogCtx) {
+        return ListenableBuilder(
+          listenable: store,
+          builder: (context, _) {
+            final p = store.palette;
+            final cfg = store.config;
+            final voters = store.pollVotersFor(msg.msgId, option.optionHex);
+            final fontFamily =
+                widget.fontFamily ?? ExteraTypography.fontFamily(cfg.fontMode);
+            return ExteraDialogShell(
+              palette: p,
+              config: cfg,
+              title: option.text,
+              width: 390,
+              maxHeight: 480,
+              fontFamily: fontFamily,
+              child: voters.isEmpty
+                  ? Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 36),
+                      child: Center(
+                        child: ExteraM3Loader(
+                          color: p.accent,
+                          size: 28,
+                          enabled: cfg.newLoadingStyle,
+                        ),
+                      ),
+                    )
+                  : ListView.separated(
+                      shrinkWrap: true,
+                      padding: const EdgeInsets.fromLTRB(12, 8, 12, 14),
+                      itemCount: voters.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 4),
+                      itemBuilder: (context, idx) {
+                        final v = voters[idx];
+                        final displayName = cfg.ayuStreamerMode
+                            ? store.redactForStreamer(
+                                v.name,
+                                fallback: 'Voter ${idx + 1}',
+                              )
+                            : v.name;
+                        final handle = v.username.isNotEmpty
+                            ? (cfg.ayuStreamerMode
+                                ? store.redactForStreamer('@${v.username}')
+                                : '@${v.username}')
+                            : '';
+                        return GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: v.peerId != 0
+                              ? () {
+                                  Navigator.of(dialogCtx).pop();
+                                  store.openChat(v.peerId);
+                                }
+                              : null,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 8,
+                            ),
+                            decoration: BoxDecoration(
+                              color: p.searchBg.withValues(alpha: 0.45),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Row(
+                              children: <Widget>[
+                                PeerAvatar(
+                                  size: 36,
+                                  colorIndex: v.colorIndex,
+                                  initials: v.initials,
+                                  store: store,
+                                  peerId: v.peerId,
+                                  hasAvatar: v.hasAvatar,
+                                  avatarCorners: cfg.avatarCorners,
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: <Widget>[
+                                      Text(
+                                        displayName,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: p.textPrimary,
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w600,
+                                          fontFamily: fontFamily,
+                                          fontFamilyFallback:
+                                              ExteraTypography.fallbackChain,
+                                        ),
+                                      ),
+                                      if (handle.isNotEmpty)
+                                        Text(
+                                          handle,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: p.textSecondary,
+                                            fontSize: 12,
+                                            fontFamily: fontFamily,
+                                            fontFamilyFallback:
+                                                ExteraTypography.fallbackChain,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+            );
+          },
+        );
+      },
+    );
+  }
 }
 
 class _PollOptionRow extends StatefulWidget {
@@ -307,6 +443,7 @@ class _PollOptionRow extends StatefulWidget {
     required this.animCurve,
     this.fontFamily,
     this.onTap,
+    this.onViewVoters,
   });
 
   final PollAnswerInfo option;
@@ -323,6 +460,7 @@ class _PollOptionRow extends StatefulWidget {
   final Curve animCurve;
   final String? fontFamily;
   final VoidCallback? onTap;
+  final VoidCallback? onViewVoters;
 
   @override
   State<_PollOptionRow> createState() => _PollOptionRowState();
@@ -535,6 +673,36 @@ class _PollOptionRowState extends State<_PollOptionRow> {
                   fontFamilyFallback: ExteraTypography.fallbackChain,
                 ),
               ),
+              if (widget.onViewVoters != null) ...<Widget>[
+                const SizedBox(width: 6),
+                MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: widget.onViewVoters,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: widget.accentColor.withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        'View Voters',
+                        style: TextStyle(
+                          color: widget.accentColor,
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
+                          fontFamily: widget.fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
           const SizedBox(height: 6),

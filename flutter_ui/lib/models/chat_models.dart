@@ -80,6 +80,7 @@ class FolderItem {
     required this.unreadCount,
     required this.unmutedUnreadCount,
     required this.mutedUnreadCount,
+    this.colorIndex = -1,
   });
 
   factory FolderItem.fromJson(Map<String, dynamic> json) {
@@ -91,6 +92,7 @@ class FolderItem {
       unreadCount: json['unreadCount'] as int? ?? 0,
       unmutedUnreadCount: json['unmutedUnreadCount'] as int? ?? 0,
       mutedUnreadCount: json['mutedUnreadCount'] as int? ?? 0,
+      colorIndex: (json['colorIndex'] as num?)?.toInt() ?? -1,
     );
   }
 
@@ -101,6 +103,7 @@ class FolderItem {
   final int unreadCount;
   final int unmutedUnreadCount;
   final int mutedUnreadCount;
+  final int colorIndex;
 }
 
 class DialogItem {
@@ -128,6 +131,8 @@ class DialogItem {
     this.typingText = '',
     this.isForum = false,
     this.emojiStatusDocId = 0,
+    this.isArchived = false,
+    this.draftText = '',
   });
 
   factory DialogItem.fromJson(Map<String, dynamic> json) {
@@ -156,6 +161,8 @@ class DialogItem {
       isForum: json['isForum'] as bool? ?? false,
       emojiStatusDocId:
           parseUint64Id(json['emojiStatusDocId']),
+      isArchived: json['isArchived'] as bool? ?? false,
+      draftText: json['draftText'] as String? ?? '',
     );
   }
 
@@ -182,6 +189,8 @@ class DialogItem {
   final String typingText;
   final bool isForum;
   final int emojiStatusDocId;
+  final bool isArchived;
+  final String draftText;
 }
 
 class MessageEntity {
@@ -296,6 +305,17 @@ class ChatMessage {
     this.diceDocId = '',
     this.diceDocIds = const <String>[],
     this.gift,
+    this.audioTitle = '',
+    this.audioPerformer = '',
+    this.mediaSpoiler = false,
+    this.replyQuote = '',
+    this.webPageThumbDocId = 0,
+    this.todoList,
+    this.factcheckText = '',
+    this.factcheckCountry = '',
+    this.paidMedia,
+    this.transcribedText = '',
+    this.transcribePending = false,
   });
 
   factory ChatMessage.fromJson(Map<String, dynamic> json) {
@@ -304,6 +324,8 @@ class ChatMessage {
     final rawWaveform = json['waveform'] as List<dynamic>? ?? const [];
     final rawPoll = json['poll'] as Map<String, dynamic>?;
     final rawGift = json['gift'] as Map<String, dynamic>?;
+    final rawTodo = json['todoList'] as Map<String, dynamic>?;
+    final rawPaid = json['paidMedia'] as Map<String, dynamic>?;
     final rawDiceDocIds = json['diceDocIds'] as List<dynamic>? ?? const [];
     final rawInlineRows = json['inlineButtons'] as List<dynamic>? ?? const [];
     final inlineButtons = rawInlineRows
@@ -389,6 +411,18 @@ class ChatMessage {
           .where((s) => s.isNotEmpty)
           .toList(growable: false),
       gift: rawGift != null ? MessageGiftData.fromJson(rawGift) : null,
+      audioTitle: json['audioTitle'] as String? ?? '',
+      audioPerformer: json['audioPerformer'] as String? ?? '',
+      mediaSpoiler: json['mediaSpoiler'] as bool? ?? false,
+      replyQuote: json['replyQuote'] as String? ?? '',
+      webPageThumbDocId: parseUint64Id(
+          json['webPageThumbDocId'] ?? json['webpageThumbDocId']),
+      todoList: rawTodo != null ? TodoListData.fromJson(rawTodo) : null,
+      factcheckText: json['factcheckText'] as String? ?? '',
+      factcheckCountry: json['factcheckCountry'] as String? ?? '',
+      paidMedia: rawPaid != null ? PaidMediaData.fromJson(rawPaid) : null,
+      transcribedText: json['transcribedText'] as String? ?? '',
+      transcribePending: json['transcribePending'] as bool? ?? false,
     );
   }
 
@@ -456,6 +490,102 @@ class ChatMessage {
   final String diceDocId;
   final List<String> diceDocIds;
   final MessageGiftData? gift;
+  final String audioTitle;
+  final String audioPerformer;
+  final bool mediaSpoiler;
+  final String replyQuote;
+  final int webPageThumbDocId;
+  final TodoListData? todoList;
+  final String factcheckText;
+  final String factcheckCountry;
+  final PaidMediaData? paidMedia;
+  final String transcribedText;
+  final bool transcribePending;
+
+  ChatMessage copyWith({
+    String? transcribedText,
+    bool? transcribePending,
+    TodoListData? todoList,
+    PaidMediaData? paidMedia,
+  }) {
+    return ChatMessage(
+      msgId: msgId,
+      peerId: peerId,
+      groupedId: groupedId,
+      fromId: fromId,
+      viaBotId: viaBotId,
+      fromName: fromName,
+      fromColorIndex: fromColorIndex,
+      fromHasAvatar: fromHasAvatar,
+      date: date,
+      editDate: editDate,
+      isOut: isOut,
+      isRead: isRead,
+      isService: isService,
+      text: text,
+      entities: entities,
+      replyToMsgId: replyToMsgId,
+      replyToAuthor: replyToAuthor,
+      replyToPreview: replyToPreview,
+      replyHasPhoto: replyHasPhoto,
+      reactions: reactions,
+      mediaType: mediaType,
+      mediaWidth: mediaWidth,
+      mediaHeight: mediaHeight,
+      mediaLabel: mediaLabel,
+      fileName: fileName,
+      fileSize: fileSize,
+      mimeType: mimeType,
+      durationMs: durationMs,
+      waveform: waveform,
+      downloadProgress: downloadProgress,
+      isDownloading: isDownloading,
+      localFilePath: localFilePath,
+      webpageUrl: webpageUrl,
+      webpageTitle: webpageTitle,
+      webpageSite: webpageSite,
+      webpageDescription: webpageDescription,
+      isDeletedLocally: isDeletedLocally,
+      deletedAt: deletedAt,
+      editHistoryCount: editHistoryCount,
+      topicRootId: topicRootId,
+      topicTitle: topicTitle,
+      topicColorId: topicColorId,
+      poll: poll,
+      inlineButtons: inlineButtons,
+      fwdFromName: fwdFromName,
+      fwdFromPeerId: fwdFromPeerId,
+      fwdFromDate: fwdFromDate,
+      viewsCount: viewsCount,
+      forwardsCount: forwardsCount,
+      postAuthor: postAuthor,
+      repliesCount: repliesCount,
+      hasComments: hasComments,
+      contactName: contactName,
+      contactPhone: contactPhone,
+      venueTitle: venueTitle,
+      venueAddress: venueAddress,
+      callDuration: callDuration,
+      callIsVideo: callIsVideo,
+      callReason: callReason,
+      diceEmoji: diceEmoji,
+      diceValue: diceValue,
+      diceDocId: diceDocId,
+      diceDocIds: diceDocIds,
+      gift: gift,
+      audioTitle: audioTitle,
+      audioPerformer: audioPerformer,
+      mediaSpoiler: mediaSpoiler,
+      replyQuote: replyQuote,
+      webPageThumbDocId: webPageThumbDocId,
+      todoList: todoList ?? this.todoList,
+      factcheckText: factcheckText,
+      factcheckCountry: factcheckCountry,
+      paidMedia: paidMedia ?? this.paidMedia,
+      transcribedText: transcribedText ?? this.transcribedText,
+      transcribePending: transcribePending ?? this.transcribePending,
+    );
+  }
 
   bool get isSticker =>
       mediaType == 'sticker' ||
@@ -495,6 +625,8 @@ class PeerInfo {
     this.commonChatsCount = 0,
     this.giftsCount = 0,
     this.birthday = '',
+    this.slowmodeSeconds = 0,
+    this.slowmodeSecondsLeft = 0,
   });
 
   factory PeerInfo.fromJson(Map<String, dynamic> json) {
@@ -539,6 +671,9 @@ class PeerInfo {
       commonChatsCount: (json['commonChatsCount'] as num?)?.toInt() ?? 0,
       giftsCount: (json['giftsCount'] as num?)?.toInt() ?? 0,
       birthday: json['birthday'] as String? ?? '',
+      slowmodeSeconds: (json['slowmodeSeconds'] as num?)?.toInt() ?? 0,
+      slowmodeSecondsLeft:
+          (json['slowmodeSecondsLeft'] as num?)?.toInt() ?? 0,
     );
   }
 
@@ -571,6 +706,8 @@ class PeerInfo {
   final int commonChatsCount;
   final int giftsCount;
   final String birthday;
+  final int slowmodeSeconds;
+  final int slowmodeSecondsLeft;
 }
 
 class GlobalSearchPeer {
@@ -1014,6 +1151,7 @@ class ChatFolderDetail {
     required this.excludeCount,
     this.includePeerIds = const <int>[],
     this.excludePeerIds = const <int>[],
+    this.colorIndex = -1,
   });
 
   factory ChatFolderDetail.fromJson(Map<String, dynamic> json) {
@@ -1042,6 +1180,7 @@ class ChatFolderDetail {
           .map(parseUint64Id)
           .where((id) => id != 0)
           .toList(growable: false),
+      colorIndex: (json['colorIndex'] as num?)?.toInt() ?? -1,
     );
   }
 
@@ -1061,6 +1200,7 @@ class ChatFolderDetail {
   final int excludeCount;
   final List<int> includePeerIds;
   final List<int> excludePeerIds;
+  final int colorIndex;
 }
 
 class ContactPeerItem {
@@ -1252,6 +1392,7 @@ class AccountEntryItem {
     required this.colorIndex,
     required this.initials,
     required this.hasAvatar,
+    this.unreadCount = 0,
   });
 
   factory AccountEntryItem.fromJson(Map<String, dynamic> json) {
@@ -1265,6 +1406,7 @@ class AccountEntryItem {
       colorIndex: json['colorIndex'] as int? ?? 0,
       initials: json['initials'] as String? ?? '?',
       hasAvatar: json['hasAvatar'] as bool? ?? false,
+      unreadCount: (json['unreadCount'] as num?)?.toInt() ?? 0,
     );
   }
 
@@ -1277,7 +1419,10 @@ class AccountEntryItem {
   final int colorIndex;
   final String initials;
   final bool hasAvatar;
+  final int unreadCount;
 }
+
+typedef AccountSummary = AccountEntryItem;
 
 class CallStateInfo {
   const CallStateInfo({
@@ -3224,4 +3369,490 @@ class WalletState {
   final String error;
 
   double get balanceTon => balanceNano / 1000000000.0;
+}
+
+class VideoViewerState {
+  const VideoViewerState({
+    this.active = false,
+    this.peerId = 0,
+    this.msgId = 0,
+    this.docId = 0,
+    this.fileName = '',
+    this.caption = '',
+    this.localPath = '',
+    this.playing = false,
+    this.paused = false,
+    this.stopped = true,
+    this.muted = false,
+    this.loop = false,
+    this.positionMs = 0,
+    this.durationMs = 0,
+    this.speed = 1.0,
+    this.volume = 1.0,
+    this.width = 0,
+    this.height = 0,
+    this.buffering = false,
+    this.error = '',
+  });
+
+  const VideoViewerState.inactive() : this();
+
+  factory VideoViewerState.fromJson(Map<String, dynamic> json) {
+    return VideoViewerState(
+      active: json['active'] as bool? ?? false,
+      peerId: parseUint64Id(json['peerId']),
+      msgId: parseUint64Id(json['msgId']),
+      docId: parseUint64Id(json['docId']),
+      fileName: json['fileName'] as String? ?? '',
+      caption: json['caption'] as String? ?? '',
+      localPath: json['localPath'] as String? ?? '',
+      playing: json['playing'] as bool? ?? false,
+      paused: json['paused'] as bool? ?? false,
+      stopped: json['stopped'] as bool? ?? true,
+      muted: json['muted'] as bool? ?? false,
+      loop: json['loop'] as bool? ?? false,
+      positionMs: (json['positionMs'] as num?)?.toInt() ?? 0,
+      durationMs: (json['durationMs'] as num?)?.toInt() ?? 0,
+      speed: (json['speed'] as num?)?.toDouble() ?? 1.0,
+      volume: (json['volume'] as num?)?.toDouble() ?? 1.0,
+      width: (json['width'] as num?)?.toInt() ?? 0,
+      height: (json['height'] as num?)?.toInt() ?? 0,
+      buffering: json['buffering'] as bool? ?? false,
+      error: json['error'] as String? ?? '',
+    );
+  }
+
+  final bool active;
+  final int peerId;
+  final int msgId;
+  final int docId;
+  final String fileName;
+  final String caption;
+  final String localPath;
+  final bool playing;
+  final bool paused;
+  final bool stopped;
+  final bool muted;
+  final bool loop;
+  final int positionMs;
+  final int durationMs;
+  final double speed;
+  final double volume;
+  final int width;
+  final int height;
+  final bool buffering;
+  final String error;
+}
+
+class AudioPlayerState {
+  const AudioPlayerState({
+    this.type = '',
+    this.active = false,
+    this.peerId = 0,
+    this.msgId = 0,
+    this.docId = 0,
+    this.title = '',
+    this.performer = '',
+    this.isVoice = false,
+    this.playing = false,
+    this.paused = false,
+    this.stopped = true,
+    this.positionMs = 0,
+    this.durationMs = 0,
+    this.speed = 1.0,
+    this.canNext = false,
+    this.canPrev = false,
+  });
+
+  const AudioPlayerState.stopped() : this();
+
+  factory AudioPlayerState.fromJson(Map<String, dynamic> json) {
+    final stopped = json['stopped'] as bool? ?? true;
+    final playing = json['playing'] as bool? ?? false;
+    final paused = json['paused'] as bool? ?? false;
+    final isVoice = json['isVoice'] as bool? ?? false;
+    return AudioPlayerState(
+      type: json['type'] as String? ?? (isVoice ? 'voice' : ''),
+      active: json['active'] as bool? ?? (!stopped || playing || paused),
+      peerId: parseUint64Id(json['peerId']),
+      msgId: parseUint64Id(json['msgId']),
+      docId: parseUint64Id(json['docId']),
+      title: json['title'] as String? ?? '',
+      performer: json['performer'] as String? ?? '',
+      isVoice: isVoice,
+      playing: playing,
+      paused: paused,
+      stopped: stopped,
+      positionMs: (json['positionMs'] as num?)?.toInt() ?? 0,
+      durationMs: (json['durationMs'] as num?)?.toInt() ?? 0,
+      speed: (json['speed'] as num?)?.toDouble() ?? 1.0,
+      canNext: json['canNext'] as bool? ?? false,
+      canPrev: json['canPrev'] as bool? ?? false,
+    );
+  }
+
+  final String type;
+  final bool active;
+  final int peerId;
+  final int msgId;
+  final int docId;
+  final String title;
+  final String performer;
+  final bool isVoice;
+  final bool playing;
+  final bool paused;
+  final bool stopped;
+  final int positionMs;
+  final int durationMs;
+  final double speed;
+  final bool canNext;
+  final bool canPrev;
+}
+
+class TodoItemData {
+  const TodoItemData({
+    required this.id,
+    this.title = '',
+    this.completed = false,
+    this.completedByPeerId = 0,
+    this.completedAt = 0,
+  });
+
+  factory TodoItemData.fromJson(Map<String, dynamic> json) {
+    return TodoItemData(
+      id: (json['id'] as num?)?.toInt() ?? 0,
+      title: json['title'] as String? ?? '',
+      completed: json['completed'] as bool? ?? false,
+      completedByPeerId: parseUint64Id(json['completedByPeerId']),
+      completedAt: (json['completedAt'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  final int id;
+  final String title;
+  final bool completed;
+  final int completedByPeerId;
+  final int completedAt;
+
+  TodoItemData copyWith({bool? completed}) {
+    return TodoItemData(
+      id: id,
+      title: title,
+      completed: completed ?? this.completed,
+      completedByPeerId: completedByPeerId,
+      completedAt: completedAt,
+    );
+  }
+}
+
+class TodoListData {
+  const TodoListData({
+    this.title = '',
+    this.othersCanAppend = false,
+    this.othersCanComplete = false,
+    this.items = const <TodoItemData>[],
+  });
+
+  factory TodoListData.fromJson(Map<String, dynamic> json) {
+    final rawItems = json['items'] as List<dynamic>? ?? const [];
+    return TodoListData(
+      title: json['title'] as String? ?? '',
+      othersCanAppend: json['othersCanAppend'] as bool? ?? false,
+      othersCanComplete: json['othersCanComplete'] as bool? ?? false,
+      items: rawItems
+          .whereType<Map<String, dynamic>>()
+          .map(TodoItemData.fromJson)
+          .toList(growable: false),
+    );
+  }
+
+  final String title;
+  final bool othersCanAppend;
+  final bool othersCanComplete;
+  final List<TodoItemData> items;
+
+  TodoListData withItemCompleted(int todoId, bool completed) {
+    return TodoListData(
+      title: title,
+      othersCanAppend: othersCanAppend,
+      othersCanComplete: othersCanComplete,
+      items: items
+          .map((item) =>
+              item.id == todoId ? item.copyWith(completed: completed) : item)
+          .toList(growable: false),
+    );
+  }
+}
+
+class PaidMediaData {
+  const PaidMediaData({
+    this.starsAmount = 0,
+    this.unlocked = false,
+    this.mediaCount = 1,
+    this.previewWidth = 0,
+    this.previewHeight = 0,
+    this.docIds = const <int>[],
+    this.localPaths = const <String>[],
+  });
+
+  factory PaidMediaData.fromJson(Map<String, dynamic> json) {
+    final rawDocIds = json['docIds'] as List<dynamic>? ?? const [];
+    final rawPaths = json['localPaths'] as List<dynamic>? ?? const [];
+    return PaidMediaData(
+      starsAmount: (json['starsAmount'] as num?)?.toInt() ?? 0,
+      unlocked: json['unlocked'] as bool? ?? false,
+      mediaCount: (json['mediaCount'] as num?)?.toInt() ?? 1,
+      previewWidth: (json['previewWidth'] as num?)?.toInt() ?? 0,
+      previewHeight: (json['previewHeight'] as num?)?.toInt() ?? 0,
+      docIds: rawDocIds
+          .map(parseUint64Id)
+          .where((id) => id != 0)
+          .toList(growable: false),
+      localPaths: rawPaths
+          .map((e) => e.toString())
+          .where((s) => s.isNotEmpty)
+          .toList(growable: false),
+    );
+  }
+
+  final int starsAmount;
+  final bool unlocked;
+  final int mediaCount;
+  final int previewWidth;
+  final int previewHeight;
+  final List<int> docIds;
+  final List<String> localPaths;
+
+  PaidMediaData copyWith({
+    int? starsAmount,
+    bool? unlocked,
+    int? mediaCount,
+    int? previewWidth,
+    int? previewHeight,
+    List<int>? docIds,
+    List<String>? localPaths,
+  }) {
+    return PaidMediaData(
+      starsAmount: starsAmount ?? this.starsAmount,
+      unlocked: unlocked ?? this.unlocked,
+      mediaCount: mediaCount ?? this.mediaCount,
+      previewWidth: previewWidth ?? this.previewWidth,
+      previewHeight: previewHeight ?? this.previewHeight,
+      docIds: docIds ?? this.docIds,
+      localPaths: localPaths ?? this.localPaths,
+    );
+  }
+}
+
+class PollVoterItem {
+  const PollVoterItem({
+    required this.peerId,
+    this.name = '',
+    this.username = '',
+    this.colorIndex = 0,
+    this.initials = '?',
+    this.hasAvatar = false,
+    this.date = 0,
+  });
+
+  factory PollVoterItem.fromJson(Map<String, dynamic> json) {
+    return PollVoterItem(
+      peerId: parseUint64Id(json['peerId']),
+      name: json['name'] as String? ?? '',
+      username: json['username'] as String? ?? '',
+      colorIndex: (json['colorIndex'] as num?)?.toInt() ?? 0,
+      initials: json['initials'] as String? ?? '?',
+      hasAvatar: json['hasAvatar'] as bool? ?? false,
+      date: (json['date'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  final int peerId;
+  final String name;
+  final String username;
+  final int colorIndex;
+  final String initials;
+  final bool hasAvatar;
+  final int date;
+}
+
+class InlineBotResultItem {
+  const InlineBotResultItem({
+    required this.id,
+    this.type = '',
+    this.title = '',
+    this.description = '',
+    this.url = '',
+    this.thumbUrl = '',
+    this.sendText = '',
+    this.docId = 0,
+    this.width = 0,
+    this.height = 0,
+    this.duration = 0,
+  });
+
+  factory InlineBotResultItem.fromJson(Map<String, dynamic> json) {
+    return InlineBotResultItem(
+      id: json['id']?.toString() ?? '',
+      type: json['type'] as String? ?? '',
+      title: json['title'] as String? ?? '',
+      description: json['description'] as String? ?? '',
+      url: json['url'] as String? ?? '',
+      thumbUrl: json['thumbUrl'] as String? ?? '',
+      sendText: json['sendText'] as String? ?? '',
+      docId: parseUint64Id(json['docId']),
+      width: (json['width'] as num?)?.toInt() ?? 0,
+      height: (json['height'] as num?)?.toInt() ?? 0,
+      duration: (json['duration'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  final String id;
+  final String type;
+  final String title;
+  final String description;
+  final String url;
+  final String thumbUrl;
+  final String sendText;
+  final int docId;
+  final int width;
+  final int height;
+  final int duration;
+}
+
+class InlineBotResultsState {
+  const InlineBotResultsState({
+    this.peerId = 0,
+    this.botId = 0,
+    this.queryId = 0,
+    this.botUsername = '',
+    this.query = '',
+    this.nextOffset = '',
+    this.isGallery = false,
+    this.switchPmText = '',
+    this.switchPmParam = '',
+    this.results = const <InlineBotResultItem>[],
+    this.loading = false,
+    this.error = '',
+  });
+
+  const InlineBotResultsState.empty() : this();
+
+  factory InlineBotResultsState.fromJson(Map<String, dynamic> json) {
+    final rawResults = json['results'] as List<dynamic>? ?? const [];
+    return InlineBotResultsState(
+      peerId: parseUint64Id(json['peerId']),
+      botId: parseUint64Id(json['botId']),
+      queryId: parseUint64Id(json['queryId']),
+      botUsername: json['botUsername'] as String? ?? '',
+      query: json['query'] as String? ?? '',
+      nextOffset: json['nextOffset'] as String? ?? '',
+      isGallery: json['isGallery'] as bool? ?? false,
+      switchPmText: json['switchPmText'] as String? ?? '',
+      switchPmParam: json['switchPmParam'] as String? ?? '',
+      results: rawResults
+          .whereType<Map<String, dynamic>>()
+          .map(InlineBotResultItem.fromJson)
+          .toList(growable: false),
+      loading: json['loading'] as bool? ?? false,
+      error: json['error'] as String? ?? '',
+    );
+  }
+
+  final int peerId;
+  final int botId;
+  final int queryId;
+  final String botUsername;
+  final String query;
+  final String nextOffset;
+  final bool isGallery;
+  final String switchPmText;
+  final String switchPmParam;
+  final List<InlineBotResultItem> results;
+  final bool loading;
+  final String error;
+}
+
+class FolderInviteInfo {
+  const FolderInviteInfo({
+    this.slug = '',
+    this.title = '',
+    this.filterId = 0,
+    this.alreadyJoined = false,
+    this.chatCount = 0,
+    this.peerIds = const <int>[],
+    this.peers = const <GlobalSearchPeer>[],
+    this.error = '',
+  });
+
+  factory FolderInviteInfo.fromJson(Map<String, dynamic> json) {
+    final rawIds = json['peerIds'] as List<dynamic>? ?? const [];
+    final rawPeers = json['peers'] as List<dynamic>? ?? const [];
+    return FolderInviteInfo(
+      slug: json['slug'] as String? ?? '',
+      title: json['title'] as String? ?? '',
+      filterId: (json['filterId'] as num?)?.toInt() ?? 0,
+      alreadyJoined: json['alreadyJoined'] as bool? ?? false,
+      chatCount: (json['chatCount'] as num?)?.toInt() ?? 0,
+      peerIds: rawIds
+          .map(parseUint64Id)
+          .where((id) => id != 0)
+          .toList(growable: false),
+      peers: rawPeers
+          .whereType<Map<String, dynamic>>()
+          .map(GlobalSearchPeer.fromJson)
+          .toList(growable: false),
+      error: json['error'] as String? ?? '',
+    );
+  }
+
+  final String slug;
+  final String title;
+  final int filterId;
+  final bool alreadyJoined;
+  final int chatCount;
+  final List<int> peerIds;
+  final List<GlobalSearchPeer> peers;
+  final String error;
+}
+
+class SavedSublistItem {
+  const SavedSublistItem({
+    required this.peerId,
+    this.title = '',
+    this.peerKind = 'user',
+    this.colorIndex = 0,
+    this.initials = '?',
+    this.hasAvatar = false,
+    this.isPinned = false,
+    this.lastDate = 0,
+    this.lastPreview = '',
+    this.count = 0,
+  });
+
+  factory SavedSublistItem.fromJson(Map<String, dynamic> json) {
+    return SavedSublistItem(
+      peerId: parseUint64Id(json['peerId']),
+      title: json['title'] as String? ?? '',
+      peerKind: json['peerKind'] as String? ?? 'user',
+      colorIndex: (json['colorIndex'] as num?)?.toInt() ?? 0,
+      initials: json['initials'] as String? ?? '?',
+      hasAvatar: json['hasAvatar'] as bool? ?? false,
+      isPinned: json['isPinned'] as bool? ?? false,
+      lastDate: (json['lastDate'] as num?)?.toInt() ?? 0,
+      lastPreview: json['lastPreview'] as String? ?? '',
+      count: (json['count'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  final int peerId;
+  final String title;
+  final String peerKind;
+  final int colorIndex;
+  final String initials;
+  final bool hasAvatar;
+  final bool isPinned;
+  final int lastDate;
+  final String lastPreview;
+  final int count;
 }
