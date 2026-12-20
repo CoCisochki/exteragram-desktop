@@ -10,6 +10,7 @@ import '../state/chat_store.dart';
 import '../state/extera_config.dart';
 import '../theme/extera_theme.dart';
 import 'animated_custom_emoji.dart';
+import 'apple_emoji_atlas.dart';
 import 'csd_window_frame.dart';
 import 'extera_m3_controls.dart';
 import 'extera_settings_modal.dart';
@@ -705,18 +706,27 @@ class _DialogsColumnState extends State<DialogsColumn> {
                                     avatarCorners: config.avatarCorners,
                                   ),
                                   const SizedBox(height: 4),
-                                  Text(
-                                    rd.title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                      color: p.textSecondary,
-                                      fontSize: 11.0,
-                                      fontFamily: fontFamily,
-                                      fontFamilyFallback:
-                                          ExteraTypography.fallbackChain,
-                                    ),
+                                  Builder(
+                                    builder: (_) {
+                                      final recentTitleStyle = TextStyle(
+                                        color: p.textSecondary,
+                                        fontSize: 11.0,
+                                        fontFamily: fontFamily,
+                                        fontFamilyFallback:
+                                            ExteraTypography.fallbackChain,
+                                      );
+                                      return Text.rich(
+                                        TextSpan(
+                                          children: buildAppleEmojiSpans(
+                                            rd.title,
+                                            style: recentTitleStyle,
+                                          ),
+                                        ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        textAlign: TextAlign.center,
+                                      );
+                                    },
                                   ),
                                 ],
                               ),
@@ -1561,18 +1571,27 @@ class _LiveTypingPreviewState extends State<_LiveTypingPreview>
           ),
         ),
         Expanded(
-          child: Text(
-            '$cleaned...',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: widget.color,
-              fontSize: 13.2,
-              fontWeight: FontWeight.w500,
-              height: 1.26,
-              fontFamily: widget.fontFamily,
-              fontFamilyFallback: ExteraTypography.fallbackChain,
-            ),
+          child: Builder(
+            builder: (_) {
+              final typingStyle = TextStyle(
+                color: widget.color,
+                fontSize: 13.2,
+                fontWeight: FontWeight.w500,
+                height: 1.26,
+                fontFamily: widget.fontFamily,
+                fontFamilyFallback: ExteraTypography.fallbackChain,
+              );
+              return Text.rich(
+                TextSpan(
+                  children: buildAppleEmojiSpans(
+                    '$cleaned...',
+                    style: typingStyle,
+                  ),
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              );
+            },
           ),
         ),
       ],
@@ -1821,6 +1840,18 @@ class _DialogRowState extends State<_DialogRow> {
           )
         : d.lastPreview;
 
+    final previewStyle = TextStyle(
+      color: previewColor,
+      fontSize: 13.2,
+      height: 1.26,
+      fontFamily: widget.fontFamily,
+      fontFamilyFallback: ExteraTypography.fallbackChain,
+    );
+    final senderPrefixStyle = previewStyle.copyWith(
+      color: senderColor,
+      fontWeight: FontWeight.w500,
+    );
+
     Widget buildStaticPreview() {
       if (draftSnippet.isNotEmpty) {
         return Text.rich(
@@ -1828,23 +1859,19 @@ class _DialogRowState extends State<_DialogRow> {
             children: <InlineSpan>[
               TextSpan(
                 text: 'Draft: ',
-                style: TextStyle(
+                style: previewStyle.copyWith(
                   color: selectedSolid ? Colors.white : p.danger,
                   fontWeight: FontWeight.w500,
                 ),
               ),
-              TextSpan(text: draftSnippet),
+              ...buildAppleEmojiSpans(
+                draftSnippet,
+                style: previewStyle,
+              ),
             ],
           ),
           maxLines: previewMaxLines,
           overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            color: previewColor,
-            fontSize: 13.2,
-            height: 1.26,
-            fontFamily: widget.fontFamily,
-            fontFamilyFallback: ExteraTypography.fallbackChain,
-          ),
         );
       }
       if (hasSender && c.senderMiniAvatars) {
@@ -1868,25 +1895,18 @@ class _DialogRowState extends State<_DialogRow> {
               child: Text.rich(
                 TextSpan(
                   children: <InlineSpan>[
-                    TextSpan(
-                      text: '${d.lastSenderName}: ',
-                      style: TextStyle(
-                        color: senderColor,
-                        fontWeight: FontWeight.w500,
-                      ),
+                    ...buildAppleEmojiSpans(
+                      '${d.lastSenderName}: ',
+                      style: senderPrefixStyle,
                     ),
-                    TextSpan(text: previewText),
+                    ...buildAppleEmojiSpans(
+                      previewText,
+                      style: previewStyle,
+                    ),
                   ],
                 ),
                 maxLines: previewMaxLines,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: previewColor,
-                  fontSize: 13.2,
-                  height: 1.26,
-                  fontFamily: widget.fontFamily,
-                  fontFamilyFallback: ExteraTypography.fallbackChain,
-                ),
               ),
             ),
           ],
@@ -1895,38 +1915,29 @@ class _DialogRowState extends State<_DialogRow> {
         return Text.rich(
           TextSpan(
             children: <InlineSpan>[
-              TextSpan(
-                text: '${d.lastSenderName}: ',
-                style: TextStyle(
-                  color: senderColor,
-                  fontWeight: FontWeight.w500,
-                ),
+              ...buildAppleEmojiSpans(
+                '${d.lastSenderName}: ',
+                style: senderPrefixStyle,
               ),
-              TextSpan(text: previewText),
+              ...buildAppleEmojiSpans(
+                previewText,
+                style: previewStyle,
+              ),
             ],
           ),
           maxLines: previewMaxLines,
           overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            color: previewColor,
-            fontSize: 13.2,
-            height: 1.26,
-            fontFamily: widget.fontFamily,
-            fontFamilyFallback: ExteraTypography.fallbackChain,
-          ),
         );
       }
-      return Text(
-        previewText,
+      return Text.rich(
+        TextSpan(
+          children: buildAppleEmojiSpans(
+            previewText,
+            style: previewStyle,
+          ),
+        ),
         maxLines: previewMaxLines,
         overflow: TextOverflow.ellipsis,
-        style: TextStyle(
-          color: previewColor,
-          fontSize: 13.2,
-          height: 1.26,
-          fontFamily: widget.fontFamily,
-          fontFamilyFallback: ExteraTypography.fallbackChain,
-        ),
       );
     }
 
@@ -2098,18 +2109,22 @@ class _DialogRowState extends State<_DialogRow> {
                                 const SizedBox(width: 4),
                               ],
                               Flexible(
-                                child: Text(
-                                  d.title,
+                                child: Text.rich(
+                                  TextSpan(
+                                    children: buildAppleEmojiSpans(
+                                      d.title,
+                                      style: TextStyle(
+                                        color: titleColor,
+                                        fontSize: 14.5,
+                                        fontWeight: FontWeight.w500,
+                                        fontFamily: widget.fontFamily,
+                                        fontFamilyFallback:
+                                            ExteraTypography.fallbackChain,
+                                      ),
+                                    ),
+                                  ),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: titleColor,
-                                    fontSize: 14.5,
-                                    fontWeight: FontWeight.w500,
-                                    fontFamily: widget.fontFamily,
-                                    fontFamilyFallback:
-                                        ExteraTypography.fallbackChain,
-                                  ),
                                 ),
                               ),
                               if (showInlineBotIcon) ...<Widget>[
@@ -2653,18 +2668,22 @@ class _GlobalSearchRowState extends State<_GlobalSearchRow> {
                           const SizedBox(width: 4),
                         ],
                         Flexible(
-                          child: Text(
-                            peer.title,
+                          child: Text.rich(
+                            TextSpan(
+                              children: buildAppleEmojiSpans(
+                                peer.title,
+                                style: TextStyle(
+                                  color: titleColor,
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w500,
+                                  fontFamily: widget.fontFamily,
+                                  fontFamilyFallback:
+                                      ExteraTypography.fallbackChain,
+                                ),
+                              ),
+                            ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: titleColor,
-                              fontSize: 14.5,
-                              fontWeight: FontWeight.w500,
-                              fontFamily: widget.fontFamily,
-                              fontFamilyFallback:
-                                  ExteraTypography.fallbackChain,
-                            ),
                           ),
                         ),
                         if (showInlineBotIcon) ...<Widget>[
@@ -2686,17 +2705,21 @@ class _GlobalSearchRowState extends State<_GlobalSearchRow> {
                       ],
                     ),
                     const SizedBox(height: 5),
-                    Text(
-                      subtitle,
+                    Text.rich(
+                      TextSpan(
+                        children: buildAppleEmojiSpans(
+                          subtitle,
+                          style: TextStyle(
+                            color: previewColor,
+                            fontSize: 13.2,
+                            height: 1.26,
+                            fontFamily: widget.fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                      ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: previewColor,
-                        fontSize: 13.2,
-                        height: 1.26,
-                        fontFamily: widget.fontFamily,
-                        fontFamilyFallback: ExteraTypography.fallbackChain,
-                      ),
                     ),
                   ],
                 ),
@@ -3086,20 +3109,24 @@ class _InColumnMessageResultRowState extends State<_InColumnMessageResultRow> {
                     Row(
                       children: <Widget>[
                         Expanded(
-                          child: Text(
-                            item.peerTitle.isNotEmpty
-                                ? item.peerTitle
-                                : 'Chat ${item.peerId}',
+                          child: Text.rich(
+                            TextSpan(
+                              children: buildAppleEmojiSpans(
+                                item.peerTitle.isNotEmpty
+                                    ? item.peerTitle
+                                    : 'Chat ${item.peerId}',
+                                style: TextStyle(
+                                  color: p.textPrimary,
+                                  fontSize: 13.8,
+                                  fontWeight: FontWeight.w500,
+                                  fontFamily: widget.fontFamily,
+                                  fontFamilyFallback:
+                                      ExteraTypography.fallbackChain,
+                                ),
+                              ),
+                            ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: p.textPrimary,
-                              fontSize: 13.8,
-                              fontWeight: FontWeight.w500,
-                              fontFamily: widget.fontFamily,
-                              fontFamilyFallback:
-                                  ExteraTypography.fallbackChain,
-                            ),
                           ),
                         ),
                         if (dateStr.isNotEmpty) ...<Widget>[
@@ -3118,19 +3145,23 @@ class _InColumnMessageResultRowState extends State<_InColumnMessageResultRow> {
                       ],
                     ),
                     const SizedBox(height: 3),
-                    Text(
-                      item.senderName.isNotEmpty &&
-                              item.senderName != item.peerTitle
-                          ? '${item.senderName}: $preview'
-                          : preview,
+                    Text.rich(
+                      TextSpan(
+                        children: buildAppleEmojiSpans(
+                          item.senderName.isNotEmpty &&
+                                  item.senderName != item.peerTitle
+                              ? '${item.senderName}: $preview'
+                              : preview,
+                          style: TextStyle(
+                            color: p.textSecondary,
+                            fontSize: 12.6,
+                            fontFamily: widget.fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                      ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: p.textSecondary,
-                        fontSize: 12.6,
-                        fontFamily: widget.fontFamily,
-                        fontFamilyFallback: ExteraTypography.fallbackChain,
-                      ),
                     ),
                   ],
                 ),

@@ -14,9 +14,11 @@ import '../state/chat_store.dart';
 import '../state/extera_config.dart';
 import '../theme/extera_theme.dart';
 import 'animated_custom_emoji.dart';
+import 'apple_emoji_atlas.dart';
 import 'attachment_preview_dialog.dart';
 import 'audio_player_bar.dart';
 import 'boosts_modal.dart';
+import 'chat_admin_modal.dart';
 import 'chat_export_modal.dart';
 import 'chat_wallpaper.dart';
 import 'composer_bar.dart';
@@ -970,7 +972,7 @@ class _ChatViewState extends State<ChatView> {
         }
         break;
       case DoubleTapAction.delete:
-        widget.store.deleteMessage(msg, revoke: false);
+        unawaited(showDeleteMessageConfirmDialog(context, widget.store, msg));
         break;
       case DoubleTapAction.reactions:
         final def = widget.store.activeAvailableReactions.defaultReaction;
@@ -2731,6 +2733,15 @@ class _ChatHeaderChrome extends StatelessWidget {
           selected: store.infoPanelOpen,
           icon: 'info',
         ),
+        if (peerId != 0 && isChannelOrGroup)
+          (
+            value: 'manage_chat',
+            label: info?.peerKind == 'channel'
+                ? 'Manage Channel'
+                : 'Manage Group',
+            selected: false,
+            icon: 'edit',
+          ),
         if (peerId != 0)
           (
             value: 'toggle_mute',
@@ -2829,6 +2840,11 @@ class _ChatHeaderChrome extends StatelessWidget {
       case 'peer_info':
         store.toggleInfoPanel();
         break;
+      case 'manage_chat':
+        if (peerId != 0) {
+          showChatAdminModal(buttonContext, store, peerId);
+        }
+        break;
       case 'toggle_mute':
         if (peerId != 0) {
           store.setPeerMuted(peerId, !isMuted);
@@ -2920,22 +2936,32 @@ class _ChatHeaderChrome extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
                   Flexible(
-                    child: Text(
-                      store.activeTopicRootId > 0
-                          ? (store.activeTopicTitle.isNotEmpty
-                              ? '${info.title}  ·  # ${store.activeTopicTitle}'
-                              : '${info.title}  ·  Comments')
-                          : info.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: p.textPrimary,
-                        fontSize: compact ? 14 : 14.5,
-                        fontWeight: FontWeight.w600,
-                        height: 1.15,
-                        fontFamily: fontFamily,
-                        fontFamilyFallback: ExteraTypography.fallbackChain,
-                      ),
+                    child: Builder(
+                      builder: (context) {
+                        final titleText = store.activeTopicRootId > 0
+                            ? (store.activeTopicTitle.isNotEmpty
+                                ? '${info.title}  ·  # ${store.activeTopicTitle}'
+                                : '${info.title}  ·  Comments')
+                            : info.title;
+                        final titleStyle = TextStyle(
+                          color: p.textPrimary,
+                          fontSize: compact ? 14 : 14.5,
+                          fontWeight: FontWeight.w600,
+                          height: 1.15,
+                          fontFamily: fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        );
+                        return Text.rich(
+                          TextSpan(
+                            children: buildAppleEmojiSpans(
+                              titleText,
+                              style: titleStyle,
+                            ),
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        );
+                      },
                     ),
                   ),
                   if (info.isVerified) ...<Widget>[
@@ -3385,18 +3411,23 @@ class _ChatHeaderChrome extends StatelessWidget {
                                         : MainAxisSize.max,
                                     children: <Widget>[
                                       Flexible(
-                                        child: Text(
-                                          info.title,
+                                        child: Text.rich(
+                                          TextSpan(
+                                            children: buildAppleEmojiSpans(
+                                              info.title,
+                                              style: TextStyle(
+                                                color: p.textPrimary,
+                                                fontSize: 14.5,
+                                                fontWeight: FontWeight.w600,
+                                                fontFamily: fontFamily,
+                                                fontFamilyFallback:
+                                                    ExteraTypography
+                                                        .fallbackChain,
+                                              ),
+                                            ),
+                                          ),
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            color: p.textPrimary,
-                                            fontSize: 14.5,
-                                            fontWeight: FontWeight.w600,
-                                            fontFamily: fontFamily,
-                                            fontFamilyFallback:
-                                                ExteraTypography.fallbackChain,
-                                          ),
                                         ),
                                       ),
                                       if (info.isVerified) ...<Widget>[
@@ -3755,17 +3786,21 @@ class _PinnedMessageBarState extends State<_PinnedMessageBar> {
                       fontFamilyFallback: ExteraTypography.fallbackChain,
                     ),
                   ),
-                  Text(
-                    snippet,
+                  Text.rich(
+                    TextSpan(
+                      children: buildAppleEmojiSpans(
+                        snippet,
+                        style: TextStyle(
+                          color: _hovered ? p.textPrimary : p.textSecondary,
+                          fontSize: 11.5,
+                          height: 1.15,
+                          fontFamily: fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                    ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: _hovered ? p.textPrimary : p.textSecondary,
-                      fontSize: 11.5,
-                      height: 1.15,
-                      fontFamily: fontFamily,
-                      fontFamilyFallback: ExteraTypography.fallbackChain,
-                    ),
                   ),
                 ],
               ),

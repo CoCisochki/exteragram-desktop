@@ -11,6 +11,7 @@ import '../state/chat_store.dart';
 import '../theme/extera_theme.dart';
 import '../utils/url_launcher.dart';
 import 'animated_custom_emoji.dart';
+import 'apple_emoji_atlas.dart';
 import 'boosts_modal.dart';
 import 'channel_stats_modal.dart';
 import 'chat_admin_modal.dart';
@@ -20,6 +21,7 @@ import 'extera_m3_controls.dart';
 import 'media_viewer_dialog.dart';
 import 'mini_app_launcher.dart';
 import 'peer_avatar.dart';
+import 'profile_modal.dart';
 import 'qr_code_modal.dart';
 import 'scheduled_messages_modal.dart';
 import 'settings/premium_stars_pages.dart';
@@ -50,6 +52,7 @@ enum _MoreMenuAction {
 }
 
 enum _SharedMediaTab {
+  members,
   photos,
   videos,
   files,
@@ -78,6 +81,7 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
   int _copiedPeerId = 0;
   int _activePeerId = 0;
   int _requestedAdminPeerId = 0;
+  int _requestedParticipantsPeerId = 0;
   int _requestedSimilarPeerId = 0;
   bool _wasPanelOpen = false;
   bool _revealSensitive = false;
@@ -92,6 +96,7 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
 
   static String _tabKey(_SharedMediaTab tab) {
     return switch (tab) {
+      _SharedMediaTab.members => 'members',
       _SharedMediaTab.photos => 'photos',
       _SharedMediaTab.videos => 'videos',
       _SharedMediaTab.files => 'files',
@@ -118,7 +123,7 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
     bool forceIfUnrequested = false,
     bool deferToPostFrame = false,
   }) {
-    if (peerId == 0) {
+    if (peerId == 0 || tabKey == 'members') {
       return;
     }
     if (!forceIfUnrequested &&
@@ -536,6 +541,7 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
       _revealSensitive = false;
       _requestedMediaKeys.clear();
       _requestedAdminPeerId = 0;
+      _requestedParticipantsPeerId = 0;
       _requestedSimilarPeerId = 0;
     } else {
       if (_copiedPeerId != 0 && _copiedPeerId != info.peerId) {
@@ -547,11 +553,18 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
       final panelJustOpened = !_wasPanelOpen;
       if (peerChanged) {
         _activePeerId = info.peerId;
-        _mediaTab = _SharedMediaTab.photos;
+        _mediaTab = info.peerKind == 'group'
+            ? _SharedMediaTab.members
+            : _SharedMediaTab.photos;
         _revealSensitive = false;
         _requestedMediaKeys.clear();
         _requestedAdminPeerId = 0;
+        _requestedParticipantsPeerId = 0;
         _requestedSimilarPeerId = 0;
+      } else if (panelJustOpened &&
+          info.peerKind == 'group' &&
+          _mediaTab == _SharedMediaTab.photos) {
+        _mediaTab = _SharedMediaTab.members;
       }
       _wasPanelOpen = true;
       if (peerChanged || panelJustOpened) {
@@ -592,11 +605,37 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
         (info != null && rawAdmin != null && rawAdmin.peerId == info.peerId)
             ? rawAdmin
             : null;
+    final isGroupOrChannel =
+        info != null && (info.peerKind == 'group' || info.peerKind == 'channel');
     final isGroupOrChannelAdmin = admin != null &&
         (admin.canEditInfo ||
             admin.canManageAdmins ||
             admin.canBanUsers ||
             admin.canInvite);
+    final showMembersTab = info != null &&
+        (info.peerKind == 'group' ||
+            (info.peerKind == 'channel' &&
+                (isGroupOrChannelAdmin || (admin?.isMegagroup ?? false))));
+    if (info != null &&
+        store.infoPanelOpen &&
+        showMembersTab &&
+        _requestedParticipantsPeerId != info.peerId) {
+      _requestedParticipantsPeerId = info.peerId;
+      final pid = info.peerId;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted &&
+            widget.store.infoPanelOpen &&
+            widget.store.peerInfo?.peerId == pid) {
+          widget.store.loadChatParticipants(pid, 'recent');
+        }
+      });
+    }
+    if (!showMembersTab && _mediaTab == _SharedMediaTab.members) {
+      _mediaTab = _SharedMediaTab.photos;
+    }
+    final participants = (info != null && showMembersTab)
+        ? store.chatParticipantsFor(info.peerId, 'recent')
+        : const <ChatParticipantItem>[];
     final similarChannels = info != null && info.peerKind == 'channel'
         ? store.similarChannelsFor(info.peerId)
         : const <SimilarChannelItem>[];
@@ -804,6 +843,28 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
               store.setPeerMuted(info.peerId, !enabled),
         ),
       );
+      if (isGroupOrChannel) {
+        final isChannel = info.peerKind == 'channel';
+        infoRows.add(
+          ExteraSettingsRow(
+            palette: p,
+            fontFamily: fontFamily,
+            icon: 'edit',
+            iconColor: p.accent,
+            title: isChannel ? 'Edit Channel' : 'Manage Group',
+            titleColor: p.accent,
+            subtitle: isChannel
+                ? 'Info, admins, invite links & permissions'
+                : 'Info, members, permissions & invites',
+            trailing: SolarIcon(
+              'chevron_right',
+              size: 17,
+              color: p.iconSecondary,
+            ),
+            onTap: () => showChatAdminModal(context, store, info.peerId),
+          ),
+        );
+      }
     }
 
     return AnimatedSize(
@@ -852,8 +913,25 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
                             ),
                           ),
                           const Spacer(),
-                          _HeaderCloseButton(
+                          if (isGroupOrChannel) ...<Widget>[
+                            _HeaderIconButton(
+                              palette: p,
+                              icon: 'edit',
+                              tooltip: info.peerKind == 'channel'
+                                  ? 'Edit Channel'
+                                  : 'Manage Group',
+                              onTap: () => showChatAdminModal(
+                                context,
+                                store,
+                                info.peerId,
+                              ),
+                            ),
+                            const SizedBox(width: 2),
+                          ],
+                          _HeaderIconButton(
                             palette: p,
+                            icon: 'close',
+                            tooltip: 'Close info',
                             onTap: store.toggleInfoPanel,
                           ),
                           if (config.showWindowButtons &&
@@ -1045,19 +1123,43 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
                               dividerStyle: config.dividerStyle,
                               transitionMode: config.transitionMode,
                               fontFamily: fontFamily,
+                              avatarCorners: config.avatarCorners,
                               activeTab: _mediaTab,
+                              showMembersTab: showMembersTab,
+                              canAddMembers: info.peerKind == 'group' ||
+                                  (admin?.canInvite ?? false),
+                              participants: participants,
                               items: store.sharedMediaFor(
                                 info.peerId,
                                 _tabKey(_mediaTab),
                               ),
                               onSelectTab: (tab) {
                                 setState(() => _mediaTab = tab);
-                                _requestSharedMediaIfNeeded(
-                                  info.peerId,
-                                  _tabKey(tab),
-                                  forceIfUnrequested: true,
-                                );
+                                if (tab == _SharedMediaTab.members) {
+                                  store.loadChatParticipants(
+                                    info.peerId,
+                                    'recent',
+                                  );
+                                } else {
+                                  _requestSharedMediaIfNeeded(
+                                    info.peerId,
+                                    _tabKey(tab),
+                                    forceIfUnrequested: true,
+                                  );
+                                }
                               },
+                              onAddMembers: () => showChatAdminModal(
+                                context,
+                                store,
+                                info.peerId,
+                                initialTab: 5,
+                              ),
+                              onTapParticipant: (participant) =>
+                                  showPeerProfileModal(
+                                context,
+                                store,
+                                peerId: participant.peerId,
+                              ),
                             ),
                           ],
                         ),
@@ -1259,19 +1361,24 @@ class _ProfileHeroHeader extends StatelessWidget {
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: <Widget>[
                       Flexible(
-                        child: Text(
-                          info.title,
+                        child: Text.rich(
+                          TextSpan(
+                            children: buildAppleEmojiSpans(
+                              info.title,
+                              style: TextStyle(
+                                color: p.textPrimary,
+                                fontSize: 17.0,
+                                fontWeight: FontWeight.w700,
+                                height: 1.2,
+                                fontFamily: fontFamily,
+                                fontFamilyFallback:
+                                    ExteraTypography.fallbackChain,
+                              ),
+                            ),
+                          ),
                           textAlign: TextAlign.center,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: p.textPrimary,
-                            fontSize: 17.0,
-                            fontWeight: FontWeight.w700,
-                            height: 1.2,
-                            fontFamily: fontFamily,
-                            fontFamilyFallback: ExteraTypography.fallbackChain,
-                          ),
                         ),
                       ),
                       if (info.isVerified) ...<Widget>[
@@ -1401,17 +1508,21 @@ class _AvatarPreviewDialog extends StatelessWidget {
                             ),
                     ),
                     const SizedBox(height: 16),
-                    Text(
-                      info.title,
+                    Text.rich(
+                      TextSpan(
+                        children: buildAppleEmojiSpans(
+                          info.title,
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 16.0,
+                            fontWeight: FontWeight.w600,
+                            fontFamily: fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                      ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 16.0,
-                        fontWeight: FontWeight.w600,
-                        fontFamily: fontFamily,
-                        fontFamilyFallback: ExteraTypography.fallbackChain,
-                      ),
                     ),
                     if (info.username.isNotEmpty) ...<Widget>[
                       const SizedBox(height: 3),
@@ -1876,15 +1987,19 @@ class _SelectableBioRowState extends State<_SelectableBioRow> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  SelectableText(
-                    widget.value,
-                    style: TextStyle(
-                      color: p.textPrimary,
-                      fontSize: 14.0,
-                      fontWeight: FontWeight.w400,
-                      height: 1.34,
-                      fontFamily: widget.fontFamily,
-                      fontFamilyFallback: ExteraTypography.fallbackChain,
+                  SelectableText.rich(
+                    TextSpan(
+                      children: buildAppleEmojiSpans(
+                        widget.value,
+                        style: TextStyle(
+                          color: p.textPrimary,
+                          fontSize: 14.0,
+                          fontWeight: FontWeight.w400,
+                          height: 1.34,
+                          fontFamily: widget.fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
                     ),
                   ),
                   const SizedBox(height: 3),
@@ -2020,20 +2135,24 @@ class _QrIconPainter extends CustomPainter {
       oldDelegate.color != color;
 }
 
-class _HeaderCloseButton extends StatefulWidget {
-  const _HeaderCloseButton({
+class _HeaderIconButton extends StatefulWidget {
+  const _HeaderIconButton({
     required this.palette,
+    required this.icon,
+    required this.tooltip,
     required this.onTap,
   });
 
   final ExteraPalette palette;
+  final String icon;
+  final String tooltip;
   final VoidCallback onTap;
 
   @override
-  State<_HeaderCloseButton> createState() => _HeaderCloseButtonState();
+  State<_HeaderIconButton> createState() => _HeaderIconButtonState();
 }
 
-class _HeaderCloseButtonState extends State<_HeaderCloseButton> {
+class _HeaderIconButtonState extends State<_HeaderIconButton> {
   bool _hovered = false;
 
   @override
@@ -2047,7 +2166,7 @@ class _HeaderCloseButtonState extends State<_HeaderCloseButton> {
         behavior: HitTestBehavior.opaque,
         onTap: widget.onTap,
         child: Tooltip(
-          message: 'Close info',
+          message: widget.tooltip,
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 120),
             curve: Curves.easeOutCubic,
@@ -2059,7 +2178,7 @@ class _HeaderCloseButtonState extends State<_HeaderCloseButton> {
             ),
             alignment: Alignment.center,
             child: SolarIcon(
-              'close',
+              widget.icon,
               size: 18,
               color: _hovered ? p.iconPrimary : p.iconSecondary,
             ),
@@ -2077,9 +2196,15 @@ class _SharedMediaSection extends StatelessWidget {
     required this.dividerStyle,
     required this.transitionMode,
     required this.fontFamily,
+    required this.avatarCorners,
     required this.activeTab,
+    required this.showMembersTab,
+    required this.canAddMembers,
+    required this.participants,
     required this.items,
     required this.onSelectTab,
+    required this.onAddMembers,
+    required this.onTapParticipant,
   });
 
   final ChatStore store;
@@ -2087,9 +2212,15 @@ class _SharedMediaSection extends StatelessWidget {
   final DividerStyle dividerStyle;
   final TransitionMode transitionMode;
   final String fontFamily;
+  final double avatarCorners;
   final _SharedMediaTab activeTab;
+  final bool showMembersTab;
+  final bool canAddMembers;
+  final List<ChatParticipantItem> participants;
   final List<ChatMessage> items;
   final ValueChanged<_SharedMediaTab> onSelectTab;
+  final VoidCallback onAddMembers;
+  final ValueChanged<ChatParticipantItem> onTapParticipant;
 
   static const List<({
     _SharedMediaTab tab,
@@ -2102,6 +2233,12 @@ class _SharedMediaSection extends StatelessWidget {
     String icon,
     String emptyTitle,
   })>[
+    (
+      tab: _SharedMediaTab.members,
+      label: 'Members',
+      icon: 'group',
+      emptyTitle: 'No members loaded',
+    ),
     (
       tab: _SharedMediaTab.photos,
       label: 'Photos',
@@ -2137,7 +2274,17 @@ class _SharedMediaSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = palette;
-    final activeSpec = _tabs.firstWhere((e) => e.tab == activeTab);
+    final visibleTabs = showMembersTab
+        ? _tabs
+        : _tabs
+            .where((e) => e.tab != _SharedMediaTab.members)
+            .toList(growable: false);
+    final activeSpec = visibleTabs.firstWhere(
+      (e) => e.tab == activeTab,
+      orElse: () => visibleTabs.first,
+    );
+    final isMembersTab = activeTab == _SharedMediaTab.members;
+    final isEmpty = isMembersTab ? participants.isEmpty : items.isEmpty;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2147,27 +2294,55 @@ class _SharedMediaSection extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(10, 12, 10, 8),
           child: Row(
             children: <Widget>[
-              for (var i = 0; i < _tabs.length; i++) ...<Widget>[
+              for (var i = 0; i < visibleTabs.length; i++) ...<Widget>[
                 if (i > 0) const SizedBox(width: 2),
                 _MediaTabPill(
                   palette: p,
-                  label: _tabs[i].label,
-                  selected: _tabs[i].tab == activeTab,
+                  label: visibleTabs[i].label,
+                  selected: visibleTabs[i].tab == activeTab,
                   transitionMode: transitionMode,
                   fontFamily: fontFamily,
-                  onTap: () => onSelectTab(_tabs[i].tab),
+                  onTap: () => onSelectTab(visibleTabs[i].tab),
                 ),
               ],
             ],
           ),
         ),
+        if (isMembersTab && canAddMembers)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+            child: Row(
+              children: <Widget>[
+                Text(
+                  participants.isEmpty
+                      ? 'Members'
+                      : '${participants.length} ${participants.length == 1 ? 'member' : 'members'}',
+                  style: TextStyle(
+                    color: p.textSecondary,
+                    fontSize: 12.0,
+                    fontWeight: FontWeight.w500,
+                    fontFamily: fontFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+                const Spacer(),
+                _CompactHeaderPillButton(
+                  palette: p,
+                  icon: 'add',
+                  label: 'Add Members',
+                  fontFamily: fontFamily,
+                  onTap: onAddMembers,
+                ),
+              ],
+            ),
+          ),
         AnimatedSwitcher(
           duration: Material3Tokens.durationFor(
             transitionMode,
             springMs: 190,
             standardMs: 130,
           ),
-          child: items.isEmpty
+          child: isEmpty
               ? Padding(
                   key: ValueKey<String>('${activeTab.name}:empty'),
                   padding: const EdgeInsets.fromLTRB(16, 16, 16, 22),
@@ -2201,7 +2376,9 @@ class _SharedMediaSection extends StatelessWidget {
                       ),
                       const SizedBox(height: 3),
                       Text(
-                        'Shared items in this chat will appear here',
+                        isMembersTab
+                            ? 'Group members will appear here once loaded'
+                            : 'Shared items in this chat will appear here',
                         textAlign: TextAlign.center,
                         style: TextStyle(
                           color: p.textMuted,
@@ -2224,6 +2401,20 @@ class _SharedMediaSection extends StatelessWidget {
 
   Widget _buildTabContent(BuildContext context) {
     switch (activeTab) {
+      case _SharedMediaTab.members:
+        return _buildRowList(
+          children: <Widget>[
+            for (final member in participants)
+              _PanelMemberRow(
+                store: store,
+                palette: palette,
+                member: member,
+                avatarCorners: avatarCorners,
+                fontFamily: fontFamily,
+                onTap: () => onTapParticipant(member),
+              ),
+          ],
+        );
       case _SharedMediaTab.photos:
       case _SharedMediaTab.videos:
         final isVideoTab = activeTab == _SharedMediaTab.videos;
@@ -3200,6 +3391,211 @@ class _SimilarChannelTileState extends State<_SimilarChannelTile> {
                     color: p.textSecondary,
                     fontSize: 10.4,
                     fontFamily: widget.fontFamily,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CompactHeaderPillButton extends StatefulWidget {
+  const _CompactHeaderPillButton({
+    required this.palette,
+    required this.icon,
+    required this.label,
+    required this.fontFamily,
+    required this.onTap,
+  });
+
+  final ExteraPalette palette;
+  final String icon;
+  final String label;
+  final String fontFamily;
+  final VoidCallback onTap;
+
+  @override
+  State<_CompactHeaderPillButton> createState() =>
+      _CompactHeaderPillButtonState();
+}
+
+class _CompactHeaderPillButtonState extends State<_CompactHeaderPillButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 110),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          decoration: BoxDecoration(
+            color: _hovered
+                ? p.accent.withValues(alpha: 0.2)
+                : p.accent.withValues(alpha: 0.13),
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              SolarIcon(widget.icon, size: 13, color: p.accent),
+              const SizedBox(width: 5),
+              Text(
+                widget.label,
+                style: TextStyle(
+                  color: p.accent,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  fontFamily: widget.fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PanelMemberRow extends StatefulWidget {
+  const _PanelMemberRow({
+    required this.store,
+    required this.palette,
+    required this.member,
+    required this.avatarCorners,
+    required this.fontFamily,
+    required this.onTap,
+  });
+
+  final ChatStore store;
+  final ExteraPalette palette;
+  final ChatParticipantItem member;
+  final double avatarCorners;
+  final String fontFamily;
+  final VoidCallback onTap;
+
+  @override
+  State<_PanelMemberRow> createState() => _PanelMemberRowState();
+}
+
+class _PanelMemberRowState extends State<_PanelMemberRow> {
+  bool _hovered = false;
+
+  String? _badgeLabel(ChatParticipantItem m) {
+    if (m.role == 'creator') {
+      return m.rank.isNotEmpty ? m.rank : 'owner';
+    }
+    if (m.role == 'admin') {
+      return m.rank.isNotEmpty ? m.rank : 'admin';
+    }
+    if (m.rank.isNotEmpty) {
+      return m.rank;
+    }
+    return null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final m = widget.member;
+    final displayName = m.name.trim().isNotEmpty ? m.name.trim() : 'User';
+    final badge = _badgeLabel(m);
+    final subtitle = m.username.isNotEmpty
+        ? '@${m.username}'
+        : (m.role == 'creator'
+            ? 'Owner'
+            : (m.role == 'admin' ? 'Admin' : 'Member'));
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 110),
+          color: _hovered ? p.hoverRow : Colors.transparent,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          child: Row(
+            children: <Widget>[
+              PeerAvatar(
+                size: 38,
+                colorIndex: m.colorIndex,
+                initials: m.initials,
+                store: widget.store,
+                peerId: m.peerId,
+                hasAvatar: m.hasAvatar,
+                avatarCorners: widget.avatarCorners,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text.rich(
+                      TextSpan(
+                        children: buildAppleEmojiSpans(
+                          displayName,
+                          style: TextStyle(
+                            color: p.textPrimary,
+                            fontSize: 13.4,
+                            fontWeight: FontWeight.w500,
+                            fontFamily: widget.fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: p.textSecondary,
+                        fontSize: 11.6,
+                        fontFamily: widget.fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (badge != null) ...<Widget>[
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: p.accentSoft,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    badge,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: p.accent,
+                      fontSize: 10.6,
+                      fontWeight: FontWeight.w600,
+                      fontFamily: widget.fontFamily,
+                      fontFamilyFallback: ExteraTypography.fallbackChain,
+                    ),
                   ),
                 ),
               ],

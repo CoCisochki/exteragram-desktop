@@ -241,9 +241,6 @@ Future<void> showMessageContextMenu({
     standardMs: 150,
   );
 
-  final canDeleteAll = message.isOut ||
-      (store.peerInfo?.peerId == message.peerId &&
-          store.peerInfo?.peerKind == 'user');
   return showGeneralDialog<void>(
     context: context,
     barrierDismissible: true,
@@ -301,10 +298,8 @@ Future<void> showMessageContextMenu({
                   messageLink,
                 )
             : null,
-        onDeleteMe: () => store.deleteMessage(message, revoke: false),
-        onDeleteAll: canDeleteAll
-            ? () => store.deleteMessage(message, revoke: true)
-            : null,
+        onDelete: () =>
+            showDeleteMessageConfirmDialog(context, store, message),
       );
     },
     transitionBuilder: (dialogCtx, animation, secondaryAnimation, child) {
@@ -350,8 +345,7 @@ class _MessageContextMenuOverlay extends StatefulWidget {
     required this.onSelect,
     required this.onDetails,
     this.onReport,
-    required this.onDeleteMe,
-    required this.onDeleteAll,
+    required this.onDelete,
   });
 
   final BuildContext dialogContext;
@@ -386,8 +380,7 @@ class _MessageContextMenuOverlay extends StatefulWidget {
   final VoidCallback? onSelect;
   final VoidCallback onDetails;
   final VoidCallback? onReport;
-  final VoidCallback onDeleteMe;
-  final VoidCallback? onDeleteAll;
+  final VoidCallback onDelete;
 
   @override
   State<_MessageContextMenuOverlay> createState() =>
@@ -571,21 +564,13 @@ class _MessageContextMenuOverlayState extends State<_MessageContextMenuOverlay>
   List<_MenuActionSpec> _buildDestructiveSpecs() {
     final p = widget.palette;
     return <_MenuActionSpec>[
-      if (!widget.groupMenu || widget.onDeleteAll != null)
+      if (!widget.groupMenu)
         _MenuActionSpec(
           icon: 'delete',
-          label: 'Delete for me',
+          label: 'Delete',
           color: p.danger,
           hoverColor: p.danger.withValues(alpha: 0.12),
-          onTap: () => _closeAndRun(widget.onDeleteMe),
-        ),
-      if (widget.onDeleteAll != null)
-        _MenuActionSpec(
-          icon: 'delete',
-          label: 'Delete for everyone',
-          color: p.danger,
-          hoverColor: p.danger.withValues(alpha: 0.12),
-          onTap: () => _closeAndRun(widget.onDeleteAll!),
+          onTap: () => _closeAndRun(widget.onDelete),
         ),
     ];
   }
@@ -1093,7 +1078,7 @@ class _MessageContextMenuOverlayState extends State<_MessageContextMenuOverlay>
                         tooltip: 'Delete',
                         color: p.danger,
                         hoverColor: p.danger.withValues(alpha: 0.12),
-                        onTap: () => _closeAndRun(widget.onDeleteMe),
+                        onTap: () => _closeAndRun(widget.onDelete),
                       ),
                     ],
                   ),
@@ -1737,4 +1722,337 @@ Future<void> _showReportMessageDialog(
       );
     },
   ).whenComplete(noteCtrl.dispose);
+}
+
+Future<void> showDeleteMessageConfirmDialog(
+  BuildContext context,
+  ChatStore store,
+  ChatMessage message, {
+  bool? initialRevoke,
+}) {
+  final p = store.palette;
+  final cfg = store.config;
+  final ff = ExteraTypography.fontFamily(cfg.fontMode);
+  final info = (store.peerInfo?.peerId == message.peerId)
+      ? store.peerInfo
+      : store.profileFor(message.peerId);
+  DialogItem? dialog;
+  for (final d in store.dialogs) {
+    if (d.peerId == message.peerId) {
+      dialog = d;
+      break;
+    }
+  }
+  final peerKind = info?.peerKind ?? dialog?.peerKind ?? '';
+  final peerTitle = (info != null && info.title.trim().isNotEmpty)
+      ? info.title.trim()
+      : (dialog != null && dialog.title.trim().isNotEmpty)
+          ? dialog.title.trim()
+          : 'this user';
+  final isSavedMessages = message.peerId == store.session.selfId;
+  final isPrivateChat = peerKind == 'user' && !isSavedMessages;
+  final isChannel = peerKind == 'channel';
+  final admin = (store.chatAdmin?.peerId == message.peerId)
+      ? store.chatAdmin
+      : null;
+  final canAdminDelete = admin != null &&
+      (admin.canBanUsers || admin.canEditInfo || admin.canManageAdmins);
+  final canRevoke =
+      !isSavedMessages && (message.isOut || isPrivateChat || canAdminDelete);
+  final revokeLabel = isPrivateChat
+      ? 'Also delete for $peerTitle'
+      : (isChannel
+          ? 'Delete for all subscribers'
+          : 'Delete for all members');
+  var revoke = canRevoke ? (initialRevoke ?? canRevoke) : false;
+  final snippet = message.text.replaceAll('\n', ' ').trim();
+
+  return showDialog<void>(
+    context: context,
+    barrierColor: Colors.black54,
+    builder: (dialogCtx) {
+      return StatefulBuilder(
+        builder: (ctx, setModalState) {
+          return ExteraDialogShell(
+            palette: p,
+            config: cfg,
+            fontFamily: ff,
+            title: 'Delete message?',
+            width: 390,
+            maxHeight: 420,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Container(
+                        width: 36,
+                        height: 36,
+                        decoration: BoxDecoration(
+                          color: p.danger.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(11),
+                        ),
+                        alignment: Alignment.center,
+                        child: SolarIcon(
+                          'delete',
+                          size: 18,
+                          color: p.danger,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Text(
+                            'Do you want to delete this message?',
+                            style: TextStyle(
+                              color: p.textPrimary,
+                              fontSize: 13.8,
+                              height: 1.35,
+                              fontFamily: ff,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (snippet.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 9,
+                      ),
+                      decoration: BoxDecoration(
+                        color: p.settingsCard,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: p.divider.withValues(alpha: 0.4),
+                          width: 0.75,
+                        ),
+                      ),
+                      child: Text.rich(
+                        TextSpan(
+                          children: buildAppleEmojiSpans(
+                            snippet,
+                            style: TextStyle(
+                              color: p.textSecondary,
+                              fontSize: 12.8,
+                              height: 1.32,
+                              fontFamily: ff,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                  if (canRevoke) ...<Widget>[
+                    const SizedBox(height: 12),
+                    _DeleteRevokeToggleRow(
+                      palette: p,
+                      fontFamily: ff,
+                      label: revokeLabel,
+                      value: revoke,
+                      onChanged: (next) => setModalState(() => revoke = next),
+                    ),
+                  ],
+                  const SizedBox(height: 16),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: _DeleteDialogActionButton(
+                          palette: p,
+                          fontFamily: ff,
+                          label: 'Cancel',
+                          destructive: false,
+                          onTap: () => Navigator.of(dialogCtx).pop(),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: _DeleteDialogActionButton(
+                          palette: p,
+                          fontFamily: ff,
+                          label: 'Delete',
+                          destructive: true,
+                          onTap: () {
+                            Navigator.of(dialogCtx).pop();
+                            store.deleteMessage(message, revoke: revoke);
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      );
+    },
+  );
+}
+
+class _DeleteRevokeToggleRow extends StatefulWidget {
+  const _DeleteRevokeToggleRow({
+    required this.palette,
+    required this.fontFamily,
+    required this.label,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final ExteraPalette palette;
+  final String fontFamily;
+  final String label;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  State<_DeleteRevokeToggleRow> createState() => _DeleteRevokeToggleRowState();
+}
+
+class _DeleteRevokeToggleRowState extends State<_DeleteRevokeToggleRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => widget.onChanged(!widget.value),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 110),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: _hovered
+                ? p.hoverRow
+                : p.settingsCard.withValues(alpha: 0.72),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Row(
+            children: <Widget>[
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 120),
+                width: 19,
+                height: 19,
+                decoration: BoxDecoration(
+                  color: widget.value ? p.accent : Colors.transparent,
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(
+                    color: widget.value
+                        ? p.accent
+                        : p.textSecondary.withValues(alpha: 0.55),
+                    width: 1.6,
+                  ),
+                ),
+                alignment: Alignment.center,
+                child: widget.value
+                    ? SolarIcon('check', size: 13, color: p.onAccent)
+                    : null,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  widget.label,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: p.textPrimary,
+                    fontSize: 13.2,
+                    fontWeight: FontWeight.w500,
+                    fontFamily: widget.fontFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DeleteDialogActionButton extends StatefulWidget {
+  const _DeleteDialogActionButton({
+    required this.palette,
+    required this.fontFamily,
+    required this.label,
+    required this.destructive,
+    required this.onTap,
+  });
+
+  final ExteraPalette palette;
+  final String fontFamily;
+  final String label;
+  final bool destructive;
+  final VoidCallback onTap;
+
+  @override
+  State<_DeleteDialogActionButton> createState() =>
+      _DeleteDialogActionButtonState();
+}
+
+class _DeleteDialogActionButtonState extends State<_DeleteDialogActionButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final bg = widget.destructive
+        ? (_hovered ? p.danger.withValues(alpha: 0.88) : p.danger)
+        : (_hovered
+            ? p.hoverRow
+            : p.settingsCard.withValues(alpha: 0.85));
+    final fg = widget.destructive ? Colors.white : p.textPrimary;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 110),
+          height: 40,
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(12),
+            border: widget.destructive
+                ? null
+                : Border.all(
+                    color: p.divider.withValues(alpha: 0.45),
+                    width: 0.75,
+                  ),
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            widget.label,
+            style: TextStyle(
+              color: fg,
+              fontSize: 13.6,
+              fontWeight: FontWeight.w600,
+              fontFamily: widget.fontFamily,
+              fontFamilyFallback: ExteraTypography.fallbackChain,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

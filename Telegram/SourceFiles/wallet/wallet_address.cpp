@@ -19,8 +19,16 @@ namespace engine = wallet_engine;
 } // namespace
 
 std::optional<ParsedAddress> ParseAddress(const QString &text) {
+	const auto trimmed = text.trimmed();
+	if (trimmed.isEmpty()) {
+		return std::nullopt;
+	}
+	const auto utf8 = trimmed.toStdString();
 	try {
-		const auto info = engine::parse_ton_address(text.toStdString());
+		if (!engine::is_valid_ton_address(utf8)) {
+			return std::nullopt;
+		}
+		const auto info = engine::parse_ton_address(utf8);
 		auto result = ParsedAddress();
 		result.raw = QString::fromStdString(info.raw);
 		const auto &format = info.format.get_variant();
@@ -38,9 +46,17 @@ std::optional<ParsedAddress> ParseAddress(const QString &text) {
 }
 
 QString CanonicalAddress(const QString &text) {
+	const auto trimmed = text.trimmed();
+	if (trimmed.isEmpty()) {
+		return QString();
+	}
+	const auto utf8 = trimmed.toStdString();
 	try {
+		if (!engine::is_valid_ton_address(utf8)) {
+			return QString();
+		}
 		return QString::fromStdString(engine::convert_ton_address(
-			text.toStdString(),
+			utf8,
 			engine::TonAddressFormat(engine::TonAddressFormat::kRaw{})));
 	} catch (...) {
 		return QString();
@@ -51,9 +67,17 @@ QString FormatFriendly(
 		const QString &raw,
 		bool bounceable,
 		bool testnet) {
+	const auto trimmed = raw.trimmed();
+	if (trimmed.isEmpty()) {
+		return QString();
+	}
+	const auto utf8 = trimmed.toStdString();
 	try {
+		if (!engine::is_valid_ton_address(utf8)) {
+			return QString();
+		}
 		return QString::fromStdString(engine::convert_ton_address(
-			raw.toStdString(),
+			utf8,
 			engine::TonAddressFormat(
 				engine::TonAddressFormat::kUserFriendly{
 					.bounceable = bounceable,
@@ -71,9 +95,14 @@ bool TransferLinkExpired(std::optional<uint64> expiresAt) {
 }
 
 std::optional<TransferLink> ParseTransferLink(const QString &url) {
+	const auto trimmed = url.trimmed();
+	if (trimmed.isEmpty()
+			|| !trimmed.startsWith(u"ton://"_q, Qt::CaseInsensitive)) {
+		return std::nullopt;
+	}
 	try {
 		const auto link = engine::parse_ton_transfer_link(
-			url.toStdString());
+			trimmed.toStdString());
 		const auto &asset = link.asset.get_variant();
 		if (std::get_if<engine::TonTransferAsset::kJetton>(&asset)) {
 			return std::nullopt;

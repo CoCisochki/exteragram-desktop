@@ -14,6 +14,38 @@ int _parseInt(dynamic raw, [int fallback = 0]) {
   return fallback;
 }
 
+String _parseString(dynamic raw, [String fallback = '']) {
+  if (raw is String) return raw;
+  if (raw is num || raw is bool) return raw.toString();
+  return fallback;
+}
+
+bool _parseBool(dynamic raw, [bool fallback = false]) {
+  if (raw is bool) return raw;
+  if (raw is num) return raw != 0;
+  if (raw is String) {
+    final s = raw.trim().toLowerCase();
+    if (s == 'true' || s == '1') return true;
+    if (s == 'false' || s == '0') return false;
+  }
+  return fallback;
+}
+
+double _parseDouble(dynamic raw, [double fallback = 0.0]) {
+  if (raw is num) return raw.toDouble();
+  if (raw is String) return double.tryParse(raw.trim()) ?? fallback;
+  return fallback;
+}
+
+List<dynamic> _parseList(dynamic raw) =>
+    raw is List ? raw : const <dynamic>[];
+
+Map<String, dynamic>? _parseMap(dynamic raw) {
+  if (raw is Map<String, dynamic>) return raw;
+  if (raw is Map) return Map<String, dynamic>.from(raw);
+  return null;
+}
+
 String formatUint64Id(int id) => BigInt.from(id).toUnsigned(64).toString();
 
 List<String> _parseStringList(dynamic raw) {
@@ -64,20 +96,20 @@ class SessionState {
         bioLimit = 70;
 
   factory SessionState.fromJson(Map<String, dynamic> json) {
-    final isPrem = json['selfIsPremium'] as bool? ?? false;
+    final isPrem = _parseBool(json['selfIsPremium']);
     return SessionState(
-      authorized: json['authorized'] as bool? ?? false,
-      connectionState: json['connectionState'] as String? ?? 'unauthorized',
+      authorized: _parseBool(json['authorized']),
+      connectionState: _parseString(json['connectionState'], 'unauthorized'),
       selfId: parseUint64Id(json['selfId']),
-      selfName: json['selfName'] as String? ?? '',
-      selfFirstName: json['selfFirstName'] as String? ?? '',
-      selfLastName: json['selfLastName'] as String? ?? '',
-      selfUsername: json['selfUsername'] as String? ?? '',
-      selfPhone: json['selfPhone'] as String? ?? '',
-      selfBio: json['selfBio'] as String? ?? '',
-      selfColorIndex: json['selfColorIndex'] as int? ?? 0,
+      selfName: _parseString(json['selfName']),
+      selfFirstName: _parseString(json['selfFirstName']),
+      selfLastName: _parseString(json['selfLastName']),
+      selfUsername: _parseString(json['selfUsername']),
+      selfPhone: _parseString(json['selfPhone']),
+      selfBio: _parseString(json['selfBio']),
+      selfColorIndex: _parseInt(json['selfColorIndex']),
       selfIsPremium: isPrem,
-      bioLimit: json['bioLimit'] as int? ?? (isPrem ? 140 : 70),
+      bioLimit: _parseInt(json['bioLimit'], isPrem ? 140 : 70),
     );
   }
 
@@ -109,14 +141,14 @@ class FolderItem {
 
   factory FolderItem.fromJson(Map<String, dynamic> json) {
     return FolderItem(
-      kind: json['kind'] as int? ?? 0,
-      filterId: json['filterId'] as int? ?? 0,
-      title: json['title'] as String? ?? '',
-      icon: json['icon'] as String? ?? 'folder',
-      unreadCount: json['unreadCount'] as int? ?? 0,
-      unmutedUnreadCount: json['unmutedUnreadCount'] as int? ?? 0,
-      mutedUnreadCount: json['mutedUnreadCount'] as int? ?? 0,
-      colorIndex: (json['colorIndex'] as num?)?.toInt() ?? -1,
+      kind: _parseInt(json['kind']),
+      filterId: _parseInt(json['filterId']),
+      title: _parseString(json['title']),
+      icon: _parseString(json['icon'], 'folder'),
+      unreadCount: _parseInt(json['unreadCount']),
+      unmutedUnreadCount: _parseInt(json['unmutedUnreadCount']),
+      mutedUnreadCount: _parseInt(json['mutedUnreadCount']),
+      colorIndex: _parseInt(json['colorIndex'], -1),
     );
   }
 
@@ -162,31 +194,30 @@ class DialogItem {
   factory DialogItem.fromJson(Map<String, dynamic> json) {
     return DialogItem(
       peerId: parseUint64Id(json['peerId']),
-      title: json['title'] as String? ?? '',
-      peerKind: json['peerKind'] as String? ?? 'user',
-      isVerified: json['isVerified'] as bool? ?? false,
-      colorIndex: json['colorIndex'] as int? ?? 0,
-      initials: json['initials'] as String? ?? '?',
-      hasAvatar: json['hasAvatar'] as bool? ?? false,
-      isPinned: json['isPinned'] as bool? ?? false,
-      isMuted: json['isMuted'] as bool? ?? false,
-      unreadCount: json['unreadCount'] as int? ?? 0,
-      unreadMentions: json['unreadMentions'] as int? ?? 0,
-      lastDate: json['lastDate'] as int? ?? 0,
-      lastOut: json['lastOut'] as bool? ?? false,
-      lastRead: json['lastRead'] as bool? ?? true,
-      lastPreview: json['lastPreview'] as String? ?? '',
+      title: _parseString(json['title']),
+      peerKind: _parseString(json['peerKind'], 'user'),
+      isVerified: _parseBool(json['isVerified']),
+      colorIndex: _parseInt(json['colorIndex']),
+      initials: _parseString(json['initials'], '?'),
+      hasAvatar: _parseBool(json['hasAvatar']),
+      isPinned: _parseBool(json['isPinned']),
+      isMuted: _parseBool(json['isMuted']),
+      unreadCount: _parseInt(json['unreadCount']),
+      unreadMentions: _parseInt(json['unreadMentions']),
+      lastDate: _parseInt(json['lastDate']),
+      lastOut: _parseBool(json['lastOut']),
+      lastRead: _parseBool(json['lastRead'], true),
+      lastPreview: _parseString(json['lastPreview']),
       lastSenderId: parseUint64Id(json['lastSenderId']),
-      lastSenderName: json['lastSenderName'] as String? ?? '',
-      lastSenderColorIndex: json['lastSenderColorIndex'] as int? ?? 0,
-      lastSenderHasAvatar: json['lastSenderHasAvatar'] as bool? ?? false,
-      isOnline: json['isOnline'] as bool? ?? false,
-      typingText: json['typingText'] as String? ?? '',
-      isForum: json['isForum'] as bool? ?? false,
-      emojiStatusDocId:
-          parseUint64Id(json['emojiStatusDocId']),
-      isArchived: json['isArchived'] as bool? ?? false,
-      draftText: json['draftText'] as String? ?? '',
+      lastSenderName: _parseString(json['lastSenderName']),
+      lastSenderColorIndex: _parseInt(json['lastSenderColorIndex']),
+      lastSenderHasAvatar: _parseBool(json['lastSenderHasAvatar']),
+      isOnline: _parseBool(json['isOnline']),
+      typingText: _parseString(json['typingText']),
+      isForum: _parseBool(json['isForum']),
+      emojiStatusDocId: parseUint64Id(json['emojiStatusDocId']),
+      isArchived: _parseBool(json['isArchived']),
+      draftText: _parseString(json['draftText']),
     );
   }
 
@@ -227,10 +258,10 @@ class MessageEntity {
 
   factory MessageEntity.fromJson(Map<String, dynamic> json) {
     return MessageEntity(
-      type: json['type'] as String? ?? '',
-      offset: json['offset'] as int? ?? 0,
-      length: json['length'] as int? ?? 0,
-      data: json['data'] as String? ?? '',
+      type: _parseString(json['type']),
+      offset: _parseInt(json['offset']),
+      length: _parseInt(json['length']),
+      data: _parseString(json['data']),
     );
   }
 
@@ -250,10 +281,10 @@ class MessageReaction {
 
   factory MessageReaction.fromJson(Map<String, dynamic> json) {
     return MessageReaction(
-      emoji: json['emoji'] as String? ?? '',
+      emoji: _parseString(json['emoji']),
       customId: parseUint64Id(json['customId']),
-      count: json['count'] as int? ?? 0,
-      chosen: json['chosen'] as bool? ?? false,
+      count: _parseInt(json['count']),
+      chosen: _parseBool(json['chosen']),
     );
   }
 
@@ -379,48 +410,41 @@ class ChatMessage {
   });
 
   factory ChatMessage.fromJson(Map<String, dynamic> json) {
-    final rawEntities = json['entities'] as List<dynamic>? ?? const [];
-    final rawReactions = json['reactions'] as List<dynamic>? ?? const [];
-    final rawWaveform = json['waveform'] as List<dynamic>? ?? const [];
-    final rawPoll = json['poll'] as Map<String, dynamic>?;
-    final rawGift = json['gift'] as Map<String, dynamic>?;
-    final rawTodo = json['todoList'] as Map<String, dynamic>?;
-    final rawPaid = json['paidMedia'] as Map<String, dynamic>?;
-    final rawInvoice = json['invoice'] as Map<String, dynamic>?;
-    final rawGiveaway = json['giveaway'] as Map<String, dynamic>?;
-    final rawGiftOffer = json['giftOffer'] as Map<String, dynamic>?;
+    final rawEntities = _parseList(json['entities']);
+    final rawReactions = _parseList(json['reactions']);
+    final rawWaveform = _parseList(json['waveform']);
+    final rawPoll = _parseMap(json['poll']);
+    final rawGift = _parseMap(json['gift']);
+    final rawTodo = _parseMap(json['todoList']);
+    final rawPaid = _parseMap(json['paidMedia']);
+    final rawInvoice = _parseMap(json['invoice']);
+    final rawGiveaway = _parseMap(json['giveaway']);
+    final rawGiftOffer = _parseMap(json['giftOffer']);
     final rawGiveawayChannels =
-        (json['giveawayChannelIds'] ?? rawGiveaway?['channelIds'])
-                as List<dynamic>? ??
-            const [];
+        _parseList(json['giveawayChannelIds'] ?? rawGiveaway?['channelIds']);
     final rawGiveawayCountries =
-        (json['giveawayCountries'] ?? rawGiveaway?['countries'])
-                as List<dynamic>? ??
-            const [];
-    final rawTopPaidReactors =
-        json['topPaidReactors'] as List<dynamic>? ?? const [];
-    final invoiceCurrency = (json['invoiceCurrency'] as String?) ??
-        (rawInvoice?['currency'] as String?) ??
-        '';
-    final giftOfferIsTon = (json['giftOfferIsTon'] as bool?) ??
-        (rawGiftOffer?['isTon'] as bool?) ??
-        false;
+        _parseList(json['giveawayCountries'] ?? rawGiveaway?['countries']);
+    final rawTopPaidReactors = _parseList(json['topPaidReactors']);
+    final invoiceCurrency = _parseString(
+        json['invoiceCurrency'] ?? rawInvoice?['currency']);
+    final giftOfferIsTon = _parseBool(
+        json['giftOfferIsTon'] ?? rawGiftOffer?['isTon']);
     final giftOfferPrice = parseUint64Id(
         json['giftOfferPrice'] ?? rawGiftOffer?['price']);
-    final giftOfferStars = (json['giftOfferStars'] as num?)?.toInt() ??
-        (rawGiftOffer?['stars'] as num?)?.toInt() ??
-        (!giftOfferIsTon ? giftOfferPrice : 0);
+    final giftOfferStars = _parseInt(
+        json['giftOfferStars'] ?? rawGiftOffer?['stars'],
+        !giftOfferIsTon ? giftOfferPrice : 0);
     final giftOfferNanoTon = parseUint64Id(json['giftOfferNanoTon'] ??
         rawGiftOffer?['nanoTon'] ??
         (giftOfferIsTon ? giftOfferPrice : 0));
-    final giftOfferSlug = (json['giftOfferSlug'] as String?) ??
-        (rawGiftOffer?['slug'] as String?) ??
-        '';
-    final rawDiceDocIds = json['diceDocIds'] as List<dynamic>? ?? const [];
-    final rawInlineRows = json['inlineButtons'] as List<dynamic>? ?? const [];
+    final giftOfferSlug = _parseString(
+        json['giftOfferSlug'] ?? rawGiftOffer?['slug']);
+    final rawDiceDocIds = _parseList(json['diceDocIds']);
+    final rawInlineRows = _parseList(json['inlineButtons']);
     final inlineButtons = rawInlineRows
         .whereType<List<dynamic>>()
         .map((row) => row
+            .map(_parseMap)
             .whereType<Map<String, dynamic>>()
             .map(InlineMessageButton.fromJson)
             .toList(growable: false))
@@ -432,184 +456,163 @@ class ChatMessage {
       groupedId: parseUint64Id(json['groupedId']),
       fromId: parseUint64Id(json['fromId']),
       viaBotId: parseUint64Id(json['viaBotId']),
-      fromName: json['fromName'] as String? ?? '',
-      fromColorIndex: json['fromColorIndex'] as int? ?? 0,
-      fromHasAvatar: json['fromHasAvatar'] as bool? ?? false,
-      date: json['date'] as int? ?? 0,
-      editDate: json['editDate'] as int? ?? 0,
-      isOut: json['isOut'] as bool? ?? false,
-      isRead: json['isRead'] as bool? ?? true,
-      isService: json['isService'] as bool? ?? false,
-      text: json['text'] as String? ?? '',
+      fromName: _parseString(json['fromName']),
+      fromColorIndex: _parseInt(json['fromColorIndex']),
+      fromHasAvatar: _parseBool(json['fromHasAvatar']),
+      date: _parseInt(json['date']),
+      editDate: _parseInt(json['editDate']),
+      isOut: _parseBool(json['isOut']),
+      isRead: _parseBool(json['isRead'], true),
+      isService: _parseBool(json['isService']),
+      text: _parseString(json['text']),
       entities: rawEntities
-          .map((e) => MessageEntity.fromJson(e as Map<String, dynamic>))
+          .map(_parseMap)
+          .whereType<Map<String, dynamic>>()
+          .map(MessageEntity.fromJson)
           .toList(growable: false),
       replyToMsgId: parseUint64Id(json['replyToMsgId']),
-      replyToAuthor: json['replyToAuthor'] as String? ?? '',
-      replyToPreview: json['replyToPreview'] as String? ?? '',
-      replyHasPhoto: json['replyHasPhoto'] as bool? ?? false,
+      replyToAuthor: _parseString(json['replyToAuthor']),
+      replyToPreview: _parseString(json['replyToPreview']),
+      replyHasPhoto: _parseBool(json['replyHasPhoto']),
       reactions: rawReactions
-          .map((r) => MessageReaction.fromJson(r as Map<String, dynamic>))
+          .map(_parseMap)
+          .whereType<Map<String, dynamic>>()
+          .map(MessageReaction.fromJson)
           .toList(growable: false),
-      mediaType: json['mediaType'] as String? ?? 'none',
-      mediaWidth: json['mediaWidth'] as int? ?? 0,
-      mediaHeight: json['mediaHeight'] as int? ?? 0,
-      mediaLabel: json['mediaLabel'] as String? ?? '',
-      fileName: json['fileName'] as String? ?? '',
-      fileSize: (json['fileSize'] as num?)?.toInt() ?? 0,
-      mimeType: json['mimeType'] as String? ?? '',
-      durationMs: (json['durationMs'] as num?)?.toInt() ?? 0,
+      mediaType: _parseString(json['mediaType'], 'none'),
+      mediaWidth: _parseInt(json['mediaWidth']),
+      mediaHeight: _parseInt(json['mediaHeight']),
+      mediaLabel: _parseString(json['mediaLabel']),
+      fileName: _parseString(json['fileName']),
+      fileSize: _parseInt(json['fileSize']),
+      mimeType: _parseString(json['mimeType']),
+      durationMs: _parseInt(json['durationMs']),
       waveform: rawWaveform
-          .map((w) => (w as num).toInt().clamp(0, 31))
+          .map((w) => _parseInt(w).clamp(0, 31))
           .toList(growable: false),
-      downloadProgress: (json['downloadProgress'] as num?)?.toDouble() ?? 0.0,
-      isDownloading: json['isDownloading'] as bool? ?? false,
-      localFilePath: json['localFilePath'] as String? ?? '',
-      webpageUrl: json['webpageUrl'] as String? ?? '',
-      webpageTitle: json['webpageTitle'] as String? ?? '',
-      webpageSite: json['webpageSite'] as String? ?? '',
-      webpageDescription: json['webpageDescription'] as String? ?? '',
-      isDeletedLocally: json['isDeletedLocally'] as bool? ?? false,
-      deletedAt: (json['deletedAt'] as num?)?.toInt() ?? 0,
-      editHistoryCount: (json['editHistoryCount'] as num?)?.toInt() ?? 0,
+      downloadProgress: _parseDouble(json['downloadProgress']),
+      isDownloading: _parseBool(json['isDownloading']),
+      localFilePath: _parseString(json['localFilePath']),
+      webpageUrl: _parseString(json['webpageUrl']),
+      webpageTitle: _parseString(json['webpageTitle']),
+      webpageSite: _parseString(json['webpageSite']),
+      webpageDescription: _parseString(json['webpageDescription']),
+      isDeletedLocally: _parseBool(json['isDeletedLocally']),
+      deletedAt: _parseInt(json['deletedAt']),
+      editHistoryCount: _parseInt(json['editHistoryCount']),
       topicRootId: parseUint64Id(json['topicRootId']),
-      topicTitle: json['topicTitle'] as String? ?? '',
-      topicColorId: json['topicColorId'] as int? ?? 0,
+      topicTitle: _parseString(json['topicTitle']),
+      topicColorId: _parseInt(json['topicColorId']),
       poll: rawPoll != null ? PollInfo.fromJson(rawPoll) : null,
       inlineButtons: inlineButtons,
-      fwdFromName: json['fwdFromName'] as String? ?? '',
-      fwdFromPeerId:
-          parseUint64Id(json['fwdFromPeerId']),
-      fwdFromDate: (json['fwdFromDate'] as num?)?.toInt() ?? 0,
-      viewsCount: (json['viewsCount'] as num?)?.toInt() ?? 0,
-      forwardsCount: (json['forwardsCount'] as num?)?.toInt() ?? 0,
-      postAuthor: json['postAuthor'] as String? ?? '',
-      repliesCount: (json['repliesCount'] as num?)?.toInt() ?? 0,
-      hasComments: json['hasComments'] as bool? ?? false,
-      contactName: json['contactName'] as String? ?? '',
-      contactPhone: json['contactPhone'] as String? ?? '',
-      venueTitle: json['venueTitle'] as String? ?? '',
-      venueAddress: json['venueAddress'] as String? ?? '',
-      callDuration: (json['callDuration'] as num?)?.toInt() ?? 0,
-      callIsVideo: json['callIsVideo'] as bool? ?? false,
-      callReason: json['callReason'] as String? ?? '',
-      diceEmoji: json['diceEmoji'] as String? ?? '',
-      diceValue: (json['diceValue'] as num?)?.toInt() ?? 0,
-      diceDocId: json['diceDocId']?.toString() ?? '',
+      fwdFromName: _parseString(json['fwdFromName']),
+      fwdFromPeerId: parseUint64Id(json['fwdFromPeerId']),
+      fwdFromDate: _parseInt(json['fwdFromDate']),
+      viewsCount: _parseInt(json['viewsCount']),
+      forwardsCount: _parseInt(json['forwardsCount']),
+      postAuthor: _parseString(json['postAuthor']),
+      repliesCount: _parseInt(json['repliesCount']),
+      hasComments: _parseBool(json['hasComments']),
+      contactName: _parseString(json['contactName']),
+      contactPhone: _parseString(json['contactPhone']),
+      venueTitle: _parseString(json['venueTitle']),
+      venueAddress: _parseString(json['venueAddress']),
+      callDuration: _parseInt(json['callDuration']),
+      callIsVideo: _parseBool(json['callIsVideo']),
+      callReason: _parseString(json['callReason']),
+      diceEmoji: _parseString(json['diceEmoji']),
+      diceValue: _parseInt(json['diceValue']),
+      diceDocId: _parseString(json['diceDocId']),
       diceDocIds: rawDiceDocIds
-          .map((e) => e.toString())
+          .map((e) => _parseString(e))
           .where((s) => s.isNotEmpty)
           .toList(growable: false),
       gift: rawGift != null ? MessageGiftData.fromJson(rawGift) : null,
-      audioTitle: json['audioTitle'] as String? ?? '',
-      audioPerformer: json['audioPerformer'] as String? ?? '',
-      mediaSpoiler: json['mediaSpoiler'] as bool? ?? false,
-      replyQuote: json['replyQuote'] as String? ?? '',
+      audioTitle: _parseString(json['audioTitle']),
+      audioPerformer: _parseString(json['audioPerformer']),
+      mediaSpoiler: _parseBool(json['mediaSpoiler']),
+      replyQuote: _parseString(json['replyQuote']),
       webPageThumbDocId: parseUint64Id(
           json['webPageThumbDocId'] ?? json['webpageThumbDocId']),
-      webPageHasIv: (json['webPageHasIv'] as bool?) ??
-          (json['webpageHasIv'] as bool?) ??
-          false,
+      webPageHasIv: _parseBool(
+          json['webPageHasIv'] ?? json['webpageHasIv']),
       todoList: rawTodo != null ? TodoListData.fromJson(rawTodo) : null,
-      factcheckText: json['factcheckText'] as String? ?? '',
-      factcheckCountry: json['factcheckCountry'] as String? ?? '',
+      factcheckText: _parseString(json['factcheckText']),
+      factcheckCountry: _parseString(json['factcheckCountry']),
       paidMedia: rawPaid != null ? PaidMediaData.fromJson(rawPaid) : null,
-      transcribedText: json['transcribedText'] as String? ?? '',
-      transcribePending: json['transcribePending'] as bool? ?? false,
-      invoiceTitle: (json['invoiceTitle'] as String?) ??
-          (rawInvoice?['title'] as String?) ??
-          '',
-      invoiceDescription: (json['invoiceDescription'] as String?) ??
-          (rawInvoice?['description'] as String?) ??
-          '',
+      transcribedText: _parseString(json['transcribedText']),
+      transcribePending: _parseBool(json['transcribePending']),
+      invoiceTitle: _parseString(
+          json['invoiceTitle'] ?? rawInvoice?['title']),
+      invoiceDescription: _parseString(
+          json['invoiceDescription'] ?? rawInvoice?['description']),
       invoiceCurrency: invoiceCurrency,
-      invoiceTotalAmount:
-          (json['invoiceTotalAmount'] as num?)?.toInt() ??
-              (rawInvoice?['totalAmount'] as num?)?.toInt() ??
-              0,
-      invoiceIsTest: (json['invoiceIsTest'] as bool?) ??
-          (rawInvoice?['isTest'] as bool?) ??
-          false,
+      invoiceTotalAmount: _parseInt(
+          json['invoiceTotalAmount'] ?? rawInvoice?['totalAmount']),
+      invoiceIsTest: _parseBool(
+          json['invoiceIsTest'] ?? rawInvoice?['isTest']),
       invoiceReceiptMsgId: parseUint64Id(
           json['invoiceReceiptMsgId'] ?? rawInvoice?['receiptMsgId']),
-      invoiceStartParam: (json['invoiceStartParam'] as String?) ??
-          (rawInvoice?['startParam'] as String?) ??
-          '',
-      invoiceIsStars: (json['invoiceIsStars'] as bool?) ??
-          (rawInvoice?['isStars'] as bool?) ??
-          (invoiceCurrency == 'XTR'),
-      isGiveaway: (json['isGiveaway'] as bool?) ?? (rawGiveaway != null),
-      giveawayQuantity: (json['giveawayQuantity'] as num?)?.toInt() ??
-          (rawGiveaway?['quantity'] as num?)?.toInt() ??
-          0,
-      giveawayMonths: (json['giveawayMonths'] as num?)?.toInt() ??
-          (rawGiveaway?['months'] as num?)?.toInt() ??
-          0,
-      giveawayStars: (json['giveawayStars'] as num?)?.toInt() ??
-          (rawGiveaway?['stars'] as num?)?.toInt() ??
-          0,
-      giveawayUntilDate: (json['giveawayUntilDate'] as num?)?.toInt() ??
-          (rawGiveaway?['untilDate'] as num?)?.toInt() ??
-          0,
-      giveawayWinnersCount:
-          (json['giveawayWinnersCount'] as num?)?.toInt() ??
-              (rawGiveaway?['winnersCount'] as num?)?.toInt() ??
-              0,
-      giveawayUnclaimedCount:
-          (json['giveawayUnclaimedCount'] as num?)?.toInt() ??
-              (rawGiveaway?['unclaimedCount'] as num?)?.toInt() ??
-              0,
-      giveawayIsResults: (json['giveawayIsResults'] as bool?) ??
-          (rawGiveaway?['isResults'] as bool?) ??
-          false,
-      giveawayPrizeDescription:
-          (json['giveawayPrizeDescription'] as String?) ??
-              (rawGiveaway?['prizeDescription'] as String?) ??
-              '',
+      invoiceStartParam: _parseString(
+          json['invoiceStartParam'] ?? rawInvoice?['startParam']),
+      invoiceIsStars: _parseBool(
+          json['invoiceIsStars'] ?? rawInvoice?['isStars'],
+          invoiceCurrency == 'XTR'),
+      isGiveaway: _parseBool(json['isGiveaway'], rawGiveaway != null),
+      giveawayQuantity: _parseInt(
+          json['giveawayQuantity'] ?? rawGiveaway?['quantity']),
+      giveawayMonths: _parseInt(
+          json['giveawayMonths'] ?? rawGiveaway?['months']),
+      giveawayStars: _parseInt(
+          json['giveawayStars'] ?? rawGiveaway?['stars']),
+      giveawayUntilDate: _parseInt(
+          json['giveawayUntilDate'] ?? rawGiveaway?['untilDate']),
+      giveawayWinnersCount: _parseInt(
+          json['giveawayWinnersCount'] ?? rawGiveaway?['winnersCount']),
+      giveawayUnclaimedCount: _parseInt(
+          json['giveawayUnclaimedCount'] ?? rawGiveaway?['unclaimedCount']),
+      giveawayIsResults: _parseBool(
+          json['giveawayIsResults'] ?? rawGiveaway?['isResults']),
+      giveawayPrizeDescription: _parseString(
+          json['giveawayPrizeDescription'] ?? rawGiveaway?['prizeDescription']),
       giveawayChannelIds: rawGiveawayChannels
           .map(parseUint64Id)
           .where((id) => id != 0)
           .toList(growable: false),
       giveawayCountries: rawGiveawayCountries
-          .map((e) => e.toString())
+          .map((e) => _parseString(e))
           .where((s) => s.isNotEmpty)
           .toList(growable: false),
-      isGiftOffer: (json['isGiftOffer'] as bool?) ??
-          (rawGiftOffer != null ||
+      isGiftOffer: _parseBool(
+          json['isGiftOffer'],
+          rawGiftOffer != null ||
               giftOfferStars != 0 ||
               giftOfferNanoTon != 0 ||
               giftOfferSlug.isNotEmpty),
       giftOfferStars: giftOfferStars,
       giftOfferNanoTon: giftOfferNanoTon,
-      giftOfferDuration: (json['giftOfferDuration'] as num?)?.toInt() ??
-          (rawGiftOffer?['duration'] as num?)?.toInt() ??
-          0,
-      giftOfferExpiresAt: (json['giftOfferExpiresAt'] as num?)?.toInt() ??
-          (rawGiftOffer?['expiresAt'] as num?)?.toInt() ??
-          0,
-      giftOfferAccepted: (json['giftOfferAccepted'] as bool?) ??
-          (rawGiftOffer?['accepted'] as bool?) ??
-          false,
-      giftOfferDeclined: (json['giftOfferDeclined'] as bool?) ??
-          (rawGiftOffer?['declined'] as bool?) ??
-          false,
-      giftOfferCanceled: (json['giftOfferCanceled'] as bool?) ??
-          (rawGiftOffer?['canceled'] as bool?) ??
-          false,
+      giftOfferDuration: _parseInt(
+          json['giftOfferDuration'] ?? rawGiftOffer?['duration']),
+      giftOfferExpiresAt: _parseInt(
+          json['giftOfferExpiresAt'] ?? rawGiftOffer?['expiresAt']),
+      giftOfferAccepted: _parseBool(
+          json['giftOfferAccepted'] ?? rawGiftOffer?['accepted']),
+      giftOfferDeclined: _parseBool(
+          json['giftOfferDeclined'] ?? rawGiftOffer?['declined']),
+      giftOfferCanceled: _parseBool(
+          json['giftOfferCanceled'] ?? rawGiftOffer?['canceled']),
       giftOfferSlug: giftOfferSlug,
-      giftOfferTitle: (json['giftOfferTitle'] as String?) ??
-          (rawGiftOffer?['title'] as String?) ??
-          '',
+      giftOfferTitle: _parseString(
+          json['giftOfferTitle'] ?? rawGiftOffer?['title']),
       giftOfferPrice: giftOfferPrice != 0
           ? giftOfferPrice
           : (giftOfferIsTon ? giftOfferNanoTon : giftOfferStars),
       giftOfferIsTon: giftOfferIsTon || giftOfferNanoTon != 0,
-      paidReactionsCount:
-          (json['paidReactionsCount'] as num?)?.toInt() ?? 0,
-      myPaidReactions: (json['myPaidReactions'] as num?)?.toInt() ?? 0,
-      paidReactionsAnonymous:
-          json['paidReactionsAnonymous'] as bool? ?? false,
+      paidReactionsCount: _parseInt(json['paidReactionsCount']),
+      myPaidReactions: _parseInt(json['myPaidReactions']),
+      paidReactionsAnonymous: _parseBool(json['paidReactionsAnonymous']),
       topPaidReactors: rawTopPaidReactors
+          .map(_parseMap)
           .whereType<Map<String, dynamic>>()
           .map(PaidReactionReactorItem.fromJson)
           .toList(growable: false),
@@ -902,50 +905,49 @@ class PeerInfo {
   });
 
   factory PeerInfo.fromJson(Map<String, dynamic> json) {
-    final peerIdStr = json['peerId'] as String? ?? '0';
-    final rawBotCmds = json['botCommands'] as List<dynamic>? ?? const [];
+    final peerIdStr = _parseString(json['peerId'], '0');
+    final rawBotCmds = _parseList(json['botCommands']);
     final botCommands = rawBotCmds
+        .map(_parseMap)
         .whereType<Map<String, dynamic>>()
         .map((c) => (
-              command: c['command'] as String? ?? '',
-              description: c['description'] as String? ?? '',
+              command: _parseString(c['command']),
+              description: _parseString(c['description']),
             ))
         .where((c) => c.command.isNotEmpty)
         .toList(growable: false);
     return PeerInfo(
       peerId: parseUint64Id(json['peerId']),
-      bareId: json['bareId'] as String? ?? peerIdStr,
-      botApiId: json['botApiId'] as String? ?? peerIdStr,
-      title: json['title'] as String? ?? '',
-      username: json['username'] as String? ?? '',
-      subtitle: json['subtitle'] as String? ?? '',
-      about: json['about'] as String? ?? '',
-      peerKind: json['peerKind'] as String? ?? 'user',
-      isMuted: json['isMuted'] as bool? ?? false,
-      isVerified: json['isVerified'] as bool? ?? false,
-      colorIndex: json['colorIndex'] as int? ?? 0,
-      initials: json['initials'] as String? ?? '?',
-      hasAvatar: json['hasAvatar'] as bool? ?? false,
-      isOnline: json['isOnline'] as bool? ?? false,
-      isForum: json['isForum'] as bool? ?? false,
-      hasMainApp: json['hasMainApp'] as bool? ?? false,
-      botMenuButtonText: json['botMenuButtonText'] as String? ?? '',
-      botMenuButtonUrl: json['botMenuButtonUrl'] as String? ?? '',
-      emojiStatusDocId:
-          parseUint64Id(json['emojiStatusDocId']),
-      canJoin: json['canJoin'] as bool? ?? false,
-      isArchived: json['isArchived'] as bool? ?? false,
+      bareId: _parseString(json['bareId'], peerIdStr),
+      botApiId: _parseString(json['botApiId'], peerIdStr),
+      title: _parseString(json['title']),
+      username: _parseString(json['username']),
+      subtitle: _parseString(json['subtitle']),
+      about: _parseString(json['about']),
+      peerKind: _parseString(json['peerKind'], 'user'),
+      isMuted: _parseBool(json['isMuted']),
+      isVerified: _parseBool(json['isVerified']),
+      colorIndex: _parseInt(json['colorIndex']),
+      initials: _parseString(json['initials'], '?'),
+      hasAvatar: _parseBool(json['hasAvatar']),
+      isOnline: _parseBool(json['isOnline']),
+      isForum: _parseBool(json['isForum']),
+      hasMainApp: _parseBool(json['hasMainApp']),
+      botMenuButtonText: _parseString(json['botMenuButtonText']),
+      botMenuButtonUrl: _parseString(json['botMenuButtonUrl']),
+      emojiStatusDocId: parseUint64Id(json['emojiStatusDocId']),
+      canJoin: _parseBool(json['canJoin']),
+      isArchived: _parseBool(json['isArchived']),
       botCommands: botCommands,
-      isSelf: json['isSelf'] as bool? ?? false,
-      membersCount: (json['membersCount'] as num?)?.toInt() ?? 0,
-      phone: json['phone'] as String? ?? '',
-      isPremium: json['isPremium'] as bool? ?? false,
-      commonChatsCount: (json['commonChatsCount'] as num?)?.toInt() ?? 0,
-      giftsCount: (json['giftsCount'] as num?)?.toInt() ?? 0,
-      birthday: json['birthday'] as String? ?? '',
-      slowmodeSeconds: (json['slowmodeSeconds'] as num?)?.toInt() ?? 0,
-      slowmodeSecondsLeft:
-          (json['slowmodeSecondsLeft'] as num?)?.toInt() ?? 0,
+      isSelf: _parseBool(json['isSelf']),
+      membersCount: _parseInt(json['membersCount']),
+      phone: _parseString(json['phone']),
+      isPremium: _parseBool(json['isPremium']),
+      commonChatsCount: _parseInt(json['commonChatsCount']),
+      giftsCount: _parseInt(json['giftsCount']),
+      birthday: _parseString(json['birthday']),
+      slowmodeSeconds: _parseInt(json['slowmodeSeconds']),
+      slowmodeSecondsLeft: _parseInt(json['slowmodeSecondsLeft']),
     );
   }
 
@@ -997,13 +999,13 @@ class GlobalSearchPeer {
   factory GlobalSearchPeer.fromJson(Map<String, dynamic> json) {
     return GlobalSearchPeer(
       peerId: parseUint64Id(json['peerId']),
-      title: json['title'] as String? ?? '',
-      username: json['username'] as String? ?? '',
-      peerKind: json['peerKind'] as String? ?? 'user',
-      isVerified: json['isVerified'] as bool? ?? false,
-      colorIndex: json['colorIndex'] as int? ?? 0,
-      initials: json['initials'] as String? ?? '?',
-      hasAvatar: json['hasAvatar'] as bool? ?? false,
+      title: _parseString(json['title']),
+      username: _parseString(json['username']),
+      peerKind: _parseString(json['peerKind'], 'user'),
+      isVerified: _parseBool(json['isVerified']),
+      colorIndex: _parseInt(json['colorIndex']),
+      initials: _parseString(json['initials'], '?'),
+      hasAvatar: _parseBool(json['hasAvatar']),
     );
   }
 
@@ -1163,31 +1165,31 @@ class CoreSettingsState {
 
   factory CoreSettingsState.fromJson(Map<String, dynamic> json) {
     return CoreSettingsState(
-      desktopNotify: json['desktopNotify'] as bool? ?? true,
-      flashBounceNotify: json['flashBounceNotify'] as bool? ?? true,
-      soundNotify: json['soundNotify'] as bool? ?? true,
-      notificationsVolume: json['notificationsVolume'] as int? ?? 100,
-      notifyView: json['notifyView'] as int? ?? 0,
-      notifyAboutPinned: json['notifyAboutPinned'] as bool? ?? true,
-      includeMutedCounter: json['includeMutedCounter'] as bool? ?? true,
+      desktopNotify: _parseBool(json['desktopNotify'], true),
+      flashBounceNotify: _parseBool(json['flashBounceNotify'], true),
+      soundNotify: _parseBool(json['soundNotify'], true),
+      notificationsVolume: _parseInt(json['notificationsVolume'], 100),
+      notifyView: _parseInt(json['notifyView']),
+      notifyAboutPinned: _parseBool(json['notifyAboutPinned'], true),
+      includeMutedCounter: _parseBool(json['includeMutedCounter'], true),
       includeMutedCounterFolders:
-          json['includeMutedCounterFolders'] as bool? ?? true,
-      countUnreadMessages: json['countUnreadMessages'] as bool? ?? true,
-      nativeNotifications: json['nativeNotifications'] as bool? ?? false,
-      sendWithCtrlEnter: json['sendWithCtrlEnter'] as bool? ?? false,
-      sendSilentByDefault: json['sendSilentByDefault'] as bool? ?? false,
-      loopAnimatedStickers: json['loopAnimatedStickers'] as bool? ?? true,
-      largeEmoji: json['largeEmoji'] as bool? ?? true,
-      replaceEmoji: json['replaceEmoji'] as bool? ?? true,
-      suggestEmoji: json['suggestEmoji'] as bool? ?? true,
-      adaptiveForWide: json['adaptiveForWide'] as bool? ?? true,
-      askDownloadPath: json['askDownloadPath'] as bool? ?? false,
-      spellcheckerEnabled: json['spellcheckerEnabled'] as bool? ?? true,
+          _parseBool(json['includeMutedCounterFolders'], true),
+      countUnreadMessages: _parseBool(json['countUnreadMessages'], true),
+      nativeNotifications: _parseBool(json['nativeNotifications']),
+      sendWithCtrlEnter: _parseBool(json['sendWithCtrlEnter']),
+      sendSilentByDefault: _parseBool(json['sendSilentByDefault']),
+      loopAnimatedStickers: _parseBool(json['loopAnimatedStickers'], true),
+      largeEmoji: _parseBool(json['largeEmoji'], true),
+      replaceEmoji: _parseBool(json['replaceEmoji'], true),
+      suggestEmoji: _parseBool(json['suggestEmoji'], true),
+      adaptiveForWide: _parseBool(json['adaptiveForWide'], true),
+      askDownloadPath: _parseBool(json['askDownloadPath']),
+      spellcheckerEnabled: _parseBool(json['spellcheckerEnabled'], true),
       hardwareAcceleratedVideo:
-          json['hardwareAcceleratedVideo'] as bool? ?? true,
-      translateButtonEnabled: json['translateButtonEnabled'] as bool? ?? false,
-      translateChatEnabled: json['translateChatEnabled'] as bool? ?? true,
-      powerSavingFlags: json['powerSavingFlags'] as int? ?? 0,
+          _parseBool(json['hardwareAcceleratedVideo'], true),
+      translateButtonEnabled: _parseBool(json['translateButtonEnabled']),
+      translateChatEnabled: _parseBool(json['translateChatEnabled'], true),
+      powerSavingFlags: _parseInt(json['powerSavingFlags']),
     );
   }
 
@@ -2699,13 +2701,13 @@ class StorySourceItem {
   factory StorySourceItem.fromJson(Map<String, dynamic> json) {
     return StorySourceItem(
       peerId: parseUint64Id(json['peerId']),
-      name: json['name'] as String? ?? '',
-      colorIndex: (json['colorIndex'] as num?)?.toInt() ?? 0,
-      initials: json['initials'] as String? ?? '?',
-      hasAvatar: json['hasAvatar'] as bool? ?? false,
-      count: (json['count'] as num?)?.toInt() ?? 0,
-      unreadCount: (json['unreadCount'] as num?)?.toInt() ?? 0,
-      premium: json['premium'] as bool? ?? false,
+      name: _parseString(json['name']),
+      colorIndex: _parseInt(json['colorIndex']),
+      initials: _parseString(json['initials'], '?'),
+      hasAvatar: _parseBool(json['hasAvatar']),
+      count: _parseInt(json['count']),
+      unreadCount: _parseInt(json['unreadCount']),
+      premium: _parseBool(json['premium']),
     );
   }
 
@@ -3137,15 +3139,15 @@ class StarsTransactionItem {
 
   factory StarsTransactionItem.fromJson(Map<String, dynamic> json) {
     return StarsTransactionItem(
-      id: json['id'] as String? ?? '',
-      title: json['title'] as String? ?? '',
-      description: json['description'] as String? ?? '',
-      date: (json['date'] as num?)?.toInt() ?? 0,
-      amount: (json['amount'] as num?)?.toInt() ?? 0,
-      incoming: json['in'] as bool? ?? false,
-      refunded: json['refunded'] as bool? ?? false,
-      pending: json['pending'] as bool? ?? false,
-      failed: json['failed'] as bool? ?? false,
+      id: _parseString(json['id']),
+      title: _parseString(json['title']),
+      description: _parseString(json['description']),
+      date: _parseInt(json['date']),
+      amount: _parseInt(json['amount']),
+      incoming: _parseBool(json['in']),
+      refunded: _parseBool(json['refunded']),
+      pending: _parseBool(json['pending']),
+      failed: _parseBool(json['failed']),
     );
   }
 
@@ -3177,21 +3179,23 @@ class PremiumStarsState {
   const PremiumStarsState.empty() : this();
 
   factory PremiumStarsState.fromJson(Map<String, dynamic> json) {
-    final rawOpts = json['options'] as List<dynamic>? ?? const [];
-    final rawTx = json['transactions'] as List<dynamic>? ?? const [];
+    final rawOpts = _parseList(json['options']);
+    final rawTx = _parseList(json['transactions']);
     return PremiumStarsState(
-      isPremium: json['isPremium'] as bool? ?? false,
-      statusText: json['statusText'] as String? ?? '',
-      monthlyAmount: (json['monthlyAmount'] as num?)?.toInt() ?? 0,
-      monthlyCurrency: json['monthlyCurrency'] as String? ?? '',
-      starsBalance: (json['starsBalance'] as num?)?.toInt() ?? 0,
-      starsBalanceNano: (json['starsBalanceNano'] as num?)?.toInt() ?? 0,
-      usdRate: (json['usdRate'] as num?)?.toDouble() ?? 0.0,
+      isPremium: _parseBool(json['isPremium']),
+      statusText: _parseString(json['statusText']),
+      monthlyAmount: _parseInt(json['monthlyAmount']),
+      monthlyCurrency: _parseString(json['monthlyCurrency']),
+      starsBalance: _parseInt(json['starsBalance']),
+      starsBalanceNano: _parseInt(json['starsBalanceNano']),
+      usdRate: _parseDouble(json['usdRate']),
       options: rawOpts
+          .map(_parseMap)
           .whereType<Map<String, dynamic>>()
           .map(PremiumOptionItem.fromJson)
           .toList(growable: false),
       transactions: rawTx
+          .map(_parseMap)
           .whereType<Map<String, dynamic>>()
           .map(StarsTransactionItem.fromJson)
           .toList(growable: false),
@@ -3737,10 +3741,10 @@ class ReactionOptionItem {
 
   factory ReactionOptionItem.fromJson(Map<String, dynamic> json) {
     return ReactionOptionItem(
-      emoji: json['emoji'] as String? ?? '',
+      emoji: _parseString(json['emoji']),
       customId: parseUint64Id(json['customId']),
-      title: json['title'] as String? ?? '',
-      isPremium: json['isPremium'] as bool? ?? false,
+      title: _parseString(json['title']),
+      isPremium: _parseBool(json['isPremium']),
     );
   }
 
@@ -3754,6 +3758,7 @@ class AvailableReactionsState {
   const AvailableReactionsState({
     this.peerId = 0,
     this.defaultReaction = '',
+    this.defaultReactionCustomId = 0,
     this.recent = const <ReactionOptionItem>[],
     this.top = const <ReactionOptionItem>[],
     this.all = const <ReactionOptionItem>[],
@@ -3763,16 +3768,30 @@ class AvailableReactionsState {
 
   factory AvailableReactionsState.fromJson(Map<String, dynamic> json) {
     List<ReactionOptionItem> parseList(String key) {
-      final raw = json[key] as List<dynamic>? ?? const [];
-      return raw
+      return _parseList(json[key])
+          .map(_parseMap)
           .whereType<Map<String, dynamic>>()
           .map(ReactionOptionItem.fromJson)
           .toList(growable: false);
     }
 
+    final rawDefault = json['defaultReaction'];
+    var defaultReaction = '';
+    var defaultReactionCustomId = 0;
+    if (rawDefault is String) {
+      defaultReaction = rawDefault;
+    } else if (rawDefault is Map) {
+      defaultReaction = _parseString(rawDefault['emoji']);
+      defaultReactionCustomId = parseUint64Id(rawDefault['customId']);
+    }
+    if (defaultReactionCustomId == 0) {
+      defaultReactionCustomId = parseUint64Id(json['defaultReactionCustomId']);
+    }
+
     return AvailableReactionsState(
       peerId: parseUint64Id(json['peerId']),
-      defaultReaction: json['defaultReaction'] as String? ?? '',
+      defaultReaction: defaultReaction,
+      defaultReactionCustomId: defaultReactionCustomId,
       recent: parseList('recent'),
       top: parseList('top'),
       all: parseList('all'),
@@ -3781,6 +3800,7 @@ class AvailableReactionsState {
 
   final int peerId;
   final String defaultReaction;
+  final int defaultReactionCustomId;
   final List<ReactionOptionItem> recent;
   final List<ReactionOptionItem> top;
   final List<ReactionOptionItem> all;
@@ -3882,25 +3902,29 @@ class WalletTransferItem {
   });
 
   factory WalletTransferItem.fromJson(Map<String, dynamic> json) {
-    final status = json['status'] as String? ?? '';
+    final status = _parseString(json['status']);
     final statusLower = status.toLowerCase();
     return WalletTransferItem(
-      id: json['id']?.toString() ?? '',
-      hash: json['hash'] as String? ?? '',
-      kind: json['kind'] as String? ?? '',
+      id: _parseString(json['id']),
+      hash: _parseString(json['hash']),
+      kind: _parseString(json['kind']),
       status: status,
-      incoming: json['incoming'] as bool? ?? false,
+      incoming: _parseBool(json['incoming']),
       amountNano: parseUint64Id(json['amountNano']),
       feeNano: parseUint64Id(json['feeNano']),
-      counterparty: json['counterparty'] as String? ?? '',
-      counterpartyName: json['counterpartyName'] as String? ?? '',
-      comment: json['comment'] as String? ?? '',
-      date: (json['date'] as num?)?.toInt() ?? 0,
-      pending: (json['pending'] as bool?) ?? (statusLower == 'pending'),
-      failed: (json['failed'] as bool?) ?? (statusLower == 'failed'),
-      stakingKind: json['stakingKind'] as String? ?? '',
-      nftAddress: json['nftAddress'] as String? ?? '',
-      nftName: json['nftName'] as String? ?? '',
+      counterparty: _parseString(json['counterparty']),
+      counterpartyName: _parseString(json['counterpartyName']),
+      comment: _parseString(json['comment']),
+      date: _parseInt(json['date']),
+      pending: json['pending'] != null
+          ? _parseBool(json['pending'])
+          : (statusLower == 'pending'),
+      failed: json['failed'] != null
+          ? _parseBool(json['failed'])
+          : (statusLower == 'failed'),
+      stakingKind: _parseString(json['stakingKind']),
+      nftAddress: _parseString(json['nftAddress']),
+      nftName: _parseString(json['nftName']),
     );
   }
 
@@ -3940,20 +3964,19 @@ class WalletCollectibleItem {
 
   factory WalletCollectibleItem.fromJson(Map<String, dynamic> json) {
     return WalletCollectibleItem(
-      address: json['address'] as String? ?? '',
-      title: (json['title'] as String?) ?? (json['name'] as String?) ?? '',
-      collectionTitle: (json['collectionTitle'] as String?) ??
-          (json['collectionName'] as String?) ??
-          '',
-      description: json['description'] as String? ?? '',
-      imageUrl: json['imageUrl'] as String? ?? '',
-      slug: json['slug'] as String? ?? '',
-      kind: json['kind'] as String? ?? '',
+      address: _parseString(json['address']),
+      title: _parseString(json['title'] ?? json['name']),
+      collectionTitle: _parseString(
+          json['collectionTitle'] ?? json['collectionName']),
+      description: _parseString(json['description']),
+      imageUrl: _parseString(json['imageUrl']),
+      slug: _parseString(json['slug']),
+      kind: _parseString(json['kind']),
       docId: parseUint64Id(json['docId']),
       giftId: parseUint64Id(json['giftId']),
-      onSale: json['onSale'] as bool? ?? false,
-      onCard: json['onCard'] as bool? ?? false,
-      isGift: json['isGift'] as bool? ?? false,
+      onSale: _parseBool(json['onSale']),
+      onCard: _parseBool(json['onCard']),
+      isGift: _parseBool(json['isGift']),
     );
   }
 
@@ -3986,15 +4009,12 @@ class TonConnectSessionItem {
 
   factory TonConnectSessionItem.fromJson(Map<String, dynamic> json) {
     return TonConnectSessionItem(
-      id: json['id']?.toString() ?? '',
-      appName:
-          (json['appName'] as String?) ?? (json['name'] as String?) ?? '',
-      appUrl: (json['appUrl'] as String?) ?? (json['url'] as String?) ?? '',
-      iconUrl: json['iconUrl'] as String? ?? '',
-      connectedAt: (json['connectedAt'] as num?)?.toInt() ??
-          (json['date'] as num?)?.toInt() ??
-          0,
-      status: json['status'] as String? ?? '',
+      id: _parseString(json['id']),
+      appName: _parseString(json['appName'] ?? json['name']),
+      appUrl: _parseString(json['appUrl'] ?? json['url']),
+      iconUrl: _parseString(json['iconUrl']),
+      connectedAt: _parseInt(json['connectedAt'] ?? json['date']),
+      status: _parseString(json['status']),
     );
   }
 
@@ -4023,22 +4043,23 @@ class WalletOwnCardState {
   const WalletOwnCardState.empty() : this();
 
   factory WalletOwnCardState.fromJson(Map<String, dynamic> json) {
-    final rawStickers = json['stickers'] as List<dynamic>? ?? const [];
+    final rawStickers = _parseList(json['stickers']);
     final stickers = rawStickers
+        .map(_parseMap)
         .whereType<Map<String, dynamic>>()
         .toList(growable: false);
-    final rawAddrs = json['stickerAddresses'] as List<dynamic>?;
-    final stickerAddresses = rawAddrs != null
-        ? rawAddrs.map((e) => e.toString()).toList(growable: false)
+    final rawAddrs = json['stickerAddresses'];
+    final stickerAddresses = rawAddrs is List
+        ? rawAddrs.map((e) => _parseString(e)).where((a) => a.isNotEmpty).toList(growable: false)
         : stickers
-            .map((s) => s['address']?.toString() ?? '')
+            .map((s) => _parseString(s['address']))
             .where((a) => a.isNotEmpty)
             .toList(growable: false);
     return WalletOwnCardState(
-      address: json['address'] as String? ?? '',
+      address: _parseString(json['address']),
       balanceNano: parseUint64Id(json['balanceNano'] ?? json['balance']),
-      backgroundAddress: json['backgroundAddress'] as String? ?? '',
-      stickersComplete: json['stickersComplete'] as bool? ?? true,
+      backgroundAddress: _parseString(json['backgroundAddress']),
+      stickersComplete: _parseBool(json['stickersComplete'], true),
       stickers: stickers,
       stickerAddresses: stickerAddresses,
     );
@@ -4114,23 +4135,21 @@ class TonConnectPendingRequest {
 
   factory TonConnectPendingRequest.fromJson(Map<String, dynamic> json) {
     return TonConnectPendingRequest(
-      id: json['id']?.toString() ?? '',
-      sessionId: json['sessionId']?.toString() ?? '',
-      kind: json['kind'] as String? ?? '',
-      method: json['method'] as String? ?? '',
-      appName:
-          (json['appName'] as String?) ?? (json['name'] as String?) ?? '',
-      appUrl: (json['appUrl'] as String?) ?? (json['url'] as String?) ?? '',
-      iconUrl:
-          (json['iconUrl'] as String?) ?? (json['icon'] as String?) ?? '',
-      domain: json['domain'] as String? ?? '',
-      recipient: json['recipient'] as String? ?? '',
+      id: _parseString(json['id']),
+      sessionId: _parseString(json['sessionId']),
+      kind: _parseString(json['kind']),
+      method: _parseString(json['method']),
+      appName: _parseString(json['appName'] ?? json['name']),
+      appUrl: _parseString(json['appUrl'] ?? json['url']),
+      iconUrl: _parseString(json['iconUrl'] ?? json['icon']),
+      domain: _parseString(json['domain']),
+      recipient: _parseString(json['recipient']),
       amountNano: parseUint64Id(json['amountNano']),
       feeNano: parseUint64Id(json['feeNano']),
-      comment: json['comment'] as String? ?? '',
-      summary: json['summary'] as String? ?? '',
-      validUntil: (json['validUntil'] as num?)?.toInt() ?? 0,
-      messagesCount: (json['messagesCount'] as num?)?.toInt() ?? 0,
+      comment: _parseString(json['comment']),
+      summary: _parseString(json['summary']),
+      validUntil: _parseInt(json['validUntil']),
+      messagesCount: _parseInt(json['messagesCount']),
       raw: json,
     );
   }
@@ -4186,27 +4205,24 @@ class WalletState {
   const WalletState.empty() : this();
 
   factory WalletState.fromJson(Map<String, dynamic> json) {
-    final rawTransfers = json['transfers'] as List<dynamic>? ??
-        json['history'] as List<dynamic>? ??
-        const [];
-    final rawCollectibles =
-        json['collectibles'] as List<dynamic>? ?? const [];
-    final rawSessions =
-        json['tonConnectSessions'] as List<dynamic>? ?? const [];
-    final status =
-        (json['status'] as String?) ?? (json['presence'] as String?) ?? '';
+    final rawTransfers = _parseList(json['transfers'] ?? json['history']);
+    final rawCollectibles = _parseList(json['collectibles']);
+    final rawSessions = _parseList(json['tonConnectSessions']);
+    final status = _parseString(json['status'] ?? json['presence']);
     final statusLower = status.toLowerCase();
-    final available = json['available'] as bool? ?? false;
-    final signingReady = json['signingReady'] as bool? ?? false;
+    final available = _parseBool(json['available']);
+    final signingReady = _parseBool(json['signingReady']);
     final rawPending = json['pendingTonConnect'];
     TonConnectPendingRequest? pendingTc;
     List<TonConnectPendingRequest> pendingTcList =
         const <TonConnectPendingRequest>[];
-    if (rawPending is Map<String, dynamic>) {
-      pendingTc = TonConnectPendingRequest.fromJson(rawPending);
+    final pendingMap = _parseMap(rawPending);
+    if (pendingMap != null) {
+      pendingTc = TonConnectPendingRequest.fromJson(pendingMap);
       pendingTcList = <TonConnectPendingRequest>[pendingTc];
     } else if (rawPending is List) {
       pendingTcList = rawPending
+          .map(_parseMap)
           .whereType<Map<String, dynamic>>()
           .map(TonConnectPendingRequest.fromJson)
           .toList(growable: false);
@@ -4214,51 +4230,53 @@ class WalletState {
         pendingTc = pendingTcList.first;
       }
     }
-    final rawOwnCard = json['ownCard'];
+    final ownCardMap = _parseMap(json['ownCard']);
+    final address = _parseString(json['address']);
     return WalletState(
       available: available,
-      ready: (json['ready'] as bool?) ??
-          (statusLower == 'ready' ||
+      ready: json['ready'] != null
+          ? _parseBool(json['ready'])
+          : (statusLower == 'ready' ||
               statusLower == 'active' ||
               (available && signingReady)),
-      locked: (json['locked'] as bool?) ??
-          (statusLower == 'locked' || statusLower == 'vault_locked'),
+      locked: json['locked'] != null
+          ? _parseBool(json['locked'])
+          : (statusLower == 'locked' || statusLower == 'vault_locked'),
       status: status,
-      custodyMode: json['custodyMode'] as String? ?? '',
+      custodyMode: _parseString(json['custodyMode']),
       signingReady: signingReady,
-      vaultUnlocked: json['vaultUnlocked'] as bool? ?? false,
-      backupEnabled: json['backupEnabled'] as bool? ?? false,
-      canExportPhrase: json['canExportPhrase'] as bool? ?? false,
-      canEnableBackup: json['canEnableBackup'] as bool? ?? false,
-      address: json['address'] as String? ?? '',
-      addressFriendly: (json['addressFriendly'] as String?) ??
-          (json['address'] as String?) ??
-          '',
+      vaultUnlocked: _parseBool(json['vaultUnlocked']),
+      backupEnabled: _parseBool(json['backupEnabled']),
+      canExportPhrase: _parseBool(json['canExportPhrase']),
+      canEnableBackup: _parseBool(json['canEnableBackup']),
+      address: address,
+      addressFriendly: _parseString(json['addressFriendly'], address),
       balanceNano: parseUint64Id(json['balanceNano']),
-      fiatCurrency: json['fiatCurrency'] as String? ?? '',
-      tonUsdRate: (json['tonUsdRate'] as num?)?.toDouble() ??
-          (json['fiatRate'] as num?)?.toDouble() ??
-          0.0,
+      fiatCurrency: _parseString(json['fiatCurrency']),
+      tonUsdRate: _parseDouble(json['tonUsdRate'] ?? json['fiatRate']),
       transfers: rawTransfers
+          .map(_parseMap)
           .whereType<Map<String, dynamic>>()
           .map(WalletTransferItem.fromJson)
           .toList(growable: false),
-      historyHasNext: json['historyHasNext'] as bool? ?? false,
+      historyHasNext: _parseBool(json['historyHasNext']),
       collectibles: rawCollectibles
+          .map(_parseMap)
           .whereType<Map<String, dynamic>>()
           .map(WalletCollectibleItem.fromJson)
           .toList(growable: false),
-      collectiblesHasNext: json['collectiblesHasNext'] as bool? ?? false,
+      collectiblesHasNext: _parseBool(json['collectiblesHasNext']),
       tonConnectSessions: rawSessions
+          .map(_parseMap)
           .whereType<Map<String, dynamic>>()
           .map(TonConnectSessionItem.fromJson)
           .toList(growable: false),
       pendingTonConnect: pendingTc,
       pendingTonConnectList: pendingTcList,
-      ownCard: rawOwnCard is Map<String, dynamic>
-          ? WalletOwnCardState.fromJson(rawOwnCard)
+      ownCard: ownCardMap != null
+          ? WalletOwnCardState.fromJson(ownCardMap)
           : null,
-      error: json['error'] as String? ?? '',
+      error: _parseString(json['error']),
     );
   }
 

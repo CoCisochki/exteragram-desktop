@@ -1,6 +1,7 @@
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -40,10 +41,11 @@ class AppleEmojiAtlas {
   }
 
   AppleEmojiLookup? lookup(String raw) {
-    if (raw.isEmpty) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) {
       return null;
     }
-    final key = normalizeAppleEmojiKey(raw);
+    final key = normalizeAppleEmojiKey(trimmed);
     final packed = kAppleEmojiIndex[key];
     if (packed == null) {
       return null;
@@ -161,7 +163,9 @@ class _AppleEmojiTilePainter extends CustomPainter {
     if (size.isEmpty) {
       return;
     }
-    final paint = Paint()..filterQuality = FilterQuality.medium;
+    final paint = Paint()
+      ..filterQuality = FilterQuality.medium
+      ..isAntiAlias = true;
     canvas.drawImageRect(
       image,
       srcRect,
@@ -177,35 +181,69 @@ class _AppleEmojiTilePainter extends CustomPainter {
 }
 
 List<InlineSpan> buildAppleEmojiSpans(
-  String text,
-  TextStyle style, {
+  String text, {
+  TextStyle? style,
   double? emojiSize,
+  GestureRecognizer? recognizer,
+  MouseCursor? mouseCursor,
+  PointerEnterEventListener? onEnter,
+  PointerExitEventListener? onExit,
 }) {
   if (text.isEmpty) {
     return const <InlineSpan>[];
   }
-  final resolvedSize = emojiSize ?? ((style.fontSize ?? 14.5) * 1.18);
+  final effectiveStyle = style ?? const TextStyle();
+  final resolvedSize =
+      emojiSize ?? ((effectiveStyle.fontSize ?? 14.5) * 1.15);
   final spans = <InlineSpan>[];
   final buffer = StringBuffer();
 
   void flushBuffer() {
     if (buffer.isNotEmpty) {
-      spans.add(TextSpan(text: buffer.toString(), style: style));
+      spans.add(
+        TextSpan(
+          text: buffer.toString(),
+          style: style,
+          recognizer: recognizer,
+          mouseCursor: mouseCursor,
+          onEnter: onEnter,
+          onExit: onExit,
+        ),
+      );
       buffer.clear();
     }
   }
 
   for (final cluster in text.characters) {
-    if (kAppleEmojiIndex.containsKey(normalizeAppleEmojiKey(cluster))) {
+    if (AppleEmojiAtlas.instance.lookup(cluster) != null) {
       flushBuffer();
+      Widget emojiChild = AppleEmojiGlyph(
+        emoji: cluster,
+        size: resolvedSize,
+        style: effectiveStyle,
+      );
+      if (recognizer is TapGestureRecognizer) {
+        final onTap = recognizer.onTap;
+        if (onTap != null) {
+          emojiChild = GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onTap,
+            child: emojiChild,
+          );
+        }
+      }
+      if (mouseCursor != null || onEnter != null || onExit != null) {
+        emojiChild = MouseRegion(
+          cursor: mouseCursor ?? MouseCursor.defer,
+          onEnter: onEnter,
+          onExit: onExit,
+          child: emojiChild,
+        );
+      }
       spans.add(
         WidgetSpan(
           alignment: PlaceholderAlignment.middle,
-          child: AppleEmojiGlyph(
-            emoji: cluster,
-            size: resolvedSize,
-            style: style,
-          ),
+          child: emojiChild,
         ),
       );
     } else {

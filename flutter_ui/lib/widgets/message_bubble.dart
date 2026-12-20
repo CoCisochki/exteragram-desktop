@@ -638,19 +638,24 @@ class _MessageBubbleState extends State<MessageBubble> {
         ? p.serviceBg
         : p.serviceBg.withValues(alpha: p.isDark ? 0.78 : 0.84);
 
+    final serviceStyle = TextStyle(
+      color: p.serviceText,
+      fontSize: 12,
+      fontWeight: FontWeight.w500,
+      fontFamily: ExteraTypography.fontFamily(config.fontMode),
+      fontFamilyFallback: ExteraTypography.fallbackChain,
+    );
     final Widget pill = Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
       color: bgColor,
-      child: Text(
-        msg.text,
-        textAlign: TextAlign.center,
-        style: TextStyle(
-          color: p.serviceText,
-          fontSize: 12,
-          fontWeight: FontWeight.w500,
-          fontFamily: ExteraTypography.fontFamily(config.fontMode),
-          fontFamilyFallback: ExteraTypography.fallbackChain,
+      child: Text.rich(
+        TextSpan(
+          children: buildAppleEmojiSpans(
+            msg.text,
+            style: serviceStyle,
+          ),
         ),
+        textAlign: TextAlign.center,
       ),
     );
 
@@ -1120,6 +1125,8 @@ class _MessageBubbleState extends State<MessageBubble> {
         !hasExtraCards &&
         !hasWebpage &&
         !hasTranslation &&
+        !hasForward &&
+        !showTopicPill &&
         !hasReply &&
         !hasAnyReactions) {
       if (_isPureCustomEmoji(msg)) {
@@ -1236,20 +1243,24 @@ class _MessageBubbleState extends State<MessageBubble> {
                                           peerId: msg.fromId,
                                         )
                                     : null,
-                                child: Text(
-                                  msg.fromName,
+                                child: Text.rich(
+                                  TextSpan(
+                                    children: buildAppleEmojiSpans(
+                                      msg.fromName,
+                                      style: TextStyle(
+                                        color: ExteraTokens.peerColor(
+                                          msg.fromColorIndex,
+                                        ),
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w500,
+                                        fontFamily: fontFamily,
+                                        fontFamilyFallback:
+                                            ExteraTypography.fallbackChain,
+                                      ),
+                                    ),
+                                  ),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: ExteraTokens.peerColor(
-                                      msg.fromColorIndex,
-                                    ),
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w500,
-                                    fontFamily: fontFamily,
-                                    fontFamilyFallback:
-                                        ExteraTypography.fallbackChain,
-                                  ),
                                 ),
                               ),
                             ),
@@ -1273,18 +1284,22 @@ class _MessageBubbleState extends State<MessageBubble> {
                                   color: p.accent.withValues(alpha: 0.16),
                                   borderRadius: BorderRadius.circular(8),
                                 ),
-                                child: Text(
-                                  '# ${msg.topicTitle}',
+                                child: Text.rich(
+                                  TextSpan(
+                                    children: buildAppleEmojiSpans(
+                                      '# ${msg.topicTitle}',
+                                      style: TextStyle(
+                                        color: p.accent,
+                                        fontSize: 11.2,
+                                        fontWeight: FontWeight.w500,
+                                        fontFamily: fontFamily,
+                                        fontFamilyFallback:
+                                            ExteraTypography.fallbackChain,
+                                      ),
+                                    ),
+                                  ),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: p.accent,
-                                    fontSize: 11.2,
-                                    fontWeight: FontWeight.w500,
-                                    fontFamily: fontFamily,
-                                    fontFamilyFallback:
-                                        ExteraTypography.fallbackChain,
-                                  ),
                                 ),
                               ),
                             ),
@@ -1318,21 +1333,26 @@ class _MessageBubbleState extends State<MessageBubble> {
                                     ),
                                     const SizedBox(width: 4),
                                     Flexible(
-                                      child: Text(
-                                        'Forwarded from ${msg.fwdFromName}',
+                                      child: Text.rich(
+                                        TextSpan(
+                                          children: buildAppleEmojiSpans(
+                                            'Forwarded from ${msg.fwdFromName}',
+                                            style: TextStyle(
+                                              color: isOut
+                                                  ? Colors.white
+                                                      .withValues(alpha: 0.9)
+                                                  : p.accent,
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w500,
+                                              fontFamily: fontFamily,
+                                              fontFamilyFallback:
+                                                  ExteraTypography
+                                                      .fallbackChain,
+                                            ),
+                                          ),
+                                        ),
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          color: isOut
-                                              ? Colors.white
-                                                  .withValues(alpha: 0.9)
-                                              : p.accent,
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w500,
-                                          fontFamily: fontFamily,
-                                          fontFamilyFallback:
-                                              ExteraTypography.fallbackChain,
-                                        ),
                                       ),
                                     ),
                                   ],
@@ -2243,17 +2263,21 @@ class _MessageBubbleState extends State<MessageBubble> {
                               peerId: msg.fromId,
                             )
                         : null,
-                    child: Text(
-                      msg.fromName,
+                    child: Text.rich(
+                      TextSpan(
+                        children: buildAppleEmojiSpans(
+                          msg.fromName,
+                          style: TextStyle(
+                            color: ExteraTokens.peerColor(msg.fromColorIndex),
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w500,
+                            fontFamily: fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                      ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: ExteraTokens.peerColor(msg.fromColorIndex),
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w500,
-                        fontFamily: fontFamily,
-                        fontFamilyFallback: ExteraTypography.fallbackChain,
-                      ),
                     ),
                   ),
                 ),
@@ -2387,17 +2411,22 @@ class _MessageBubbleState extends State<MessageBubble> {
                         if (emojiHint.isNotEmpty) {
                           return AppleEmojiGlyph(emoji: emojiHint, size: 32);
                         }
-                        return Text(
-                          msg.mediaLabel,
+                        return Text.rich(
+                          TextSpan(
+                            children: buildAppleEmojiSpans(
+                              msg.mediaLabel,
+                              style: TextStyle(
+                                color: p.textSecondary,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w500,
+                                fontFamily: fontFamily,
+                                fontFamilyFallback:
+                                    ExteraTypography.fallbackChain,
+                              ),
+                            ),
+                          ),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: p.textSecondary,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w500,
-                            fontFamily: fontFamily,
-                            fontFamilyFallback: ExteraTypography.fallbackChain,
-                          ),
                         );
                       },
                     ),
@@ -2991,9 +3020,23 @@ class _MessageBubbleState extends State<MessageBubble> {
         continue;
       }
 
-      spans.add(
-        TextSpan(
-          text: text.substring(start, end),
+      final spanStyle = TextStyle(
+        fontWeight: weight,
+        fontStyle: fontStyle,
+        decoration:
+            decorations.isEmpty ? null : TextDecoration.combine(decorations),
+        color: color,
+        fontSize: fontSize,
+        height: height,
+        fontFamily: fontFamily ?? defaultFamily,
+        fontFamilyFallback: ExteraTypography.fallbackChain,
+        backgroundColor: bgColor,
+      );
+      spans.addAll(
+        buildAppleEmojiSpans(
+          text.substring(start, end),
+          style: spanStyle,
+          emojiSize: (fontSize ?? config.messageFontSize) * 1.15,
           recognizer: recognizer,
           mouseCursor: activeLinkIdx != null ? SystemMouseCursors.click : null,
           onEnter: activeLinkIdx != null
@@ -3010,19 +3053,6 @@ class _MessageBubbleState extends State<MessageBubble> {
                   }
                 }
               : null,
-          style: TextStyle(
-            fontWeight: weight,
-            fontStyle: fontStyle,
-            decoration: decorations.isEmpty
-                ? null
-                : TextDecoration.combine(decorations),
-            color: color,
-            fontSize: fontSize,
-            height: height,
-            fontFamily: fontFamily ?? defaultFamily,
-            fontFamilyFallback: ExteraTypography.fallbackChain,
-            backgroundColor: bgColor,
-          ),
         ),
       );
     }
@@ -3163,17 +3193,22 @@ class _MessageBubbleState extends State<MessageBubble> {
                             peerId: msg.fromId,
                           )
                       : null,
-                  child: Text(
-                    msg.fromName,
+                  child: Text.rich(
+                    TextSpan(
+                      children: buildAppleEmojiSpans(
+                        msg.fromName,
+                        style: TextStyle(
+                          color: ExteraTokens.peerColor(msg.fromColorIndex),
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w500,
+                          fontFamily:
+                              ExteraTypography.fontFamily(config.fontMode),
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                    ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: ExteraTokens.peerColor(msg.fromColorIndex),
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w500,
-                      fontFamily: ExteraTypography.fontFamily(config.fontMode),
-                      fontFamilyFallback: ExteraTypography.fallbackChain,
-                    ),
                   ),
                 ),
               ),
@@ -3211,7 +3246,7 @@ class _MessageBubbleState extends State<MessageBubble> {
 
   static bool _isPureLargeEmoji(String raw) {
     final trimmed = raw.trim();
-    if (trimmed.isEmpty || trimmed.length > 36) {
+    if (trimmed.isEmpty || trimmed.length > 96) {
       return false;
     }
     var count = 0;
@@ -3283,17 +3318,22 @@ class _MessageBubbleState extends State<MessageBubble> {
                             peerId: msg.fromId,
                           )
                       : null,
-                  child: Text(
-                    msg.fromName,
+                  child: Text.rich(
+                    TextSpan(
+                      children: buildAppleEmojiSpans(
+                        msg.fromName,
+                        style: TextStyle(
+                          color: ExteraTokens.peerColor(msg.fromColorIndex),
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w500,
+                          fontFamily:
+                              ExteraTypography.fontFamily(config.fontMode),
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                    ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: ExteraTokens.peerColor(msg.fromColorIndex),
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w500,
-                      fontFamily: ExteraTypography.fontFamily(config.fontMode),
-                      fontFamilyFallback: ExteraTypography.fallbackChain,
-                    ),
                   ),
                 ),
               ),

@@ -37,6 +37,8 @@
 #include <QStandardPaths>
 #include <QTextStream>
 
+#include <exception>
+
 namespace FlutterBridge::detail {
 
 namespace {
@@ -1113,11 +1115,12 @@ void ResolveWalletDestination(
 		const QString &destination,
 		Fn<void(QString resolvedAddress, bool bounce)> done,
 		Fn<void(QString error)> fail) {
-	if (destination.isEmpty()) {
+	const auto trimmedDest = destination.trimmed();
+	if (trimmedDest.isEmpty()) {
 		fail(u"InvalidAddress"_q);
 		return;
 	}
-	if (const auto parsed = Wallet::ParseAddress(destination)) {
+	if (const auto parsed = Wallet::ParseAddress(trimmedDest)) {
 		if (parsed->testnet) {
 			fail(u"TestnetUnsupported"_q);
 			return;
@@ -1126,9 +1129,9 @@ void ResolveWalletDestination(
 		return;
 	}
 	wallet.resolveDnsName(
-		destination,
+		trimmedDest,
 		[done = std::move(done), fail](std::optional<QString> resolved) {
-			if (!resolved) {
+			if (!resolved || resolved->trimmed().isEmpty()) {
 				fail(u"AddressNotFound"_q);
 				return;
 			}
@@ -1144,6 +1147,37 @@ void ResolveWalletDestination(
 				? u"DnsBusy"_q
 				: u"DnsLookupFailed"_q);
 		});
+}
+
+void EmitUnavailableWalletState() {
+	QJsonObject ownCard;
+	ownCard[u"background"_q] = QString();
+	ownCard[u"stickers"_q] = QJsonArray();
+	QJsonObject out;
+	out[u"available"_q] = false;
+	out[u"status"_q] = u"unavailable"_q;
+	out[u"presence"_q] = u"unavailable"_q;
+	out[u"custodyMode"_q] = u"unknown"_q;
+	out[u"signingReady"_q] = false;
+	out[u"ready"_q] = false;
+	out[u"locked"_q] = false;
+	out[u"vaultUnlocked"_q] = false;
+	out[u"addressRaw"_q] = QString();
+	out[u"addressFriendly"_q] = QString();
+	out[u"balanceNano"_q] = 0;
+	out[u"fiatCurrency"_q] = QString();
+	out[u"fiatRate"_q] = 0.0;
+	out[u"backupEnabled"_q] = false;
+	out[u"canExportPhrase"_q] = false;
+	out[u"canEnableBackup"_q] = false;
+	out[u"historyHasNext"_q] = false;
+	out[u"collectiblesHasNext"_q] = false;
+	out[u"ownCard"_q] = ownCard;
+	out[u"transfers"_q] = QJsonArray();
+	out[u"collectibles"_q] = QJsonArray();
+	out[u"tonConnectSessions"_q] = QJsonArray();
+	out[u"pendingTonConnect"_q] = QJsonArray();
+	PostJsonEvent("wallet_state", ToUtf8Json(out));
 }
 
 } // namespace
@@ -3284,36 +3318,10 @@ void CoreBridgeController::LoadWalletState() {
 	if (!_session) {
 		return;
 	}
+	try {
 	const bool available = Wallet::Available(_session);
 	if (!available) {
-		QJsonObject ownCard;
-		ownCard[u"background"_q] = QString();
-		ownCard[u"stickers"_q] = QJsonArray();
-		QJsonObject out;
-		out[u"available"_q] = false;
-		out[u"status"_q] = u"unavailable"_q;
-		out[u"presence"_q] = u"unavailable"_q;
-		out[u"custodyMode"_q] = u"unknown"_q;
-		out[u"signingReady"_q] = false;
-		out[u"ready"_q] = false;
-		out[u"locked"_q] = false;
-		out[u"vaultUnlocked"_q] = false;
-		out[u"addressRaw"_q] = QString();
-		out[u"addressFriendly"_q] = QString();
-		out[u"balanceNano"_q] = 0;
-		out[u"fiatCurrency"_q] = QString();
-		out[u"fiatRate"_q] = 0.0;
-		out[u"backupEnabled"_q] = false;
-		out[u"canExportPhrase"_q] = false;
-		out[u"canEnableBackup"_q] = false;
-		out[u"historyHasNext"_q] = false;
-		out[u"collectiblesHasNext"_q] = false;
-		out[u"ownCard"_q] = ownCard;
-		out[u"transfers"_q] = QJsonArray();
-		out[u"collectibles"_q] = QJsonArray();
-		out[u"tonConnectSessions"_q] = QJsonArray();
-		out[u"pendingTonConnect"_q] = QJsonArray();
-		PostJsonEvent("wallet_state", ToUtf8Json(out));
+		EmitUnavailableWalletState();
 		return;
 	}
 
@@ -3329,6 +3337,7 @@ void CoreBridgeController::LoadWalletState() {
 		if (!*alive || _session != capturedSession || !_session) {
 			return;
 		}
+		try {
 		auto &wallet = _session->wallet();
 		const auto rate = wallet.rates().current();
 		const auto custody = wallet.deviceCustodyState();
@@ -3344,6 +3353,12 @@ void CoreBridgeController::LoadWalletState() {
 		const bool locked = wallet.vault().unusable()
 			|| (hasVaultLock && !wallet.vault().unlocked() && !wallet.vault().retained());
 
+		const auto addressRaw = wallet.address().value_or(QString());
+		const auto addressFriendly = (!addressRaw.isEmpty()
+				&& presence == Wallet::Presence::Ready)
+			? wallet.addressFriendly(false)
+			: QString();
+
 		QJsonObject out;
 		out[u"available"_q] = Wallet::Available(_session);
 		out[u"status"_q] = statusStr;
@@ -3353,9 +3368,9 @@ void CoreBridgeController::LoadWalletState() {
 		out[u"ready"_q] = (presence == Wallet::Presence::Ready);
 		out[u"locked"_q] = locked;
 		out[u"vaultUnlocked"_q] = vaultUnlocked;
-		out[u"address"_q] = wallet.addressFriendly(false);
-		out[u"addressRaw"_q] = wallet.address().value_or(QString());
-		out[u"addressFriendly"_q] = wallet.addressFriendly(false);
+		out[u"address"_q] = addressFriendly;
+		out[u"addressRaw"_q] = addressRaw;
+		out[u"addressFriendly"_q] = addressFriendly;
 		out[u"balanceNano"_q] = static_cast<qint64>(wallet.balanceNano());
 		out[u"fiatCurrency"_q] = rate.currency;
 		out[u"fiatRate"_q] = rate.perGram;
@@ -3387,7 +3402,7 @@ void CoreBridgeController::LoadWalletState() {
 			cardStickers.append(so);
 		}
 		QJsonObject ownCard;
-		ownCard[u"address"_q] = wallet.addressFriendly(false);
+		ownCard[u"address"_q] = addressFriendly;
 		ownCard[u"balanceNano"_q] = static_cast<qint64>(wallet.balanceNano());
 		ownCard[u"background"_q] = cardState.background;
 		ownCard[u"backgroundAddress"_q] = cardState.background;
@@ -3499,6 +3514,14 @@ void CoreBridgeController::LoadWalletState() {
 		out[u"pendingTonConnect"_q] = pendingArr;
 
 		PostJsonEvent("wallet_state", ToUtf8Json(out));
+		} catch (const std::exception &e) {
+			LOG(("Wallet Bridge Error: emitState failed: %1"
+				).arg(QString::fromUtf8(e.what())));
+			EmitUnavailableWalletState();
+		} catch (...) {
+			LOG(("Wallet Bridge Error: emitState failed: unknown exception"));
+			EmitUnavailableWalletState();
+		}
 	};
 
 	auto &ws = WalletState();
@@ -3556,6 +3579,14 @@ void CoreBridgeController::LoadWalletState() {
 
 	emitState();
 	RefreshPendingTonConnectRequests(capturedSession, alive, emitState);
+	} catch (const std::exception &e) {
+		LOG(("Wallet Bridge Error: LoadWalletState failed: %1"
+			).arg(QString::fromUtf8(e.what())));
+		EmitUnavailableWalletState();
+	} catch (...) {
+		LOG(("Wallet Bridge Error: LoadWalletState failed: unknown exception"));
+		EmitUnavailableWalletState();
+	}
 }
 
 void CoreBridgeController::WalletAction(const std::string &jsonUtf8) {
@@ -3581,6 +3612,7 @@ void CoreBridgeController::WalletAction(const std::string &jsonUtf8) {
 		PostJsonEvent("wallet_action_result", ToUtf8Json(extra));
 	};
 
+	try {
 	if (!Wallet::Available(_session) && action != u"wordlist_suggest"_q) {
 		emitResult(false, u"WALLET_UNAVAILABLE"_q);
 		return;
@@ -4059,12 +4091,16 @@ void CoreBridgeController::WalletAction(const std::string &jsonUtf8) {
 			? o.value(u"address"_q).toString()
 			: o.value(u"collectible"_q).toString();
 		auto slug = o.value(u"slug"_q).toString();
-		if (slug.isEmpty()) {
-			for (const auto &c : w.collectibles()) {
-				if (Wallet::CanonicalAddress(c.address) == Wallet::CanonicalAddress(nftAddr)
-						&& c.gift && c.gift->unique) {
-					slug = c.gift->unique->slug;
-					break;
+		if (slug.isEmpty() && !nftAddr.isEmpty()) {
+			const auto canonNft = Wallet::CanonicalAddress(nftAddr);
+			if (!canonNft.isEmpty()) {
+				for (const auto &c : w.collectibles()) {
+					if (!c.address.isEmpty()
+							&& Wallet::CanonicalAddress(c.address) == canonNft
+							&& c.gift && c.gift->unique) {
+						slug = c.gift->unique->slug;
+						break;
+					}
 				}
 			}
 		}
@@ -4186,7 +4222,12 @@ void CoreBridgeController::WalletAction(const std::string &jsonUtf8) {
 			[emitResult](const MTP::Error &err) { emitResult(false, err.type()); });
 	} else if (action == u"request_onramp"_q) {
 		auto addr = o.value(u"address"_q).toString();
-		if (addr.isEmpty()) addr = w.addressFriendly(false);
+		if (addr.isEmpty()
+				&& w.presence() == Wallet::Presence::Ready
+				&& w.address().has_value()
+				&& !w.address()->isEmpty()) {
+			addr = w.addressFriendly(false);
+		}
 		auto cur = o.contains(u"currency"_q)
 			? o.value(u"currency"_q).toString()
 			: o.value(u"baseCurrency"_q).toString();
@@ -4211,9 +4252,12 @@ void CoreBridgeController::WalletAction(const std::string &jsonUtf8) {
 			const auto so = isMap ? v.toObject() : QJsonObject();
 			const auto addr = isMap ? so.value(u"address"_q).toString() : v.toString();
 			if (addr.isEmpty()) continue;
+			const auto canonAddr = Wallet::CanonicalAddress(addr);
+			if (canonAddr.isEmpty()) continue;
 			std::shared_ptr<const Data::StarGift> foundGift;
 			for (const auto &c : collectibles) {
-				if (Wallet::CanonicalAddress(c.address) == Wallet::CanonicalAddress(addr)) {
+				if (!c.address.isEmpty()
+						&& Wallet::CanonicalAddress(c.address) == canonAddr) {
 					foundGift = c.gift;
 					break;
 				}
@@ -4233,7 +4277,8 @@ void CoreBridgeController::WalletAction(const std::string &jsonUtf8) {
 			} else {
 				bool reused = false;
 				for (const auto &ex : existingStickers) {
-					if (Wallet::CanonicalAddress(ex.address) == Wallet::CanonicalAddress(addr)) {
+					if (!ex.address.isEmpty()
+							&& Wallet::CanonicalAddress(ex.address) == canonAddr) {
 						st.area = ex.area;
 						reused = true;
 						break;
@@ -4539,6 +4584,15 @@ void CoreBridgeController::WalletAction(const std::string &jsonUtf8) {
 	} else {
 		emitResult(false, u"UNKNOWN_ACTION"_q);
 	}
+	} catch (const std::exception &e) {
+		LOG(("Wallet Bridge Error: WalletAction(%1) failed: %2"
+			).arg(action, QString::fromUtf8(e.what())));
+		emitResult(false, QString::fromUtf8(e.what()));
+	} catch (...) {
+		LOG(("Wallet Bridge Error: WalletAction(%1) failed: unknown exception"
+			).arg(action));
+		emitResult(false, u"INTERNAL_ERROR"_q);
+	}
 }
 
 void CoreBridgeController::WalletEstimateFee(
@@ -4567,6 +4621,7 @@ void CoreBridgeController::WalletEstimateFee(
 		PostJsonEvent("wallet_fee_estimate", ToUtf8Json(out));
 	};
 
+	try {
 	if (!Wallet::Available(_session)) {
 		emitFee(false, 0, false, u"WalletUnavailable"_q);
 		return;
@@ -4625,6 +4680,14 @@ void CoreBridgeController::WalletEstimateFee(
 			if (!*alive) return;
 			emitFee(false, 0, false, err);
 		});
+	} catch (const std::exception &e) {
+		LOG(("Wallet Bridge Error: WalletEstimateFee failed: %1"
+			).arg(QString::fromUtf8(e.what())));
+		emitFee(false, 0, false, QString::fromUtf8(e.what()));
+	} catch (...) {
+		LOG(("Wallet Bridge Error: WalletEstimateFee failed: unknown exception"));
+		emitFee(false, 0, false, u"InternalError"_q);
+	}
 }
 
 void CoreBridgeController::WalletSend(
@@ -4653,6 +4716,7 @@ void CoreBridgeController::WalletSend(
 		PostJsonEvent("wallet_send_result", ToUtf8Json(out));
 	};
 
+	try {
 	if (!Wallet::Available(_session)) {
 		emitSend(false, false, false, u"WalletUnavailable"_q);
 		return;
@@ -4744,6 +4808,14 @@ void CoreBridgeController::WalletSend(
 			if (!*alive) return;
 			emitSend(false, false, false, err);
 		});
+	} catch (const std::exception &e) {
+		LOG(("Wallet Bridge Error: WalletSend failed: %1"
+			).arg(QString::fromUtf8(e.what())));
+		emitSend(false, false, false, QString::fromUtf8(e.what()));
+	} catch (...) {
+		LOG(("Wallet Bridge Error: WalletSend failed: unknown exception"));
+		emitSend(false, false, false, u"InternalError"_q);
+	}
 }
 
 void CoreBridgeController::OpenNativeWallet() {
