@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../kit/extera_kit.dart';
@@ -5,6 +7,8 @@ import '../models/chat_models.dart';
 import '../state/chat_store.dart';
 import '../state/extera_config.dart';
 import '../theme/extera_theme.dart';
+import 'call_window_modal.dart';
+import 'extera_m3_controls.dart';
 import 'glass_surface.dart';
 import 'peer_avatar.dart';
 import 'settings/settings_routes.dart';
@@ -32,6 +36,8 @@ class _GroupCallModal extends StatefulWidget {
 
 class _GroupCallModalState extends State<_GroupCallModal> {
   bool _closing = false;
+  bool _showFingerprintInfo = false;
+  int _expandedPeerId = 0;
 
   @override
   void initState() {
@@ -137,6 +143,72 @@ class _GroupCallModalState extends State<_GroupCallModal> {
     widget.store.groupCallAction('discard');
   }
 
+  Future<void> _confirmKick(GroupCallParticipantItem part) async {
+    final p = widget.store.palette;
+    final cfg = widget.store.config;
+    final fontFamily = ExteraTypography.fontFamily(cfg.fontMode);
+    final name = part.name.isNotEmpty ? part.name : 'this participant';
+    final confirmed = await showExteraConfirmDialog(
+      context,
+      palette: p,
+      config: cfg,
+      title: 'Remove Participant',
+      message: 'Remove $name from the voice chat?',
+      confirmLabel: 'Kick',
+      destructive: true,
+      fontFamily: fontFamily,
+    );
+    if (!confirmed || !mounted) {
+      return;
+    }
+    widget.store.groupCallAction(
+      'kick_participant',
+      extra: <String, dynamic>{'peerId': '${part.peerId}'},
+    );
+  }
+
+  Future<void> _toggleScreenShare(GroupCallStateInfo gc) async {
+    if (gc.screenSharing) {
+      widget.store.groupCallAction(
+        'toggle_screen_share',
+        extra: <String, dynamic>{'enabled': false},
+      );
+      return;
+    }
+    final picked = await showScreenSourcePickerModal(context, widget.store);
+    if (picked == null || !mounted) {
+      return;
+    }
+    widget.store.groupCallAction(
+      'toggle_screen_share',
+      extra: <String, dynamic>{
+        'enabled': true,
+        'deviceId': picked.id,
+      },
+    );
+  }
+
+  String _effectiveRole(GroupCallParticipantItem p) {
+    switch (p.role) {
+      case 'speaking':
+      case 'speaker':
+      case 'raised_hand':
+      case 'listener':
+        return p.role;
+      default:
+        if (p.speaking) {
+          return 'speaking';
+        }
+        if (p.raisedHand) {
+          return 'raised_hand';
+        }
+        if (!p.muted) {
+          return 'speaker';
+        }
+        return 'listener';
+    }
+  }
+
   ({String action, String icon, String label, Color bg, Color fg})
       _centerMicSpec(GroupCallStateInfo gc, ExteraPalette p) {
     switch (gc.muteState) {
@@ -177,6 +249,116 @@ class _GroupCallModalState extends State<_GroupCallModal> {
     }
   }
 
+  List<Widget> _buildGroupedParticipantItems(
+    GroupCallStateInfo gc,
+    ExteraPalette p,
+    ExteraConfig cfg,
+    String fontFamily,
+  ) {
+    final speaking = <GroupCallParticipantItem>[];
+    final speakers = <GroupCallParticipantItem>[];
+    final raisedHand = <GroupCallParticipantItem>[];
+    final listeners = <GroupCallParticipantItem>[];
+
+    for (final part in gc.participants) {
+      switch (_effectiveRole(part)) {
+        case 'speaking':
+          speaking.add(part);
+        case 'speaker':
+          speakers.add(part);
+        case 'raised_hand':
+          raisedHand.add(part);
+        case 'listener':
+        default:
+          listeners.add(part);
+      }
+    }
+
+    final sections = <({String label, List<GroupCallParticipantItem> items})>[
+      if (speaking.isNotEmpty) (label: 'Speaking', items: speaking),
+      if (speakers.isNotEmpty) (label: 'Speakers', items: speakers),
+      if (raisedHand.isNotEmpty) (label: 'Raised Hand', items: raisedHand),
+      if (listeners.isNotEmpty) (label: 'Listeners', items: listeners),
+    ];
+
+    final widgets = <Widget>[];
+    for (final section in sections) {
+      widgets.add(
+        _ParticipantSectionHeader(
+          label: section.label,
+          count: section.items.length,
+          palette: p,
+          fontFamily: fontFamily,
+        ),
+      );
+      widgets.add(
+        ExteraSectionCard(
+          palette: p,
+          radius: cfg.sectionRadius,
+          dividerIndent: 66,
+          margin: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+          children: section.items.map((part) {
+            final role = _effectiveRole(part);
+            final isSpeaker = role == 'speaking' || role == 'speaker';
+            return _ParticipantRow(
+              participant: part,
+              role: role,
+              isSpeaker: isSpeaker,
+              expanded: _expandedPeerId != 0 && _expandedPeerId == part.peerId,
+              store: widget.store,
+              palette: p,
+              md3Controls: cfg.md3Controls,
+              avatarCorners: cfg.avatarCorners,
+              fontFamily: fontFamily,
+              canManage: gc.canManage,
+              onToggleExpand: () {
+                setState(() {
+                  _expandedPeerId =
+                      _expandedPeerId == part.peerId ? 0 : part.peerId;
+                });
+              },
+              onAllowSpeak: () {
+                widget.store.groupCallAction(
+                  'allow_speak',
+                  extra: <String, dynamic>{'peerId': '${part.peerId}'},
+                );
+              },
+              onToggleMute: () {
+                widget.store.groupCallAction(
+                  'mute_participant',
+                  extra: <String, dynamic>{
+                    'peerId': '${part.peerId}',
+                    'mute': !part.muted,
+                  },
+                );
+              },
+              onToggleLocalMute: () {
+                widget.store.groupCallAction(
+                  'mute_local',
+                  extra: <String, dynamic>{
+                    'peerId': '${part.peerId}',
+                    'mute': !part.mutedByMe,
+                  },
+                );
+              },
+              onVolumeChanged: (vol) {
+                widget.store.groupCallAction(
+                  'set_participant_volume',
+                  extra: <String, dynamic>{
+                    'peerId': '${part.peerId}',
+                    'volume': vol,
+                  },
+                );
+              },
+              onKick: () => _confirmKick(part),
+            );
+          }).toList(growable: false),
+        ),
+      );
+    }
+    return widgets;
+  }
+
   @override
   Widget build(BuildContext context) {
     final gc = widget.store.groupCallState;
@@ -193,15 +375,24 @@ class _GroupCallModalState extends State<_GroupCallModal> {
         : (gc.peerName.isNotEmpty ? gc.peerName : 'Voice Chat');
     final micSpec = _centerMicSpec(gc, p);
     final dividerColor = p.divider.withValues(alpha: p.isDark ? 0.36 : 0.72);
+    final hasVideoGrid = gc.activeVideoEndpoints.isNotEmpty;
 
     return ExteraDialogShell(
       palette: p,
       config: cfg,
       title: title,
-      width: 440,
-      maxHeight: 620,
+      width: hasVideoGrid ? 660 : 470,
+      maxHeight: 690,
       fontFamily: fontFamily,
       headerActions: <Widget>[
+        if (gc.emojiFingerprint.isNotEmpty)
+          CallFingerprintPill(
+            emojis: gc.emojiFingerprint,
+            palette: p,
+            expanded: _showFingerprintInfo,
+            onTap: () =>
+                setState(() => _showFingerprintInfo = !_showFingerprintInfo),
+          ),
         if (gc.canManage)
           _HeaderGlassPillBtn(
             palette: p,
@@ -216,7 +407,7 @@ class _GroupCallModalState extends State<_GroupCallModal> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 2, 16, 10),
+            padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
             child: Row(
               children: <Widget>[
                 Container(
@@ -244,37 +435,62 @@ class _GroupCallModalState extends State<_GroupCallModal> {
                     ),
                   ),
                 ),
-                if (gc.cameraSharing)
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 9,
-                      vertical: 3,
-                    ),
-                    decoration: BoxDecoration(
-                      color: p.accent.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        SolarIcon('video', size: 13, color: p.accent),
-                        const SizedBox(width: 5),
-                        Text(
-                          'Camera On',
-                          style: TextStyle(
-                            color: p.accent,
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w500,
-                            fontFamily: fontFamily,
-                            fontFamilyFallback: ExteraTypography.fallbackChain,
-                          ),
-                        ),
-                      ],
-                    ),
+                if (gc.screenSharing) ...<Widget>[
+                  _StatusBadgePill(
+                    icon: 'devices',
+                    label: 'Sharing Screen',
+                    color: const Color(0xFF2EA44F),
+                    fontFamily: fontFamily,
                   ),
+                  const SizedBox(width: 6),
+                ],
+                if (gc.cameraSharing) ...<Widget>[
+                  _StatusBadgePill(
+                    icon: 'video',
+                    label: 'Camera On',
+                    color: p.accent,
+                    fontFamily: fontFamily,
+                  ),
+                  const SizedBox(width: 6),
+                ],
+                _NoiseSuppressionChip(
+                  enabled: gc.noiseSuppression,
+                  palette: p,
+                  fontFamily: fontFamily,
+                  onTap: () {
+                    widget.store.groupCallAction(
+                      'set_noise_suppression',
+                      extra: <String, dynamic>{
+                        'enabled': !gc.noiseSuppression,
+                      },
+                    );
+                  },
+                ),
               ],
             ),
           ),
+          if (_showFingerprintInfo && gc.emojiFingerprint.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+              child: CallFingerprintBanner(
+                emojis: gc.emojiFingerprint,
+                palette: p,
+                fontFamily: fontFamily,
+                description:
+                    'Conference encryption key fingerprint. Verify these four emoji with other participants.',
+              ),
+            ),
+          if (hasVideoGrid)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+              child: _VideoEndpointsGrid(
+                store: widget.store,
+                groupPeerId: gc.peerId,
+                endpoints: gc.activeVideoEndpoints,
+                participants: gc.participants,
+                fontFamily: fontFamily,
+              ),
+            ),
           Expanded(
             child: gc.participants.isEmpty
                 ? Center(
@@ -299,56 +515,22 @@ class _GroupCallModalState extends State<_GroupCallModal> {
                       ),
                     ),
                   )
-                : Container(
-                    margin: const EdgeInsets.symmetric(horizontal: 14),
-                    decoration: BoxDecoration(
-                      color: p.settingsCard,
-                      borderRadius: BorderRadius.circular(cfg.sectionRadius),
-                    ),
-                    clipBehavior: Clip.antiAlias,
-                    child: ListView.separated(
-                      padding: const EdgeInsets.symmetric(vertical: 4),
-                      itemCount: gc.participants.length,
-                      separatorBuilder: (_, __) => Padding(
-                        padding: const EdgeInsets.only(left: 68),
-                        child: ColoredBox(
-                          color: dividerColor,
-                          child: const SizedBox(
-                            width: double.infinity,
-                            height: 0.75,
-                          ),
-                        ),
-                      ),
-                      itemBuilder: (context, index) {
-                        final part = gc.participants[index];
-                        return _ParticipantRow(
-                          participant: part,
-                          store: widget.store,
-                          palette: p,
-                          avatarCorners: cfg.avatarCorners,
-                          fontFamily: fontFamily,
-                          canManage: gc.canManage,
-                          onToggleMute: () {
-                            widget.store.groupCallAction(
-                              'mute_participant',
-                              extra: <String, dynamic>{
-                                'peerId': '${part.peerId}',
-                                'mute': !part.muted,
-                              },
-                            );
-                          },
-                        );
-                      },
+                : ListView(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    children: _buildGroupedParticipantItems(
+                      gc,
+                      p,
+                      cfg,
+                      fontFamily,
                     ),
                   ),
           ),
-          const SizedBox(height: 12),
           ColoredBox(
             color: dividerColor,
             child: const SizedBox(width: double.infinity, height: 0.75),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(18, 14, 18, 16),
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
@@ -358,8 +540,8 @@ class _GroupCallModalState extends State<_GroupCallModal> {
                     _GroupControlButton(
                       palette: p,
                       fontFamily: fontFamily,
-                      size: 48,
-                      iconSize: 20,
+                      size: 46,
+                      iconSize: 19,
                       color: gc.cameraSharing ? p.accent : p.searchBg,
                       iconColor: gc.cameraSharing ? p.onAccent : p.textPrimary,
                       icon: 'video',
@@ -369,8 +551,22 @@ class _GroupCallModalState extends State<_GroupCallModal> {
                     _GroupControlButton(
                       palette: p,
                       fontFamily: fontFamily,
-                      size: 62,
-                      iconSize: 25,
+                      size: 46,
+                      iconSize: 19,
+                      color: gc.screenSharing
+                          ? const Color(0xFF2EA44F)
+                          : p.searchBg,
+                      iconColor:
+                          gc.screenSharing ? Colors.white : p.textPrimary,
+                      icon: 'devices',
+                      label: gc.screenSharing ? 'Stop Share' : 'Share',
+                      onTap: () => _toggleScreenShare(gc),
+                    ),
+                    _GroupControlButton(
+                      palette: p,
+                      fontFamily: fontFamily,
+                      size: 60,
+                      iconSize: 24,
                       color: micSpec.bg,
                       iconColor: micSpec.fg,
                       icon: micSpec.icon,
@@ -380,8 +576,8 @@ class _GroupCallModalState extends State<_GroupCallModal> {
                     _GroupControlButton(
                       palette: p,
                       fontFamily: fontFamily,
-                      size: 48,
-                      iconSize: 20,
+                      size: 46,
+                      iconSize: 19,
                       color: const Color(0xFFE5484D),
                       iconColor: Colors.white,
                       icon: 'close',
@@ -405,6 +601,269 @@ class _GroupCallModalState extends State<_GroupCallModal> {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _StatusBadgePill extends StatelessWidget {
+  const _StatusBadgePill({
+    required this.icon,
+    required this.label,
+    required this.color,
+    required this.fontFamily,
+  });
+
+  final String icon;
+  final String label;
+  final Color color;
+  final String? fontFamily;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          SolarIcon(icon, size: 12, color: color),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: TextStyle(
+              color: color,
+              fontSize: 11.2,
+              fontWeight: FontWeight.w500,
+              fontFamily: fontFamily,
+              fontFamilyFallback: ExteraTypography.fallbackChain,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _NoiseSuppressionChip extends StatelessWidget {
+  const _NoiseSuppressionChip({
+    required this.enabled,
+    required this.palette,
+    required this.fontFamily,
+    required this.onTap,
+  });
+
+  final bool enabled;
+  final ExteraPalette palette;
+  final String? fontFamily;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: enabled
+          ? 'Noise suppression enabled'
+          : 'Noise suppression disabled',
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+              color: enabled
+                  ? palette.accent.withValues(alpha: 0.16)
+                  : (palette.isDark
+                      ? Colors.white.withValues(alpha: 0.06)
+                      : Colors.black.withValues(alpha: 0.05)),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                SolarIcon(
+                  'settings_sounds',
+                  size: 12,
+                  color: enabled ? palette.accent : palette.textSecondary,
+                ),
+                const SizedBox(width: 4),
+                Text(
+                  'NS',
+                  style: TextStyle(
+                    color: enabled ? palette.accent : palette.textSecondary,
+                    fontSize: 11.2,
+                    fontWeight: FontWeight.w600,
+                    fontFamily: fontFamily,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _VideoEndpointsGrid extends StatelessWidget {
+  const _VideoEndpointsGrid({
+    required this.store,
+    required this.groupPeerId,
+    required this.endpoints,
+    required this.participants,
+    required this.fontFamily,
+  });
+
+  final ChatStore store;
+  final int groupPeerId;
+  final List<GroupCallVideoEndpoint> endpoints;
+  final List<GroupCallParticipantItem> participants;
+  final String? fontFamily;
+
+  String _labelForEndpoint(GroupCallVideoEndpoint ep) {
+    String name = '';
+    for (final p in participants) {
+      if ((ep.peerId != 0 && p.peerId == ep.peerId) ||
+          (ep.endpoint.isNotEmpty && p.videoEndpoint == ep.endpoint)) {
+        if (p.name.isNotEmpty) {
+          name = p.name;
+          break;
+        }
+      }
+    }
+    if (name.isEmpty) {
+      name = ep.endpoint.isNotEmpty ? ep.endpoint : 'Video';
+    }
+    return ep.type == 'screen' ? '$name (Screen)' : name;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final count = endpoints.length;
+        final cols = count <= 1
+            ? 1
+            : (count <= 4 || constraints.maxWidth < 520 ? 2 : 3);
+        const spacing = 8.0;
+        final tileW =
+            (constraints.maxWidth - spacing * (cols - 1)) / math.max(1, cols);
+        final tileH = count == 1 ? 210.0 : 142.0;
+
+        return Wrap(
+          spacing: spacing,
+          runSpacing: spacing,
+          children: endpoints.map((ep) {
+            final peerKey = ep.peerId != 0 ? ep.peerId : groupPeerId;
+            final streamKey = 'gcall:$peerKey:${ep.endpoint}';
+            final label = _labelForEndpoint(ep);
+            return SizedBox(
+              width: tileW,
+              height: tileH,
+              child: Container(
+                decoration: BoxDecoration(
+                  color: const Color(0xFF0B0F15),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.12),
+                  ),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: <Widget>[
+                    ValueListenableBuilder<int>(
+                      valueListenable: store.streamFrameNotifier(streamKey),
+                      builder: (context, _, __) {
+                        final frame = store.streamFrameFor(streamKey);
+                        if (frame != null) {
+                          return RawImage(
+                            image: frame,
+                            fit: BoxFit.cover,
+                            filterQuality: FilterQuality.medium,
+                          );
+                        }
+                        return const Center(
+                          child: SolarIcon(
+                            'video',
+                            size: 26,
+                            color: Colors.white54,
+                          ),
+                        );
+                      },
+                    ),
+                    Positioned(
+                      left: 8,
+                      bottom: 8,
+                      right: 8,
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xA6070A0F),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 11.4,
+                              fontWeight: FontWeight.w500,
+                              fontFamily: fontFamily,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }).toList(growable: false),
+        );
+      },
+    );
+  }
+}
+
+class _ParticipantSectionHeader extends StatelessWidget {
+  const _ParticipantSectionHeader({
+    required this.label,
+    required this.count,
+    required this.palette,
+    required this.fontFamily,
+  });
+
+  final String label;
+  final int count;
+  final ExteraPalette palette;
+  final String fontFamily;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(22, 8, 22, 4),
+      child: Text(
+        '$label · $count',
+        style: TextStyle(
+          color: palette.accent,
+          fontSize: 12.2,
+          fontWeight: FontWeight.w600,
+          fontFamily: fontFamily,
+          fontFamilyFallback: ExteraTypography.fallbackChain,
+        ),
       ),
     );
   }
@@ -442,10 +901,10 @@ class _HeaderGlassPillBtn extends StatelessWidget {
                     palette.settingsCard)
                 : Colors.white,
             borderRadius: BorderRadius.circular(20),
-            width: 38,
-            height: 38,
+            width: 36,
+            height: 36,
             child: Center(
-              child: SolarIcon(icon, size: 18, color: palette.textPrimary),
+              child: SolarIcon(icon, size: 17, color: palette.textPrimary),
             ),
           ),
         ),
@@ -457,21 +916,39 @@ class _HeaderGlassPillBtn extends StatelessWidget {
 class _ParticipantRow extends StatefulWidget {
   const _ParticipantRow({
     required this.participant,
+    required this.role,
+    required this.isSpeaker,
+    required this.expanded,
     required this.store,
     required this.palette,
+    required this.md3Controls,
     required this.avatarCorners,
     required this.fontFamily,
     required this.canManage,
+    required this.onToggleExpand,
+    required this.onAllowSpeak,
     required this.onToggleMute,
+    required this.onToggleLocalMute,
+    required this.onVolumeChanged,
+    required this.onKick,
   });
 
   final GroupCallParticipantItem participant;
+  final String role;
+  final bool isSpeaker;
+  final bool expanded;
   final ChatStore store;
   final ExteraPalette palette;
+  final bool md3Controls;
   final double avatarCorners;
-  final String? fontFamily;
+  final String fontFamily;
   final bool canManage;
+  final VoidCallback onToggleExpand;
+  final VoidCallback onAllowSpeak;
   final VoidCallback onToggleMute;
+  final VoidCallback onToggleLocalMute;
+  final ValueChanged<int> onVolumeChanged;
+  final VoidCallback onKick;
 
   @override
   State<_ParticipantRow> createState() => _ParticipantRowState();
@@ -479,23 +956,45 @@ class _ParticipantRow extends StatefulWidget {
 
 class _ParticipantRowState extends State<_ParticipantRow> {
   bool _hovered = false;
+  late double _volumePct;
+  int _lastSentVol = 10000;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastSentVol = widget.participant.volume.clamp(0, 20000);
+    _volumePct = (_lastSentVol / 100.0).clamp(0.0, 200.0);
+  }
+
+  @override
+  void didUpdateWidget(covariant _ParticipantRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.participant.volume != widget.participant.volume &&
+        (widget.participant.volume - _lastSentVol).abs() > 100) {
+      _lastSentVol = widget.participant.volume.clamp(0, 20000);
+      _volumePct = (_lastSentVol / 100.0).clamp(0.0, 200.0);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
     final part = widget.participant;
-    final speakingColor = const Color(0xFF2EA44F);
+    const speakingColor = Color(0xFF2EA44F);
 
     final String statusText;
     final Color statusColor;
-    if (part.speaking) {
+    if (part.mutedByMe) {
+      statusText = 'Muted for you';
+      statusColor = p.danger;
+    } else if (widget.role == 'speaking' || part.speaking) {
       statusText = 'Speaking';
       statusColor = speakingColor;
-    } else if (part.raisedHand) {
+    } else if (widget.role == 'raised_hand' || part.raisedHand) {
       statusText = 'Hand raised';
       statusColor = p.accent;
-    } else if (part.muted) {
-      statusText = 'Muted';
+    } else if (widget.role == 'speaker' || !part.muted) {
+      statusText = part.muted ? 'Speaker · Muted' : 'Speaker';
       statusColor = p.textSecondary;
     } else {
       statusText = 'Listening';
@@ -512,105 +1011,306 @@ class _ParticipantRowState extends State<_ParticipantRow> {
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 110),
         color: _hovered ? p.hoverRow : Colors.transparent,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        child: Row(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            AnimatedContainer(
-              duration: const Duration(milliseconds: 160),
-              padding: const EdgeInsets.all(2),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(outerRadius),
-                border: Border.all(
-                  color: part.speaking ? speakingColor : Colors.transparent,
-                  width: 2.0,
-                ),
-              ),
-              child: PeerAvatar(
-                size: 38,
-                colorIndex: part.colorIndex,
-                initials: part.initials,
-                store: widget.store,
-                peerId: part.peerId,
-                hasAvatar: part.hasAvatar,
-                avatarCorners: widget.avatarCorners,
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Text(
-                    part.name.isNotEmpty ? part.name : 'Participant',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: p.textPrimary,
-                      fontSize: 14.0,
-                      fontWeight: FontWeight.w500,
-                      fontFamily: widget.fontFamily,
-                      fontFamilyFallback: ExteraTypography.fallbackChain,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    statusText,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: statusColor,
-                      fontSize: 12.2,
-                      fontWeight:
-                          part.speaking ? FontWeight.w600 : FontWeight.w400,
-                      fontFamily: widget.fontFamily,
-                      fontFamilyFallback: ExteraTypography.fallbackChain,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (part.raisedHand) ...<Widget>[
-              SolarIcon('stop_hand', size: 17, color: p.accent),
-              const SizedBox(width: 8),
-            ],
-            if (widget.canManage)
-              Tooltip(
-                message: part.muted ? 'Unmute participant' : 'Mute participant',
-                child: MouseRegion(
-                  cursor: SystemMouseCursors.click,
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: widget.onToggleMute,
-                    child: Container(
-                      width: 34,
-                      height: 34,
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: widget.onToggleExpand,
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                child: Row(
+                  children: <Widget>[
+                    AnimatedContainer(
+                      duration: const Duration(milliseconds: 160),
+                      padding: const EdgeInsets.all(2),
                       decoration: BoxDecoration(
-                        color: part.muted
+                        borderRadius: BorderRadius.circular(outerRadius),
+                        border: Border.all(
+                          color: part.speaking && !part.mutedByMe
+                              ? speakingColor
+                              : Colors.transparent,
+                          width: 2.0,
+                        ),
+                      ),
+                      child: PeerAvatar(
+                        size: 38,
+                        colorIndex: part.colorIndex,
+                        initials: part.initials,
+                        store: widget.store,
+                        peerId: part.peerId,
+                        hasAvatar: part.hasAvatar,
+                        avatarCorners: widget.avatarCorners,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Row(
+                            children: <Widget>[
+                              Flexible(
+                                child: Text(
+                                  part.name.isNotEmpty
+                                      ? part.name
+                                      : 'Participant',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: p.textPrimary,
+                                    fontSize: 14.0,
+                                    fontWeight: FontWeight.w500,
+                                    fontFamily: widget.fontFamily,
+                                    fontFamilyFallback:
+                                        ExteraTypography.fallbackChain,
+                                  ),
+                                ),
+                              ),
+                              if (part.videoJoined) ...<Widget>[
+                                const SizedBox(width: 6),
+                                SolarIcon('video', size: 13, color: p.accent),
+                              ],
+                            ],
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            statusText,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: statusColor,
+                              fontSize: 12.2,
+                              fontWeight: part.speaking
+                                  ? FontWeight.w600
+                                  : FontWeight.w400,
+                              fontFamily: widget.fontFamily,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (widget.canManage &&
+                        (widget.role == 'raised_hand' ||
+                            part.raisedHand)) ...<Widget>[
+                      _SmallActionChip(
+                        icon: 'mic',
+                        label: 'Allow',
+                        color: p.accent,
+                        fontFamily: widget.fontFamily,
+                        onTap: widget.onAllowSpeak,
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                    if (widget.canManage)
+                      _SmallRoundIconBtn(
+                        icon: part.muted ? 'mute' : 'mic',
+                        tooltip: part.muted
+                            ? 'Allow / Unmute'
+                            : 'Mute participant',
+                        bg: part.muted
                             ? p.searchBg
                             : speakingColor.withValues(alpha: 0.16),
-                        shape: BoxShape.circle,
+                        fg: part.muted ? p.textSecondary : speakingColor,
+                        onTap: widget.onToggleMute,
+                      )
+                    else
+                      Padding(
+                        padding: const EdgeInsets.only(right: 4),
+                        child: SolarIcon(
+                          part.muted || part.mutedByMe ? 'mute' : 'mic',
+                          size: 17,
+                          color: part.mutedByMe
+                              ? p.danger
+                              : (part.speaking ? speakingColor : p.textMuted),
+                        ),
                       ),
-                      alignment: Alignment.center,
-                      child: SolarIcon(
-                        part.muted ? 'mute' : 'mic',
-                        size: 16,
-                        color: part.muted ? p.textSecondary : speakingColor,
-                      ),
-                    ),
-                  ),
+                  ],
                 ),
-              )
-            else
-              Padding(
-                padding: const EdgeInsets.only(right: 4),
-                child: SolarIcon(
-                  part.muted ? 'mute' : 'mic',
-                  size: 17,
-                  color: part.speaking ? speakingColor : p.textMuted,
+              ),
+            ),
+            if (widget.expanded)
+              Container(
+                padding: const EdgeInsets.fromLTRB(64, 2, 14, 10),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    if (widget.isSpeaker) ...<Widget>[
+                      Row(
+                        children: <Widget>[
+                          SolarIcon(
+                            'settings_sounds',
+                            size: 14,
+                            color: p.textSecondary,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            'Volume',
+                            style: TextStyle(
+                              color: p.textSecondary,
+                              fontSize: 12.0,
+                              fontFamily: widget.fontFamily,
+                            ),
+                          ),
+                          const Spacer(),
+                          Text(
+                            '${_volumePct.round()}%',
+                            style: TextStyle(
+                              color: p.accent,
+                              fontSize: 12.0,
+                              fontWeight: FontWeight.w600,
+                              fontFamily: widget.fontFamily,
+                            ),
+                          ),
+                        ],
+                      ),
+                      ExteraM3Slider(
+                        palette: p,
+                        value: _volumePct,
+                        min: 0.0,
+                        max: 200.0,
+                        md3: widget.md3Controls,
+                        onChanged: (v) {
+                          final clamped = v.clamp(0.0, 200.0);
+                          final roundedVol = (clamped * 100).round().clamp(0, 20000);
+                          setState(() => _volumePct = clamped);
+                          if ((roundedVol - _lastSentVol).abs() >= 200 ||
+                              roundedVol == 0 ||
+                              roundedVol == 10000 ||
+                              roundedVol == 20000) {
+                            _lastSentVol = roundedVol;
+                            widget.onVolumeChanged(roundedVol);
+                          }
+                        },
+                      ),
+                      const SizedBox(height: 4),
+                    ],
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: <Widget>[
+                        _SmallActionChip(
+                          icon: part.mutedByMe ? 'unmute' : 'mute',
+                          label: part.mutedByMe ? 'Unmute Locally' : 'Mute Locally',
+                          color: part.mutedByMe ? p.danger : p.textSecondary,
+                          fontFamily: widget.fontFamily,
+                          onTap: widget.onToggleLocalMute,
+                        ),
+                        if (widget.canManage && !widget.isSpeaker)
+                          _SmallActionChip(
+                            icon: 'mic',
+                            label: 'Allow to Speak',
+                            color: p.accent,
+                            fontFamily: widget.fontFamily,
+                            onTap: widget.onAllowSpeak,
+                          ),
+                        if (widget.canManage)
+                          _SmallActionChip(
+                            icon: 'delete',
+                            label: 'Kick',
+                            color: p.danger,
+                            fontFamily: widget.fontFamily,
+                            onTap: widget.onKick,
+                          ),
+                      ],
+                    ),
+                  ],
                 ),
               ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SmallRoundIconBtn extends StatelessWidget {
+  const _SmallRoundIconBtn({
+    required this.icon,
+    required this.tooltip,
+    required this.bg,
+    required this.fg,
+    required this.onTap,
+  });
+
+  final String icon;
+  final String tooltip;
+  final Color bg;
+  final Color fg;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: Container(
+            width: 32,
+            height: 32,
+            decoration: BoxDecoration(color: bg, shape: BoxShape.circle),
+            alignment: Alignment.center,
+            child: SolarIcon(icon, size: 15, color: fg),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SmallActionChip extends StatelessWidget {
+  const _SmallActionChip({
+    required this.icon,
+    required this.label,
+    required this.color,
+    required this.fontFamily,
+    required this.onTap,
+  });
+
+  final String icon;
+  final String label;
+  final Color color;
+  final String fontFamily;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.14),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              SolarIcon(icon, size: 13, color: color),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                style: TextStyle(
+                  color: color,
+                  fontSize: 11.8,
+                  fontWeight: FontWeight.w500,
+                  fontFamily: fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -664,7 +1364,7 @@ class _GroupControlButtonState extends State<_GroupControlButton> {
         onTapCancel: () => setState(() => _pressed = false),
         onTap: widget.onTap,
         child: SizedBox(
-          width: 92,
+          width: 78,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
@@ -695,7 +1395,7 @@ class _GroupControlButtonState extends State<_GroupControlButton> {
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   color: widget.palette.textSecondary,
-                  fontSize: 11.8,
+                  fontSize: 11.4,
                   fontWeight: FontWeight.w500,
                   fontFamily: widget.fontFamily,
                   fontFamilyFallback: ExteraTypography.fallbackChain,

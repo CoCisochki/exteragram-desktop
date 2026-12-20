@@ -396,6 +396,55 @@ void DispatchJoinFolderLink(std::string slugUtf8);
 void DispatchLoadSavedSublists();
 void DispatchSetArchiveAndMute(bool enabled);
 
+// Wave B dispatches.
+void DispatchLoadScreenSources();
+void DispatchCallToggleScreenShare(bool enabled, std::string sourceIdUtf8);
+void DispatchLoadCallHistory(int32_t offsetId, int32_t limit);
+void DispatchSetCallAudioPrefs(bool noiseSuppression, bool audioDucking);
+void DispatchStoryVideoControl(
+	int64_t peerIdRaw,
+	int32_t storyId,
+	std::string actionUtf8,
+	int32_t argMs);
+void DispatchLoadStoryArchive(int64_t peerIdRaw, int32_t albumId);
+void DispatchActivateStoryStealth();
+void DispatchLoadStoryViews(
+	int64_t peerIdRaw,
+	int32_t storyId,
+	std::string offsetUtf8);
+void DispatchReplyStory(
+	int64_t peerIdRaw,
+	int32_t storyId,
+	std::string textUtf8);
+void DispatchSendStory(std::string jsonUtf8);
+void DispatchStoryAction(
+	int64_t peerIdRaw,
+	int32_t storyId,
+	std::string actionUtf8);
+void DispatchLoadAdminLog(
+	int64_t peerIdRaw,
+	std::string queryUtf8,
+	int32_t filterMask,
+	int64_t maxId);
+void DispatchLoadJoinRequests(
+	int64_t peerIdRaw,
+	std::string linkUtf8,
+	std::string queryUtf8);
+void DispatchProcessJoinRequest(
+	int64_t peerIdRaw,
+	int64_t userIdRaw,
+	std::string linkUtf8,
+	bool approve,
+	bool all);
+void DispatchLoadForumDefaultIcons();
+void DispatchLoadSimilarChannels(int64_t peerIdRaw);
+void DispatchLoadChannelStats(int64_t peerIdRaw);
+void DispatchSendWebAppData(
+	int64_t botPeerIdRaw,
+	std::string buttonTextUtf8,
+	std::string dataUtf8);
+void DispatchOpenWebAppInvoice(std::string slugUtf8);
+
 // Host window activity tracking (for online/idle handling under -new-ui).
 void SetHostWindowActive(bool active);
 bool IsHostWindowActive();

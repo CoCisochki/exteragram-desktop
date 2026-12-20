@@ -7,6 +7,7 @@ import '../models/chat_models.dart';
 import '../state/chat_store.dart';
 import '../state/extera_config.dart';
 import '../theme/extera_theme.dart';
+import 'call_history_modal.dart';
 import 'csd_window_frame.dart';
 import 'extera_m3_controls.dart';
 import 'extera_settings_modal.dart';
@@ -178,7 +179,7 @@ class _MainMenuDrawerState extends State<MainMenuDrawer> {
           config: config,
           onTap: () {
             store.closeDrawer();
-            showCallsModal(context, store);
+            CallHistoryModal.show(context, store);
           },
         );
       case DrawerMenuItemId.saved:

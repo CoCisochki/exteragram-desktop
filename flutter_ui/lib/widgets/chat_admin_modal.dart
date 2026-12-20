@@ -3,10 +3,14 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../bridge/native_bridge.dart';
 import '../kit/extera_kit.dart';
 import '../models/chat_models.dart';
 import '../state/chat_store.dart';
+import '../state/extera_config.dart';
 import '../theme/extera_theme.dart';
+import 'apple_emoji_atlas.dart';
+import 'channel_stats_modal.dart';
 import 'peer_avatar.dart';
 import 'settings/settings_routes.dart';
 import 'solar_icon.dart';
@@ -15,20 +19,32 @@ import 'solar_icon.dart';
 Future<void> showChatAdminModal(
   BuildContext context,
   ChatStore store,
-  int peerId,
-) {
+  int peerId, {
+  int initialTab = 0,
+}) {
   return showDialog<void>(
     context: context,
     barrierColor: Colors.black54,
-    builder: (_) => _ChatAdminDialog(store: store, peerId: peerId),
+    builder: (_) => _ChatAdminDialog(
+      store: store,
+      peerId: peerId,
+      initialTab: initialTab,
+    ),
   );
 }
 
 class _PermissionBitDef {
-  const _PermissionBitDef(this.bit, this.label);
+  const _PermissionBitDef(
+    this.bit,
+    this.label, {
+    this.channelOnly = false,
+    this.groupOnly = false,
+  });
 
   final int bit;
   final String label;
+  final bool channelOnly;
+  final bool groupOnly;
 }
 
 const List<_PermissionBitDef> _kDefaultRightDefs = <_PermissionBitDef>[
@@ -49,6 +65,36 @@ const List<_PermissionBitDef> _kDefaultRightDefs = <_PermissionBitDef>[
   _PermissionBitDef(14, 'Create Topics'),
 ];
 
+/// 20 granular Telegram admin permissions matching C++ `EncodeAdminRights` / `DecodeAdminRights`.
+const List<_PermissionBitDef> _kAdminRightDefs = <_PermissionBitDef>[
+  _PermissionBitDef(0, 'Change Chat Info'),
+  _PermissionBitDef(1, 'Post Messages', channelOnly: true),
+  _PermissionBitDef(2, 'Edit Messages', channelOnly: true),
+  _PermissionBitDef(3, 'Delete Messages'),
+  _PermissionBitDef(4, 'Ban & Restrict Users'),
+  _PermissionBitDef(5, 'Invite Users via Link'),
+  _PermissionBitDef(6, 'Pin Messages'),
+  _PermissionBitDef(7, 'Add New Admins'),
+  _PermissionBitDef(8, 'Remain Anonymous'),
+  _PermissionBitDef(9, 'Manage Voice Chats'),
+  _PermissionBitDef(10, 'Manage Topics', groupOnly: true),
+  _PermissionBitDef(11, 'Post Stories'),
+  _PermissionBitDef(12, 'Edit Stories'),
+  _PermissionBitDef(13, 'Delete Stories'),
+  _PermissionBitDef(14, 'Manage Custom Titles'),
+  _PermissionBitDef(15, 'Process Join Requests'),
+  _PermissionBitDef(16, 'Manage Direct Messages'),
+  _PermissionBitDef(17, 'Manage Linked Chats'),
+  _PermissionBitDef(18, 'Other Admin Rights'),
+  _PermissionBitDef(19, 'Manage Welcome Messages'),
+];
+
+const int _kDefaultGroupAdminRightsMask =
+    (1 << 0) | (1 << 3) | (1 << 4) | (1 << 5) | (1 << 6) | (1 << 9) | (1 << 10);
+
+const int _kDefaultChannelAdminRightsMask =
+    (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5) | (1 << 9);
+
 const List<({int value, String label})> _kSlowModeOptions =
     <({int value, String label})>[
   (value: 0, label: 'Off'),
@@ -60,6 +106,55 @@ const List<({int value, String label})> _kSlowModeOptions =
   (value: 3600, label: '1h'),
 ];
 
+const List<({int value, String label})> _kHistoryTtlOptions =
+    <({int value, String label})>[
+  (value: 0, label: 'Off'),
+  (value: 86400, label: '1d'),
+  (value: 604800, label: '1w'),
+  (value: 2592000, label: '1m'),
+];
+
+const List<({String value, String label})> _kReactionsModeOptions =
+    <({String value, String label})>[
+  (value: 'all', label: 'All'),
+  (value: 'some', label: 'Some'),
+  (value: 'none', label: 'None'),
+];
+
+const List<String> _kCommonReactionEmojis = <String>[
+  '👍',
+  '❤️',
+  '🔥',
+  '🎉',
+  '🤩',
+  '😱',
+  '🤔',
+  '👎',
+  '👏',
+  '💯',
+];
+
+const List<({int mask, String label})> _kAdminLogFilters =
+    <({int mask, String label})>[
+  (mask: 0, label: 'All'),
+  (
+    mask: (1 << 0) |
+        (1 << 1) |
+        (1 << 2) |
+        (1 << 3) |
+        (1 << 4) |
+        (1 << 5) |
+        (1 << 6),
+    label: 'Members',
+  ),
+  (mask: (1 << 7) | (1 << 8) | (1 << 19), label: 'Admins'),
+  (mask: (1 << 11) | (1 << 12) | (1 << 13) | (1 << 16), label: 'Messages'),
+  (mask: (1 << 9) | (1 << 10), label: 'Info'),
+  (mask: (1 << 15) | (1 << 18), label: 'Invites'),
+  (mask: 1 << 17, label: 'Topics'),
+  (mask: 1 << 14, label: 'Calls'),
+];
+
 const List<({int value, String label})> _kAdminTabs =
     <({int value, String label})>[
   (value: 0, label: 'Info'),
@@ -68,36 +163,57 @@ const List<({int value, String label})> _kAdminTabs =
   (value: 3, label: 'Admins'),
   (value: 4, label: 'Banned'),
   (value: 5, label: 'Invites'),
+  (value: 6, label: 'Requests'),
+  (value: 7, label: 'Log'),
 ];
 
 class _ChatAdminDialog extends StatefulWidget {
   const _ChatAdminDialog({
     required this.store,
     required this.peerId,
+    this.initialTab = 0,
   });
 
   final ChatStore store;
   final int peerId;
+  final int initialTab;
 
   @override
   State<_ChatAdminDialog> createState() => _ChatAdminDialogState();
 }
 
 class _ChatAdminDialogState extends State<_ChatAdminDialog> {
-  int _tab = 0;
+  late int _tab;
 
   final TextEditingController _titleCtrl = TextEditingController();
   final TextEditingController _aboutCtrl = TextEditingController();
+  final TextEditingController _usernameCtrl = TextEditingController();
   final TextEditingController _searchCtrl = TextEditingController();
+  final TextEditingController _reactionLimitCtrl = TextEditingController();
 
   bool _initializedFromAdmin = false;
   String _lastServerTitle = '';
   String _lastServerAbout = '';
+  String _lastServerUsername = '';
   int _lastServerMask = 0;
   int _lastServerSlowMode = 0;
+  int _lastServerTtl = 0;
+  String _lastServerReactionsMode = 'all';
+  int _lastServerReactionsLimit = 11;
+  bool _lastServerPaidReactions = false;
+  List<String> _lastServerReactionEmojis = const <String>[];
 
   int _rightsMask = 0;
   int _slowMode = 0;
+  int _historyTtl = 0;
+  String _reactionsMode = 'all';
+  int _reactionsLimit = 11;
+  bool _paidReactionsEnabled = false;
+  List<String> _selectedReactionEmojis = <String>[];
+
+  int _logFilterMask = 0;
+  int _photoPickSeq = 910000;
+  StreamSubscription<BridgeJsonEvent>? _photoPickSub;
 
   Timer? _searchDebounce;
   Timer? _reloadTimer;
@@ -105,22 +221,27 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
   @override
   void initState() {
     super.initState();
+    _tab = widget.initialTab.clamp(0, _kAdminTabs.length - 1);
     widget.store.addListener(_onStoreChanged);
     widget.store.loadChatAdmin(widget.peerId);
     final current = widget.store.chatAdmin;
     if (current != null && current.peerId == widget.peerId) {
       _syncFromAdmin(current, force: true);
     }
+    _loadDataForTab(_tab);
   }
 
   @override
   void dispose() {
     widget.store.removeListener(_onStoreChanged);
+    _photoPickSub?.cancel();
     _searchDebounce?.cancel();
     _reloadTimer?.cancel();
     _titleCtrl.dispose();
     _aboutCtrl.dispose();
+    _usernameCtrl.dispose();
     _searchCtrl.dispose();
+    _reactionLimitCtrl.dispose();
     super.dispose();
   }
 
@@ -135,16 +256,35 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
   }
 
   void _syncFromAdmin(ChatAdminState admin, {bool force = false}) {
+    final normMode =
+        admin.reactionsMode.isNotEmpty ? admin.reactionsMode : 'all';
+    final normLimit = admin.reactionsLimit > 0 ? admin.reactionsLimit : 11;
+
     if (force || !_initializedFromAdmin) {
       _initializedFromAdmin = true;
       _titleCtrl.text = admin.title;
       _aboutCtrl.text = admin.about;
+      _usernameCtrl.text = admin.username;
       _rightsMask = admin.defaultRightsMask;
       _slowMode = admin.slowMode;
+      _historyTtl = admin.historyTtl;
+      _reactionsMode = normMode;
+      _reactionsLimit = normLimit;
+      _reactionLimitCtrl.text = '$normLimit';
+      _paidReactionsEnabled = admin.paidReactionsEnabled;
+      _selectedReactionEmojis = List<String>.from(admin.allowedReactionEmojis);
+
       _lastServerTitle = admin.title;
       _lastServerAbout = admin.about;
+      _lastServerUsername = admin.username;
       _lastServerMask = admin.defaultRightsMask;
       _lastServerSlowMode = admin.slowMode;
+      _lastServerTtl = admin.historyTtl;
+      _lastServerReactionsMode = normMode;
+      _lastServerReactionsLimit = normLimit;
+      _lastServerPaidReactions = admin.paidReactionsEnabled;
+      _lastServerReactionEmojis =
+          List<String>.from(admin.allowedReactionEmojis);
       return;
     }
 
@@ -160,6 +300,12 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
       }
       _lastServerAbout = admin.about;
     }
+    if (admin.username != _lastServerUsername) {
+      if (_usernameCtrl.text == _lastServerUsername) {
+        _usernameCtrl.text = admin.username;
+      }
+      _lastServerUsername = admin.username;
+    }
     if (admin.defaultRightsMask != _lastServerMask) {
       if (_rightsMask == _lastServerMask) {
         _rightsMask = admin.defaultRightsMask;
@@ -170,6 +316,36 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
       _slowMode = admin.slowMode;
       _lastServerSlowMode = admin.slowMode;
     }
+    if (admin.historyTtl != _lastServerTtl) {
+      _historyTtl = admin.historyTtl;
+      _lastServerTtl = admin.historyTtl;
+    }
+    if (normMode != _lastServerReactionsMode) {
+      _reactionsMode = normMode;
+      _lastServerReactionsMode = normMode;
+    }
+    if (normLimit != _lastServerReactionsLimit) {
+      _reactionsLimit = normLimit;
+      _reactionLimitCtrl.text = '$normLimit';
+      _lastServerReactionsLimit = normLimit;
+    }
+    if (admin.paidReactionsEnabled != _lastServerPaidReactions) {
+      _paidReactionsEnabled = admin.paidReactionsEnabled;
+      _lastServerPaidReactions = admin.paidReactionsEnabled;
+    }
+    if (!_listEquals(_lastServerReactionEmojis, admin.allowedReactionEmojis)) {
+      _selectedReactionEmojis = List<String>.from(admin.allowedReactionEmojis);
+      _lastServerReactionEmojis =
+          List<String>.from(admin.allowedReactionEmojis);
+    }
+  }
+
+  static bool _listEquals(List<String> a, List<String> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 
   String? _filterForTab(int tab) {
@@ -185,6 +361,23 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
     }
   }
 
+  void _loadDataForTab(int tab) {
+    final filter = _filterForTab(tab);
+    if (filter != null) {
+      widget.store.loadChatParticipants(widget.peerId, filter, query: '');
+    } else if (tab == 5) {
+      widget.store.loadChatAdmin(widget.peerId);
+    } else if (tab == 6) {
+      widget.store.loadJoinRequests(widget.peerId, query: '');
+    } else if (tab == 7) {
+      widget.store.loadAdminLog(
+        widget.peerId,
+        query: '',
+        filterMask: _logFilterMask,
+      );
+    }
+  }
+
   void _selectTab(int nextTab) {
     if (_tab == nextTab) {
       return;
@@ -194,30 +387,36 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
       _tab = nextTab;
       _searchCtrl.clear();
     });
-    final filter = _filterForTab(nextTab);
-    if (filter != null) {
-      widget.store.loadChatParticipants(widget.peerId, filter, query: '');
-    } else if (nextTab == 5) {
-      widget.store.loadChatAdmin(widget.peerId);
-    }
+    _loadDataForTab(nextTab);
   }
 
   void _onSearchChanged(String query) {
     setState(() {});
     _searchDebounce?.cancel();
     final filter = _filterForTab(_tab);
-    if (filter == null) {
+    if (filter == null && _tab != 6 && _tab != 7) {
       return;
     }
     _searchDebounce = Timer(const Duration(milliseconds: 260), () {
       if (!mounted) {
         return;
       }
-      widget.store.loadChatParticipants(
-        widget.peerId,
-        filter,
-        query: query.trim(),
-      );
+      final trimmed = query.trim();
+      if (filter != null) {
+        widget.store.loadChatParticipants(
+          widget.peerId,
+          filter,
+          query: trimmed,
+        );
+      } else if (_tab == 6) {
+        widget.store.loadJoinRequests(widget.peerId, query: trimmed);
+      } else if (_tab == 7) {
+        widget.store.loadAdminLog(
+          widget.peerId,
+          query: trimmed,
+          filterMask: _logFilterMask,
+        );
+      }
     });
   }
 
@@ -238,12 +437,18 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
     });
   }
 
+  String _normalizeUsername(String raw) {
+    final trimmed = raw.trim();
+    return trimmed.startsWith('@') ? trimmed.substring(1).trim() : trimmed;
+  }
+
   void _saveInfo(ChatAdminState admin) {
     if (!admin.canEditInfo) {
       return;
     }
     final nextTitle = _titleCtrl.text.trim();
     final nextAbout = _aboutCtrl.text;
+    final nextUsername = _normalizeUsername(_usernameCtrl.text);
     if (nextTitle.isEmpty) {
       widget.store.showToast('Title cannot be empty');
       return;
@@ -265,9 +470,65 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
       );
       changed = true;
     }
+    if (!admin.isBasicGroup && nextUsername != admin.username) {
+      widget.store.updateChatAdmin(
+        widget.peerId,
+        'update_username',
+        extra: <String, dynamic>{'username': nextUsername},
+      );
+      changed = true;
+    }
     if (changed) {
       widget.store.showToast('Changes saved');
     }
+  }
+
+  void _pickChatPhoto() {
+    _photoPickSub?.cancel();
+    final reqId = ++_photoPickSeq;
+    _photoPickSub = widget.store.bridge.jsonStream.listen((event) {
+      if (event.kind != 'file_picked') {
+        return;
+      }
+      final payloadReqId = (event.payload['requestId'] as num?)?.toInt() ?? 0;
+      if (payloadReqId != reqId) {
+        return;
+      }
+      _photoPickSub?.cancel();
+      _photoPickSub = null;
+      final rawPaths = event.payload['paths'] as List<dynamic>? ?? const [];
+      final paths = rawPaths.whereType<String>().toList(growable: false);
+      if (paths.isNotEmpty) {
+        widget.store.updateChatAdmin(
+          widget.peerId,
+          'upload_photo',
+          extra: <String, dynamic>{'path': paths.first},
+        );
+        widget.store.showToast('Updating chat photo…');
+      }
+    });
+    widget.store.bridge.pickFile(reqId, mediaOnly: true);
+  }
+
+  Future<void> _clearChatPhoto() async {
+    final p = widget.store.palette;
+    final config = widget.store.config;
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final ok = await showExteraConfirmDialog(
+      context,
+      palette: p,
+      config: config,
+      fontFamily: fontFamily,
+      title: 'Remove Photo',
+      message: 'Remove the current group or channel photo?',
+      confirmLabel: 'Remove',
+      destructive: true,
+    );
+    if (!ok || !mounted) {
+      return;
+    }
+    widget.store.updateChatAdmin(widget.peerId, 'clear_photo');
+    widget.store.showToast('Photo removed');
   }
 
   void _setSlowMode(int seconds) {
@@ -279,6 +540,82 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
       widget.peerId,
       'set_slow_mode',
       extra: <String, dynamic>{'seconds': seconds},
+    );
+  }
+
+  void _setHistoryTtl(int ttlSeconds) {
+    if (_historyTtl == ttlSeconds) {
+      return;
+    }
+    setState(() => _historyTtl = ttlSeconds);
+    widget.store.updateChatAdmin(
+      widget.peerId,
+      'set_history_ttl',
+      extra: <String, dynamic>{'period': ttlSeconds},
+    );
+    widget.store.showToast(
+      ttlSeconds == 0 ? 'Auto-delete disabled' : 'Auto-delete updated',
+    );
+  }
+
+  void _saveReactions({
+    String? modeOverride,
+    bool? paidOverride,
+  }) {
+    final mode = modeOverride ?? _reactionsMode;
+    final paid = paidOverride ?? _paidReactionsEnabled;
+    final parsedLimit = int.tryParse(_reactionLimitCtrl.text.trim());
+    final limit = (parsedLimit != null && parsedLimit > 0)
+        ? parsedLimit.clamp(1, 11)
+        : _reactionsLimit;
+    setState(() {
+      _reactionsMode = mode;
+      _paidReactionsEnabled = paid;
+      _reactionsLimit = limit;
+    });
+    widget.store.updateChatAdmin(
+      widget.peerId,
+      'set_available_reactions',
+      extra: <String, dynamic>{
+        'mode': mode,
+        'emojis': _selectedReactionEmojis,
+        'limit': limit,
+        'paidEnabled': paid,
+      },
+    );
+    widget.store.showToast('Reactions updated');
+  }
+
+  Future<void> _pickDiscussionGroup(ChatAdminState admin) async {
+    final p = widget.store.palette;
+    final config = widget.store.config;
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final groups = widget.store.dialogs
+        .where((d) => d.peerKind == 'group' && d.peerId != widget.peerId)
+        .toList(growable: false);
+
+    final selected = await showDialog<int>(
+      context: context,
+      barrierColor: Colors.black54,
+      builder: (_) => _DiscussionGroupPickerDialog(
+        store: widget.store,
+        palette: p,
+        config: config,
+        fontFamily: fontFamily,
+        groups: groups,
+        currentDiscussionPeerId: admin.discussionPeerId,
+      ),
+    );
+    if (selected == null || !mounted) {
+      return;
+    }
+    widget.store.updateChatAdmin(
+      widget.peerId,
+      'set_discussion_group',
+      extra: <String, dynamic>{'groupPeerId': '$selected'},
+    );
+    widget.store.showToast(
+      selected == 0 ? 'Discussion group unlinked' : 'Discussion group updated',
     );
   }
 
@@ -303,37 +640,92 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
   }
 
   Future<void> _promoteOrEditAdmin(
-    ChatParticipantItem item, {
+    ChatParticipantItem item,
+    ChatAdminState admin, {
     required bool isAlreadyAdmin,
   }) async {
     final p = widget.store.palette;
     final config = widget.store.config;
     final fontFamily = ExteraTypography.fontFamily(config.fontMode);
-    final rank = await showExteraTextInputDialog(
-      context,
-      palette: p,
-      config: config,
-      fontFamily: fontFamily,
-      title: isAlreadyAdmin ? 'Edit Admin Title' : 'Promote to Admin',
-      message: isAlreadyAdmin
-          ? 'Set a custom title for ${item.name} (leave empty for default).'
-          : 'Promote ${item.name} to administrator with an optional custom title.',
-      initialValue: item.rank,
-      hintText: 'Custom title (optional)',
-      confirmLabel: isAlreadyAdmin ? 'Save' : 'Promote',
+    final initialMask = admin.isChannel
+        ? _kDefaultChannelAdminRightsMask
+        : _kDefaultGroupAdminRightsMask;
+
+    final res = await showDialog<({int rightsMask, String rank, bool demote})>(
+      context: context,
+      barrierColor: Colors.black54,
+      builder: (_) => _AdminRightsDialog(
+        palette: p,
+        config: config,
+        fontFamily: fontFamily,
+        item: item,
+        admin: admin,
+        isAlreadyAdmin: isAlreadyAdmin,
+        initialRightsMask: initialMask,
+      ),
     );
-    if (rank == null || !mounted) {
+    if (res == null || !mounted) {
+      return;
+    }
+    if (res.demote) {
+      widget.store.updateChatAdmin(
+        widget.peerId,
+        'set_admin',
+        extra: <String, dynamic>{
+          'userPeerId': '${item.peerId}',
+          'isAdmin': false,
+        },
+      );
+      widget.store.showToast('Admin dismissed');
+    } else {
+      widget.store.updateChatAdmin(
+        widget.peerId,
+        'set_admin',
+        extra: <String, dynamic>{
+          'userPeerId': '${item.peerId}',
+          'isAdmin': true,
+          'rightsMask': res.rightsMask,
+          'rank': res.rank.trim(),
+        },
+      );
+      widget.store.showToast(
+        isAlreadyAdmin ? 'Admin rights updated' : 'Promoted to admin',
+      );
+    }
+    _scheduleParticipantsReload();
+  }
+
+  Future<void> _restrictMember(
+    ChatParticipantItem item,
+    ChatAdminState admin,
+  ) async {
+    final p = widget.store.palette;
+    final config = widget.store.config;
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final res = await showDialog<({int rightsMask, int untilDate})>(
+      context: context,
+      barrierColor: Colors.black54,
+      builder: (_) => _MemberRestrictionsDialog(
+        palette: p,
+        config: config,
+        fontFamily: fontFamily,
+        item: item,
+        initialRightsMask: admin.defaultRightsMask,
+      ),
+    );
+    if (res == null || !mounted) {
       return;
     }
     widget.store.updateChatAdmin(
       widget.peerId,
-      'set_admin',
+      'restrict_member',
       extra: <String, dynamic>{
         'userPeerId': '${item.peerId}',
-        'isAdmin': true,
-        'rank': rank.trim(),
+        'rightsMask': res.rightsMask,
+        'untilDate': res.untilDate,
       },
     );
+    widget.store.showToast('Member restrictions updated');
     _scheduleParticipantsReload();
   }
 
@@ -439,28 +831,55 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
     _scheduleParticipantsReload();
   }
 
-  Future<void> _createInviteLink() async {
+  Future<void> _createOrEditInviteLink({InviteLinkItem? existing}) async {
     final p = widget.store.palette;
     final config = widget.store.config;
     final fontFamily = ExteraTypography.fontFamily(config.fontMode);
-    final label = await showExteraTextInputDialog(
-      context,
-      palette: p,
-      config: config,
-      fontFamily: fontFamily,
-      title: 'Create Invite Link',
-      message: 'Optionally give this invite link a label to identify it later.',
-      hintText: 'Label (optional)',
-      confirmLabel: 'Create',
+    final res = await showDialog<
+        ({
+          String label,
+          int expireDate,
+          int usageLimit,
+          bool requestApproval,
+        })>(
+      context: context,
+      barrierColor: Colors.black54,
+      builder: (_) => _InviteLinkEditorDialog(
+        palette: p,
+        config: config,
+        fontFamily: fontFamily,
+        existing: existing,
+      ),
     );
-    if (label == null || !mounted) {
+    if (res == null || !mounted) {
       return;
     }
-    widget.store.updateChatAdmin(
-      widget.peerId,
-      'create_invite',
-      extra: <String, dynamic>{'label': label.trim()},
-    );
+    if (existing == null) {
+      widget.store.updateChatAdmin(
+        widget.peerId,
+        'create_invite',
+        extra: <String, dynamic>{
+          'label': res.label,
+          'expireDate': res.expireDate,
+          'usageLimit': res.usageLimit,
+          'requestApproval': res.requestApproval,
+        },
+      );
+      widget.store.showToast('Invite link created');
+    } else {
+      widget.store.updateChatAdmin(
+        widget.peerId,
+        'edit_invite',
+        extra: <String, dynamic>{
+          'link': existing.link,
+          'label': res.label,
+          'expireDate': res.expireDate,
+          'usageLimit': res.usageLimit,
+          'requestApproval': res.requestApproval,
+        },
+      );
+      widget.store.showToast('Invite link updated');
+    }
   }
 
   Future<void> _revokeInviteLink(InviteLinkItem item) async {
@@ -513,9 +932,60 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
     );
   }
 
+  Future<void> _destroyRevokedInvites() async {
+    final p = widget.store.palette;
+    final config = widget.store.config;
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final ok = await showExteraConfirmDialog(
+      context,
+      palette: p,
+      config: config,
+      fontFamily: fontFamily,
+      title: 'Delete All Revoked',
+      message: 'Permanently delete all revoked invite links?',
+      confirmLabel: 'Delete All',
+      destructive: true,
+    );
+    if (!ok || !mounted) {
+      return;
+    }
+    widget.store.updateChatAdmin(widget.peerId, 'destroy_revoked_invites');
+    widget.store.showToast('Revoked links deleted');
+  }
+
   void _copyInviteLink(String link) {
     Clipboard.setData(ClipboardData(text: link));
     widget.store.showToast('Invite link copied');
+  }
+
+  Future<void> _processAllJoinRequests({required bool approve}) async {
+    final p = widget.store.palette;
+    final config = widget.store.config;
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final ok = await showExteraConfirmDialog(
+      context,
+      palette: p,
+      config: config,
+      fontFamily: fontFamily,
+      title: approve ? 'Approve All Requests' : 'Decline All Requests',
+      message: approve
+          ? 'Approve all pending join requests?'
+          : 'Decline all pending join requests?',
+      confirmLabel: approve ? 'Approve All' : 'Decline All',
+      destructive: !approve,
+    );
+    if (!ok || !mounted) {
+      return;
+    }
+    widget.store.processJoinRequest(
+      widget.peerId,
+      0,
+      approve: approve,
+      all: true,
+    );
+    widget.store.showToast(
+      approve ? 'Approved all requests' : 'Declined all requests',
+    );
   }
 
   String _chatTypeLabel(ChatAdminState admin) {
@@ -531,20 +1001,107 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
     return 'Group';
   }
 
+  String _initialsFromTitle(String title) {
+    final trimmed = title.trim();
+    if (trimmed.isEmpty) return '?';
+    return trimmed.characters.first.toUpperCase();
+  }
+
   Widget _buildInfoTab(
     ChatAdminState admin,
     ExteraPalette p,
     String? fontFamily,
   ) {
+    final config = widget.store.config;
     final canEdit = admin.canEditInfo;
+    final nextUsername = _normalizeUsername(_usernameCtrl.text);
     final hasDirty = _titleCtrl.text.trim() != admin.title ||
-        _aboutCtrl.text != admin.about;
+        _aboutCtrl.text != admin.about ||
+        (!admin.isBasicGroup && nextUsername != admin.username);
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.only(bottom: 18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
+          ExteraSectionCard(
+            palette: p,
+            padding: const EdgeInsets.all(14),
+            showDividers: false,
+            children: <Widget>[
+              Row(
+                children: <Widget>[
+                  PeerAvatar(
+                    size: 56,
+                    colorIndex: (widget.peerId.abs()) % 7,
+                    initials: _initialsFromTitle(admin.title),
+                    avatarCorners: config.avatarCorners,
+                    store: widget.store,
+                    peerId: widget.peerId,
+                    hasAvatar: true,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          admin.title.isNotEmpty ? admin.title : 'Chat',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: p.textPrimary,
+                            fontSize: 15.0,
+                            fontWeight: FontWeight.w600,
+                            fontFamily: fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${_chatTypeLabel(admin)} · ${admin.membersCount} '
+                          '${admin.isChannel ? 'subscribers' : 'members'}',
+                          style: TextStyle(
+                            color: p.textSecondary,
+                            fontSize: 12.2,
+                            fontFamily: fontFamily,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              if (canEdit) ...<Widget>[
+                const SizedBox(height: 12),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: ExteraTonalButton(
+                        palette: p,
+                        fontFamily: fontFamily,
+                        height: 36,
+                        label: 'Upload Photo',
+                        icon: 'camera',
+                        onTap: _pickChatPhoto,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: ExteraDangerButton(
+                        palette: p,
+                        fontFamily: fontFamily,
+                        height: 36,
+                        label: 'Remove Photo',
+                        icon: 'delete',
+                        onTap: _clearChatPhoto,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
           ExteraSectionHeader(
             title: 'Details',
             palette: p,
@@ -582,6 +1139,22 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
                   onChanged: (_) => setState(() {}),
                 ),
               ),
+              if (!admin.isBasicGroup) ...<Widget>[
+                const SizedBox(height: 10),
+                Opacity(
+                  opacity: canEdit ? 1.0 : 0.65,
+                  child: ExteraTextField(
+                    controller: _usernameCtrl,
+                    palette: p,
+                    fontFamily: fontFamily,
+                    labelText: 'Public Username',
+                    hintText: 'username (empty for private)',
+                    prefixIcon: 'link',
+                    readOnly: !canEdit,
+                    onChanged: (_) => setState(() {}),
+                  ),
+                ),
+              ],
               const SizedBox(height: 12),
               ExteraPrimaryButton(
                 palette: p,
@@ -601,31 +1174,337 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
               fontFamily: fontFamily,
               padding: const EdgeInsets.fromLTRB(22, 6, 22, 4),
             ),
+          if (admin.isMegagroup &&
+              (canEdit || admin.canManageAdmins)) ...<Widget>[
+            ExteraSectionHeader(
+              title: 'Topics & Forum',
+              palette: p,
+              fontFamily: fontFamily,
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 6),
+            ),
+            ExteraSectionCard(
+              palette: p,
+              children: <Widget>[
+                ExteraSettingsRow(
+                  palette: p,
+                  fontFamily: fontFamily,
+                  icon: 'folder',
+                  title: 'Topics (Forum)',
+                  subtitle: 'Organize discussions into separate topics',
+                  switchValue: admin.isForum,
+                  md3Controls: config.md3Controls,
+                  transitionMode: config.transitionMode,
+                  onSwitchChanged: (enabled) => widget.store.updateChatAdmin(
+                    widget.peerId,
+                    'toggle_forum',
+                    extra: <String, dynamic>{
+                      'enabled': enabled,
+                      'tabs': admin.forumTabs,
+                    },
+                  ),
+                ),
+                if (admin.isForum)
+                  ExteraSettingsRow(
+                    palette: p,
+                    fontFamily: fontFamily,
+                    icon: 'sidebar',
+                    title: 'Display Topics as Tabs',
+                    subtitle: 'Show topic strip inside chat view',
+                    switchValue: admin.forumTabs,
+                    md3Controls: config.md3Controls,
+                    transitionMode: config.transitionMode,
+                    onSwitchChanged: (tabs) => widget.store.updateChatAdmin(
+                      widget.peerId,
+                      'toggle_forum',
+                      extra: <String, dynamic>{
+                        'enabled': true,
+                        'tabs': tabs,
+                      },
+                    ),
+                  ),
+              ],
+            ),
+          ],
           ExteraSectionHeader(
-            title: 'Overview',
+            title: 'Auto-Delete Messages',
             palette: p,
             fontFamily: fontFamily,
             padding: const EdgeInsets.fromLTRB(20, 12, 20, 6),
           ),
-          ExteraSectionCard(
-            palette: p,
-            children: <Widget>[
-              ExteraSettingsRow(
-                palette: p,
-                fontFamily: fontFamily,
-                icon: admin.isChannel ? 'channel' : 'group',
-                title: 'Chat Type',
-                trailingText: _chatTypeLabel(admin),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: IgnorePointer(
+              ignoring: !canEdit,
+              child: Opacity(
+                opacity: canEdit ? 1.0 : 0.55,
+                child: ExteraPillSelector<int>(
+                  palette: p,
+                  fontFamily: fontFamily,
+                  options: _kHistoryTtlOptions,
+                  value: _kHistoryTtlOptions.any((o) => o.value == _historyTtl)
+                      ? _historyTtl
+                      : 0,
+                  onChanged: _setHistoryTtl,
+                ),
               ),
-              ExteraSettingsRow(
-                palette: p,
-                fontFamily: fontFamily,
-                icon: 'info',
-                title: admin.isChannel ? 'Subscribers' : 'Members',
-                trailingText: '${admin.membersCount}',
-              ),
-            ],
+            ),
           ),
+          if (!admin.isBasicGroup) ...<Widget>[
+            ExteraSectionHeader(
+              title: admin.isChannel ? 'Channel Settings' : 'Group Settings',
+              palette: p,
+              fontFamily: fontFamily,
+              padding: const EdgeInsets.fromLTRB(20, 14, 20, 6),
+            ),
+            ExteraSectionCard(
+              palette: p,
+              padding: const EdgeInsets.all(14),
+              showDividers: false,
+              children: <Widget>[
+                Text(
+                  'Available Reactions',
+                  style: TextStyle(
+                    color: p.textPrimary,
+                    fontSize: 13.6,
+                    fontWeight: FontWeight.w500,
+                    fontFamily: fontFamily,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                IgnorePointer(
+                  ignoring: !canEdit,
+                  child: Opacity(
+                    opacity: canEdit ? 1.0 : 0.55,
+                    child: ExteraPillSelector<String>(
+                      palette: p,
+                      fontFamily: fontFamily,
+                      options: _kReactionsModeOptions,
+                      value: _kReactionsModeOptions
+                              .any((o) => o.value == _reactionsMode)
+                          ? _reactionsMode
+                          : 'all',
+                      onChanged: (mode) => _saveReactions(modeOverride: mode),
+                    ),
+                  ),
+                ),
+                if (_reactionsMode == 'some') ...<Widget>[
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: _kCommonReactionEmojis.map((emoji) {
+                      final selected = _selectedReactionEmojis.contains(emoji);
+                      return MouseRegion(
+                        cursor: canEdit
+                            ? SystemMouseCursors.click
+                            : SystemMouseCursors.basic,
+                        child: GestureDetector(
+                          onTap: canEdit
+                              ? () {
+                                  setState(() {
+                                    if (selected) {
+                                      _selectedReactionEmojis.remove(emoji);
+                                    } else {
+                                      _selectedReactionEmojis.add(emoji);
+                                    }
+                                  });
+                                }
+                              : null,
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 110),
+                            width: 36,
+                            height: 36,
+                            decoration: BoxDecoration(
+                              color: selected ? p.accentSoft : p.hoverRow,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color:
+                                    selected ? p.accent : Colors.transparent,
+                                width: 1.5,
+                              ),
+                            ),
+                            alignment: Alignment.center,
+                            child: AppleEmojiGlyph(emoji: emoji, size: 20),
+                          ),
+                        ),
+                      );
+                    }).toList(growable: false),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: ExteraTextField(
+                          controller: _reactionLimitCtrl,
+                          palette: p,
+                          fontFamily: fontFamily,
+                          labelText: 'Max Reactions per Post (1–11)',
+                          keyboardType: TextInputType.number,
+                          readOnly: !canEdit,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      ExteraPrimaryButton(
+                        palette: p,
+                        fontFamily: fontFamily,
+                        label: 'Apply',
+                        expanded: false,
+                        height: 44,
+                        onTap: canEdit ? () => _saveReactions() : null,
+                      ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 8),
+            ExteraSectionCard(
+              palette: p,
+              children: <Widget>[
+                ExteraSettingsRow(
+                  palette: p,
+                  fontFamily: fontFamily,
+                  icon: 'settings_stars',
+                  title: 'Paid Stars Reactions',
+                  subtitle: 'Allow Telegram Stars reactions on posts',
+                  switchValue: _paidReactionsEnabled,
+                  md3Controls: config.md3Controls,
+                  transitionMode: config.transitionMode,
+                  onSwitchChanged: canEdit
+                      ? (v) => _saveReactions(paidOverride: v)
+                      : null,
+                ),
+                if (admin.isChannel) ...<Widget>[
+                  ExteraSettingsRow(
+                    palette: p,
+                    fontFamily: fontFamily,
+                    icon: 'edit',
+                    title: 'Sign Messages',
+                    subtitle: 'Add admin names to published posts',
+                    switchValue: admin.signatures,
+                    md3Controls: config.md3Controls,
+                    transitionMode: config.transitionMode,
+                    onSwitchChanged: canEdit
+                        ? (v) => widget.store.updateChatAdmin(
+                              widget.peerId,
+                              'toggle_signatures',
+                              extra: <String, dynamic>{
+                                'signatures': v,
+                                'signatureProfiles': admin.signatureProfiles,
+                              },
+                            )
+                        : null,
+                  ),
+                  if (admin.signatures)
+                    ExteraSettingsRow(
+                      palette: p,
+                      fontFamily: fontFamily,
+                      icon: 'profile',
+                      title: 'Show Author Profiles',
+                      subtitle: 'Link signature to admin profile',
+                      switchValue: admin.signatureProfiles,
+                      md3Controls: config.md3Controls,
+                      transitionMode: config.transitionMode,
+                      onSwitchChanged: canEdit
+                          ? (v) => widget.store.updateChatAdmin(
+                                widget.peerId,
+                                'toggle_signatures',
+                                extra: <String, dynamic>{
+                                  'signatures': true,
+                                  'signatureProfiles': v,
+                                },
+                              )
+                          : null,
+                    ),
+                  ExteraSettingsRow(
+                    palette: p,
+                    fontFamily: fontFamily,
+                    icon: 'chat_bubble',
+                    title: 'Discussion Group',
+                    subtitle: admin.discussionPeerId != 0
+                        ? (admin.discussionTitle.isNotEmpty
+                            ? admin.discussionTitle
+                            : 'Group #${admin.discussionPeerId}')
+                        : 'No linked discussion group',
+                    trailing: canEdit
+                        ? SolarIcon(
+                            'chevron_right',
+                            size: 17,
+                            color: p.iconSecondary,
+                          )
+                        : null,
+                    onTap: canEdit ? () => _pickDiscussionGroup(admin) : null,
+                  ),
+                ],
+                if (admin.isMegagroup) ...<Widget>[
+                  ExteraSettingsRow(
+                    palette: p,
+                    fontFamily: fontFamily,
+                    icon: 'stop_hand',
+                    title: 'Aggressive Anti-Spam',
+                    subtitle: 'Automatically filter automated spam messages',
+                    switchValue: admin.antiSpam,
+                    md3Controls: config.md3Controls,
+                    transitionMode: config.transitionMode,
+                    onSwitchChanged: canEdit
+                        ? (v) => widget.store.updateChatAdmin(
+                              widget.peerId,
+                              'toggle_antispam',
+                              extra: <String, dynamic>{'enabled': v},
+                            )
+                        : null,
+                  ),
+                  ExteraSettingsRow(
+                    palette: p,
+                    fontFamily: fontFamily,
+                    icon: 'eye_off',
+                    title: 'Hide Members',
+                    subtitle: 'Only admins can view the full member list',
+                    switchValue: admin.participantsHidden,
+                    md3Controls: config.md3Controls,
+                    transitionMode: config.transitionMode,
+                    onSwitchChanged: canEdit
+                        ? (v) => widget.store.updateChatAdmin(
+                              widget.peerId,
+                              'toggle_participants_hidden',
+                              extra: <String, dynamic>{'enabled': v},
+                            )
+                        : null,
+                  ),
+                ],
+              ],
+            ),
+          ],
+          if (admin.canGetStatistics) ...<Widget>[
+            ExteraSectionHeader(
+              title: 'Analytics',
+              palette: p,
+              fontFamily: fontFamily,
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 6),
+            ),
+            ExteraSectionCard(
+              palette: p,
+              children: <Widget>[
+                ExteraSettingsRow(
+                  palette: p,
+                  fontFamily: fontFamily,
+                  icon: 'settings_data',
+                  title: 'Statistics',
+                  subtitle: 'View growth, interactions, and recent posts',
+                  trailing: SolarIcon(
+                    'chevron_right',
+                    size: 17,
+                    color: p.iconSecondary,
+                  ),
+                  onTap: () => ChannelStatsModal.show(
+                    context,
+                    widget.store,
+                    widget.peerId,
+                  ),
+                ),
+              ],
+            ),
+          ],
         ],
       ),
     );
@@ -805,10 +1684,17 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
                       store: widget.store,
                       palette: p,
                       fontFamily: fontFamily,
-                      onPromote: () =>
-                          _promoteOrEditAdmin(item, isAlreadyAdmin: false),
-                      onEditAdmin: () =>
-                          _promoteOrEditAdmin(item, isAlreadyAdmin: true),
+                      onPromote: () => _promoteOrEditAdmin(
+                        item,
+                        admin,
+                        isAlreadyAdmin: false,
+                      ),
+                      onEditAdmin: () => _promoteOrEditAdmin(
+                        item,
+                        admin,
+                        isAlreadyAdmin: true,
+                      ),
+                      onRestrict: () => _restrictMember(item, admin),
                       onDemote: () => _demoteAdmin(item),
                       onKick: () => _kickMember(item),
                       onBan: () => _banMember(item),
@@ -836,18 +1722,37 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
     }
 
     final links = admin.inviteLinks;
+    final hasRevoked = links.any((l) => l.revoked);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         Padding(
           padding: const EdgeInsets.fromLTRB(14, 6, 14, 10),
-          child: ExteraPrimaryButton(
-            palette: p,
-            fontFamily: fontFamily,
-            label: 'Create Invite Link',
-            icon: 'add',
-            onTap: _createInviteLink,
+          child: Row(
+            children: <Widget>[
+              Expanded(
+                child: ExteraPrimaryButton(
+                  palette: p,
+                  fontFamily: fontFamily,
+                  label: 'Create Invite Link',
+                  icon: 'add',
+                  onTap: () => _createOrEditInviteLink(),
+                ),
+              ),
+              if (hasRevoked) ...<Widget>[
+                const SizedBox(width: 8),
+                ExteraDangerButton(
+                  palette: p,
+                  fontFamily: fontFamily,
+                  label: 'Delete All Revoked',
+                  icon: 'delete',
+                  expanded: false,
+                  height: 44,
+                  onTap: _destroyRevokedInvites,
+                ),
+              ],
+            ],
           ),
         ),
         Expanded(
@@ -869,12 +1774,230 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
                       palette: p,
                       fontFamily: fontFamily,
                       onCopy: () => _copyInviteLink(link.link),
+                      onEdit: (!link.revoked && !link.permanent)
+                          ? () => _createOrEditInviteLink(existing: link)
+                          : null,
                       onRevoke: !link.revoked
                           ? () => _revokeInviteLink(link)
                           : null,
                       onDelete: (!link.permanent || link.revoked)
                           ? () => _deleteInviteLink(link)
                           : null,
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildJoinRequestsTab(
+    ChatAdminState admin,
+    ExteraPalette p,
+    String? fontFamily,
+  ) {
+    final requests = widget.store.joinRequests;
+    final q = _searchCtrl.text.trim().toLowerCase();
+    final filtered = q.isEmpty
+        ? requests
+        : requests.where((r) {
+            return r.name.toLowerCase().contains(q) ||
+                r.username.toLowerCase().contains(q) ||
+                r.bio.toLowerCase().contains(q);
+          }).toList(growable: false);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 6, 14, 8),
+          child: ExteraSearchBar(
+            controller: _searchCtrl,
+            palette: p,
+            fontFamily: fontFamily,
+            hintText: 'Search join requests',
+            onChanged: _onSearchChanged,
+            onClear: () => _onSearchChanged(''),
+          ),
+        ),
+        if (requests.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: ExteraTonalButton(
+                    palette: p,
+                    fontFamily: fontFamily,
+                    height: 36,
+                    label: 'Approve All (${requests.length})',
+                    icon: 'check_circle',
+                    onTap: () => _processAllJoinRequests(approve: true),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: ExteraDangerButton(
+                    palette: p,
+                    fontFamily: fontFamily,
+                    height: 36,
+                    label: 'Decline All',
+                    icon: 'close',
+                    onTap: () => _processAllJoinRequests(approve: false),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        Expanded(
+          child: filtered.isEmpty
+              ? _AdminEmptyState(
+                  palette: p,
+                  icon: 'profile',
+                  message: 'No pending join requests.',
+                  fontFamily: fontFamily,
+                )
+              : ListView.separated(
+                  padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+                  itemCount: filtered.length,
+                  separatorBuilder: (_, __) => const SizedBox(height: 6),
+                  itemBuilder: (context, index) {
+                    final req = filtered[index];
+                    return _JoinRequestRow(
+                      item: req,
+                      store: widget.store,
+                      palette: p,
+                      fontFamily: fontFamily,
+                      onApprove: () => widget.store.processJoinRequest(
+                        widget.peerId,
+                        req.userId,
+                        link: req.inviteLink,
+                        approve: true,
+                      ),
+                      onDecline: () => widget.store.processJoinRequest(
+                        widget.peerId,
+                        req.userId,
+                        link: req.inviteLink,
+                        approve: false,
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAdminLogTab(
+    ChatAdminState admin,
+    ExteraPalette p,
+    String? fontFamily,
+  ) {
+    if (admin.isBasicGroup) {
+      return _AdminEmptyState(
+        palette: p,
+        icon: 'history',
+        message: 'Admin log is available for supergroups and channels.',
+        fontFamily: fontFamily,
+      );
+    }
+
+    final events = widget.store.adminLogEvents;
+    final q = _searchCtrl.text.trim().toLowerCase();
+    final filtered = q.isEmpty
+        ? events
+        : events.where((e) {
+            return e.actorName.toLowerCase().contains(q) ||
+                e.action.toLowerCase().contains(q) ||
+                e.summary.toLowerCase().contains(q) ||
+                e.detail.toLowerCase().contains(q);
+          }).toList(growable: false);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 6, 14, 8),
+          child: ExteraSearchBar(
+            controller: _searchCtrl,
+            palette: p,
+            fontFamily: fontFamily,
+            hintText: 'Search recent actions',
+            onChanged: _onSearchChanged,
+            onClear: () => _onSearchChanged(''),
+          ),
+        ),
+        SizedBox(
+          height: 34,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            itemCount: _kAdminLogFilters.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 6),
+            itemBuilder: (context, idx) {
+              final f = _kAdminLogFilters[idx];
+              final selected = _logFilterMask == f.mask;
+              return _FilterChipPill(
+                palette: p,
+                label: f.label,
+                selected: selected,
+                fontFamily: fontFamily,
+                onTap: () {
+                  if (_logFilterMask == f.mask) {
+                    return;
+                  }
+                  setState(() => _logFilterMask = f.mask);
+                  widget.store.loadAdminLog(
+                    widget.peerId,
+                    query: _searchCtrl.text.trim(),
+                    filterMask: f.mask,
+                  );
+                },
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 8),
+        Expanded(
+          child: filtered.isEmpty
+              ? _AdminEmptyState(
+                  palette: p,
+                  icon: 'history',
+                  message: 'No recent admin actions.',
+                  fontFamily: fontFamily,
+                )
+              : ListView.separated(
+                  padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+                  itemCount: filtered.length + 1,
+                  separatorBuilder: (_, __) => const SizedBox(height: 6),
+                  itemBuilder: (context, index) {
+                    if (index == filtered.length) {
+                      final lastId =
+                          events.isNotEmpty ? events.last.id : 0;
+                      if (lastId == 0) {
+                        return const SizedBox.shrink();
+                      }
+                      return Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: ExteraTonalButton(
+                          palette: p,
+                          fontFamily: fontFamily,
+                          height: 38,
+                          label: 'Load Older Actions',
+                          icon: 'history',
+                          onTap: () => widget.store.loadAdminLog(
+                            widget.peerId,
+                            query: _searchCtrl.text.trim(),
+                            filterMask: _logFilterMask,
+                            maxId: lastId,
+                          ),
+                        ),
+                      );
+                    }
+                    return _AdminLogRow(
+                      event: filtered[index],
+                      palette: p,
+                      fontFamily: fontFamily,
                     );
                   },
                 ),
@@ -893,6 +2016,12 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
         ? rawAdmin
         : null;
 
+    final pendingCount = admin != null
+        ? (admin.pendingRequestsCount > 0
+            ? admin.pendingRequestsCount
+            : widget.store.joinRequests.length)
+        : widget.store.joinRequests.length;
+
     final headerTitle = admin != null && admin.title.isNotEmpty
         ? 'Manage ${admin.title}'
         : 'Manage Chat';
@@ -902,19 +2031,19 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
       config: config,
       title: headerTitle,
       fontFamily: fontFamily,
-      width: 520,
-      maxHeight: 660,
+      width: 590,
+      maxHeight: 700,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           Padding(
             padding: const EdgeInsets.fromLTRB(14, 2, 14, 10),
-            child: ExteraPillSelector<int>(
+            child: _AdminTabStrip(
               palette: p,
               fontFamily: fontFamily,
-              options: _kAdminTabs,
-              value: _tab,
-              onChanged: _selectTab,
+              selectedTab: _tab,
+              pendingRequestsCount: pendingCount,
+              onSelect: _selectTab,
             ),
           ),
           Expanded(
@@ -932,8 +2061,824 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
                     3 => _buildParticipantsTab(admin, 'admins', p, fontFamily),
                     4 => _buildParticipantsTab(admin, 'banned', p, fontFamily),
                     5 => _buildInvitesTab(admin, p, fontFamily),
+                    6 => _buildJoinRequestsTab(admin, p, fontFamily),
+                    7 => _buildAdminLogTab(admin, p, fontFamily),
                     _ => const SizedBox.shrink(),
                   },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AdminTabStrip extends StatelessWidget {
+  const _AdminTabStrip({
+    required this.palette,
+    required this.fontFamily,
+    required this.selectedTab,
+    required this.pendingRequestsCount,
+    required this.onSelect,
+  });
+
+  final ExteraPalette palette;
+  final String? fontFamily;
+  final int selectedTab;
+  final int pendingRequestsCount;
+  final ValueChanged<int> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: p.isDark
+            ? Colors.white.withValues(alpha: 0.05)
+            : Colors.black.withValues(alpha: 0.05),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: _kAdminTabs.map((tab) {
+            final selected = tab.value == selectedTab;
+            final showBadge = tab.value == 6 && pendingRequestsCount > 0;
+            return MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => onSelect(tab.value),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 160),
+                  curve: Curves.easeOutCubic,
+                  height: 32,
+                  padding: const EdgeInsets.symmetric(horizontal: 11),
+                  decoration: BoxDecoration(
+                    color: selected ? p.accent : Colors.transparent,
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Text(
+                        tab.label,
+                        style: TextStyle(
+                          color: selected ? p.onAccent : p.textSecondary,
+                          fontSize: 12.6,
+                          fontWeight:
+                              selected ? FontWeight.w500 : FontWeight.w400,
+                          fontFamily: fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                      if (showBadge) ...<Widget>[
+                        const SizedBox(width: 5),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 5,
+                            vertical: 1,
+                          ),
+                          decoration: BoxDecoration(
+                            color: selected
+                                ? p.onAccent.withValues(alpha: 0.22)
+                                : p.accent,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            '$pendingRequestsCount',
+                            style: TextStyle(
+                              color: p.onAccent,
+                              fontSize: 10.2,
+                              fontWeight: FontWeight.w600,
+                              fontFamily: fontFamily,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            );
+          }).toList(growable: false),
+        ),
+      ),
+    );
+  }
+}
+
+class _FilterChipPill extends StatefulWidget {
+  const _FilterChipPill({
+    required this.palette,
+    required this.label,
+    required this.selected,
+    required this.fontFamily,
+    required this.onTap,
+  });
+
+  final ExteraPalette palette;
+  final String label;
+  final bool selected;
+  final String? fontFamily;
+  final VoidCallback onTap;
+
+  @override
+  State<_FilterChipPill> createState() => _FilterChipPillState();
+}
+
+class _FilterChipPillState extends State<_FilterChipPill> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+          decoration: BoxDecoration(
+            color: widget.selected
+                ? p.accent
+                : (_hovered ? p.hoverRow : p.settingsCard),
+            borderRadius: BorderRadius.circular(999),
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            widget.label,
+            style: TextStyle(
+              color: widget.selected ? p.onAccent : p.textSecondary,
+              fontSize: 12.0,
+              fontWeight: widget.selected ? FontWeight.w600 : FontWeight.w500,
+              fontFamily: widget.fontFamily,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AdminRightsDialog extends StatefulWidget {
+  const _AdminRightsDialog({
+    required this.palette,
+    required this.config,
+    required this.fontFamily,
+    required this.item,
+    required this.admin,
+    required this.isAlreadyAdmin,
+    required this.initialRightsMask,
+  });
+
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final String? fontFamily;
+  final ChatParticipantItem item;
+  final ChatAdminState admin;
+  final bool isAlreadyAdmin;
+  final int initialRightsMask;
+
+  @override
+  State<_AdminRightsDialog> createState() => _AdminRightsDialogState();
+}
+
+class _AdminRightsDialogState extends State<_AdminRightsDialog> {
+  late final TextEditingController _rankCtrl;
+  late int _mask;
+
+  @override
+  void initState() {
+    super.initState();
+    _rankCtrl = TextEditingController(text: widget.item.rank);
+    _mask = widget.initialRightsMask;
+  }
+
+  @override
+  void dispose() {
+    _rankCtrl.dispose();
+    super.dispose();
+  }
+
+  void _toggleBit(int bit, bool enabled) {
+    setState(() {
+      if (enabled) {
+        _mask |= (1 << bit);
+      } else {
+        _mask &= ~(1 << bit);
+      }
+    });
+  }
+
+  void _grantAll() {
+    var m = 0;
+    for (final def in _kAdminRightDefs) {
+      m |= (1 << def.bit);
+    }
+    setState(() => _mask = m);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final defs = _kAdminRightDefs.where((d) {
+      if (d.channelOnly && !widget.admin.isChannel) {
+        return false;
+      }
+      if (d.groupOnly && widget.admin.isChannel) {
+        return false;
+      }
+      return true;
+    }).toList(growable: false);
+
+    return ExteraDialogShell(
+      palette: p,
+      config: widget.config,
+      title: widget.isAlreadyAdmin ? 'Admin Rights' : 'Promote to Admin',
+      fontFamily: widget.fontFamily,
+      width: 470,
+      maxHeight: 650,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Text(
+                  widget.item.name.isNotEmpty
+                      ? widget.item.name
+                      : 'User ${widget.item.peerId}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: p.textPrimary,
+                    fontSize: 14.2,
+                    fontWeight: FontWeight.w600,
+                    fontFamily: widget.fontFamily,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                ExteraTextField(
+                  controller: _rankCtrl,
+                  palette: p,
+                  fontFamily: widget.fontFamily,
+                  labelText: 'Custom Title (Rank)',
+                  hintText: 'e.g. Moderator (optional)',
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+            child: Row(
+              children: <Widget>[
+                Text(
+                  'PERMISSIONS (${_kAdminRightDefs.length})',
+                  style: TextStyle(
+                    color: p.accent,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    fontFamily: widget.fontFamily,
+                  ),
+                ),
+                const Spacer(),
+                _CompactActionPill(
+                  palette: p,
+                  label: 'All',
+                  fontFamily: widget.fontFamily,
+                  onTap: _grantAll,
+                ),
+                const SizedBox(width: 6),
+                _CompactActionPill(
+                  palette: p,
+                  label: 'Clear',
+                  fontFamily: widget.fontFamily,
+                  onTap: () => setState(() => _mask = 0),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: ExteraSectionCard(
+                palette: p,
+                dividerIndent: 16,
+                children: defs.map((def) {
+                  final enabled = (_mask & (1 << def.bit)) != 0;
+                  return ExteraSettingsRow(
+                    palette: p,
+                    fontFamily: widget.fontFamily,
+                    title: def.label,
+                    switchValue: enabled,
+                    md3Controls: widget.config.md3Controls,
+                    transitionMode: widget.config.transitionMode,
+                    minHeight: 42,
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
+                    onSwitchChanged: (v) => _toggleBit(def.bit, v),
+                  );
+                }).toList(growable: false),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+            child: Row(
+              children: <Widget>[
+                if (widget.isAlreadyAdmin) ...<Widget>[
+                  ExteraDangerButton(
+                    palette: p,
+                    fontFamily: widget.fontFamily,
+                    label: 'Dismiss',
+                    expanded: false,
+                    onTap: () => Navigator.of(context).pop((
+                      rightsMask: 0,
+                      rank: '',
+                      demote: true,
+                    )),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                Expanded(
+                  child: ExteraTonalButton(
+                    palette: p,
+                    fontFamily: widget.fontFamily,
+                    label: 'Cancel',
+                    onTap: () => Navigator.of(context).pop(),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: ExteraPrimaryButton(
+                    palette: p,
+                    fontFamily: widget.fontFamily,
+                    label: widget.isAlreadyAdmin ? 'Save' : 'Promote',
+                    onTap: () => Navigator.of(context).pop((
+                      rightsMask: _mask,
+                      rank: _rankCtrl.text,
+                      demote: false,
+                    )),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MemberRestrictionsDialog extends StatefulWidget {
+  const _MemberRestrictionsDialog({
+    required this.palette,
+    required this.config,
+    required this.fontFamily,
+    required this.item,
+    required this.initialRightsMask,
+  });
+
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final String? fontFamily;
+  final ChatParticipantItem item;
+  final int initialRightsMask;
+
+  @override
+  State<_MemberRestrictionsDialog> createState() =>
+      _MemberRestrictionsDialogState();
+}
+
+class _MemberRestrictionsDialogState extends State<_MemberRestrictionsDialog> {
+  static const List<({int seconds, String label})> _durations =
+      <({int seconds, String label})>[
+    (seconds: 3600, label: '1h'),
+    (seconds: 86400, label: '1d'),
+    (seconds: 604800, label: '1w'),
+    (seconds: 0, label: 'Forever'),
+  ];
+
+  late int _mask;
+  int _durationSec = 86400;
+
+  @override
+  void initState() {
+    super.initState();
+    _mask = widget.initialRightsMask;
+  }
+
+  void _toggleBit(int bit, bool allowed) {
+    setState(() {
+      if (allowed) {
+        _mask &= ~(1 << bit);
+      } else {
+        _mask |= (1 << bit);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    return ExteraDialogShell(
+      palette: p,
+      config: widget.config,
+      title: 'Restrict ${widget.item.name}',
+      fontFamily: widget.fontFamily,
+      width: 460,
+      maxHeight: 620,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Text(
+                  'Duration',
+                  style: TextStyle(
+                    color: p.textSecondary,
+                    fontSize: 12.2,
+                    fontWeight: FontWeight.w500,
+                    fontFamily: widget.fontFamily,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                ExteraPillSelector<int>(
+                  palette: p,
+                  fontFamily: widget.fontFamily,
+                  options: _durations
+                      .map((d) => (value: d.seconds, label: d.label))
+                      .toList(growable: false),
+                  value: _durationSec,
+                  onChanged: (v) => setState(() => _durationSec = v),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: ExteraSectionCard(
+                palette: p,
+                dividerIndent: 16,
+                children: _kDefaultRightDefs.map((def) {
+                  final allowed = (_mask & (1 << def.bit)) == 0;
+                  return ExteraSettingsRow(
+                    palette: p,
+                    fontFamily: widget.fontFamily,
+                    title: def.label,
+                    switchValue: allowed,
+                    md3Controls: widget.config.md3Controls,
+                    transitionMode: widget.config.transitionMode,
+                    minHeight: 42,
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
+                    onSwitchChanged: (v) => _toggleBit(def.bit, v),
+                  );
+                }).toList(growable: false),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: ExteraTonalButton(
+                    palette: p,
+                    fontFamily: widget.fontFamily,
+                    label: 'Cancel',
+                    onTap: () => Navigator.of(context).pop(),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: ExteraPrimaryButton(
+                    palette: p,
+                    fontFamily: widget.fontFamily,
+                    label: 'Apply Restrictions',
+                    onTap: () {
+                      final nowSec =
+                          DateTime.now().millisecondsSinceEpoch ~/ 1000;
+                      final untilDate =
+                          _durationSec == 0 ? 0 : nowSec + _durationSec;
+                      Navigator.of(context).pop((
+                        rightsMask: _mask,
+                        untilDate: untilDate,
+                      ));
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _InviteLinkEditorDialog extends StatefulWidget {
+  const _InviteLinkEditorDialog({
+    required this.palette,
+    required this.config,
+    required this.fontFamily,
+    this.existing,
+  });
+
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final String? fontFamily;
+  final InviteLinkItem? existing;
+
+  @override
+  State<_InviteLinkEditorDialog> createState() =>
+      _InviteLinkEditorDialogState();
+}
+
+class _InviteLinkEditorDialogState extends State<_InviteLinkEditorDialog> {
+  static const List<({int seconds, String label})> _expirePresets =
+      <({int seconds, String label})>[
+    (seconds: 3600, label: '1h'),
+    (seconds: 86400, label: '1d'),
+    (seconds: 604800, label: '7d'),
+    (seconds: 0, label: 'Never'),
+  ];
+
+  static const List<int> _usagePresets = <int>[0, 1, 10, 50, 100];
+
+  late final TextEditingController _labelCtrl;
+  late final TextEditingController _usageLimitCtrl;
+  int _expirePresetSec = 0;
+  late bool _requestApproval;
+
+  @override
+  void initState() {
+    super.initState();
+    final ex = widget.existing;
+    _labelCtrl = TextEditingController(text: ex?.label ?? '');
+    _usageLimitCtrl = TextEditingController(
+      text: (ex != null && ex.usageLimit > 0) ? '${ex.usageLimit}' : '',
+    );
+    _requestApproval = ex?.requestApproval ?? false;
+  }
+
+  @override
+  void dispose() {
+    _labelCtrl.dispose();
+    _usageLimitCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final isEdit = widget.existing != null;
+    return ExteraDialogShell(
+      palette: p,
+      config: widget.config,
+      title: isEdit ? 'Edit Invite Link' : 'Create Invite Link',
+      fontFamily: widget.fontFamily,
+      width: 440,
+      maxHeight: 500,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 6, 16, 18),
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              ExteraTextField(
+                controller: _labelCtrl,
+                palette: p,
+                fontFamily: widget.fontFamily,
+                labelText: 'Link Name (Optional)',
+                hintText: 'e.g. Website banner',
+              ),
+              const SizedBox(height: 14),
+              Text(
+                'Limit by Time',
+                style: TextStyle(
+                  color: p.textSecondary,
+                  fontSize: 12.2,
+                  fontWeight: FontWeight.w500,
+                  fontFamily: widget.fontFamily,
+                ),
+              ),
+              const SizedBox(height: 6),
+              ExteraPillSelector<int>(
+                palette: p,
+                fontFamily: widget.fontFamily,
+                options: _expirePresets
+                    .map((e) => (value: e.seconds, label: e.label))
+                    .toList(growable: false),
+                value: _expirePresetSec,
+                onChanged: (v) => setState(() => _expirePresetSec = v),
+              ),
+              const SizedBox(height: 14),
+              ExteraTextField(
+                controller: _usageLimitCtrl,
+                palette: p,
+                fontFamily: widget.fontFamily,
+                labelText: 'Limit by Number of Users',
+                hintText: 'Unlimited (leave empty or 0)',
+                keyboardType: TextInputType.number,
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: _usagePresets.map((count) {
+                  final current = int.tryParse(_usageLimitCtrl.text.trim()) ?? 0;
+                  final selected = current == count;
+                  return _FilterChipPill(
+                    palette: p,
+                    label: count == 0 ? 'Unlimited' : '$count',
+                    selected: selected,
+                    fontFamily: widget.fontFamily,
+                    onTap: () => setState(() {
+                      _usageLimitCtrl.text = count == 0 ? '' : '$count';
+                    }),
+                  );
+                }).toList(growable: false),
+              ),
+              const SizedBox(height: 12),
+              ExteraSectionCard(
+                palette: p,
+                margin: EdgeInsets.zero,
+                children: <Widget>[
+                  ExteraSettingsRow(
+                    palette: p,
+                    fontFamily: widget.fontFamily,
+                    title: 'Request Admin Approval',
+                    subtitle: 'Require admins to approve join requests',
+                    switchValue: _requestApproval,
+                    md3Controls: widget.config.md3Controls,
+                    transitionMode: widget.config.transitionMode,
+                    onSwitchChanged: (v) =>
+                        setState(() => _requestApproval = v),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 18),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: ExteraTonalButton(
+                      palette: p,
+                      fontFamily: widget.fontFamily,
+                      label: 'Cancel',
+                      onTap: () => Navigator.of(context).pop(),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: ExteraPrimaryButton(
+                      palette: p,
+                      fontFamily: widget.fontFamily,
+                      label: isEdit ? 'Save' : 'Create',
+                      onTap: () {
+                        final nowSec =
+                            DateTime.now().millisecondsSinceEpoch ~/ 1000;
+                        final expireDate = _expirePresetSec == 0
+                            ? 0
+                            : nowSec + _expirePresetSec;
+                        final usageLimit =
+                            (int.tryParse(_usageLimitCtrl.text.trim()) ?? 0)
+                                .clamp(0, 999999);
+                        Navigator.of(context).pop((
+                          label: _labelCtrl.text.trim(),
+                          expireDate: expireDate,
+                          usageLimit: usageLimit,
+                          requestApproval: _requestApproval,
+                        ));
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DiscussionGroupPickerDialog extends StatelessWidget {
+  const _DiscussionGroupPickerDialog({
+    required this.store,
+    required this.palette,
+    required this.config,
+    required this.fontFamily,
+    required this.groups,
+    required this.currentDiscussionPeerId,
+  });
+
+  final ChatStore store;
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final String? fontFamily;
+  final List<DialogItem> groups;
+  final int currentDiscussionPeerId;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    return ExteraDialogShell(
+      palette: p,
+      config: config,
+      title: 'Link Discussion Group',
+      fontFamily: fontFamily,
+      width: 420,
+      maxHeight: 520,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          if (currentDiscussionPeerId != 0)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
+              child: ExteraDangerButton(
+                palette: p,
+                fontFamily: fontFamily,
+                height: 38,
+                label: 'Unlink Current Group',
+                icon: 'delete',
+                onTap: () => Navigator.of(context).pop(0),
+              ),
+            ),
+          Expanded(
+            child: groups.isEmpty
+                ? _AdminEmptyState(
+                    palette: p,
+                    icon: 'group',
+                    message: 'No groups found in your chat list.',
+                    fontFamily: fontFamily,
+                  )
+                : ListView.separated(
+                    padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
+                    itemCount: groups.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 6),
+                    itemBuilder: (context, idx) {
+                      final g = groups[idx];
+                      final isLinked = g.peerId == currentDiscussionPeerId;
+                      return MouseRegion(
+                        cursor: SystemMouseCursors.click,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => Navigator.of(context).pop(g.peerId),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 9,
+                            ),
+                            decoration: BoxDecoration(
+                              color: isLinked ? p.accentSoft : p.settingsCard,
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: Row(
+                              children: <Widget>[
+                                PeerAvatar(
+                                  size: 36,
+                                  colorIndex: g.colorIndex,
+                                  initials: g.initials,
+                                  avatarCorners: config.avatarCorners,
+                                  store: store,
+                                  peerId: g.peerId,
+                                  hasAvatar: g.hasAvatar,
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    g.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: p.textPrimary,
+                                      fontSize: 13.6,
+                                      fontWeight: FontWeight.w500,
+                                      fontFamily: fontFamily,
+                                    ),
+                                  ),
+                                ),
+                                if (isLinked)
+                                  SolarIcon('check', size: 16, color: p.accent),
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
           ),
         ],
       ),
@@ -951,6 +2896,7 @@ class _ParticipantRow extends StatelessWidget {
     required this.fontFamily,
     required this.onPromote,
     required this.onEditAdmin,
+    required this.onRestrict,
     required this.onDemote,
     required this.onKick,
     required this.onBan,
@@ -965,6 +2911,7 @@ class _ParticipantRow extends StatelessWidget {
   final String? fontFamily;
   final VoidCallback onPromote;
   final VoidCallback onEditAdmin;
+  final VoidCallback onRestrict;
   final VoidCallback onDemote;
   final VoidCallback onKick;
   final VoidCallback onBan;
@@ -1036,7 +2983,7 @@ class _ParticipantRow extends StatelessWidget {
             _CompactIconAction(
               palette: p,
               icon: 'edit',
-              tooltip: 'Edit Admin Title',
+              tooltip: 'Edit Admin Rights & Title',
               onTap: onEditAdmin,
             ),
           );
@@ -1054,6 +3001,16 @@ class _ParticipantRow extends StatelessWidget {
     } else {
       if (canEditRole) {
         if (isAdmin) {
+          if (!admin.isBasicGroup) {
+            actions.add(
+              _CompactIconAction(
+                palette: p,
+                icon: 'edit',
+                tooltip: 'Edit Admin Rights & Title',
+                onTap: onEditAdmin,
+              ),
+            );
+          }
           actions.add(
             _CompactActionPill(
               palette: p,
@@ -1074,6 +3031,16 @@ class _ParticipantRow extends StatelessWidget {
         }
       }
       if (canModerate) {
+        if (!admin.isBasicGroup && !admin.isChannel && !isAdmin) {
+          actions.add(
+            _CompactActionPill(
+              palette: p,
+              label: 'Restrict',
+              fontFamily: fontFamily,
+              onTap: onRestrict,
+            ),
+          );
+        }
         actions.add(
           _CompactActionPill(
             palette: p,
@@ -1191,12 +3158,239 @@ class _ParticipantRow extends StatelessWidget {
   }
 }
 
+class _JoinRequestRow extends StatelessWidget {
+  const _JoinRequestRow({
+    required this.item,
+    required this.store,
+    required this.palette,
+    required this.fontFamily,
+    required this.onApprove,
+    required this.onDecline,
+  });
+
+  final JoinRequestItem item;
+  final ChatStore store;
+  final ExteraPalette palette;
+  final String? fontFamily;
+  final VoidCallback onApprove;
+  final VoidCallback onDecline;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: p.settingsCard,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        children: <Widget>[
+          PeerAvatar(
+            size: 38,
+            colorIndex: item.colorIndex,
+            initials: item.initials,
+            avatarCorners: store.config.avatarCorners,
+            store: store,
+            peerId: item.userId,
+            hasAvatar: item.hasAvatar,
+          ),
+          const SizedBox(width: 11),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  item.name.isNotEmpty ? item.name : 'User ${item.userId}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: p.textPrimary,
+                    fontSize: 13.8,
+                    fontWeight: FontWeight.w500,
+                    fontFamily: fontFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+                if (item.username.isNotEmpty)
+                  Text(
+                    '@${item.username}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: p.accent,
+                      fontSize: 11.8,
+                      fontFamily: fontFamily,
+                    ),
+                  ),
+                if (item.bio.isNotEmpty)
+                  Text(
+                    item.bio,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: p.textSecondary,
+                      fontSize: 11.8,
+                      fontFamily: fontFamily,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          _CompactActionPill(
+            palette: p,
+            label: 'Approve',
+            icon: 'check',
+            fontFamily: fontFamily,
+            onTap: onApprove,
+          ),
+          const SizedBox(width: 5),
+          _CompactActionPill(
+            palette: p,
+            label: 'Decline',
+            icon: 'close',
+            danger: true,
+            fontFamily: fontFamily,
+            onTap: onDecline,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AdminLogRow extends StatelessWidget {
+  const _AdminLogRow({
+    required this.event,
+    required this.palette,
+    required this.fontFamily,
+  });
+
+  final AdminLogEventItem event;
+  final ExteraPalette palette;
+  final String? fontFamily;
+
+  String _formatDate(int sec) {
+    if (sec <= 0) return '';
+    final dt = DateTime.fromMillisecondsSinceEpoch(sec * 1000).toLocal();
+    final dd = dt.day.toString().padLeft(2, '0');
+    final mo = dt.month.toString().padLeft(2, '0');
+    final hh = dt.hour.toString().padLeft(2, '0');
+    final mm = dt.minute.toString().padLeft(2, '0');
+    return '$dd.$mo $hh:$mm';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    final timeStr = _formatDate(event.date);
+    final actionText =
+        event.action.isNotEmpty ? event.action : 'Action';
+    final isDestructive = actionText.toLowerCase().contains('delete') ||
+        actionText.toLowerCase().contains('ban') ||
+        actionText.toLowerCase().contains('kick') ||
+        actionText.toLowerCase().contains('revoke');
+    final badgeColor = isDestructive ? p.danger : p.accent;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+      decoration: BoxDecoration(
+        color: p.settingsCard,
+        borderRadius: BorderRadius.circular(15),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  event.actorName.isNotEmpty
+                      ? event.actorName
+                      : 'Admin ${event.actorPeerId}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: p.textPrimary,
+                    fontSize: 13.4,
+                    fontWeight: FontWeight.w600,
+                    fontFamily: fontFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: badgeColor.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  actionText,
+                  style: TextStyle(
+                    color: badgeColor,
+                    fontSize: 10.8,
+                    fontWeight: FontWeight.w600,
+                    fontFamily: fontFamily,
+                  ),
+                ),
+              ),
+              if (timeStr.isNotEmpty) ...<Widget>[
+                const SizedBox(width: 8),
+                Text(
+                  timeStr,
+                  style: TextStyle(
+                    color: p.textMuted,
+                    fontSize: 11.0,
+                    fontFamily: fontFamily,
+                  ),
+                ),
+              ],
+            ],
+          ),
+          if (event.summary.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 5),
+            Text(
+              event.summary,
+              style: TextStyle(
+                color: p.textPrimary,
+                fontSize: 12.6,
+                height: 1.32,
+                fontFamily: fontFamily,
+                fontFamilyFallback: ExteraTypography.fallbackChain,
+              ),
+            ),
+          ],
+          if (event.detail.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 3),
+            Text(
+              event.detail,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: p.textSecondary,
+                fontSize: 11.8,
+                height: 1.3,
+                fontFamily: fontFamily,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 class _InviteLinkCard extends StatelessWidget {
   const _InviteLinkCard({
     required this.item,
     required this.palette,
     required this.fontFamily,
     required this.onCopy,
+    this.onEdit,
     this.onRevoke,
     this.onDelete,
   });
@@ -1205,8 +3399,19 @@ class _InviteLinkCard extends StatelessWidget {
   final ExteraPalette palette;
   final String? fontFamily;
   final VoidCallback onCopy;
+  final VoidCallback? onEdit;
   final VoidCallback? onRevoke;
   final VoidCallback? onDelete;
+
+  String _formatExpire(int expireSec) {
+    if (expireSec <= 0) return '';
+    final dt = DateTime.fromMillisecondsSinceEpoch(expireSec * 1000).toLocal();
+    final dd = dt.day.toString().padLeft(2, '0');
+    final mo = dt.month.toString().padLeft(2, '0');
+    final hh = dt.hour.toString().padLeft(2, '0');
+    final mm = dt.minute.toString().padLeft(2, '0');
+    return 'Exp $dd.$mo $hh:$mm';
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1220,6 +3425,9 @@ class _InviteLinkCard extends StatelessWidget {
     }
     if (item.requestApproval) {
       statusParts.add('Approval');
+    }
+    if (item.expireDate > 0) {
+      statusParts.add(_formatExpire(item.expireDate));
     }
     if (item.revoked) {
       statusParts.add('Revoked');
@@ -1306,6 +3514,16 @@ class _InviteLinkCard extends StatelessWidget {
                 fontFamily: fontFamily,
                 onTap: onCopy,
               ),
+              if (onEdit != null) ...<Widget>[
+                const SizedBox(width: 6),
+                _CompactActionPill(
+                  palette: p,
+                  label: 'Edit',
+                  icon: 'edit',
+                  fontFamily: fontFamily,
+                  onTap: onEdit!,
+                ),
+              ],
               if (onRevoke != null) ...<Widget>[
                 const SizedBox(width: 6),
                 _CompactActionPill(

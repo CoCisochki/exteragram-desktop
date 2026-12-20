@@ -105,6 +105,11 @@ class ForumTopicsPane extends StatelessWidget {
     final left = (topRight.dx - menuWidth).clamp(10.0, maxLeft);
     final top = topRight.dy.clamp(10.0, overlayBox.size.height - 100.0);
 
+    final topics = store.forumTopicsFor(forumPeerId);
+    final generalTopic = topics
+        .cast<ForumTopicItem?>()
+        .firstWhere((t) => t?.isGeneral == true, orElse: () => null);
+
     final action = await showGeneralDialog<String>(
       context: anchorContext,
       barrierDismissible: true,
@@ -152,6 +157,17 @@ class ForumTopicsPane extends StatelessWidget {
                         fontFamily: fontFamily,
                         onTap: () => Navigator.of(dialogCtx).pop('new_topic'),
                       ),
+                      if (generalTopic != null)
+                        _TopicMenuItem(
+                          palette: p,
+                          icon: generalTopic.hidden ? 'eye' : 'eye_off',
+                          label: generalTopic.hidden
+                              ? 'Show General Topic'
+                              : 'Hide General Topic',
+                          fontFamily: fontFamily,
+                          onTap: () =>
+                              Navigator.of(dialogCtx).pop('toggle_general'),
+                        ),
                     ],
                   ),
                 ),
@@ -183,14 +199,21 @@ class ForumTopicsPane extends StatelessWidget {
       store.openForumAllMessages(forumPeerId);
     } else if (action == 'new_topic') {
       await _showCreateTopicDialog(anchorContext);
+    } else if (action == 'toggle_general' && generalTopic != null) {
+      store.editForumTopic(
+        forumPeerId,
+        generalTopic.rootId,
+        hidden: !generalTopic.hidden,
+      );
     }
   }
 
   Future<void> _showCreateTopicDialog(BuildContext context) async {
-    final result = await showDialog<({String title, int colorId})>(
+    final result = await showDialog<({String title, int colorId, int iconEmojiId})>(
       context: context,
       barrierColor: Colors.black54,
-      builder: (_) => _CreateTopicDialog(
+      builder: (_) => _TopicEditorDialog(
+        store: store,
         palette: store.palette,
         config: store.config,
       ),
@@ -198,7 +221,12 @@ class ForumTopicsPane extends StatelessWidget {
     if (result == null) {
       return;
     }
-    store.createForumTopic(forumPeerId, result.title, result.colorId);
+    store.createForumTopic(
+      forumPeerId,
+      result.title,
+      result.colorId,
+      iconEmojiId: result.iconEmojiId,
+    );
   }
 
   Future<void> _showTopicContextMenu(
@@ -216,7 +244,7 @@ class ForumTopicsPane extends StatelessWidget {
       return;
     }
 
-    final itemCount = topic.isGeneral ? 5 : 6;
+    const itemCount = 6;
     const menuWidth = 196.0;
     final estHeight = itemCount * 38.0 + 16.0;
     final maxLeft = (overlayBox.size.width - menuWidth - 10.0).clamp(10.0, double.infinity);
@@ -260,7 +288,7 @@ class ForumTopicsPane extends StatelessWidget {
                       _TopicMenuItem(
                         palette: p,
                         icon: 'edit',
-                        label: 'Edit Title',
+                        label: topic.isGeneral ? 'Edit Title' : 'Edit Topic',
                         fontFamily: fontFamily,
                         onTap: () => Navigator.of(dialogCtx).pop('edit'),
                       ),
@@ -292,7 +320,18 @@ class ForumTopicsPane extends StatelessWidget {
                         fontFamily: fontFamily,
                         onTap: () => Navigator.of(dialogCtx).pop('close'),
                       ),
-                      if (!topic.isGeneral)
+                      if (topic.isGeneral)
+                        _TopicMenuItem(
+                          palette: p,
+                          icon: topic.hidden ? 'eye' : 'eye_off',
+                          label: topic.hidden
+                              ? 'Show General Topic'
+                              : 'Hide General Topic',
+                          fontFamily: fontFamily,
+                          onTap: () =>
+                              Navigator.of(dialogCtx).pop('toggle_hidden'),
+                        )
+                      else
                         _TopicMenuItem(
                           palette: p,
                           icon: 'delete',
@@ -331,21 +370,57 @@ class ForumTopicsPane extends StatelessWidget {
 
     switch (action) {
       case 'edit':
-        final nextTitle = await showExteraTextInputDialog(
-          context,
-          palette: p,
-          config: cfg,
-          fontFamily: fontFamily,
-          title: 'Edit Topic Title',
-          initialValue: topic.title,
-          hintText: 'Topic title',
-          confirmLabel: 'Save',
-        );
-        if (nextTitle != null && nextTitle.trim().isNotEmpty) {
+        if (topic.isGeneral) {
+          final nextTitle = await showExteraTextInputDialog(
+            context,
+            palette: p,
+            config: cfg,
+            fontFamily: fontFamily,
+            title: 'Edit Topic Title',
+            initialValue: topic.title,
+            hintText: 'Topic title',
+            confirmLabel: 'Save',
+          );
+          if (nextTitle != null && nextTitle.trim().isNotEmpty) {
+            store.editForumTopic(
+              forumPeerId,
+              topic.rootId,
+              title: nextTitle.trim(),
+            );
+          }
+        } else {
+          final result = await showDialog<
+              ({String title, int colorId, int iconEmojiId})>(
+            context: context,
+            barrierColor: Colors.black54,
+            builder: (_) => _TopicEditorDialog(
+              store: store,
+              palette: p,
+              config: cfg,
+              initialTitle: topic.title,
+              initialColorId: topic.colorId,
+              initialIconEmojiId: topic.iconId,
+              isEdit: true,
+            ),
+          );
+          if (result != null) {
+            store.bridge.editForumTopic(
+              forumPeerId,
+              topic.rootId,
+              <String, dynamic>{
+                'title': result.title,
+                'iconEmojiId': '${result.iconEmojiId}',
+              },
+            );
+          }
+        }
+        break;
+      case 'toggle_hidden':
+        if (topic.isGeneral) {
           store.editForumTopic(
             forumPeerId,
             topic.rootId,
-            title: nextTitle.trim(),
+            hidden: !topic.hidden,
           );
         }
         break;
@@ -680,7 +755,7 @@ class _TopicRowState extends State<_TopicRow> {
         ),
       );
     }
-    if (widget.iconDocId > 0) {
+    if (widget.iconDocId != 0) {
       return AnimatedCustomEmoji(
         store: widget.store,
         docId: widget.iconDocId,
@@ -1088,25 +1163,57 @@ class _TopicMenuItemState extends State<_TopicMenuItem> {
   }
 }
 
-class _CreateTopicDialog extends StatefulWidget {
-  const _CreateTopicDialog({
+class _TopicEditorDialog extends StatefulWidget {
+  const _TopicEditorDialog({
+    required this.store,
     required this.palette,
     required this.config,
+    this.initialTitle = '',
+    this.initialColorId = 0x6FB9F0,
+    this.initialIconEmojiId = 0,
+    this.isEdit = false,
   });
 
+  final ChatStore store;
   final ExteraPalette palette;
   final ExteraConfig config;
+  final String initialTitle;
+  final int initialColorId;
+  final int initialIconEmojiId;
+  final bool isEdit;
 
   @override
-  State<_CreateTopicDialog> createState() => _CreateTopicDialogState();
+  State<_TopicEditorDialog> createState() => _TopicEditorDialogState();
 }
 
-class _CreateTopicDialogState extends State<_CreateTopicDialog> {
-  final TextEditingController _titleCtrl = TextEditingController();
-  int _selectedColorId = _kTopicColorIds.first;
+class _TopicEditorDialogState extends State<_TopicEditorDialog> {
+  late final TextEditingController _titleCtrl;
+  late int _selectedColorId;
+  late int _selectedIconEmojiId;
+
+  @override
+  void initState() {
+    super.initState();
+    _titleCtrl = TextEditingController(text: widget.initialTitle);
+    _selectedColorId = _kTopicColorIds.contains(widget.initialColorId)
+        ? widget.initialColorId
+        : _kTopicColorIds.first;
+    _selectedIconEmojiId = widget.initialIconEmojiId;
+    widget.store.addListener(_onStoreChanged);
+    if (widget.store.forumDefaultIcons.isEmpty) {
+      widget.store.loadForumDefaultIcons();
+    }
+  }
+
+  void _onStoreChanged() {
+    if (mounted) {
+      setState(() {});
+    }
+  }
 
   @override
   void dispose() {
+    widget.store.removeListener(_onStoreChanged);
     _titleCtrl.dispose();
     super.dispose();
   }
@@ -1116,7 +1223,11 @@ class _CreateTopicDialogState extends State<_CreateTopicDialog> {
     if (trimmed.isEmpty) {
       return;
     }
-    Navigator.of(context).pop((title: trimmed, colorId: _selectedColorId));
+    Navigator.of(context).pop((
+      title: trimmed,
+      colorId: _selectedColorId,
+      iconEmojiId: _selectedIconEmojiId,
+    ));
   }
 
   @override
@@ -1124,16 +1235,21 @@ class _CreateTopicDialogState extends State<_CreateTopicDialog> {
     final p = widget.palette;
     final fontFamily = ExteraTypography.fontFamily(widget.config.fontMode);
     final canSubmit = _titleCtrl.text.trim().isNotEmpty;
+    final defaultIcons = widget.store.forumDefaultIcons
+        .where((id) => id != 0)
+        .toList(growable: false);
+    final animateEmoji = widget.store.coreSettings
+        .isAnimationEnabled(PowerSavingBits.emojiChat);
 
     return ExteraDialogShell(
       palette: p,
       config: widget.config,
-      title: 'New Topic',
+      title: widget.isEdit ? 'Edit Topic' : 'New Topic',
       fontFamily: fontFamily,
-      width: 400,
-      maxHeight: 340,
+      width: 430,
+      maxHeight: 520,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(18, 8, 18, 18),
+        padding: const EdgeInsets.fromLTRB(18, 6, 18, 18),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1148,9 +1264,63 @@ class _CreateTopicDialogState extends State<_CreateTopicDialog> {
               onChanged: (_) => setState(() {}),
               onSubmitted: (_) => _submit(),
             ),
-            const SizedBox(height: 16),
+            if (!widget.isEdit) ...<Widget>[
+              const SizedBox(height: 14),
+              Text(
+                'Icon Color',
+                style: TextStyle(
+                  color: p.textSecondary,
+                  fontSize: 12.2,
+                  fontWeight: FontWeight.w500,
+                  fontFamily: fontFamily,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: _kTopicColorIds.map((colorId) {
+                  final color = _topicColorFor(colorId);
+                  final selected = _selectedColorId == colorId;
+                  return MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: GestureDetector(
+                      onTap: () => setState(() => _selectedColorId = colorId),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 140),
+                        width: 36,
+                        height: 36,
+                        padding: const EdgeInsets.all(2.5),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: selected ? p.accent : Colors.transparent,
+                            width: 2.0,
+                          ),
+                        ),
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: color,
+                            shape: BoxShape.circle,
+                          ),
+                          child: selected
+                              ? const Center(
+                                  child: SolarIcon(
+                                    'check',
+                                    size: 16,
+                                    color: Color(0xFF0E1621),
+                                  ),
+                                )
+                              : null,
+                        ),
+                      ),
+                    ),
+                  );
+                }).toList(growable: false),
+              ),
+            ],
+            const SizedBox(height: 14),
             Text(
-              'Icon Color',
+              'Topic Icon',
               style: TextStyle(
                 color: p.textSecondary,
                 fontSize: 12.2,
@@ -1158,49 +1328,85 @@ class _CreateTopicDialogState extends State<_CreateTopicDialog> {
                 fontFamily: fontFamily,
               ),
             ),
-            const SizedBox(height: 10),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: _kTopicColorIds.map((colorId) {
-                final color = _topicColorFor(colorId);
-                final selected = _selectedColorId == colorId;
-                return MouseRegion(
-                  cursor: SystemMouseCursors.click,
-                  child: GestureDetector(
-                    onTap: () => setState(() => _selectedColorId = colorId),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 140),
-                      width: 38,
-                      height: 38,
-                      padding: const EdgeInsets.all(2.5),
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: selected ? p.accent : Colors.transparent,
-                          width: 2.0,
-                        ),
-                      ),
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: color,
-                          shape: BoxShape.circle,
-                        ),
-                        child: selected
-                            ? const Center(
-                                child: SolarIcon(
-                                  'check',
-                                  size: 16,
-                                  color: Color(0xFF0E1621),
+            const SizedBox(height: 8),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 168),
+              child: Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: p.settingsCard,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: defaultIcons.isEmpty
+                    ? Row(
+                        children: <Widget>[
+                          _TopicIconOptionTile(
+                            palette: p,
+                            selected: _selectedIconEmojiId == 0,
+                            onTap: () =>
+                                setState(() => _selectedIconEmojiId = 0),
+                            child: SizedBox(
+                              width: 24,
+                              height: 24,
+                              child: CustomPaint(
+                                painter: _TopicSpeechBubblePainter(
+                                  color: _topicColorFor(_selectedColorId),
                                 ),
-                              )
-                            : null,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              'Loading topic icons…',
+                              style: TextStyle(
+                                color: p.textSecondary,
+                                fontSize: 12.4,
+                                fontFamily: fontFamily,
+                              ),
+                            ),
+                          ),
+                        ],
+                      )
+                    : SingleChildScrollView(
+                        child: Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: <Widget>[
+                            _TopicIconOptionTile(
+                              palette: p,
+                              selected: _selectedIconEmojiId == 0,
+                              onTap: () =>
+                                  setState(() => _selectedIconEmojiId = 0),
+                              child: SizedBox(
+                                width: 24,
+                                height: 24,
+                                child: CustomPaint(
+                                  painter: _TopicSpeechBubblePainter(
+                                    color: _topicColorFor(_selectedColorId),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            for (final docId in defaultIcons)
+                              _TopicIconOptionTile(
+                                palette: p,
+                                selected: _selectedIconEmojiId == docId,
+                                onTap: () => setState(
+                                    () => _selectedIconEmojiId = docId),
+                                child: AnimatedCustomEmoji(
+                                  store: widget.store,
+                                  docId: docId,
+                                  size: 24,
+                                  animate: animateEmoji,
+                                ),
+                              ),
+                          ],
+                        ),
                       ),
-                    ),
-                  ),
-                );
-              }).toList(growable: false),
+              ),
             ),
-            const SizedBox(height: 20),
+            const SizedBox(height: 18),
             Row(
               children: <Widget>[
                 Expanded(
@@ -1216,13 +1422,65 @@ class _CreateTopicDialogState extends State<_CreateTopicDialog> {
                   child: ExteraPrimaryButton(
                     palette: p,
                     fontFamily: fontFamily,
-                    label: 'Create',
+                    label: widget.isEdit ? 'Save' : 'Create',
                     onTap: canSubmit ? _submit : null,
                   ),
                 ),
               ],
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TopicIconOptionTile extends StatefulWidget {
+  const _TopicIconOptionTile({
+    required this.palette,
+    required this.selected,
+    required this.onTap,
+    required this.child,
+  });
+
+  final ExteraPalette palette;
+  final bool selected;
+  final VoidCallback onTap;
+  final Widget child;
+
+  @override
+  State<_TopicIconOptionTile> createState() => _TopicIconOptionTileState();
+}
+
+class _TopicIconOptionTileState extends State<_TopicIconOptionTile> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 110),
+          width: 40,
+          height: 40,
+          decoration: BoxDecoration(
+            color: widget.selected
+                ? p.accentSoft
+                : (_hovered ? p.hoverRow : Colors.transparent),
+            borderRadius: BorderRadius.circular(11),
+            border: Border.all(
+              color: widget.selected ? p.accent : Colors.transparent,
+              width: 1.6,
+            ),
+          ),
+          alignment: Alignment.center,
+          child: widget.child,
         ),
       ),
     );

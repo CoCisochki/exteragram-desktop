@@ -19,6 +19,7 @@
 #include "api/api_self_destruct.h"
 #include "api/api_send_progress.h"
 #include "api/api_sending.h"
+#include "api/api_statistics.h"
 #include "api/api_text_entities.h"
 #include "api/api_todo_lists.h"
 #include "api/api_transcribes.h"
@@ -671,6 +672,66 @@ public:
 	void LoadSavedSublists();
 	void SetArchiveAndMute(bool enabled);
 
+	// Wave B methods.
+	void LoadScreenSources();
+	void CallToggleScreenShare(bool enabled, const std::string &sourceIdUtf8);
+	void LoadCallHistory(int32_t offsetId, int32_t limit);
+	void SetCallAudioPrefs(bool noiseSuppression, bool audioDucking);
+	void StoryVideoControl(
+			int64_t peerIdRaw,
+			int32_t storyId,
+			const std::string &actionUtf8,
+			int32_t argMs);
+	void LoadStoryArchive(int64_t peerIdRaw, int32_t albumId);
+	void ActivateStoryStealth();
+	void LoadStoryViews(
+			int64_t peerIdRaw,
+			int32_t storyId,
+			const std::string &offsetUtf8);
+	void ReplyStory(
+			int64_t peerIdRaw,
+			int32_t storyId,
+			const std::string &textUtf8);
+	void SendStory(const std::string &jsonUtf8);
+	void StoryAction(
+			int64_t peerIdRaw,
+			int32_t storyId,
+			const std::string &actionUtf8);
+	void LoadAdminLog(
+			int64_t peerIdRaw,
+			const std::string &queryUtf8,
+			int32_t filterMask,
+			int64_t maxId);
+	void LoadJoinRequests(
+			int64_t peerIdRaw,
+			const std::string &linkUtf8,
+			const std::string &queryUtf8);
+	void ProcessJoinRequest(
+			int64_t peerIdRaw,
+			int64_t userIdRaw,
+			const std::string &linkUtf8,
+			bool approve,
+			bool all);
+	void LoadForumDefaultIcons();
+	void LoadSimilarChannels(int64_t peerIdRaw);
+	void LoadChannelStats(int64_t peerIdRaw);
+	void SendWebAppData(
+			int64_t botPeerIdRaw,
+			const std::string &buttonTextUtf8,
+			const std::string &dataUtf8);
+	void OpenWebAppInvoice(const std::string &slugUtf8);
+
+	void EmitStoryStealthState(const Data::StealthMode &stealth);
+	void EmitStoryVideoState(
+			bool force = false,
+			const QString &error = QString());
+	void PumpStoryVideoFrame();
+	void StopStoryViewer(bool emitState = true);
+	void EmitCallVideoFrame(
+			not_null<Webrtc::VideoTrack*> track,
+			const std::string &channelKey,
+			int64_t &lastEmitMs);
+
 	void EnsurePlayerSubscribed();
 	void EnsureTranscribeSubscribed();
 	void EmitPlayerState(const Media::Player::TrackState &state);
@@ -827,6 +888,28 @@ private:
 	rpl::lifetime _transcribeLifetime;
 	mtpRequestId _inlineBotReqId = 0;
 	std::vector<std::shared_ptr<InlineBots::Result>> _inlineBotResults;
+
+	rpl::lifetime _callVideoLifetime;
+	rpl::lifetime _groupCallVideoLifetime;
+	int64_t _callInLastFrameMs = 0;
+	int64_t _callOutLastFrameMs = 0;
+	int _callSignalBars = Calls::Call::kSignalBarStarting;
+	mtpRequestId _callHistoryReqId = 0;
+
+	std::unique_ptr<Media::Streaming::Instance> _storyViewer;
+	Media::Streaming::PlaybackOptions _storyViewerOptions;
+	rpl::lifetime _storyViewerLifetime;
+	int64_t _storyViewerPeerId = 0;
+	int32_t _storyViewerId = 0;
+	crl::time _storyViewerLastStateMs = 0;
+	int _storyViewerDefaultW = 0;
+	int _storyViewerDefaultH = 0;
+	rpl::lifetime _storyArchiveLifetime;
+
+	rpl::lifetime _statsLifetime;
+	std::unique_ptr<Api::Statistics> _activeStats;
+	rpl::lifetime _forumIconsLifetime;
+	rpl::lifetime _similarChannelsLifetime;
 };
 
 CoreBridgeController *TryController();

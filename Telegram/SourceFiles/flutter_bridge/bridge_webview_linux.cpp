@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -86,6 +87,47 @@ std::string ExtractJsonStringField(const std::string &json, const char *key) {
 		}
 	}
 	return {};
+}
+
+std::string EscapeJsonString(const std::string &s) {
+	std::string out;
+	out.reserve(s.size() + 8);
+	for (const char c : s) {
+		switch (c) {
+		case '"': out += "\\\""; break;
+		case '\\': out += "\\\\"; break;
+		case '\b': out += "\\b"; break;
+		case '\f': out += "\\f"; break;
+		case '\n': out += "\\n"; break;
+		case '\r': out += "\\r"; break;
+		case '\t': out += "\\t"; break;
+		default:
+			if (static_cast<unsigned char>(c) < 0x20) {
+				char buf[8];
+				std::snprintf(
+					buf,
+					sizeof(buf),
+					"\\u%04x",
+					static_cast<unsigned int>(static_cast<unsigned char>(c)));
+				out += buf;
+			} else {
+				out.push_back(c);
+			}
+			break;
+		}
+	}
+	return out;
+}
+
+bool IsForwardedWebAppEvent(const std::string &eventType) {
+	return eventType == "web_app_data_send"
+		|| eventType == "web_app_open_invoice"
+		|| eventType == "web_app_request_theme"
+		|| eventType == "web_app_request_viewport"
+		|| eventType == "web_app_setup_main_button"
+		|| eventType == "web_app_setup_back_button"
+		|| eventType == "web_app_setup_closing_behavior"
+		|| eventType == "web_app_trigger_haptic_feedback";
 }
 
 struct WebAppWindowState {
@@ -239,6 +281,19 @@ void OnProxyScriptMessage(
 		const std::string color = ExtractJsonStringField(eventData, "color");
 		if (IsValidHexColor(color)) {
 			ApplyBackgroundColor(st, color);
+		}
+	} else if (IsForwardedWebAppEvent(eventType)) {
+		const std::string json = std::string("{\"eventType\":\"")
+			+ EscapeJsonString(eventType)
+			+ "\",\"eventData\":\""
+			+ EscapeJsonString(eventData)
+			+ "\"}";
+		PostJsonEvent("webapp_event", json);
+		if (eventType == "web_app_open_invoice") {
+			const std::string slug = ExtractJsonStringField(eventData, "slug");
+			if (!slug.empty()) {
+				DispatchOpenWebAppInvoice(slug);
+			}
 		}
 	}
 }

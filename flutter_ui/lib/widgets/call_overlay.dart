@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
 import '../models/chat_models.dart';
 import '../state/chat_store.dart';
 import '../theme/extera_theme.dart';
+import 'apple_emoji_atlas.dart';
 import 'call_window_modal.dart';
 import 'glass_surface.dart';
 import 'group_call_modal.dart';
@@ -27,6 +29,7 @@ class _ActiveCallOverlayState extends State<ActiveCallOverlay> {
   Timer? _timer;
   int _activeSeconds = 0;
   String _lastState = '';
+  Offset? _floatingPipOffset;
 
   @override
   void didUpdateWidget(covariant ActiveCallOverlay oldWidget) {
@@ -72,13 +75,13 @@ class _ActiveCallOverlayState extends State<ActiveCallOverlay> {
   String _statusLabel(CallStateInfo call) {
     switch (call.state) {
       case 'incoming':
-        return 'Incoming call…';
+        return 'Incoming call...';
       case 'calling':
-        return 'Requesting…';
+        return 'Requesting...';
       case 'ringing':
-        return 'Ringing…';
+        return 'Ringing...';
       case 'exchanging_keys':
-        return 'Exchanging keys…';
+        return 'Exchanging keys...';
       case 'active':
         final m = _activeSeconds ~/ 60;
         final s = _activeSeconds % 60;
@@ -86,9 +89,9 @@ class _ActiveCallOverlayState extends State<ActiveCallOverlay> {
       case 'busy':
         return 'Busy';
       case 'ending':
-        return 'Ending…';
+        return 'Ending...';
       default:
-        return 'Connecting…';
+        return 'Connecting...';
     }
   }
 
@@ -98,18 +101,30 @@ class _ActiveCallOverlayState extends State<ActiveCallOverlay> {
         : gc.participants.length;
     switch (gc.state) {
       case 'creating':
-        return 'Starting…';
+        return 'Starting...';
       case 'waiting':
       case 'joining':
-        return 'Joining…';
+        return 'Joining...';
       case 'connecting':
-        return 'Connecting…';
+        return 'Connecting...';
       case 'ending':
-        return 'Leaving…';
+        return 'Leaving...';
       case 'joined':
       default:
         return count == 1 ? 'Voice Chat · 1' : 'Voice Chat · $count';
     }
+  }
+
+  Future<void> _toggleScreenShare(CallStateInfo call) async {
+    if (call.screenSharing) {
+      widget.store.callToggleScreenShare(false);
+      return;
+    }
+    final picked = await showScreenSourcePickerModal(context, widget.store);
+    if (picked == null || !mounted) {
+      return;
+    }
+    widget.store.callToggleScreenShare(true, sourceId: picked.id);
   }
 
   Widget _buildDirectCallPill(
@@ -119,6 +134,7 @@ class _ActiveCallOverlayState extends State<ActiveCallOverlay> {
     String? fontFamily,
   ) {
     final config = widget.store.config;
+    final fingerprint = call.emojiFingerprint.take(4).toList(growable: false);
     return GlassSurface(
       palette: p,
       baseColor: p.elevatedBg,
@@ -154,27 +170,68 @@ class _ActiveCallOverlayState extends State<ActiveCallOverlay> {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
-                        Text(
-                          call.peerName.isNotEmpty ? call.peerName : 'Call',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: p.textPrimary,
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w600,
-                            fontFamily: fontFamily,
-                            fontFamilyFallback: ExteraTypography.fallbackChain,
-                          ),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Flexible(
+                              child: Text(
+                                call.peerName.isNotEmpty
+                                    ? call.peerName
+                                    : 'Call',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: p.textPrimary,
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600,
+                                  fontFamily: fontFamily,
+                                  fontFamilyFallback:
+                                      ExteraTypography.fallbackChain,
+                                ),
+                              ),
+                            ),
+                            if (call.screenSharing) ...<Widget>[
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF2EA44F)
+                                      .withValues(alpha: 0.18),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: const SolarIcon(
+                                  'devices',
+                                  size: 11,
+                                  color: Color(0xFF2EA44F),
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
-                        Text(
-                          _statusLabel(call),
-                          style: TextStyle(
-                            color: p.accent,
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w500,
-                            fontFamily: fontFamily,
-                            fontFamilyFallback: ExteraTypography.fallbackChain,
-                          ),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            CallSignalBars(
+                              bars: call.signalBars,
+                              palette: p,
+                              height: 11,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              _statusLabel(call),
+                              style: TextStyle(
+                                color: p.accent,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w500,
+                                fontFamily: fontFamily,
+                                fontFamilyFallback:
+                                    ExteraTypography.fallbackChain,
+                              ),
+                            ),
+                          ],
                         ),
                       ],
                     ),
@@ -183,7 +240,31 @@ class _ActiveCallOverlayState extends State<ActiveCallOverlay> {
               ),
             ),
           ),
-          const SizedBox(width: 14),
+          if (fingerprint.isNotEmpty) ...<Widget>[
+            const SizedBox(width: 10),
+            GestureDetector(
+              onTap: () => showCallWindowModal(context, widget.store),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+                decoration: BoxDecoration(
+                  color: p.isDark
+                      ? Colors.white.withValues(alpha: 0.06)
+                      : Colors.black.withValues(alpha: 0.05),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    for (var i = 0; i < fingerprint.length; i++) ...<Widget>[
+                      AppleEmojiGlyph(emoji: fingerprint[i], size: 13),
+                      if (i < fingerprint.length - 1) const SizedBox(width: 2),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(width: 12),
           if (call.isIncoming &&
               (call.state == 'incoming' || call.state == 'ringing')) ...<Widget>[
             _CallRoundBtn(
@@ -200,6 +281,15 @@ class _ActiveCallOverlayState extends State<ActiveCallOverlay> {
               tooltip: call.muted ? 'Unmute' : 'Mute',
               iconColor: call.muted ? p.onAccent : p.textPrimary,
               onTap: () => widget.store.callAction('toggle_mute'),
+            ),
+            const SizedBox(width: 8),
+            _CallRoundBtn(
+              color:
+                  call.screenSharing ? const Color(0xFF2EA44F) : p.searchBg,
+              icon: 'devices',
+              tooltip: call.screenSharing ? 'Stop Screen Share' : 'Share Screen',
+              iconColor: call.screenSharing ? Colors.white : p.textPrimary,
+              onTap: () => _toggleScreenShare(call),
             ),
             const SizedBox(width: 8),
           ],
@@ -302,17 +392,33 @@ class _ActiveCallOverlayState extends State<ActiveCallOverlay> {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
-                        Text(
-                          title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: p.textPrimary,
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w600,
-                            fontFamily: fontFamily,
-                            fontFamilyFallback: ExteraTypography.fallbackChain,
-                          ),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Flexible(
+                              child: Text(
+                                title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: p.textPrimary,
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600,
+                                  fontFamily: fontFamily,
+                                  fontFamilyFallback:
+                                      ExteraTypography.fallbackChain,
+                                ),
+                              ),
+                            ),
+                            if (gc.screenSharing) ...<Widget>[
+                              const SizedBox(width: 6),
+                              const SolarIcon(
+                                'devices',
+                                size: 12,
+                                color: Color(0xFF2EA44F),
+                              ),
+                            ],
+                          ],
                         ),
                         Text(
                           _groupStatusLabel(gc),
@@ -353,6 +459,130 @@ class _ActiveCallOverlayState extends State<ActiveCallOverlay> {
     );
   }
 
+  Widget _buildFloatingVideoPip(
+    BuildContext context,
+    CallStateInfo call,
+    ExteraPalette p,
+    BoxConstraints bounds,
+  ) {
+    const pipW = 204.0;
+    const pipH = 132.0;
+    const margin = 16.0;
+    final maxX = math.max(margin, bounds.maxWidth - pipW - margin);
+    final maxY = math.max(margin, bounds.maxHeight - pipH - margin);
+    final pos = Offset(
+      (_floatingPipOffset?.dx ?? maxX).clamp(margin, maxX),
+      (_floatingPipOffset?.dy ?? (maxY - 24)).clamp(margin, maxY),
+    );
+
+    return Positioned(
+      left: pos.dx,
+      top: pos.dy,
+      width: pipW,
+      height: pipH,
+      child: GestureDetector(
+        onPanUpdate: (details) {
+          setState(() {
+            final cur = _floatingPipOffset ?? pos;
+            _floatingPipOffset = Offset(
+              (cur.dx + details.delta.dx).clamp(margin, maxX),
+              (cur.dy + details.delta.dy).clamp(margin, maxY),
+            );
+          });
+        },
+        onTap: () => showCallWindowModal(context, widget.store),
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: Container(
+            decoration: BoxDecoration(
+              color: const Color(0xFF0D1117),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: Colors.white.withValues(alpha: 0.22),
+                width: 1.2,
+              ),
+              boxShadow: const <BoxShadow>[
+                BoxShadow(
+                  color: Color(0x88000000),
+                  blurRadius: 18,
+                  offset: Offset(0, 6),
+                ),
+              ],
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Stack(
+              fit: StackFit.expand,
+              children: <Widget>[
+                ValueListenableBuilder<int>(
+                  valueListenable: widget.store.streamFrameNotifier('call:in'),
+                  builder: (context, _, __) {
+                    final remoteFrame = widget.store.streamFrameFor('call:in');
+                    if (remoteFrame != null) {
+                      return RawImage(
+                        image: remoteFrame,
+                        fit: BoxFit.cover,
+                        filterQuality: FilterQuality.medium,
+                      );
+                    }
+                    return Center(
+                      child: PeerAvatar(
+                        size: 52,
+                        colorIndex: call.colorIndex,
+                        initials: call.initials,
+                        store: widget.store,
+                        peerId: call.peerId,
+                        avatarCorners: widget.store.config.avatarCorners,
+                      ),
+                    );
+                  },
+                ),
+                if (call.cameraSharing || call.screenSharing)
+                  Positioned(
+                    right: 6,
+                    bottom: 6,
+                    width: 60,
+                    height: 40,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF161C24),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.28),
+                        ),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: ValueListenableBuilder<int>(
+                        valueListenable:
+                            widget.store.streamFrameNotifier('call:out'),
+                        builder: (context, _, __) {
+                          final outFrame =
+                              widget.store.streamFrameFor('call:out');
+                          if (outFrame != null) {
+                            return RawImage(
+                              image: outFrame,
+                              fit: BoxFit.cover,
+                              filterQuality: FilterQuality.medium,
+                            );
+                          }
+                          return Center(
+                            child: SolarIcon(
+                              call.screenSharing ? 'devices' : 'video',
+                              size: 14,
+                              color: Colors.white70,
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final call = widget.store.callState;
@@ -363,21 +593,36 @@ class _ActiveCallOverlayState extends State<ActiveCallOverlay> {
     final p = widget.store.palette;
     final config = widget.store.config;
     final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final showFloatingPip = call.active &&
+        (call.remoteVideoActive || call.cameraSharing || call.screenSharing);
 
-    return Positioned(
-      top: 14,
-      left: 0,
-      right: 0,
-      child: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            if (call.active)
-              _buildDirectCallPill(context, call, p, fontFamily),
-            if (call.active && gc.active) const SizedBox(height: 8),
-            if (gc.active) _buildGroupCallPill(context, gc, p, fontFamily),
-          ],
-        ),
+    return Positioned.fill(
+      child: LayoutBuilder(
+        builder: (context, bounds) {
+          return Stack(
+            children: <Widget>[
+              Positioned(
+                top: 14,
+                left: 0,
+                right: 0,
+                child: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      if (call.active)
+                        _buildDirectCallPill(context, call, p, fontFamily),
+                      if (call.active && gc.active) const SizedBox(height: 8),
+                      if (gc.active)
+                        _buildGroupCallPill(context, gc, p, fontFamily),
+                    ],
+                  ),
+                ),
+              ),
+              if (showFloatingPip)
+                _buildFloatingVideoPip(context, call, p, bounds),
+            ],
+          );
+        },
       ),
     );
   }

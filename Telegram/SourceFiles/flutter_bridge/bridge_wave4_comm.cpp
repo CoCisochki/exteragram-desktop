@@ -1,12 +1,20 @@
 #include "flutter_bridge/bridge_controller.h"
 
 #include "base/random.h"
+#include "calls/calls_emoji_fingerprint.h"
+#include "data/data_forum_icons.h"
 #include "data/data_photo.h"
 #include "data/data_photo_media.h"
+#include "data/data_statistics.h"
+#include "data/data_statistics_chart.h"
+#include "data/data_statistics_lists.h"
 #include "history/history.h"
 #include "history/history_item.h"
 #include "history/history_item_components.h"
 #include "storage/storage_account.h"
+#include <tgcalls/desktop_capturer/DesktopCaptureSourceManager.h>
+
+#include <cstring>
 
 namespace FlutterBridge::detail {
 
@@ -14,6 +22,104 @@ namespace {
 
 using R = ChatRestriction;
 using A = ChatAdminRight;
+
+struct GroupCallVideoEntry {
+	rpl::lifetime lifetime;
+	crl::time lastEmitMs = 0;
+};
+
+QByteArray gGroupCallEmojiHash;
+
+void EmitRgbaFrame(
+		const std::string &fullChannelKey,
+		QImage img,
+		int maxDim = 0) {
+	if (img.isNull()) {
+		return;
+	}
+	if (maxDim > 0 && (img.width() > maxDim || img.height() > maxDim)) {
+		img = img.scaled(
+			maxDim,
+			maxDim,
+			Qt::KeepAspectRatio,
+			Qt::SmoothTransformation);
+	}
+	if (img.format() != QImage::Format_RGBA8888) {
+		img = img.convertToFormat(QImage::Format_RGBA8888);
+	}
+	const uint32_t w = static_cast<uint32_t>(img.width());
+	const uint32_t h = static_cast<uint32_t>(img.height());
+	if (w == 0 || h == 0) {
+		return;
+	}
+	QByteArray payload;
+	const size_t rowBytes = static_cast<size_t>(w) * 4;
+	payload.resize(8 + static_cast<int>(rowBytes * h));
+	auto *hdr = reinterpret_cast<uint32_t*>(payload.data());
+	hdr[0] = w;
+	hdr[1] = h;
+	auto *dst = reinterpret_cast<uint8_t*>(payload.data() + 8);
+	for (uint32_t y = 0; y < h; ++y) {
+		std::memcpy(
+			dst + y * rowBytes,
+			img.constScanLine(static_cast<int>(y)),
+			rowBytes);
+	}
+	PostMediaBytesEvent(
+		fullChannelKey,
+		reinterpret_cast<const uint8_t*>(payload.constData()),
+		static_cast<size_t>(payload.size()));
+}
+
+int64_t EncodeAdminRights(ChatAdminRights flags) {
+	int64_t mask = 0;
+	if (flags & A::ChangeInfo) mask |= (1LL << 0);
+	if (flags & A::PostMessages) mask |= (1LL << 1);
+	if (flags & A::EditMessages) mask |= (1LL << 2);
+	if (flags & A::DeleteMessages) mask |= (1LL << 3);
+	if (flags & A::BanUsers) mask |= (1LL << 4);
+	if (flags & A::InviteByLinkOrAdd) mask |= (1LL << 5);
+	if (flags & A::PinMessages) mask |= (1LL << 6);
+	if (flags & A::AddAdmins) mask |= (1LL << 7);
+	if (flags & A::Anonymous) mask |= (1LL << 8);
+	if (flags & A::ManageCall) mask |= (1LL << 9);
+	if (flags & A::ManageTopics) mask |= (1LL << 10);
+	if (flags & A::PostStories) mask |= (1LL << 11);
+	if (flags & A::EditStories) mask |= (1LL << 12);
+	if (flags & A::DeleteStories) mask |= (1LL << 13);
+	if (flags & A::ManageRanks) mask |= (1LL << 14);
+	if (flags & A::ProcessJoinRequests) mask |= (1LL << 15);
+	if (flags & A::ManageDirect) mask |= (1LL << 16);
+	if (flags & A::ManageLinkedPeers) mask |= (1LL << 17);
+	if (flags & A::Other) mask |= (1LL << 18);
+	if (flags & A::ManageWelcomeMessages) mask |= (1LL << 19);
+	return mask;
+}
+
+ChatAdminRights DecodeAdminRights(int64_t mask) {
+	ChatAdminRights flags;
+	if (mask & (1LL << 0)) flags |= A::ChangeInfo;
+	if (mask & (1LL << 1)) flags |= A::PostMessages;
+	if (mask & (1LL << 2)) flags |= A::EditMessages;
+	if (mask & (1LL << 3)) flags |= A::DeleteMessages;
+	if (mask & (1LL << 4)) flags |= A::BanUsers;
+	if (mask & (1LL << 5)) flags |= A::InviteByLinkOrAdd;
+	if (mask & (1LL << 6)) flags |= A::PinMessages;
+	if (mask & (1LL << 7)) flags |= A::AddAdmins;
+	if (mask & (1LL << 8)) flags |= A::Anonymous;
+	if (mask & (1LL << 9)) flags |= A::ManageCall;
+	if (mask & (1LL << 10)) flags |= A::ManageTopics;
+	if (mask & (1LL << 11)) flags |= A::PostStories;
+	if (mask & (1LL << 12)) flags |= A::EditStories;
+	if (mask & (1LL << 13)) flags |= A::DeleteStories;
+	if (mask & (1LL << 14)) flags |= A::ManageRanks;
+	if (mask & (1LL << 15)) flags |= A::ProcessJoinRequests;
+	if (mask & (1LL << 16)) flags |= A::ManageDirect;
+	if (mask & (1LL << 17)) flags |= A::ManageLinkedPeers;
+	if (mask & (1LL << 18)) flags |= A::Other;
+	if (mask & (1LL << 19)) flags |= A::ManageWelcomeMessages;
+	return flags;
+}
 
 int64_t EncodeDefaultRestrictions(ChatRestrictions flags) {
 	int64_t mask = 0;
@@ -161,6 +267,225 @@ void DeleteTopicRecursive(
 		}
 		done(false, error.type());
 	}).send();
+}
+
+QString AdminLogMsgPreview(const MTPMessage &msg) {
+	return msg.match([](const MTPDmessage &d) {
+		auto text = qs(d.vmessage()).simplified();
+		if (text.size() > 80) {
+			text = text.left(80) + u"..."_q;
+		}
+		return text.isEmpty() ? u"[media]"_q : text;
+	}, [](const MTPDmessageService &) {
+		return u"[service]"_q;
+	}, [](const MTPDmessageEmpty &) {
+		return QString();
+	});
+}
+
+QString AdminLogTopicTitle(const MTPForumTopic &topic) {
+	return topic.match([](const MTPDforumTopic &t) {
+		return qs(t.vtitle());
+	}, [](const MTPDforumTopicDeleted &) {
+		return u"Deleted topic"_q;
+	});
+}
+
+QString AdminLogParticipantName(
+		not_null<Main::Session*> session,
+		not_null<ChannelData*> channel,
+		const MTPChannelParticipant &tlPart) {
+	const auto parsed = Api::ChatParticipant(tlPart, channel);
+	if (auto *p = session->data().peerLoaded(parsed.id())) {
+		return p->name();
+	}
+	return QString::number(parsed.id().value);
+}
+
+std::pair<QString, QString> DescribeAdminLogAction(
+		not_null<Main::Session*> session,
+		not_null<ChannelData*> channel,
+		const MTPChannelAdminLogEventAction &action) {
+	return action.match([&](const MTPDchannelAdminLogEventActionChangeTitle &d)
+			-> std::pair<QString, QString> {
+		return { u"change_title"_q, u"Changed title to \""_q + qs(d.vnew_value()) + u"\""_q };
+	}, [&](const MTPDchannelAdminLogEventActionChangeAbout &d)
+			-> std::pair<QString, QString> {
+		return { u"change_about"_q, u"Updated description: "_q + qs(d.vnew_value()).left(80) };
+	}, [&](const MTPDchannelAdminLogEventActionChangeUsername &d)
+			-> std::pair<QString, QString> {
+		const auto u = qs(d.vnew_value());
+		return { u"change_username"_q, u.isEmpty() ? u"Removed public username"_q : (u"Changed username to @"_q + u) };
+	}, [&](const MTPDchannelAdminLogEventActionChangePhoto &)
+			-> std::pair<QString, QString> {
+		return { u"change_photo"_q, u"Updated chat photo"_q };
+	}, [&](const MTPDchannelAdminLogEventActionToggleInvites &d)
+			-> std::pair<QString, QString> {
+		return { u"toggle_invites"_q, mtpIsTrue(d.vnew_value()) ? u"Enabled invites"_q : u"Disabled invites"_q };
+	}, [&](const MTPDchannelAdminLogEventActionToggleSignatures &d)
+			-> std::pair<QString, QString> {
+		return { u"toggle_signatures"_q, mtpIsTrue(d.vnew_value()) ? u"Enabled signatures"_q : u"Disabled signatures"_q };
+	}, [&](const MTPDchannelAdminLogEventActionToggleSignatureProfiles &d)
+			-> std::pair<QString, QString> {
+		return { u"toggle_signature_profiles"_q, mtpIsTrue(d.vnew_value()) ? u"Enabled author profiles"_q : u"Disabled author profiles"_q };
+	}, [&](const MTPDchannelAdminLogEventActionUpdatePinned &d)
+			-> std::pair<QString, QString> {
+		const auto preview = AdminLogMsgPreview(d.vmessage());
+		return { u"pin_message"_q, preview.isEmpty() ? u"Unpinned message"_q : (u"Pinned: "_q + preview) };
+	}, [&](const MTPDchannelAdminLogEventActionEditMessage &d)
+			-> std::pair<QString, QString> {
+		return { u"edit_message"_q, u"Edited: "_q + AdminLogMsgPreview(d.vnew_message()) };
+	}, [&](const MTPDchannelAdminLogEventActionDeleteMessage &d)
+			-> std::pair<QString, QString> {
+		return { u"delete_message"_q, u"Deleted: "_q + AdminLogMsgPreview(d.vmessage()) };
+	}, [&](const MTPDchannelAdminLogEventActionParticipantJoin &)
+			-> std::pair<QString, QString> {
+		return { u"join"_q, u"Joined the chat"_q };
+	}, [&](const MTPDchannelAdminLogEventActionParticipantLeave &)
+			-> std::pair<QString, QString> {
+		return { u"leave"_q, u"Left the chat"_q };
+	}, [&](const MTPDchannelAdminLogEventActionParticipantInvite &d)
+			-> std::pair<QString, QString> {
+		return { u"invite"_q, u"Invited "_q + AdminLogParticipantName(session, channel, d.vparticipant()) };
+	}, [&](const MTPDchannelAdminLogEventActionParticipantToggleBan &d)
+			-> std::pair<QString, QString> {
+		return { u"toggle_ban"_q, u"Updated restrictions for "_q + AdminLogParticipantName(session, channel, d.vnew_participant()) };
+	}, [&](const MTPDchannelAdminLogEventActionParticipantToggleAdmin &d)
+			-> std::pair<QString, QString> {
+		return { u"toggle_admin"_q, u"Updated admin rights for "_q + AdminLogParticipantName(session, channel, d.vnew_participant()) };
+	}, [&](const MTPDchannelAdminLogEventActionTogglePreHistoryHidden &d)
+			-> std::pair<QString, QString> {
+		return { u"toggle_prehistory"_q, mtpIsTrue(d.vnew_value()) ? u"Hid chat history for new members"_q : u"Made chat history visible"_q };
+	}, [&](const MTPDchannelAdminLogEventActionDefaultBannedRights &)
+			-> std::pair<QString, QString> {
+		return { u"default_rights"_q, u"Updated default member permissions"_q };
+	}, [&](const MTPDchannelAdminLogEventActionStopPoll &d)
+			-> std::pair<QString, QString> {
+		return { u"stop_poll"_q, u"Stopped poll: "_q + AdminLogMsgPreview(d.vmessage()) };
+	}, [&](const MTPDchannelAdminLogEventActionChangeLinkedChat &d)
+			-> std::pair<QString, QString> {
+		return { u"linked_chat"_q, d.vnew_value().v ? u"Linked discussion group"_q : u"Unlinked discussion group"_q };
+	}, [&](const MTPDchannelAdminLogEventActionToggleSlowMode &d)
+			-> std::pair<QString, QString> {
+		const int sec = d.vnew_value().v;
+		return { u"slow_mode"_q, sec > 0 ? (u"Set slow mode to "_q + QString::number(sec) + u"s"_q) : u"Disabled slow mode"_q };
+	}, [&](const MTPDchannelAdminLogEventActionStartGroupCall &)
+			-> std::pair<QString, QString> {
+		return { u"start_group_call"_q, u"Started voice chat"_q };
+	}, [&](const MTPDchannelAdminLogEventActionDiscardGroupCall &)
+			-> std::pair<QString, QString> {
+		return { u"discard_group_call"_q, u"Ended voice chat"_q };
+	}, [&](const MTPDchannelAdminLogEventActionChangeHistoryTTL &d)
+			-> std::pair<QString, QString> {
+		const int sec = d.vnew_value().v;
+		return { u"history_ttl"_q, sec > 0 ? (u"Set auto-delete timer to "_q + QString::number(sec) + u"s"_q) : u"Disabled auto-delete timer"_q };
+	}, [&](const MTPDchannelAdminLogEventActionToggleNoForwards &d)
+			-> std::pair<QString, QString> {
+		return { u"toggle_noforwards"_q, mtpIsTrue(d.vnew_value()) ? u"Restricted saving content"_q : u"Allowed saving content"_q };
+	}, [&](const MTPDchannelAdminLogEventActionChangeAvailableReactions &)
+			-> std::pair<QString, QString> {
+		return { u"change_reactions"_q, u"Updated available reactions"_q };
+	}, [&](const MTPDchannelAdminLogEventActionToggleForum &d)
+			-> std::pair<QString, QString> {
+		return { u"toggle_forum"_q, mtpIsTrue(d.vnew_value()) ? u"Enabled topics"_q : u"Disabled topics"_q };
+	}, [&](const MTPDchannelAdminLogEventActionCreateTopic &d)
+			-> std::pair<QString, QString> {
+		return { u"create_topic"_q, u"Created topic \""_q + AdminLogTopicTitle(d.vtopic()) + u"\""_q };
+	}, [&](const MTPDchannelAdminLogEventActionEditTopic &d)
+			-> std::pair<QString, QString> {
+		return { u"edit_topic"_q, u"Edited topic \""_q + AdminLogTopicTitle(d.vnew_topic()) + u"\""_q };
+	}, [&](const MTPDchannelAdminLogEventActionDeleteTopic &d)
+			-> std::pair<QString, QString> {
+		return { u"delete_topic"_q, u"Deleted topic \""_q + AdminLogTopicTitle(d.vtopic()) + u"\""_q };
+	}, [&](const MTPDchannelAdminLogEventActionPinTopic &d)
+			-> std::pair<QString, QString> {
+		return { u"pin_topic"_q, d.vnew_topic() ? (u"Pinned topic \""_q + AdminLogTopicTitle(*d.vnew_topic()) + u"\""_q) : u"Unpinned topic"_q };
+	}, [&](const MTPDchannelAdminLogEventActionToggleAntiSpam &d)
+			-> std::pair<QString, QString> {
+		return { u"toggle_antispam"_q, mtpIsTrue(d.vnew_value()) ? u"Enabled anti-spam"_q : u"Disabled anti-spam"_q };
+	}, [&](const MTPDchannelAdminLogEventActionParticipantJoinByInvite &)
+			-> std::pair<QString, QString> {
+		return { u"join_by_invite"_q, u"Joined via invite link"_q };
+	}, [&](const MTPDchannelAdminLogEventActionParticipantJoinByRequest &)
+			-> std::pair<QString, QString> {
+		return { u"join_by_request"_q, u"Approved join request"_q };
+	}, [&](const MTPDchannelAdminLogEventActionExportedInviteDelete &)
+			-> std::pair<QString, QString> {
+		return { u"invite_delete"_q, u"Deleted invite link"_q };
+	}, [&](const MTPDchannelAdminLogEventActionExportedInviteRevoke &)
+			-> std::pair<QString, QString> {
+		return { u"invite_revoke"_q, u"Revoked invite link"_q };
+	}, [&](const MTPDchannelAdminLogEventActionExportedInviteEdit &)
+			-> std::pair<QString, QString> {
+		return { u"invite_edit"_q, u"Edited invite link"_q };
+	}, [&](const MTPDchannelAdminLogEventActionParticipantEditRank &d)
+			-> std::pair<QString, QString> {
+		return { u"edit_rank"_q, u"Changed rank to \""_q + qs(d.vnew_rank()) + u"\""_q };
+	}, [&](const MTPDchannelAdminLogEventActionSendMessage &d)
+			-> std::pair<QString, QString> {
+		return { u"send_message"_q, AdminLogMsgPreview(d.vmessage()) };
+	}, [&](const auto &) -> std::pair<QString, QString> {
+		return { u"other"_q, u"Admin action"_q };
+	});
+}
+
+QString StatLineHexColor(const Data::StatisticalChart::Line &line) {
+	if (line.color.isValid()) {
+		return line.color.name(QColor::HexRgb);
+	}
+	if (line.colorKey == u"BLUE"_q) return u"#4CA4F5"_q;
+	if (line.colorKey == u"GREEN"_q) return u"#66C97E"_q;
+	if (line.colorKey == u"RED"_q) return u"#E06C75"_q;
+	if (line.colorKey == u"GOLDEN"_q) return u"#E5C07B"_q;
+	if (line.colorKey == u"LIGHTBLUE"_q) return u"#56B6C2"_q;
+	if (line.colorKey == u"LIGHTGREEN"_q) return u"#98C379"_q;
+	if (line.colorKey == u"ORANGE"_q) return u"#F0934D"_q;
+	if (line.colorKey == u"INDIGO"_q) return u"#6C7BFF"_q;
+	if (line.colorKey == u"PURPLE"_q) return u"#B388EB"_q;
+	if (line.colorKey == u"CYAN"_q) return u"#4ECDC4"_q;
+	return QString();
+}
+
+QJsonObject SerializeStatGraph(
+		const Data::StatisticalGraph &g,
+		const QString &id,
+		const QString &title) {
+	QJsonObject o;
+	o[u"id"_q] = id;
+	o[u"title"_q] = title;
+	o[u"type"_q] = u"line"_q;
+	o[u"isPercentage"_q] = g.chart.hasPercentages;
+	o[u"isStacked"_q] = false;
+	o[u"hasZoom"_q] = !g.zoomToken.isEmpty();
+	if (!g.error.isEmpty()) {
+		o[u"error"_q] = g.error;
+	}
+	if (!g.zoomToken.isEmpty()) {
+		o[u"token"_q] = g.zoomToken;
+	}
+	QJsonArray xArr;
+	for (const auto xVal : g.chart.x) {
+		xArr.append(static_cast<qint64>(xVal));
+	}
+	o[u"xTimestamps"_q] = xArr;
+	QJsonArray seriesArr;
+	for (const auto &line : g.chart.lines) {
+		QJsonObject so;
+		so[u"id"_q] = line.idString;
+		so[u"name"_q] = line.name;
+		const auto colorHex = StatLineHexColor(line);
+		if (!colorHex.isEmpty()) {
+			so[u"color"_q] = colorHex;
+		}
+		QJsonArray valArr;
+		for (const auto yVal : line.y) {
+			valArr.append(static_cast<double>(yVal));
+		}
+		so[u"values"_q] = valArr;
+		seriesArr.append(so);
+	}
+	o[u"series"_q] = seriesArr;
+	return o;
 }
 
 } // namespace
@@ -408,6 +733,57 @@ void CoreBridgeController::LoadChatAdmin(int64_t peerIdRaw) {
 			linksArr.append(SerializeInviteLink(l));
 		}
 		out[u"inviteLinks"_q] = linksArr;
+		out[u"username"_q] = channel ? channel->username() : QString();
+		out[u"isForum"_q] = peer->isForum();
+		out[u"forumTabs"_q] = channel
+			? (channel->isForum()
+				&& ((channel->flags() & ChannelDataFlag::ForumTabs) != 0))
+			: false;
+		out[u"historyTtl"_q] = static_cast<int>(peer->messagesTTL());
+		out[u"signatures"_q] = channel ? channel->addsSignature() : false;
+		out[u"signatureProfiles"_q] = channel
+			? channel->signatureProfiles()
+			: false;
+		out[u"antiSpam"_q] = channel ? channel->antiSpamMode() : false;
+		out[u"participantsHidden"_q] = channel
+			? ((channel->flags() & ChannelDataFlag::ParticipantsHidden) != 0)
+			: false;
+		auto *discussion = channel ? channel->discussionLink() : nullptr;
+		out[u"discussionPeerId"_q] = discussion
+			? QString::number(discussion->id.value)
+			: QString();
+		out[u"discussionTitle"_q] = discussion
+			? discussion->name()
+			: QString();
+		out[u"pendingRequestsCount"_q] = channel
+			? channel->pendingRequestsCount()
+			: (chat ? chat->pendingRequestsCount() : 0);
+		out[u"canGetStatistics"_q] = channel
+			? ((channel->flags() & ChannelDataFlag::CanGetStatistics) != 0)
+			: false;
+		const auto &allowed = channel
+			? channel->allowedReactions()
+			: chat->allowedReactions();
+		QString reactionsMode = u"none"_q;
+		if (allowed.type == Data::AllowedReactionsType::All) {
+			reactionsMode = u"all"_q;
+		} else if (allowed.type == Data::AllowedReactionsType::Default) {
+			reactionsMode = u"default"_q;
+		} else if (!allowed.some.empty()) {
+			reactionsMode = u"some"_q;
+		}
+		out[u"reactionsMode"_q] = reactionsMode;
+		out[u"reactionsLimit"_q] = allowed.maxCount;
+		out[u"paidReactionsEnabled"_q] = allowed.paidEnabled;
+		QJsonArray rxArr;
+		for (const auto &rid : allowed.some) {
+			if (!rid.emoji().isEmpty()) {
+				rxArr.append(rid.emoji());
+			} else if (rid.custom()) {
+				rxArr.append(u"custom:"_q + QString::number(rid.custom()));
+			}
+		}
+		out[u"allowedReactionEmojis"_q] = rxArr;
 		PostJsonEvent("chat_admin_state", ToUtf8Json(out));
 	};
 
@@ -473,6 +849,12 @@ void CoreBridgeController::LoadChatParticipants(
 					o[u"role"_q] = ParticipantRoleString(part.type());
 					o[u"rank"_q] = part.rank();
 					o[u"canBeEdited"_q] = part.canBeEdited();
+					o[u"adminRightsMask"_q] = static_cast<qint64>(
+						EncodeAdminRights(part.rights().flags));
+					o[u"restrictedRightsMask"_q] = static_cast<qint64>(
+						EncodeDefaultRestrictions(part.restrictions().flags));
+					o[u"restrictedUntil"_q] = static_cast<qint64>(
+						part.restrictions().until);
 					o[u"colorIndex"_q] = static_cast<int>(p->colorIndex());
 					o[u"initials"_q] = PeerInitials(p->name());
 					o[u"hasAvatar"_q] = p->hasUserpic();
@@ -670,13 +1052,19 @@ void CoreBridgeController::UpdateChatAdmin(const std::string &jsonUtf8) {
 	} else if (action == u"set_admin"_q) {
 		const auto userIdRaw = o.value(u"userPeerId"_q).toString().toULongLong();
 		const bool isAdmin = o.value(u"isAdmin"_q).toBool(true);
+		const bool hasRightsMask = o.contains(u"rightsMask"_q);
 		const auto rank = o.value(u"rank"_q).toString().trimmed();
 		auto *target = _session->data().peerLoaded(PeerId(userIdRaw));
 		auto *user = target ? target->asUser() : nullptr;
 		if (!user) return;
 		if (channel) {
 			ChatAdminRights flags;
-			if (isAdmin) {
+			if (hasRightsMask) {
+				if (isAdmin) {
+					flags = DecodeAdminRights(static_cast<int64_t>(
+						o.value(u"rightsMask"_q).toDouble(0)));
+				}
+			} else if (isAdmin) {
 				flags = A::ChangeInfo
 					| A::DeleteMessages
 					| A::BanUsers
@@ -722,15 +1110,66 @@ void CoreBridgeController::UpdateChatAdmin(const std::string &jsonUtf8) {
 				report(false, e.type());
 			}).send();
 		}
+	} else if (action == u"restrict_member"_q && channel) {
+		auto targetIdStr = o.value(u"userPeerId"_q).toString();
+		if (targetIdStr.isEmpty()) targetIdStr = o.value(u"targetPeerId"_q).toString();
+		if (targetIdStr.isEmpty()) targetIdStr = o.value(u"userId"_q).toString();
+		const auto userIdRaw = targetIdStr.toULongLong();
+		auto *target = userIdRaw
+			? _session->data().peerLoaded(PeerId(userIdRaw))
+			: nullptr;
+		if (!target) return;
+		const auto mask = static_cast<int64_t>(
+			o.value(u"rightsMask"_q).toDouble(0));
+		const auto untilDate = static_cast<TimeId>(
+			o.value(u"untilDate"_q).toDouble(0));
+		auto rights = DecodeDefaultRestrictions(mask);
+		if (mask & (1LL << 15)) rights |= R::SendGames;
+		if (mask & (1LL << 16)) rights |= R::SendInline;
+		if (mask & (1LL << 17)) rights |= R::SendReactions;
+		if (mask & (1LL << 18)) rights |= R::ViewMessages;
+		ChatRestrictionsInfo oldRights;
+		if (auto *u = target->asUser(); u && channel->mgInfo) {
+			const auto it = channel->mgInfo->lastRestricted.find(u);
+			if (it != channel->mgInfo->lastRestricted.cend()) {
+				oldRights = it->second.rights;
+			}
+		}
+		Api::ChatParticipants::Restrict(
+			channel,
+			target,
+			oldRights,
+			ChatRestrictionsInfo(rights, untilDate),
+			[report] { report(true); },
+			[report](const QString &err) { report(false, err); });
 	} else if (action == u"create_invite"_q) {
 		Api::CreateInviteLinkArgs args{
 			.peer = peer,
 			.done = [report](Api::InviteLink) { report(true); },
 			.label = o.value(u"label"_q).toString().trimmed(),
+			.expireDate = static_cast<TimeId>(
+				o.value(u"expireDate"_q).toDouble(0)),
 			.usageLimit = o.value(u"usageLimit"_q).toInt(0),
 			.requestApproval = o.value(u"requestApproval"_q).toBool(false),
 		};
 		_session->api().inviteLinks().create(args);
+	} else if (action == u"edit_invite"_q) {
+		const auto link = o.value(u"link"_q).toString();
+		if (link.isEmpty()) return;
+		_session->api().inviteLinks().edit(
+			peer,
+			_session->user(),
+			link,
+			o.value(u"label"_q).toString().trimmed(),
+			static_cast<TimeId>(o.value(u"expireDate"_q).toDouble(0)),
+			o.value(u"usageLimit"_q).toInt(0),
+			o.value(u"requestApproval"_q).toBool(false),
+			[report](Api::InviteLink) { report(true); });
+	} else if (action == u"destroy_revoked_invites"_q) {
+		_session->api().inviteLinks().destroyAllRevoked(
+			peer,
+			_session->user(),
+			[report] { report(true); });
 	} else if (action == u"revoke_invite"_q) {
 		const auto link = o.value(u"link"_q).toString();
 		if (link.isEmpty()) return;
@@ -747,6 +1186,214 @@ void CoreBridgeController::UpdateChatAdmin(const std::string &jsonUtf8) {
 			_session->user(),
 			link,
 			[report] { report(true); });
+	} else if (action == u"upload_photo"_q) {
+		const auto path = o.value(u"path"_q).toString();
+		QImage img(path);
+		if (img.isNull()) {
+			report(false, u"IMAGE_LOAD_FAILED"_q);
+			return;
+		}
+		_session->api().peerPhoto().upload(
+			peer,
+			{ .image = std::move(img) },
+			[this, alive, capturedSession, peerIdRaw, report] {
+				if (!*alive || _session != capturedSession || !_session) return;
+				_avatarViews.erase(peerIdRaw);
+				RequestAvatar(static_cast<int64_t>(peerIdRaw), 128);
+				report(true);
+			});
+	} else if (action == u"clear_photo"_q) {
+		const auto onDone = [this, alive, capturedSession, peerIdRaw, report](
+				const MTPUpdates &r) {
+			if (!*alive || _session != capturedSession || !_session) return;
+			capturedSession->api().applyUpdates(r);
+			_avatarViews.erase(peerIdRaw);
+			RequestAvatar(static_cast<int64_t>(peerIdRaw), 128);
+			report(true);
+		};
+		const auto onFail = [report](const MTP::Error &e) {
+			report(false, e.type());
+		};
+		if (chat) {
+			_session->api().request(MTPmessages_EditChatPhoto(
+				chat->inputChat(),
+				MTP_inputChatPhotoEmpty()
+			)).done(onDone).fail(onFail).send();
+		} else if (channel) {
+			_session->api().request(MTPchannels_EditPhoto(
+				channel->inputChannel(),
+				MTP_inputChatPhotoEmpty()
+			)).done(onDone).fail(onFail).send();
+		}
+	} else if (action == u"update_username"_q && channel) {
+		const auto username = o.value(u"username"_q).toString().trimmed();
+		_session->api().request(MTPchannels_UpdateUsername(
+			channel->inputChannel(),
+			MTP_string(username)
+		)).done([this, alive, capturedSession, channel, username, report](
+				const MTPBool &) {
+			if (!*alive || _session != capturedSession || !_session) return;
+			channel->setName(
+				TextUtilities::SingleLine(channel->name()),
+				username);
+			report(true);
+		}).fail([report](const MTP::Error &e) {
+			report(false, e.type());
+		}).send();
+	} else if (action == u"toggle_forum"_q && channel) {
+		const bool enabled = o.value(u"enabled"_q).toBool(false);
+		const bool tabs = o.value(u"tabs"_q).toBool(false);
+		_session->api().request(MTPchannels_ToggleForum(
+			channel->inputChannel(),
+			MTP_bool(enabled),
+			MTP_bool(enabled && tabs),
+			MTP_bool(false)
+		)).done([this, alive, capturedSession, report](const MTPUpdates &r) {
+			if (!*alive || _session != capturedSession || !_session) return;
+			capturedSession->api().applyUpdates(r);
+			report(true);
+		}).fail([report](const MTP::Error &e) {
+			report(e.type() == u"CHAT_NOT_MODIFIED"_q, e.type());
+		}).send();
+	} else if (action == u"set_history_ttl"_q) {
+		const int period = o.contains(u"period"_q)
+			? o.value(u"period"_q).toInt(0)
+			: (o.contains(u"ttlSeconds"_q)
+				? o.value(u"ttlSeconds"_q).toInt(0)
+				: o.value(u"seconds"_q).toInt(0));
+		_session->api().request(MTPmessages_SetHistoryTTL(
+			peer->input(),
+			MTP_int(period)
+		)).done([this, alive, capturedSession, peer, period, report](
+				const MTPUpdates &r) {
+			if (!*alive || _session != capturedSession || !_session) return;
+			capturedSession->api().applyUpdates(r);
+			peer->setMessagesTTL(period);
+			report(true);
+		}).fail([report](const MTP::Error &e) {
+			report(e.type() == u"CHAT_NOT_MODIFIED"_q, e.type());
+		}).send();
+	} else if (action == u"set_available_reactions"_q) {
+		const auto mode = o.value(u"mode"_q).toString(u"default"_q);
+		const int limit = std::max(0, o.value(u"limit"_q).toInt(0));
+		const bool paidEnabled = o.value(u"paidEnabled"_q).toBool(false);
+		const bool editPaid = peer->isBroadcast();
+		MTPChatReactions updated = MTP_chatReactionsNone();
+		if (mode == u"all"_q) {
+			updated = MTP_chatReactionsAll(
+				MTP_flags(MTPDchatReactionsAll::Flag::f_allow_custom));
+		} else if (mode == u"default"_q) {
+			updated = MTP_chatReactionsAll(
+				MTP_flags(MTPDchatReactionsAll::Flag(0)));
+		} else if (mode == u"some"_q) {
+			QVector<MTPReaction> ids;
+			const auto arr = o.value(u"emojis"_q).toArray();
+			for (const auto &v : arr) {
+				const auto s = v.toString();
+				if (s.startsWith(u"custom:"_q)) {
+					const auto docId = s.mid(7).toULongLong();
+					if (docId) {
+						ids.push_back(Data::ReactionToMTP(
+							Data::ReactionId{ DocumentId(docId) }));
+					}
+				} else if (!s.isEmpty()) {
+					ids.push_back(Data::ReactionToMTP(Data::ReactionId{ s }));
+				}
+			}
+			updated = ids.isEmpty()
+				? MTP_chatReactionsNone()
+				: MTP_chatReactionsSome(MTP_vector<MTPReaction>(ids));
+		}
+		using Flag = MTPmessages_SetChatAvailableReactions::Flag;
+		_session->api().request(MTPmessages_SetChatAvailableReactions(
+			MTP_flags(Flag()
+				| (limit ? Flag::f_reactions_limit : Flag())
+				| (editPaid ? Flag::f_paid_enabled : Flag())),
+			peer->input(),
+			updated,
+			MTP_int(limit),
+			MTP_bool(editPaid && paidEnabled)
+		)).done([this, alive, capturedSession, peer, channel, chat, updated, limit, editPaid, paidEnabled, report](
+				const MTPUpdates &r) {
+			if (!*alive || _session != capturedSession || !_session) return;
+			capturedSession->api().applyUpdates(r);
+			auto parsed = Data::Parse(updated, limit, editPaid && paidEnabled);
+			if (chat) {
+				chat->setAllowedReactions(parsed);
+			} else if (channel) {
+				channel->setAllowedReactions(parsed);
+			}
+			report(true);
+		}).fail([report](const MTP::Error &e) {
+			report(e.type() == u"CHAT_NOT_MODIFIED"_q, e.type());
+		}).send();
+	} else if (action == u"toggle_signatures"_q && channel) {
+		const bool signatures = o.contains(u"signatures"_q)
+			? o.value(u"signatures"_q).toBool(false)
+			: o.value(u"enabled"_q).toBool(false);
+		const bool profiles = o.contains(u"signatureProfiles"_q)
+			? o.value(u"signatureProfiles"_q).toBool(false)
+			: o.value(u"profiles"_q).toBool(false);
+		using Flag = MTPchannels_ToggleSignatures::Flag;
+		_session->api().request(MTPchannels_ToggleSignatures(
+			MTP_flags(Flag()
+				| (signatures ? Flag::f_signatures_enabled : Flag())
+				| ((signatures && profiles) ? Flag::f_profiles_enabled : Flag())),
+			channel->inputChannel()
+		)).done([this, alive, capturedSession, report](const MTPUpdates &r) {
+			if (!*alive || _session != capturedSession || !_session) return;
+			capturedSession->api().applyUpdates(r);
+			report(true);
+		}).fail([report](const MTP::Error &e) {
+			report(e.type() == u"CHAT_NOT_MODIFIED"_q, e.type());
+		}).send();
+	} else if (action == u"toggle_antispam"_q && channel) {
+		const bool enabled = o.value(u"enabled"_q).toBool(false);
+		_session->api().request(MTPchannels_ToggleAntiSpam(
+			channel->inputChannel(),
+			MTP_bool(enabled)
+		)).done([this, alive, capturedSession, report](const MTPUpdates &r) {
+			if (!*alive || _session != capturedSession || !_session) return;
+			capturedSession->api().applyUpdates(r);
+			report(true);
+		}).fail([report](const MTP::Error &e) {
+			report(e.type() == u"CHAT_NOT_MODIFIED"_q, e.type());
+		}).send();
+	} else if (action == u"toggle_participants_hidden"_q && channel) {
+		const bool enabled = o.value(u"enabled"_q).toBool(false);
+		_session->api().request(MTPchannels_ToggleParticipantsHidden(
+			channel->inputChannel(),
+			MTP_bool(enabled)
+		)).done([this, alive, capturedSession, report](const MTPUpdates &r) {
+			if (!*alive || _session != capturedSession || !_session) return;
+			capturedSession->api().applyUpdates(r);
+			report(true);
+		}).fail([report](const MTP::Error &e) {
+			report(e.type() == u"CHAT_NOT_MODIFIED"_q, e.type());
+		}).send();
+	} else if (action == u"set_discussion_group"_q && channel) {
+		const auto groupStr = o.contains(u"groupPeerId"_q)
+			? o.value(u"groupPeerId"_q).toString()
+			: o.value(u"discussionPeerId"_q).toString();
+		const auto groupPeerIdRaw = groupStr.toULongLong();
+		auto *groupPeer = groupPeerIdRaw
+			? _session->data().peerLoaded(PeerId(groupPeerIdRaw))
+			: nullptr;
+		auto *groupChannel = groupPeer ? groupPeer->asChannel() : nullptr;
+		const auto groupInput = groupChannel
+			? groupChannel->inputChannel()
+			: MTP_inputChannelEmpty();
+		_session->api().request(MTPchannels_SetDiscussionGroup(
+			channel->isBroadcast() ? channel->inputChannel() : groupInput,
+			channel->isBroadcast() ? groupInput : channel->inputChannel()
+		)).done([this, alive, capturedSession, channel, groupChannel, report](
+				const MTPBool &) {
+			if (!*alive || _session != capturedSession || !_session) return;
+			channel->setDiscussionLink(groupChannel);
+			report(true);
+		}).fail([report](const MTP::Error &e) {
+			report(false, e.type());
+		}).send();
 	}
 }
 
@@ -1186,6 +1833,66 @@ void CoreBridgeController::EmitPeerStories(PeerId peerId) {
 		o[u"views"_q] = story->views();
 		o[u"reactions"_q] = story->reactions();
 		o[u"sentEmoji"_q] = story->sentReactionId().emoji();
+		o[u"canDelete"_q] = story->canDelete();
+		o[u"inProfile"_q] = story->inProfile();
+		o[u"pinned"_q] = story->pinnedToTop();
+		o[u"forwards"_q] = story->forwards();
+
+		QJsonArray areasArr;
+		const auto makeArea = [](const Data::StoryArea &area, const QString &type) {
+			QJsonObject a;
+			a[u"x"_q] = area.geometry.x();
+			a[u"y"_q] = area.geometry.y();
+			a[u"w"_q] = area.geometry.width();
+			a[u"h"_q] = area.geometry.height();
+			a[u"rotation"_q] = area.rotation;
+			a[u"type"_q] = type;
+			return a;
+		};
+		for (const auto &loc : story->locations()) {
+			auto a = makeArea(loc.area, u"location"_q);
+			a[u"title"_q] = loc.title;
+			if (!loc.address.isEmpty()) {
+				a[u"address"_q] = loc.address;
+			}
+			a[u"lat"_q] = loc.point.lat();
+			a[u"lon"_q] = loc.point.lon();
+			areasArr.append(a);
+		}
+		for (const auto &sr : story->suggestedReactions()) {
+			auto a = makeArea(sr.area, u"reaction"_q);
+			const auto em = sr.reaction.emoji();
+			a[u"emoji"_q] = em;
+			if (sr.reaction.custom()) {
+				a[u"customEmojiDocId"_q] = QString::number(sr.reaction.custom());
+			}
+			a[u"count"_q] = sr.count;
+			areasArr.append(a);
+		}
+		for (const auto &cp : story->channelPosts()) {
+			auto a = makeArea(cp.area, u"channel_post"_q);
+			a[u"peerId"_q] = QString::number(cp.itemId.peer.value);
+			a[u"msgId"_q] = static_cast<qint64>(cp.itemId.msg.bare);
+			if (auto *cpPeer = _session->data().peerLoaded(cp.itemId.peer)) {
+				a[u"title"_q] = cpPeer->name();
+			}
+			areasArr.append(a);
+		}
+		for (const auto &ua : story->urlAreas()) {
+			auto a = makeArea(ua.area, u"url"_q);
+			a[u"url"_q] = ua.url;
+			a[u"title"_q] = ua.url;
+			areasArr.append(a);
+		}
+		for (const auto &wa : story->weatherAreas()) {
+			auto a = makeArea(wa.area, u"weather"_q);
+			const double tempC = wa.millicelsius / 1000.0;
+			a[u"emoji"_q] = wa.emoji;
+			a[u"temperatureC"_q] = tempC;
+			a[u"title"_q] = QString::number(tempC, 'f', 1) + u"°C"_q;
+			areasArr.append(a);
+		}
+		o[u"areas"_q] = areasArr;
 		arr.append(o);
 	}
 	QJsonObject out;
@@ -1379,12 +2086,121 @@ void CoreBridgeController::JoinGroupCall(int64_t peerIdRaw) {
 void CoreBridgeController::BindActiveGroupCall(Calls::GroupCall *call) {
 	_groupCallLifetime.destroy();
 	_groupCallRealLifetime.destroy();
+	_groupCallVideoLifetime.destroy();
+	gGroupCallEmojiHash.clear();
 	if (!call) {
 		QJsonObject off;
 		off[u"active"_q] = false;
 		PostJsonEvent("group_call_state", ToUtf8Json(off));
 		return;
 	}
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+	auto *tracksMap = _groupCallVideoLifetime.make_state<
+		std::map<std::string, GroupCallVideoEntry>>();
+
+	const auto bindVideoTrack = [this, alive, capturedSession, call, tracksMap](
+			const Calls::VideoEndpoint &endpoint,
+			const std::unique_ptr<Calls::GroupCall::VideoTrack> &vt) {
+		if (!endpoint.peer || endpoint.id.empty() || !vt) {
+			return;
+		}
+		const auto trackKey = std::to_string(endpoint.peer->id.value)
+			+ ":" + endpoint.id;
+		const auto channelKey = "frame:gcall:" + trackKey;
+		auto *track = Calls::GroupCall::TrackPointer(vt).get();
+		if (endpoint.peer != call->joinAs()) {
+			call->requestVideoQuality(
+				endpoint,
+				Calls::Group::VideoQuality::Medium);
+		}
+		auto &entry = (*tracksMap)[trackKey];
+		entry.lifetime.destroy();
+		entry.lastEmitMs = 0;
+		track->renderNextFrame() | rpl::on_next([
+				this,
+				alive,
+				capturedSession,
+				call,
+				tracksMap,
+				track,
+				trackKey,
+				channelKey] {
+			if (!*alive
+					|| _session != capturedSession
+					|| Core::App().calls().currentGroupCall() != call) {
+				return;
+			}
+			const auto it = tracksMap->find(trackKey);
+			if (it == tracksMap->end()) {
+				track->markFrameShown();
+				return;
+			}
+			const auto now = crl::now();
+			const auto sz = track->frameSize();
+			if (sz.isEmpty() || (now - it->second.lastEmitMs) < 50) {
+				track->markFrameShown();
+				return;
+			}
+			QSize target = sz;
+			if (target.width() > 480) {
+				target = QSize(
+					480,
+					std::max(1, (sz.height() * 480) / target.width()));
+			}
+			QImage img = track->frame(Webrtc::FrameRequest{
+				.resize = target,
+				.outer = target,
+			});
+			track->markFrameShown();
+			if (!img.isNull()) {
+				it->second.lastEmitMs = now;
+				EmitRgbaFrame(channelKey, std::move(img), 480);
+			}
+		}, entry.lifetime);
+	};
+
+	for (const auto &[endpoint, vt] : call->activeVideoTracks()) {
+		bindVideoTrack(endpoint, vt);
+	}
+	call->videoStreamActiveUpdates() | rpl::on_next([
+			this,
+			alive,
+			capturedSession,
+			call,
+			tracksMap,
+			bindVideoTrack](const Calls::VideoStateToggle &update) {
+		if (!update.endpoint.peer || update.endpoint.id.empty()) {
+			return;
+		}
+		const auto trackKey = std::to_string(update.endpoint.peer->id.value)
+			+ ":" + update.endpoint.id;
+		if (!update.value) {
+			tracksMap->erase(trackKey);
+			EmitGroupCallState();
+			return;
+		}
+		const auto ep = update.endpoint;
+		crl::on_main([this, alive, capturedSession, call, ep, bindVideoTrack] {
+			if (!*alive
+					|| _session != capturedSession
+					|| Core::App().calls().currentGroupCall() != call) {
+				return;
+			}
+			const auto &tracks = call->activeVideoTracks();
+			const auto it = tracks.find(ep);
+			if (it != tracks.end()) {
+				bindVideoTrack(ep, it->second);
+			}
+			EmitGroupCallState();
+		});
+	}, _groupCallVideoLifetime);
+
+	call->emojiHashValue() | rpl::on_next([this](const QByteArray &hash) {
+		gGroupCallEmojiHash = hash;
+		EmitGroupCallState();
+	}, _groupCallVideoLifetime);
+
 	call->errors() | rpl::on_next([this](Calls::Group::Error err) {
 		using E = Calls::Group::Error;
 		QString msg = u"Voice chat error"_q;
@@ -1406,10 +2222,12 @@ void CoreBridgeController::BindActiveGroupCall(Calls::GroupCall *call) {
 	rpl::combine(
 		call->stateValue(),
 		call->mutedValue(),
-		call->isSharingCameraValue()
+		call->isSharingCameraValue(),
+		call->isSharingScreenValue()
 	) | rpl::on_next([this](
 			Calls::GroupCall::State,
 			Calls::MuteState,
+			bool,
 			bool) {
 		EmitGroupCallState();
 	}, _groupCallLifetime);
@@ -1451,8 +2269,38 @@ void CoreBridgeController::EmitGroupCallState() {
 	out[u"state"_q] = GroupCallStateString(call->state());
 	out[u"muteState"_q] = GroupMuteStateString(call->muted());
 	out[u"cameraSharing"_q] = call->isSharingCamera();
+	out[u"screenSharing"_q] = call->isSharingScreen();
+	out[u"noiseSuppression"_q] =
+		Core::App().settings().groupCallNoiseSuppression();
 	out[u"canManage"_q] = call->canManage();
 	out[u"participantsCount"_q] = real ? real->fullCount() : 0;
+
+	QJsonArray fpArr;
+	if (gGroupCallEmojiHash.size() >= 32) {
+		const auto emojis = Calls::ComputeEmojiFingerprint(
+			bytes::make_span(gGroupCallEmojiHash).subspan(0, 32));
+		for (const auto &e : emojis) {
+			if (e) {
+				fpArr.append(e->text());
+			}
+		}
+	}
+	out[u"emojiFingerprint"_q] = fpArr;
+
+	QJsonArray videoArr;
+	for (const auto &[endpoint, vt] : call->activeVideoTracks()) {
+		if (!endpoint.peer || endpoint.id.empty()) {
+			continue;
+		}
+		QJsonObject vo;
+		vo[u"peerId"_q] = QString::number(endpoint.peer->id.value);
+		vo[u"endpoint"_q] = QString::fromStdString(endpoint.id);
+		vo[u"type"_q] = (endpoint.type == Calls::VideoEndpointType::Screen)
+			? u"screen"_q
+			: u"camera"_q;
+		videoArr.append(vo);
+	}
+	out[u"activeVideoEndpoints"_q] = videoArr;
 
 	QJsonArray pArr;
 	if (real) {
@@ -1469,6 +2317,20 @@ void CoreBridgeController::EmitGroupCallState() {
 			po[u"speaking"_q] = part.speaking;
 			po[u"raisedHand"_q] = (part.raisedHandRating != 0);
 			po[u"volume"_q] = part.volume;
+			po[u"canSelfUnmute"_q] = part.canSelfUnmute;
+			po[u"mutedByMe"_q] = part.mutedByMe;
+			po[u"videoJoined"_q] = part.videoJoined;
+			const auto &camEp = part.cameraEndpoint();
+			const auto &scrEp = part.screenEndpoint();
+			const auto &vidEp = !scrEp.empty() ? scrEp : camEp;
+			po[u"videoEndpoint"_q] = QString::fromStdString(vidEp);
+			po[u"role"_q] = part.speaking
+				? u"speaking"_q
+				: (!part.muted
+					? u"speaker"_q
+					: (part.raisedHandRating != 0
+						? u"raised_hand"_q
+						: u"listener"_q));
 			pArr.append(po);
 		}
 	}
@@ -1496,6 +2358,75 @@ void CoreBridgeController::GroupCallAction(const std::string &jsonUtf8) {
 		call->setMutedAndUpdate(M::RaisedHand);
 	} else if (action == u"toggle_camera"_q) {
 		call->toggleVideo(!call->isSharingCamera());
+	} else if (action == u"toggle_screen_share"_q) {
+		if (call->isSharingScreen()) {
+			call->toggleScreenSharing(std::nullopt);
+		} else if (!call->emitShareScreenError()) {
+			QString deviceId = o.value(u"deviceId"_q).toString().trimmed();
+			if (deviceId.isEmpty()) {
+				if (const auto uniq =
+						Core::App().mediaDevices().uniqueDesktopCaptureSource()) {
+					deviceId = *uniq;
+				} else {
+					auto mgr = tgcalls::DesktopCaptureSourceManager(
+						tgcalls::DesktopCaptureType::Screen);
+					const auto sources = mgr.sources();
+					if (!sources.empty()) {
+						deviceId = QString::fromStdString(
+							sources.front().deviceIdKey());
+					}
+				}
+			}
+			if (!deviceId.isEmpty()) {
+				call->toggleScreenSharing(
+					deviceId,
+					o.value(u"withAudio"_q).toBool(false));
+			}
+		}
+	} else if (action == u"set_noise_suppression"_q) {
+		const bool enabled = o.value(u"enabled"_q).toBool(true);
+		Core::App().settings().setGroupCallNoiseSuppression(enabled);
+		call->setNoiseSuppression(enabled);
+		Core::App().saveSettingsDelayed();
+		EmitGroupCallState();
+	} else if (action == u"kick_participant"_q && _session) {
+		const auto pid = o.value(u"peerId"_q).toString().toULongLong();
+		if (auto *p = _session->data().peerLoaded(PeerId(pid))) {
+			if (call->conference()) {
+				if (auto *u = p->asUser()) {
+					call->removeConferenceParticipants({ peerToUser(u->id) });
+				}
+			} else if (auto *chat = call->peer()->asChat()) {
+				_session->api().chatParticipants().kick(chat, p);
+			} else if (auto *channel = call->peer()->asChannel()) {
+				ChatRestrictionsInfo rights;
+				if (auto *u = p->asUser(); u && channel->mgInfo) {
+					const auto it = channel->mgInfo->lastRestricted.find(u);
+					if (it != channel->mgInfo->lastRestricted.cend()) {
+						rights = it->second.rights;
+					}
+				}
+				_session->api().chatParticipants().kick(channel, p, rights);
+			}
+		}
+	} else if (action == u"allow_speak"_q && _session) {
+		const auto pid = o.value(u"peerId"_q).toString().toULongLong();
+		if (auto *p = _session->data().peerLoaded(PeerId(pid))) {
+			call->toggleMute({
+				.peer = p,
+				.mute = false,
+				.locallyOnly = false,
+			});
+		}
+	} else if (action == u"mute_local"_q && _session) {
+		const auto pid = o.value(u"peerId"_q).toString().toULongLong();
+		if (auto *p = _session->data().peerLoaded(PeerId(pid))) {
+			call->toggleMute({
+				.peer = p,
+				.mute = o.value(u"mute"_q).toBool(true),
+				.locallyOnly = true,
+			});
+		}
 	} else if (action == u"hangup"_q) {
 		call->hangup();
 	} else if (action == u"discard"_q) {
@@ -1522,6 +2453,615 @@ void CoreBridgeController::GroupCallAction(const std::string &jsonUtf8) {
 			});
 		}
 	}
+}
+
+// ---------------------------------------------------------------------------
+// 4E. Wave B: Admin Log, Join Requests, Forum Icons, Similar, Stats, WebApp
+// ---------------------------------------------------------------------------
+
+void CoreBridgeController::LoadAdminLog(
+		int64_t peerIdRaw,
+		const std::string &queryUtf8,
+		int32_t filterMask,
+		int64_t maxId) {
+	if (!_session || peerIdRaw == 0) {
+		return;
+	}
+	auto *peer = _session->data().peerLoaded(
+		PeerId(static_cast<uint64>(peerIdRaw)));
+	auto *channel = peer ? peer->asChannel() : nullptr;
+	if (!channel) {
+		QJsonObject out;
+		out[u"peerId"_q] = QString::number(static_cast<qulonglong>(peerIdRaw));
+		out[u"events"_q] = QJsonArray();
+		PostJsonEvent("admin_log", ToUtf8Json(out));
+		return;
+	}
+
+	using EvFlag = MTPDchannelAdminLogEventsFilter::Flag;
+	auto evFlags = MTPDchannelAdminLogEventsFilter::Flags(0);
+	if (filterMask & (1 << 0)) evFlags |= EvFlag::f_join;
+	if (filterMask & (1 << 1)) evFlags |= EvFlag::f_leave;
+	if (filterMask & (1 << 2)) evFlags |= EvFlag::f_invite;
+	if (filterMask & (1 << 3)) evFlags |= EvFlag::f_ban;
+	if (filterMask & (1 << 4)) evFlags |= EvFlag::f_unban;
+	if (filterMask & (1 << 5)) evFlags |= EvFlag::f_kick;
+	if (filterMask & (1 << 6)) evFlags |= EvFlag::f_unkick;
+	if (filterMask & (1 << 7)) evFlags |= EvFlag::f_promote;
+	if (filterMask & (1 << 8)) evFlags |= EvFlag::f_demote;
+	if (filterMask & (1 << 9)) evFlags |= EvFlag::f_info;
+	if (filterMask & (1 << 10)) evFlags |= EvFlag::f_settings;
+	if (filterMask & (1 << 11)) evFlags |= EvFlag::f_pinned;
+	if (filterMask & (1 << 12)) evFlags |= EvFlag::f_edit;
+	if (filterMask & (1 << 13)) evFlags |= EvFlag::f_delete;
+	if (filterMask & (1 << 14)) evFlags |= EvFlag::f_group_call;
+	if (filterMask & (1 << 15)) evFlags |= EvFlag::f_invites;
+	if (filterMask & (1 << 16)) evFlags |= EvFlag::f_send;
+	if (filterMask & (1 << 17)) evFlags |= EvFlag::f_forums;
+	if (filterMask & (1 << 18)) evFlags |= EvFlag::f_sub_extend;
+	if (filterMask & (1 << 19)) evFlags |= EvFlag::f_edit_rank;
+
+	auto flags = MTPchannels_GetAdminLog::Flags(0);
+	if (filterMask != 0) {
+		flags |= MTPchannels_GetAdminLog::Flag::f_events_filter;
+	}
+
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+	_session->api().request(MTPchannels_GetAdminLog(
+		MTP_flags(flags),
+		channel->inputChannel(),
+		MTP_string(QString::fromStdString(queryUtf8)),
+		MTP_channelAdminLogEventsFilter(MTP_flags(evFlags)),
+		MTP_vector<MTPInputUser>(),
+		MTP_long(maxId),
+		MTP_long(0),
+		MTP_int(50)
+	)).done([this, alive, capturedSession, channel, peerIdRaw](
+			const MTPchannels_AdminLogResults &result) {
+		if (!*alive || _session != capturedSession || !_session) return;
+		const auto &res = result.c_channels_adminLogResults();
+		_session->data().processUsers(res.vusers());
+		_session->data().processChats(res.vchats());
+		QJsonArray arr;
+		for (const auto &ev : res.vevents().v) {
+			const auto &d = ev.data();
+			const auto actorId = d.vuser_id().v;
+			auto *actor = _session->data().userLoaded(UserId(actorId));
+			const auto [actionType, summary] = DescribeAdminLogAction(
+				_session,
+				channel,
+				d.vaction());
+			QJsonObject eo;
+			eo[u"id"_q] = QString::number(d.vid().v);
+			eo[u"date"_q] = static_cast<qint64>(d.vdate().v);
+			eo[u"actorPeerId"_q] = QString::number(
+				actor ? actor->id.value : peerFromUser(UserId(actorId)).value);
+			eo[u"actorName"_q] = actor
+				? actor->name()
+				: QString::number(actorId);
+			eo[u"actorInitials"_q] = actor
+				? PeerInitials(actor->name())
+				: u"?"_q;
+			eo[u"actorColorIndex"_q] = actor
+				? static_cast<int>(actor->colorIndex())
+				: 0;
+			eo[u"action"_q] = actionType;
+			eo[u"summary"_q] = summary;
+			arr.append(eo);
+		}
+		QJsonObject out;
+		out[u"peerId"_q] = QString::number(static_cast<qulonglong>(peerIdRaw));
+		out[u"events"_q] = arr;
+		PostJsonEvent("admin_log", ToUtf8Json(out));
+	}).fail([this, alive, capturedSession, peerIdRaw](const MTP::Error &e) {
+		if (!*alive || _session != capturedSession || !_session) return;
+		QJsonObject out;
+		out[u"peerId"_q] = QString::number(static_cast<qulonglong>(peerIdRaw));
+		out[u"events"_q] = QJsonArray();
+		out[u"error"_q] = e.type();
+		PostJsonEvent("admin_log", ToUtf8Json(out));
+	}).send();
+}
+
+void CoreBridgeController::LoadJoinRequests(
+		int64_t peerIdRaw,
+		const std::string &linkUtf8,
+		const std::string &queryUtf8) {
+	if (!_session || peerIdRaw == 0) {
+		return;
+	}
+	auto *peer = _session->data().peerLoaded(
+		PeerId(static_cast<uint64>(peerIdRaw)));
+	if (!peer) {
+		return;
+	}
+	const auto link = QString::fromStdString(linkUtf8);
+	const auto query = QString::fromStdString(queryUtf8).trimmed();
+	using Flag = MTPmessages_GetChatInviteImporters::Flag;
+	MTPmessages_GetChatInviteImporters::Flags flags = Flag::f_requested;
+	if (!link.isEmpty()) flags |= Flag::f_link;
+	if (!query.isEmpty()) flags |= Flag::f_q;
+
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+	_session->api().request(MTPmessages_GetChatInviteImporters(
+		MTP_flags(flags),
+		peer->input(),
+		MTP_string(link),
+		MTP_string(query),
+		MTP_int(0),
+		MTP_inputUserEmpty(),
+		MTP_int(100)
+	)).done([this, alive, capturedSession, peerIdRaw](
+			const MTPmessages_ChatInviteImporters &result) {
+		if (!*alive || _session != capturedSession || !_session) return;
+		result.match([&](const MTPDmessages_chatInviteImporters &data) {
+			_session->data().processUsers(data.vusers());
+			QJsonArray arr;
+			for (const auto &item : data.vimporters().v) {
+				const auto &imp = item.data();
+				const auto uid = imp.vuser_id().v;
+				auto *u = _session->data().userLoaded(UserId(uid));
+				QJsonObject ro;
+				ro[u"userId"_q] = QString::number(uid);
+				ro[u"name"_q] = u ? u->name() : QString::number(uid);
+				ro[u"username"_q] = u ? u->username() : QString();
+				ro[u"bio"_q] = imp.vabout()
+					? qs(*imp.vabout())
+					: QString();
+				ro[u"colorIndex"_q] = u ? static_cast<int>(u->colorIndex()) : 0;
+				ro[u"initials"_q] = u ? PeerInitials(u->name()) : u"?"_q;
+				ro[u"hasAvatar"_q] = u ? u->hasUserpic() : false;
+				ro[u"date"_q] = static_cast<qint64>(imp.vdate().v);
+				arr.append(ro);
+			}
+			QJsonObject out;
+			out[u"peerId"_q] = QString::number(static_cast<qulonglong>(peerIdRaw));
+			out[u"count"_q] = data.vcount().v;
+			out[u"requests"_q] = arr;
+			PostJsonEvent("join_requests", ToUtf8Json(out));
+		});
+	}).fail([this, alive, capturedSession, peerIdRaw](const MTP::Error &e) {
+		if (!*alive || _session != capturedSession || !_session) return;
+		QJsonObject out;
+		out[u"peerId"_q] = QString::number(static_cast<qulonglong>(peerIdRaw));
+		out[u"count"_q] = 0;
+		out[u"requests"_q] = QJsonArray();
+		out[u"error"_q] = e.type();
+		PostJsonEvent("join_requests", ToUtf8Json(out));
+	}).send();
+}
+
+void CoreBridgeController::ProcessJoinRequest(
+		int64_t peerIdRaw,
+		int64_t userIdRaw,
+		const std::string &linkUtf8,
+		bool approve,
+		bool all) {
+	if (!_session || peerIdRaw == 0) {
+		return;
+	}
+	auto *peer = _session->data().peerLoaded(
+		PeerId(static_cast<uint64>(peerIdRaw)));
+	if (!peer) {
+		return;
+	}
+	const auto link = QString::fromStdString(linkUtf8);
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+	const auto finish = [this, alive, capturedSession, peerIdRaw, linkUtf8](
+			bool ok,
+			const QString &err = {}) {
+		if (!*alive || _session != capturedSession || !_session) return;
+		QJsonObject out;
+		out[u"ok"_q] = ok;
+		out[u"action"_q] = u"process_join_request"_q;
+		if (!err.isEmpty()) out[u"error"_q] = err;
+		PostJsonEvent("wave4_action_result", ToUtf8Json(out));
+		if (ok) {
+			LoadJoinRequests(peerIdRaw, linkUtf8, {});
+			LoadChatAdmin(peerIdRaw);
+		}
+	};
+
+	if (all) {
+		using Flag = MTPmessages_HideAllChatJoinRequests::Flag;
+		MTPmessages_HideAllChatJoinRequests::Flags flags;
+		if (approve) flags |= Flag::f_approved;
+		if (!link.isEmpty()) flags |= Flag::f_link;
+		_session->api().request(MTPmessages_HideAllChatJoinRequests(
+			MTP_flags(flags),
+			peer->input(),
+			MTP_string(link)
+		)).done([capturedSession, alive, this, finish](const MTPUpdates &r) {
+			if (!*alive || _session != capturedSession || !_session) return;
+			capturedSession->api().applyUpdates(r);
+			finish(true);
+		}).fail([finish](const MTP::Error &e) {
+			finish(false, e.type());
+		}).send();
+		return;
+	}
+
+	auto *user = userIdRaw
+		? _session->data().userLoaded(UserId(static_cast<uint64>(userIdRaw)))
+		: nullptr;
+	if (!user) {
+		finish(false, u"USER_NOT_FOUND"_q);
+		return;
+	}
+	_session->api().inviteLinks().processRequest(
+		peer,
+		link,
+		user,
+		approve,
+		[finish] { finish(true); },
+		[finish] { finish(false, u"REQUEST_FAILED"_q); });
+}
+
+void CoreBridgeController::LoadForumDefaultIcons() {
+	if (!_session) {
+		return;
+	}
+	auto &icons = _session->data().forumIcons();
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+	const auto emitIcons = [this, alive, capturedSession] {
+		if (!*alive || _session != capturedSession || !_session) return;
+		QJsonArray arr;
+		for (const auto docId : _session->data().forumIcons().list()) {
+			QJsonObject o;
+			o[u"docId"_q] = QString::number(docId);
+			arr.append(o);
+		}
+		QJsonObject out;
+		out[u"icons"_q] = arr;
+		PostJsonEvent("forum_default_icons", ToUtf8Json(out));
+	};
+	_forumIconsLifetime.destroy();
+	icons.requestDefaultIfUnknown();
+	if (icons.list().empty()) {
+		icons.defaultUpdates() | rpl::on_next([emitIcons] {
+			emitIcons();
+		}, _forumIconsLifetime);
+	}
+	emitIcons();
+}
+
+void CoreBridgeController::LoadSimilarChannels(int64_t peerIdRaw) {
+	if (!_session || peerIdRaw == 0) {
+		return;
+	}
+	auto *peer = _session->data().peerLoaded(
+		PeerId(static_cast<uint64>(peerIdRaw)));
+	if (!peer) {
+		return;
+	}
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+	const auto emitSimilar = [this, alive, capturedSession, peer] {
+		if (!*alive || _session != capturedSession || !_session) return;
+		const auto &sim = _session->api().chatParticipants().similar(peer);
+		QJsonArray arr;
+		for (const auto &p : sim.list) {
+			QJsonObject o;
+			o[u"peerId"_q] = QString::number(p->id.value);
+			o[u"title"_q] = p->name();
+			o[u"username"_q] = p->username();
+			o[u"isChannel"_q] = p->isBroadcast();
+			o[u"subscribersCount"_q] = p->asChannel()
+				? p->asChannel()->membersCount()
+				: 0;
+			o[u"isVerified"_q] = p->isVerified();
+			o[u"colorIndex"_q] = static_cast<int>(p->colorIndex());
+			o[u"initials"_q] = PeerInitials(p->name());
+			o[u"hasAvatar"_q] = p->hasUserpic();
+			arr.append(o);
+		}
+		QJsonObject out;
+		out[u"peerId"_q] = QString::number(peer->id.value);
+		out[u"more"_q] = sim.more;
+		out[u"channels"_q] = arr;
+		PostJsonEvent("similar_channels", ToUtf8Json(out));
+	};
+
+	_similarChannelsLifetime.destroy();
+	auto &participants = _session->api().chatParticipants();
+	participants.similarLoaded() | rpl::filter([peer](not_null<PeerData*> p) {
+		return p == peer;
+	}) | rpl::on_next([emitSimilar] {
+		emitSimilar();
+	}, _similarChannelsLifetime);
+	participants.loadSimilarPeers(peer);
+	emitSimilar();
+}
+
+void CoreBridgeController::LoadChannelStats(int64_t peerIdRaw) {
+	if (!_session || peerIdRaw == 0) {
+		return;
+	}
+	auto *peer = _session->data().peerLoaded(
+		PeerId(static_cast<uint64>(peerIdRaw)));
+	auto *channel = peer ? peer->asChannel() : nullptr;
+	if (!channel) {
+		QJsonObject out;
+		out[u"peerId"_q] = QString::number(static_cast<qulonglong>(peerIdRaw));
+		out[u"error"_q] = u"NOT_A_CHANNEL"_q;
+		PostJsonEvent("channel_stats", ToUtf8Json(out));
+		return;
+	}
+	_statsLifetime.destroy();
+	_activeStats = std::make_unique<Api::Statistics>(channel);
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+	_activeStats->request() | rpl::on_error_done(
+		[this, alive, capturedSession, peerIdRaw](const QString &err) {
+			if (!*alive || _session != capturedSession || !_session) return;
+			QJsonObject out;
+			out[u"peerId"_q] = QString::number(static_cast<qulonglong>(peerIdRaw));
+			out[u"error"_q] = err;
+			PostJsonEvent("channel_stats", ToUtf8Json(out));
+		},
+		[this, alive, capturedSession, peerIdRaw, channel] {
+			if (!*alive
+					|| _session != capturedSession
+					|| !_session
+					|| !_activeStats) {
+				return;
+			}
+			QJsonObject out;
+			out[u"peerId"_q] = QString::number(static_cast<qulonglong>(peerIdRaw));
+			out[u"isMegagroup"_q] = channel->isMegagroup();
+			QJsonArray graphs;
+			const auto appendGraph = [&](
+					const QString &id,
+					const QString &title,
+					const Data::StatisticalGraph &g) {
+				if (g.chart.empty() && g.error.isEmpty()) {
+					return;
+				}
+				graphs.append(SerializeStatGraph(g, id, title));
+			};
+			if (channel->isMegagroup()) {
+				const auto &sg = _activeStats->supergroupStats();
+				out[u"periodFrom"_q] = sg.startDate;
+				out[u"periodTo"_q] = sg.endDate;
+				out[u"followersCurrent"_q] = sg.memberCount.value;
+				out[u"followersPrevious"_q] = sg.memberCount.previousValue;
+				out[u"messagesCurrent"_q] = sg.messageCount.value;
+				out[u"messagesPrevious"_q] = sg.messageCount.previousValue;
+				out[u"viewersCurrent"_q] = sg.viewerCount.value;
+				out[u"viewersPrevious"_q] = sg.viewerCount.previousValue;
+				out[u"postersCurrent"_q] = sg.senderCount.value;
+				out[u"postersPrevious"_q] = sg.senderCount.previousValue;
+				appendGraph(u"memberCount"_q, u"Members"_q, sg.memberCountGraph);
+				appendGraph(u"join"_q, u"Growth"_q, sg.joinGraph);
+				appendGraph(
+					u"joinBySource"_q,
+					u"New Members by Source"_q,
+					sg.joinBySourceGraph);
+				appendGraph(u"language"_q, u"Languages"_q, sg.languageGraph);
+				appendGraph(
+					u"messageContent"_q,
+					u"Messages"_q,
+					sg.messageContentGraph);
+				appendGraph(u"action"_q, u"Actions"_q, sg.actionGraph);
+				appendGraph(u"day"_q, u"Top Hours"_q, sg.dayGraph);
+				appendGraph(u"week"_q, u"Top Days of Week"_q, sg.weekGraph);
+			} else {
+				const auto &ch = _activeStats->channelStats();
+				out[u"periodFrom"_q] = ch.startDate;
+				out[u"periodTo"_q] = ch.endDate;
+				out[u"enabledNotificationsPart"_q] =
+					ch.enabledNotificationsPercentage;
+				out[u"enabledNotificationsTotal"_q] = 0.0;
+				out[u"followersCurrent"_q] = ch.memberCount.value;
+				out[u"followersPrevious"_q] = ch.memberCount.previousValue;
+				out[u"viewsPerPostCurrent"_q] = ch.meanViewCount.value;
+				out[u"viewsPerPostPrevious"_q] = ch.meanViewCount.previousValue;
+				out[u"sharesPerPostCurrent"_q] = ch.meanShareCount.value;
+				out[u"sharesPerPostPrevious"_q] = ch.meanShareCount.previousValue;
+				out[u"reactionsPerPostCurrent"_q] = ch.meanReactionCount.value;
+				out[u"reactionsPerPostPrevious"_q] =
+					ch.meanReactionCount.previousValue;
+				appendGraph(u"memberCount"_q, u"Followers"_q, ch.memberCountGraph);
+				appendGraph(u"join"_q, u"Growth"_q, ch.joinGraph);
+				appendGraph(u"mute"_q, u"Notifications"_q, ch.muteGraph);
+				appendGraph(
+					u"viewCountByHour"_q,
+					u"Views by Hour"_q,
+					ch.viewCountByHourGraph);
+				appendGraph(
+					u"viewCountBySource"_q,
+					u"Views by Source"_q,
+					ch.viewCountBySourceGraph);
+				appendGraph(
+					u"joinBySource"_q,
+					u"New Followers by Source"_q,
+					ch.joinBySourceGraph);
+				appendGraph(u"language"_q, u"Languages"_q, ch.languageGraph);
+				appendGraph(
+					u"messageInteraction"_q,
+					u"Interactions"_q,
+					ch.messageInteractionGraph);
+				appendGraph(
+					u"instantViewInteraction"_q,
+					u"Instant View Interactions"_q,
+					ch.instantViewInteractionGraph);
+				appendGraph(
+					u"reactionsByEmotion"_q,
+					u"Reactions"_q,
+					ch.reactionsByEmotionGraph);
+				appendGraph(
+					u"storyInteractions"_q,
+					u"Story Interactions"_q,
+					ch.storyInteractionsGraph);
+				appendGraph(
+					u"storyReactionsByEmotion"_q,
+					u"Story Reactions"_q,
+					ch.storyReactionsByEmotionGraph);
+			}
+			out[u"graphs"_q] = graphs;
+
+			const auto &lists = _activeStats->lists();
+			QJsonArray recentPosts;
+			for (const auto &it : lists.recentMessageInteractions) {
+				const bool isStory = (it.storyId != 0);
+				qint64 postDate = 0;
+				QString preview;
+				if (!isStory && it.messageId) {
+					if (const auto *item = _session->data().message(
+							channel->id,
+							it.messageId)) {
+						postDate = static_cast<qint64>(item->date());
+						preview = item->originalText().text.simplified().left(120);
+						if (preview.isEmpty() && item->media()) {
+							preview = u"[media]"_q;
+						}
+					}
+				} else if (isStory) {
+					if (const auto looked = _session->data().stories().lookup(
+							FullStoryId{ channel->id, it.storyId })) {
+						postDate = static_cast<qint64>((*looked)->date());
+						preview = (*looked)->caption().text.simplified().left(120);
+					}
+				}
+				QJsonObject ro;
+				ro[u"msgId"_q] = isStory
+					? static_cast<qint64>(it.storyId)
+					: static_cast<qint64>(it.messageId.bare);
+				ro[u"isStory"_q] = isStory;
+				ro[u"views"_q] = it.viewsCount;
+				ro[u"forwards"_q] = it.forwardsCount;
+				ro[u"reactions"_q] = it.reactionsCount;
+				ro[u"date"_q] = postDate;
+				ro[u"preview"_q] = preview;
+				recentPosts.append(ro);
+			}
+			out[u"recentPosts"_q] = recentPosts;
+			QJsonArray topPosters;
+			for (const auto &s : lists.topSenders) {
+				auto *u = _session->data().userLoaded(s.userId);
+				QJsonObject so;
+				so[u"peerId"_q] = QString::number(
+					u ? u->id.value : peerFromUser(s.userId).value);
+				so[u"name"_q] = u ? u->name() : QString::number(s.userId.bare);
+				so[u"initials"_q] = u ? PeerInitials(u->name()) : u"?"_q;
+				so[u"colorIndex"_q] = u ? static_cast<int>(u->colorIndex()) : 0;
+				so[u"messagesCount"_q] = s.sentMessageCount;
+				so[u"avgChars"_q] = s.averageCharacterCount;
+				topPosters.append(so);
+			}
+			out[u"topPosters"_q] = topPosters;
+			PostJsonEvent("channel_stats", ToUtf8Json(out));
+		},
+		_statsLifetime);
+}
+
+void CoreBridgeController::SendWebAppData(
+		int64_t botPeerIdRaw,
+		const std::string &buttonTextUtf8,
+		const std::string &dataUtf8) {
+	if (!_session || botPeerIdRaw == 0) {
+		return;
+	}
+	auto *botPeer = _session->data().peerLoaded(
+		PeerId(static_cast<uint64>(botPeerIdRaw)));
+	auto *bot = botPeer ? botPeer->asUser() : nullptr;
+	if (!bot) {
+		return;
+	}
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+	_session->api().request(MTPmessages_SendWebViewData(
+		bot->inputUser(),
+		MTP_long(base::RandomValue<uint64>()),
+		MTP_string(QString::fromStdString(buttonTextUtf8)),
+		MTP_bytes(QByteArray::fromStdString(dataUtf8))
+	)).done([this, alive, capturedSession, botPeerIdRaw](const MTPUpdates &r) {
+		if (!*alive || _session != capturedSession || !_session) return;
+		capturedSession->api().applyUpdates(r);
+		QJsonObject out;
+		out[u"event"_q] = u"web_app_data_sent"_q;
+		out[u"ok"_q] = true;
+		out[u"botPeerId"_q] = QString::number(static_cast<qulonglong>(botPeerIdRaw));
+		PostJsonEvent("webapp_event", ToUtf8Json(out));
+	}).fail([this, alive, capturedSession, botPeerIdRaw](const MTP::Error &e) {
+		if (!*alive || _session != capturedSession || !_session) return;
+		QJsonObject out;
+		out[u"event"_q] = u"web_app_data_sent"_q;
+		out[u"ok"_q] = false;
+		out[u"botPeerId"_q] = QString::number(static_cast<qulonglong>(botPeerIdRaw));
+		out[u"error"_q] = e.type();
+		PostJsonEvent("webapp_event", ToUtf8Json(out));
+	}).send();
+}
+
+void CoreBridgeController::OpenWebAppInvoice(const std::string &slugUtf8) {
+	if (!_session || slugUtf8.empty()) {
+		return;
+	}
+	const auto slug = QString::fromStdString(slugUtf8);
+	const auto invoice = MTP_inputInvoiceSlug(MTP_string(slug));
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+	_session->api().request(MTPpayments_GetPaymentForm(
+		MTP_flags(0),
+		invoice,
+		MTPDataJSON()
+	)).done([this, alive, capturedSession, slug](
+			const MTPpayments_PaymentForm &result) {
+		if (!*alive || _session != capturedSession || !_session) return;
+		QJsonObject out;
+		out[u"event"_q] = u"invoice_form"_q;
+		out[u"ok"_q] = true;
+		out[u"slug"_q] = slug;
+		result.match([&](const MTPDpayments_paymentForm &d) {
+			out[u"isStars"_q] = false;
+			out[u"formId"_q] = QString::number(d.vform_id().v);
+			out[u"botId"_q] = QString::number(d.vbot_id().v);
+			out[u"title"_q] = qs(d.vtitle());
+			out[u"description"_q] = qs(d.vdescription());
+			out[u"url"_q] = qs(d.vurl());
+			const auto &inv = d.vinvoice().data();
+			out[u"currency"_q] = qs(inv.vcurrency());
+			const auto &prices = inv.vprices().v;
+			out[u"amount"_q] = prices.isEmpty()
+				? 0LL
+				: static_cast<qint64>(prices.front().data().vamount().v);
+		}, [&](const MTPDpayments_paymentFormStars &d) {
+			out[u"isStars"_q] = true;
+			out[u"formId"_q] = QString::number(d.vform_id().v);
+			out[u"botId"_q] = QString::number(d.vbot_id().v);
+			out[u"title"_q] = qs(d.vtitle());
+			out[u"description"_q] = qs(d.vdescription());
+			const auto &inv = d.vinvoice().data();
+			out[u"currency"_q] = qs(inv.vcurrency());
+			const auto &prices = inv.vprices().v;
+			out[u"amount"_q] = prices.isEmpty()
+				? 0LL
+				: static_cast<qint64>(prices.front().data().vamount().v);
+		}, [&](const MTPDpayments_paymentFormStarGift &d) {
+			out[u"isStars"_q] = true;
+			out[u"formId"_q] = QString::number(d.vform_id().v);
+			const auto &inv = d.vinvoice().data();
+			out[u"currency"_q] = qs(inv.vcurrency());
+			const auto &prices = inv.vprices().v;
+			out[u"amount"_q] = prices.isEmpty()
+				? 0LL
+				: static_cast<qint64>(prices.front().data().vamount().v);
+		});
+		PostJsonEvent("webapp_event", ToUtf8Json(out));
+	}).fail([this, alive, capturedSession, slug](const MTP::Error &e) {
+		if (!*alive || _session != capturedSession || !_session) return;
+		QJsonObject out;
+		out[u"event"_q] = u"invoice_form"_q;
+		out[u"ok"_q] = false;
+		out[u"slug"_q] = slug;
+		out[u"error"_q] = e.type();
+		PostJsonEvent("webapp_event", ToUtf8Json(out));
+	}).send();
 }
 
 } // namespace FlutterBridge::detail
@@ -1704,6 +3244,77 @@ void DispatchJoinGroupCall(int64_t peerIdRaw) {
 void DispatchGroupCallAction(std::string jsonUtf8) {
 	DispatchOnQtMain([jsonUtf8 = std::move(jsonUtf8)] {
 		if (auto *c = TryController()) c->GroupCallAction(jsonUtf8);
+	});
+}
+
+void DispatchLoadAdminLog(
+		int64_t peerIdRaw,
+		std::string queryUtf8,
+		int32_t filterMask,
+		int64_t maxId) {
+	DispatchOnQtMain([peerIdRaw, queryUtf8 = std::move(queryUtf8), filterMask, maxId] {
+		if (auto *c = TryController()) {
+			c->LoadAdminLog(peerIdRaw, queryUtf8, filterMask, maxId);
+		}
+	});
+}
+
+void DispatchLoadJoinRequests(
+		int64_t peerIdRaw,
+		std::string linkUtf8,
+		std::string queryUtf8) {
+	DispatchOnQtMain([peerIdRaw, linkUtf8 = std::move(linkUtf8), queryUtf8 = std::move(queryUtf8)] {
+		if (auto *c = TryController()) {
+			c->LoadJoinRequests(peerIdRaw, linkUtf8, queryUtf8);
+		}
+	});
+}
+
+void DispatchProcessJoinRequest(
+		int64_t peerIdRaw,
+		int64_t userIdRaw,
+		std::string linkUtf8,
+		bool approve,
+		bool all) {
+	DispatchOnQtMain([peerIdRaw, userIdRaw, linkUtf8 = std::move(linkUtf8), approve, all] {
+		if (auto *c = TryController()) {
+			c->ProcessJoinRequest(peerIdRaw, userIdRaw, linkUtf8, approve, all);
+		}
+	});
+}
+
+void DispatchLoadForumDefaultIcons() {
+	DispatchOnQtMain([] {
+		if (auto *c = TryController()) c->LoadForumDefaultIcons();
+	});
+}
+
+void DispatchLoadSimilarChannels(int64_t peerIdRaw) {
+	DispatchOnQtMain([peerIdRaw] {
+		if (auto *c = TryController()) c->LoadSimilarChannels(peerIdRaw);
+	});
+}
+
+void DispatchLoadChannelStats(int64_t peerIdRaw) {
+	DispatchOnQtMain([peerIdRaw] {
+		if (auto *c = TryController()) c->LoadChannelStats(peerIdRaw);
+	});
+}
+
+void DispatchSendWebAppData(
+		int64_t botPeerIdRaw,
+		std::string buttonTextUtf8,
+		std::string dataUtf8) {
+	DispatchOnQtMain([botPeerIdRaw, buttonTextUtf8 = std::move(buttonTextUtf8), dataUtf8 = std::move(dataUtf8)] {
+		if (auto *c = TryController()) {
+			c->SendWebAppData(botPeerIdRaw, buttonTextUtf8, dataUtf8);
+		}
+	});
+}
+
+void DispatchOpenWebAppInvoice(std::string slugUtf8) {
+	DispatchOnQtMain([slugUtf8 = std::move(slugUtf8)] {
+		if (auto *c = TryController()) c->OpenWebAppInvoice(slugUtf8);
 	});
 }
 

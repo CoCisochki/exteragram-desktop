@@ -491,6 +491,64 @@ TG_BRIDGE_EXPORT void tg_bridge_join_folder_link(const char *slug);
 TG_BRIDGE_EXPORT void tg_bridge_load_saved_sublists(void);
 TG_BRIDGE_EXPORT void tg_bridge_set_archive_and_mute(bool enabled);
 
+// Wave B: Calls video/screen share/history/audio prefs, Stories video/archive/stealth/views/reply/send/actions,
+// Admin Log, Join Requests, Forum Default Icons, Similar Channels, Channel Stats, WebApp Data & Invoice.
+TG_BRIDGE_EXPORT void tg_bridge_load_screen_sources(void);
+TG_BRIDGE_EXPORT void tg_bridge_call_toggle_screen_share(
+	int32_t enabled,
+	const char *source_id);
+TG_BRIDGE_EXPORT void tg_bridge_load_call_history(
+	int32_t offset_id,
+	int32_t limit);
+TG_BRIDGE_EXPORT void tg_bridge_set_call_audio_prefs(
+	int32_t noise_suppression,
+	int32_t audio_ducking);
+TG_BRIDGE_EXPORT void tg_bridge_story_video_control(
+	int64_t peer_id,
+	int32_t story_id,
+	const char *action,
+	int32_t arg_ms);
+TG_BRIDGE_EXPORT void tg_bridge_load_story_archive(
+	int64_t peer_id,
+	int32_t album_id);
+TG_BRIDGE_EXPORT void tg_bridge_activate_story_stealth(void);
+TG_BRIDGE_EXPORT void tg_bridge_load_story_views(
+	int64_t peer_id,
+	int32_t story_id,
+	const char *offset);
+TG_BRIDGE_EXPORT void tg_bridge_reply_story(
+	int64_t peer_id,
+	int32_t story_id,
+	const char *text);
+TG_BRIDGE_EXPORT void tg_bridge_send_story(const char *json_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_story_action(
+	int64_t peer_id,
+	int32_t story_id,
+	const char *action);
+TG_BRIDGE_EXPORT void tg_bridge_load_admin_log(
+	int64_t peer_id,
+	const char *query,
+	int32_t filter_mask,
+	int64_t max_id);
+TG_BRIDGE_EXPORT void tg_bridge_load_join_requests(
+	int64_t peer_id,
+	const char *link,
+	const char *query);
+TG_BRIDGE_EXPORT void tg_bridge_process_join_request(
+	int64_t peer_id,
+	int64_t user_id,
+	const char *link,
+	int32_t approve,
+	int32_t all);
+TG_BRIDGE_EXPORT void tg_bridge_load_forum_default_icons(void);
+TG_BRIDGE_EXPORT void tg_bridge_load_similar_channels(int64_t peer_id);
+TG_BRIDGE_EXPORT void tg_bridge_load_channel_stats(int64_t peer_id);
+TG_BRIDGE_EXPORT void tg_bridge_send_webapp_data(
+	int64_t bot_peer_id,
+	const char *button_text,
+	const char *data);
+TG_BRIDGE_EXPORT void tg_bridge_open_webapp_invoice(const char *slug);
+
 #ifdef __cplusplus
 } // extern "C"
 #endif

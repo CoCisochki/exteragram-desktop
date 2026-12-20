@@ -121,4 +121,143 @@ extension ChatStoreCallsStories on ChatStore {
     bridge.saveDraft(peerId, text,
         replyToMsgId: replyToMsgId, topicRootId: topicRootId);
   }
+
+  void loadScreenSources() => bridge.loadScreenSources();
+
+  void callToggleScreenShare(bool enabled, {String sourceId = ''}) =>
+      bridge.callToggleScreenShare(enabled, sourceId);
+
+  void loadCallHistory({int offsetId = 0, int limit = 40}) {
+    if (offsetId != 0 && _callHistoryLoading) {
+      return;
+    }
+    _callHistoryLoading = true;
+    notifyListeners();
+    bridge.loadCallHistory(offsetId: offsetId, limit: limit);
+  }
+
+  void setCallAudioPrefs({
+    required bool noiseSuppression,
+    required bool audioDucking,
+  }) =>
+      bridge.setCallAudioPrefs(noiseSuppression, audioDucking);
+
+  void storyVideoControl(
+    int peerId,
+    int storyId,
+    String action, {
+    int argMs = 0,
+  }) {
+    if (action.isEmpty) {
+      return;
+    }
+    bridge.storyVideoControl(peerId, storyId, action, argMs: argMs);
+    if (action == 'close' || action == 'stop') {
+      _clearStreamFrame('story');
+      _clearStreamFramesByPrefix('story:');
+      if (_storyVideoState.active) {
+        _storyVideoState = const StoryVideoState.inactive();
+        notifyListeners();
+      }
+    }
+  }
+
+  void loadStoryArchive(int peerId, {int albumId = -1}) {
+    if (peerId != 0) {
+      bridge.loadStoryArchive(peerId, albumId);
+    }
+  }
+
+  void activateStoryStealth() => bridge.activateStoryStealth();
+
+  void loadStoryViews(int peerId, int storyId, {String offset = ''}) {
+    if (peerId != 0 && storyId != 0) {
+      bridge.loadStoryViews(peerId, storyId, offset: offset);
+    }
+  }
+
+  void replyStory(int peerId, int storyId, String text) {
+    final trimmed = text.trim();
+    if (peerId != 0 && storyId != 0 && trimmed.isNotEmpty) {
+      bridge.replyStory(peerId, storyId, trimmed);
+    }
+  }
+
+  void sendStory({
+    required int peerId,
+    required String path,
+    required bool isVideo,
+    String caption = '',
+    String privacy = 'everyone',
+    int period = 86400,
+    bool pinned = false,
+    bool noForwards = false,
+  }) {
+    if (peerId == 0 || path.isEmpty) {
+      return;
+    }
+    storySendResultNotifier.value = null;
+    bridge.sendStory(jsonEncode(<String, dynamic>{
+      'peerId': formatUint64Id(peerId),
+      'path': path,
+      'isVideo': isVideo,
+      'caption': caption,
+      'privacy': privacy,
+      'period': period,
+      'pinned': pinned,
+      'noForwards': noForwards,
+    }));
+  }
+
+  void storyAction(int peerId, int storyId, String action) {
+    if (peerId != 0 && storyId != 0 && action.isNotEmpty) {
+      bridge.storyAction(peerId, storyId, action);
+    }
+  }
+
+  void loadAdminLog(
+    int peerId, {
+    String query = '',
+    int filterMask = 0,
+    int maxId = 0,
+  }) {
+    if (peerId != 0) {
+      bridge.loadAdminLog(
+        peerId,
+        query: query,
+        filterMask: filterMask,
+        maxId: maxId,
+      );
+    }
+  }
+
+  void loadJoinRequests(
+    int peerId, {
+    String link = '',
+    String query = '',
+  }) {
+    if (peerId != 0) {
+      bridge.loadJoinRequests(peerId, link: link, query: query);
+    }
+  }
+
+  void processJoinRequest(
+    int peerId,
+    int userId, {
+    String link = '',
+    required bool approve,
+    bool all = false,
+  }) {
+    if (peerId != 0) {
+      bridge.processJoinRequest(
+        peerId,
+        userId,
+        link: link,
+        approve: approve,
+        all: all,
+      );
+    }
+  }
+
+  void loadForumDefaultIcons() => bridge.loadForumDefaultIcons();
 }

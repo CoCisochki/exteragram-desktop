@@ -546,6 +546,30 @@ void CoreBridgeController::Shutdown() {
 	_pendingStoryMedia.clear();
 	_captureLifetime.destroy();
 	_callLifetime.destroy();
+	_callVideoLifetime.destroy();
+	_groupCallVideoLifetime.destroy();
+	_callInLastFrameMs = 0;
+	_callOutLastFrameMs = 0;
+	_callSignalBars = Calls::Call::kSignalBarStarting;
+	if (_session && _callHistoryReqId) {
+		_session->api().request(base::take(_callHistoryReqId)).cancel();
+	}
+	_callHistoryReqId = 0;
+	_storyArchiveLifetime.destroy();
+	_storyViewerLifetime.destroy();
+	if (_storyViewer) {
+		_storyViewer->stop();
+		_storyViewer.reset();
+	}
+	_storyViewerPeerId = 0;
+	_storyViewerId = 0;
+	_storyViewerDefaultW = 0;
+	_storyViewerDefaultH = 0;
+	_storyViewerLastStateMs = 0;
+	_statsLifetime.destroy();
+	_activeStats.reset();
+	_forumIconsLifetime.destroy();
+	_similarChannelsLifetime.destroy();
 	_storageStatsLifetime.destroy();
 	_langListLifetime.destroy();
 	if (Media::Capture::instance()->started()) {
@@ -703,6 +727,30 @@ void CoreBridgeController::OnSessionChanged(Main::Session *session) {
 	_videoViewerDefaultW = 0;
 	_videoViewerDefaultH = 0;
 	_videoViewerLastStateMs = 0;
+	_storyViewerLifetime.destroy();
+	if (_storyViewer) {
+		_storyViewer->stop();
+		_storyViewer.reset();
+	}
+	_storyViewerPeerId = 0;
+	_storyViewerId = 0;
+	_storyViewerDefaultW = 0;
+	_storyViewerDefaultH = 0;
+	_storyViewerLastStateMs = 0;
+	_storyArchiveLifetime.destroy();
+	_callVideoLifetime.destroy();
+	_groupCallVideoLifetime.destroy();
+	_callInLastFrameMs = 0;
+	_callOutLastFrameMs = 0;
+	_callSignalBars = Calls::Call::kSignalBarStarting;
+	if (_session && _callHistoryReqId) {
+		_session->api().request(base::take(_callHistoryReqId)).cancel();
+	}
+	_callHistoryReqId = 0;
+	_statsLifetime.destroy();
+	_activeStats.reset();
+	_forumIconsLifetime.destroy();
+	_similarChannelsLifetime.destroy();
 	if (_session && _inlineBotReqId) {
 		_session->api().request(base::take(_inlineBotReqId)).cancel();
 	}
@@ -1024,6 +1072,11 @@ void CoreBridgeController::OnSessionChanged(Main::Session *session) {
 		_session->data().notifySettings().exceptionsUpdates(
 		) | rpl::on_next([this](Data::DefaultNotify) {
 			EmitNotificationsState();
+		}, _sessionLifetime);
+
+		_session->data().stories().stealthModeValue(
+		) | rpl::on_next([this](const Data::StealthMode &stealth) {
+			EmitStoryStealthState(stealth);
 		}, _sessionLifetime);
 	}
 

@@ -340,6 +340,22 @@ typedef _ExportFolderLinkDart = void Function(int, Pointer<Utf8>);
 typedef _BoolCallNative = Void Function(Bool);
 typedef _BoolCallDart = void Function(bool);
 
+typedef _Int32PtrUtf8Native = Void Function(Int32, Pointer<Utf8>);
+typedef _Int32PtrUtf8Dart = void Function(int, Pointer<Utf8>);
+
+typedef _StoryVideoControlNative = Void Function(
+    Int64, Int32, Pointer<Utf8>, Int32);
+typedef _StoryVideoControlDart = void Function(int, int, Pointer<Utf8>, int);
+
+typedef _LoadAdminLogNative = Void Function(
+    Int64, Pointer<Utf8>, Int32, Int64);
+typedef _LoadAdminLogDart = void Function(int, Pointer<Utf8>, int, int);
+
+typedef _ProcessJoinRequestNative = Void Function(
+    Int64, Int64, Pointer<Utf8>, Int32, Int32);
+typedef _ProcessJoinRequestDart = void Function(
+    int, int, Pointer<Utf8>, int, int);
+
 class NativeBridge {
   NativeBridge() {
     _bind();
@@ -557,6 +573,25 @@ class NativeBridge {
   _SetSearchDart? _joinFolderLink;
   _VoidCall2Dart? _loadSavedSublists;
   _BoolCallDart? _setArchiveAndMute;
+  _VoidCall2Dart? _loadScreenSources;
+  _Int32PtrUtf8Dart? _callToggleScreenShare;
+  _PairInt32Dart? _loadCallHistory;
+  _PairInt32Dart? _setCallAudioPrefs;
+  _StoryVideoControlDart? _storyVideoControl;
+  _Int64Int32Dart? _loadStoryArchive;
+  _VoidCall2Dart? _activateStoryStealth;
+  _ReactStoryDart? _loadStoryViews;
+  _ReactStoryDart? _replyStory;
+  _SetSearchDart? _sendStory;
+  _ReactStoryDart? _storyAction;
+  _LoadAdminLogDart? _loadAdminLog;
+  _LoadParticipantsDart? _loadJoinRequests;
+  _ProcessJoinRequestDart? _processJoinRequest;
+  _VoidCall2Dart? _loadForumDefaultIcons;
+  _Int64CallDart? _loadSimilarChannels;
+  _Int64CallDart? _loadChannelStats;
+  _LoadParticipantsDart? _sendWebAppData;
+  _SetSearchDart? _openWebAppInvoice;
 
   void _bind() {
     try {
@@ -2355,6 +2390,86 @@ class NativeBridge {
       (n) => lib.lookupFunction<_BoolCallNative, _BoolCallDart>(n),
       'tg_bridge_set_archive_and_mute',
     );
+    _loadScreenSources = tryLookup(
+      (n) => lib.lookupFunction<_VoidCall2Native, _VoidCall2Dart>(n),
+      'tg_bridge_load_screen_sources',
+    );
+    _callToggleScreenShare = tryLookup(
+      (n) => lib.lookupFunction<_Int32PtrUtf8Native, _Int32PtrUtf8Dart>(n),
+      'tg_bridge_call_toggle_screen_share',
+    );
+    _loadCallHistory = tryLookup(
+      (n) => lib.lookupFunction<_PairInt32Native, _PairInt32Dart>(n),
+      'tg_bridge_load_call_history',
+    );
+    _setCallAudioPrefs = tryLookup(
+      (n) => lib.lookupFunction<_PairInt32Native, _PairInt32Dart>(n),
+      'tg_bridge_set_call_audio_prefs',
+    );
+    _storyVideoControl = tryLookup(
+      (n) => lib
+          .lookupFunction<_StoryVideoControlNative, _StoryVideoControlDart>(n),
+      'tg_bridge_story_video_control',
+    );
+    _loadStoryArchive = tryLookup(
+      (n) => lib.lookupFunction<_Int64Int32Native, _Int64Int32Dart>(n),
+      'tg_bridge_load_story_archive',
+    );
+    _activateStoryStealth = tryLookup(
+      (n) => lib.lookupFunction<_VoidCall2Native, _VoidCall2Dart>(n),
+      'tg_bridge_activate_story_stealth',
+    );
+    _loadStoryViews = tryLookup(
+      (n) => lib.lookupFunction<_ReactStoryNative, _ReactStoryDart>(n),
+      'tg_bridge_load_story_views',
+    );
+    _replyStory = tryLookup(
+      (n) => lib.lookupFunction<_ReactStoryNative, _ReactStoryDart>(n),
+      'tg_bridge_reply_story',
+    );
+    _sendStory = tryLookup(
+      (n) => lib.lookupFunction<_SetSearchNative, _SetSearchDart>(n),
+      'tg_bridge_send_story',
+    );
+    _storyAction = tryLookup(
+      (n) => lib.lookupFunction<_ReactStoryNative, _ReactStoryDart>(n),
+      'tg_bridge_story_action',
+    );
+    _loadAdminLog = tryLookup(
+      (n) => lib.lookupFunction<_LoadAdminLogNative, _LoadAdminLogDart>(n),
+      'tg_bridge_load_admin_log',
+    );
+    _loadJoinRequests = tryLookup(
+      (n) =>
+          lib.lookupFunction<_LoadParticipantsNative, _LoadParticipantsDart>(n),
+      'tg_bridge_load_join_requests',
+    );
+    _processJoinRequest = tryLookup(
+      (n) => lib.lookupFunction<_ProcessJoinRequestNative,
+          _ProcessJoinRequestDart>(n),
+      'tg_bridge_process_join_request',
+    );
+    _loadForumDefaultIcons = tryLookup(
+      (n) => lib.lookupFunction<_VoidCall2Native, _VoidCall2Dart>(n),
+      'tg_bridge_load_forum_default_icons',
+    );
+    _loadSimilarChannels = tryLookup(
+      (n) => lib.lookupFunction<_Int64CallNative, _Int64CallDart>(n),
+      'tg_bridge_load_similar_channels',
+    );
+    _loadChannelStats = tryLookup(
+      (n) => lib.lookupFunction<_Int64CallNative, _Int64CallDart>(n),
+      'tg_bridge_load_channel_stats',
+    );
+    _sendWebAppData = tryLookup(
+      (n) =>
+          lib.lookupFunction<_LoadParticipantsNative, _LoadParticipantsDart>(n),
+      'tg_bridge_send_webapp_data',
+    );
+    _openWebAppInvoice = tryLookup(
+      (n) => lib.lookupFunction<_SetSearchNative, _SetSearchDart>(n),
+      'tg_bridge_open_webapp_invoice',
+    );
   }
 
   void loadAvailableReactions(int peerId) {
@@ -2766,6 +2881,216 @@ class NativeBridge {
     if (_connected) {
       _setArchiveAndMute?.call(enabled);
     }
+  }
+
+  void loadScreenSources() {
+    if (_connected) {
+      _loadScreenSources?.call();
+    }
+  }
+
+  void callToggleScreenShare(bool enabled, String sourceId) {
+    final fn = _callToggleScreenShare;
+    if (!_connected || fn == null) {
+      return;
+    }
+    final srcPtr = sourceId.toNativeUtf8();
+    try {
+      fn(enabled ? 1 : 0, srcPtr);
+    } finally {
+      calloc.free(srcPtr);
+    }
+  }
+
+  void loadCallHistory({int offsetId = 0, int limit = 40}) {
+    if (_connected) {
+      _loadCallHistory?.call(offsetId, limit);
+    }
+  }
+
+  void setCallAudioPrefs(bool noiseSuppression, bool audioDucking) {
+    if (_connected) {
+      _setCallAudioPrefs?.call(
+        noiseSuppression ? 1 : 0,
+        audioDucking ? 1 : 0,
+      );
+    }
+  }
+
+  void storyVideoControl(
+    int peerId,
+    int storyId,
+    String action, {
+    int argMs = 0,
+  }) {
+    final fn = _storyVideoControl;
+    if (!_connected || fn == null || action.isEmpty) {
+      return;
+    }
+    final actionPtr = action.toNativeUtf8();
+    try {
+      fn(peerId, storyId, actionPtr, argMs);
+    } finally {
+      calloc.free(actionPtr);
+    }
+  }
+
+  void loadStoryArchive(int peerId, int albumId) {
+    if (_connected && peerId != 0) {
+      _loadStoryArchive?.call(peerId, albumId);
+    }
+  }
+
+  void activateStoryStealth() {
+    if (_connected) {
+      _activateStoryStealth?.call();
+    }
+  }
+
+  void loadStoryViews(int peerId, int storyId, {String offset = ''}) {
+    final fn = _loadStoryViews;
+    if (!_connected || fn == null || peerId == 0 || storyId == 0) {
+      return;
+    }
+    final offsetPtr = offset.toNativeUtf8();
+    try {
+      fn(peerId, storyId, offsetPtr);
+    } finally {
+      calloc.free(offsetPtr);
+    }
+  }
+
+  void replyStory(int peerId, int storyId, String text) {
+    final fn = _replyStory;
+    if (!_connected ||
+        fn == null ||
+        peerId == 0 ||
+        storyId == 0 ||
+        text.isEmpty) {
+      return;
+    }
+    final textPtr = text.toNativeUtf8();
+    try {
+      fn(peerId, storyId, textPtr);
+    } finally {
+      calloc.free(textPtr);
+    }
+  }
+
+  void sendStory(String jsonPayload) => _callStringFn(_sendStory, jsonPayload);
+
+  void storyAction(int peerId, int storyId, String action) {
+    final fn = _storyAction;
+    if (!_connected ||
+        fn == null ||
+        peerId == 0 ||
+        storyId == 0 ||
+        action.isEmpty) {
+      return;
+    }
+    final actionPtr = action.toNativeUtf8();
+    try {
+      fn(peerId, storyId, actionPtr);
+    } finally {
+      calloc.free(actionPtr);
+    }
+  }
+
+  void loadAdminLog(
+    int peerId, {
+    String query = '',
+    int filterMask = 0,
+    int maxId = 0,
+  }) {
+    final fn = _loadAdminLog;
+    if (!_connected || fn == null || peerId == 0) {
+      return;
+    }
+    final queryPtr = query.toNativeUtf8();
+    try {
+      fn(peerId, queryPtr, filterMask, maxId);
+    } finally {
+      calloc.free(queryPtr);
+    }
+  }
+
+  void loadJoinRequests(
+    int peerId, {
+    String link = '',
+    String query = '',
+  }) {
+    final fn = _loadJoinRequests;
+    if (!_connected || fn == null || peerId == 0) {
+      return;
+    }
+    final linkPtr = link.toNativeUtf8();
+    final queryPtr = query.toNativeUtf8();
+    try {
+      fn(peerId, linkPtr, queryPtr);
+    } finally {
+      calloc.free(linkPtr);
+      calloc.free(queryPtr);
+    }
+  }
+
+  void processJoinRequest(
+    int peerId,
+    int userId, {
+    String link = '',
+    required bool approve,
+    bool all = false,
+  }) {
+    final fn = _processJoinRequest;
+    if (!_connected || fn == null || peerId == 0) {
+      return;
+    }
+    final linkPtr = link.toNativeUtf8();
+    try {
+      fn(peerId, userId, linkPtr, approve ? 1 : 0, all ? 1 : 0);
+    } finally {
+      calloc.free(linkPtr);
+    }
+  }
+
+  void loadForumDefaultIcons() {
+    if (_connected) {
+      _loadForumDefaultIcons?.call();
+    }
+  }
+
+  void loadSimilarChannels(int peerId) {
+    if (_connected && peerId != 0) {
+      _loadSimilarChannels?.call(peerId);
+    }
+  }
+
+  void loadChannelStats(int peerId) {
+    if (_connected && peerId != 0) {
+      _loadChannelStats?.call(peerId);
+    }
+  }
+
+  void sendWebAppData(int botPeerId, String buttonText, String data) {
+    final fn = _sendWebAppData;
+    if (!_connected || fn == null || botPeerId == 0) {
+      return;
+    }
+    final btnPtr = buttonText.toNativeUtf8();
+    final dataPtr = data.toNativeUtf8();
+    try {
+      fn(botPeerId, btnPtr, dataPtr);
+    } finally {
+      calloc.free(btnPtr);
+      calloc.free(dataPtr);
+    }
+  }
+
+  void openWebAppInvoice(String slug) {
+    final fn = _openWebAppInvoice;
+    if (!_connected || fn == null || slug.isEmpty) {
+      return;
+    }
+    _callStringFn(fn, slug);
   }
 
   void dispose() {

@@ -204,4 +204,30 @@ extension ChatStoreEcosystem on ChatStore {
     bridge.setArchiveAndMute(enabled);
     notifyListeners();
   }
+
+  void loadSimilarChannels(int peerId) {
+    if (peerId != 0) {
+      bridge.loadSimilarChannels(peerId);
+    }
+  }
+
+  void loadChannelStats(int peerId) {
+    if (peerId != 0) {
+      _channelStats = ChannelStatsData(peerId: peerId, loading: true);
+      notifyListeners();
+      bridge.loadChannelStats(peerId);
+    }
+  }
+
+  void sendWebAppData(int botPeerId, String buttonText, String data) {
+    if (botPeerId != 0) {
+      bridge.sendWebAppData(botPeerId, buttonText, data);
+    }
+  }
+
+  void openWebAppInvoice(String slug) {
+    if (slug.isNotEmpty) {
+      bridge.openWebAppInvoice(slug);
+    }
+  }
 }

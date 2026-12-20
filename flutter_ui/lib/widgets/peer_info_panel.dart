@@ -12,6 +12,7 @@ import '../theme/extera_theme.dart';
 import '../utils/url_launcher.dart';
 import 'animated_custom_emoji.dart';
 import 'boosts_modal.dart';
+import 'channel_stats_modal.dart';
 import 'chat_admin_modal.dart';
 import 'chat_export_modal.dart';
 import 'csd_window_frame.dart';
@@ -37,6 +38,7 @@ enum _MoreMenuAction {
   toggleMute,
   markAsRead,
   manageChat,
+  channelStats,
   voiceChat,
   boosts,
   openApp,
@@ -75,6 +77,8 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
   _CopyTarget? _copiedTarget;
   int _copiedPeerId = 0;
   int _activePeerId = 0;
+  int _requestedAdminPeerId = 0;
+  int _requestedSimilarPeerId = 0;
   bool _wasPanelOpen = false;
   bool _revealSensitive = false;
   Timer? _copyFeedbackTimer;
@@ -285,6 +289,16 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
             selected: false,
             icon: 'settings',
           ),
+        if ((info.peerKind == 'group' || info.peerKind == 'channel') &&
+            store.chatAdmin != null &&
+            store.chatAdmin!.peerId == info.peerId &&
+            store.chatAdmin!.canGetStatistics)
+          const (
+            value: _MoreMenuAction.channelStats,
+            label: 'Statistics',
+            selected: false,
+            icon: 'settings_data',
+          ),
         if (info.peerKind == 'group' || info.peerKind == 'channel')
           const (
             value: _MoreMenuAction.voiceChat,
@@ -359,6 +373,9 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
     switch (action) {
       case _MoreMenuAction.manageChat:
         showChatAdminModal(context, store, info.peerId);
+        break;
+      case _MoreMenuAction.channelStats:
+        ChannelStatsModal.show(context, store, info.peerId);
         break;
       case _MoreMenuAction.voiceChat:
         store.joinGroupCall(info.peerId);
@@ -518,6 +535,8 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
       _wasPanelOpen = false;
       _revealSensitive = false;
       _requestedMediaKeys.clear();
+      _requestedAdminPeerId = 0;
+      _requestedSimilarPeerId = 0;
     } else {
       if (_copiedPeerId != 0 && _copiedPeerId != info.peerId) {
         _copiedTarget = null;
@@ -531,6 +550,8 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
         _mediaTab = _SharedMediaTab.photos;
         _revealSensitive = false;
         _requestedMediaKeys.clear();
+        _requestedAdminPeerId = 0;
+        _requestedSimilarPeerId = 0;
       }
       _wasPanelOpen = true;
       if (peerChanged || panelJustOpened) {
@@ -541,7 +562,44 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
           deferToPostFrame: true,
         );
       }
+      if ((info.peerKind == 'group' || info.peerKind == 'channel') &&
+          _requestedAdminPeerId != info.peerId) {
+        _requestedAdminPeerId = info.peerId;
+        final pid = info.peerId;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted &&
+              widget.store.infoPanelOpen &&
+              widget.store.peerInfo?.peerId == pid) {
+            widget.store.loadChatAdmin(pid);
+          }
+        });
+      }
+      if (info.peerKind == 'channel' && _requestedSimilarPeerId != info.peerId) {
+        _requestedSimilarPeerId = info.peerId;
+        final pid = info.peerId;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted &&
+              widget.store.infoPanelOpen &&
+              widget.store.peerInfo?.peerId == pid) {
+            widget.store.loadSimilarChannels(pid);
+          }
+        });
+      }
     }
+
+    final rawAdmin = store.chatAdmin;
+    final admin =
+        (info != null && rawAdmin != null && rawAdmin.peerId == info.peerId)
+            ? rawAdmin
+            : null;
+    final isGroupOrChannelAdmin = admin != null &&
+        (admin.canEditInfo ||
+            admin.canManageAdmins ||
+            admin.canBanUsers ||
+            admin.canInvite);
+    final similarChannels = info != null && info.peerKind == 'channel'
+        ? store.similarChannelsFor(info.peerId)
+        : const <SimilarChannelItem>[];
 
     final showLineDivider = config.dividerStyle == DividerStyle.line;
     final cardRadius = config.sectionRadius.clamp(12.0, 28.0);
@@ -849,6 +907,129 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
                           dividerIndent: 16.0,
                           children: infoRows,
                         ),
+                        if (admin != null &&
+                            (admin.canEditInfo || admin.historyTtl > 0))
+                          _AutoDeleteTtlCard(
+                            palette: p,
+                            fontFamily: fontFamily,
+                            cardRadius: cardRadius,
+                            historyTtl: admin.historyTtl,
+                            canEdit: admin.canEditInfo,
+                            onChanged: (ttl) {
+                              store.updateChatAdmin(
+                                info.peerId,
+                                'set_history_ttl',
+                                extra: <String, dynamic>{'period': ttl},
+                              );
+                            },
+                          ),
+                        if (admin != null &&
+                            (isGroupOrChannelAdmin || admin.canGetStatistics))
+                          ExteraSectionCard(
+                            palette: p,
+                            margin: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 5,
+                            ),
+                            radius: cardRadius,
+                            showDividers: showLineDivider,
+                            dividerIndent: 16.0,
+                            children: <Widget>[
+                              if (isGroupOrChannelAdmin &&
+                                  (admin.canBanUsers ||
+                                      admin.canManageAdmins ||
+                                      admin.canInvite))
+                                ExteraSettingsRow(
+                                  palette: p,
+                                  fontFamily: fontFamily,
+                                  icon: 'profile',
+                                  title: 'Join Requests',
+                                  subtitle: admin.pendingRequestsCount > 0
+                                      ? '${admin.pendingRequestsCount} pending'
+                                      : 'Review pending requests',
+                                  trailing: admin.pendingRequestsCount > 0
+                                      ? Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                            vertical: 3,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: p.accent,
+                                            borderRadius:
+                                                BorderRadius.circular(999),
+                                          ),
+                                          child: Text(
+                                            '${admin.pendingRequestsCount}',
+                                            style: TextStyle(
+                                              color: p.onAccent,
+                                              fontSize: 11.2,
+                                              fontWeight: FontWeight.w600,
+                                              fontFamily: fontFamily,
+                                            ),
+                                          ),
+                                        )
+                                      : SolarIcon(
+                                          'chevron_right',
+                                          size: 17,
+                                          color: p.iconSecondary,
+                                        ),
+                                  onTap: () => showChatAdminModal(
+                                    context,
+                                    store,
+                                    info.peerId,
+                                    initialTab: 6,
+                                  ),
+                                ),
+                              if (isGroupOrChannelAdmin &&
+                                  (admin.isChannel || admin.isMegagroup))
+                                ExteraSettingsRow(
+                                  palette: p,
+                                  fontFamily: fontFamily,
+                                  icon: 'history',
+                                  title: 'Admin Log',
+                                  subtitle: 'Recent admin actions',
+                                  trailing: SolarIcon(
+                                    'chevron_right',
+                                    size: 17,
+                                    color: p.iconSecondary,
+                                  ),
+                                  onTap: () => showChatAdminModal(
+                                    context,
+                                    store,
+                                    info.peerId,
+                                    initialTab: 7,
+                                  ),
+                                ),
+                              if (admin.canGetStatistics)
+                                ExteraSettingsRow(
+                                  palette: p,
+                                  fontFamily: fontFamily,
+                                  icon: 'settings_data',
+                                  title: 'Channel Statistics',
+                                  subtitle: 'Growth, views & engagement',
+                                  trailing: SolarIcon(
+                                    'chevron_right',
+                                    size: 17,
+                                    color: p.iconSecondary,
+                                  ),
+                                  onTap: () => ChannelStatsModal.show(
+                                    context,
+                                    store,
+                                    info.peerId,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        if (similarChannels.isNotEmpty)
+                          _SimilarChannelsStripCard(
+                            store: store,
+                            palette: p,
+                            fontFamily: fontFamily,
+                            cardRadius: cardRadius,
+                            avatarCorners: config.avatarCorners,
+                            channels: similarChannels,
+                            onTapChannel: (ch) => store.openChat(ch.peerId),
+                          ),
                         ExteraSectionCard(
                           palette: p,
                           margin: const EdgeInsets.symmetric(
@@ -1097,7 +1278,7 @@ class _ProfileHeroHeader extends StatelessWidget {
                         const SizedBox(width: 5),
                         SolarIcon('verified', size: 16, color: p.accent),
                       ],
-                      if (info.emojiStatusDocId > 0) ...<Widget>[
+                      if (info.emojiStatusDocId != 0) ...<Widget>[
                         const SizedBox(width: 5),
                         AnimatedCustomEmoji(
                           store: store,
@@ -2735,6 +2916,294 @@ class _MediaTabPillState extends State<_MediaTabPill> {
               fontFamily: widget.fontFamily,
               fontFamilyFallback: ExteraTypography.fallbackChain,
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AutoDeleteTtlCard extends StatelessWidget {
+  const _AutoDeleteTtlCard({
+    required this.palette,
+    required this.fontFamily,
+    required this.cardRadius,
+    required this.historyTtl,
+    required this.canEdit,
+    required this.onChanged,
+  });
+
+  static const List<({int value, String label})> _ttlOptions =
+      <({int value, String label})>[
+    (value: 0, label: 'Off'),
+    (value: 86400, label: '1d'),
+    (value: 604800, label: '1w'),
+    (value: 2592000, label: '1m'),
+  ];
+
+  final ExteraPalette palette;
+  final String fontFamily;
+  final double cardRadius;
+  final int historyTtl;
+  final bool canEdit;
+  final ValueChanged<int> onChanged;
+
+  String _formatTtl(int sec) {
+    if (sec <= 0) return 'Off';
+    if (sec < 3600) return '${(sec / 60).round()}m';
+    if (sec < 86400) return '${(sec / 3600).round()}h';
+    final days = (sec / 86400).round();
+    if (days == 7) return '1 week';
+    if (days == 30 || days == 31) return '1 month';
+    return '$days ${days == 1 ? 'day' : 'days'}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    final activeVal = _ttlOptions.any((o) => o.value == historyTtl)
+        ? historyTtl
+        : 0;
+    return ExteraSectionCard(
+      palette: p,
+      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+      radius: cardRadius,
+      showDividers: false,
+      padding: const EdgeInsets.fromLTRB(14, 11, 14, 12),
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            SolarIcon('autodelete', size: 17, color: p.accent),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Auto-Delete Messages',
+                style: TextStyle(
+                  color: p.textPrimary,
+                  fontSize: 13.4,
+                  fontWeight: FontWeight.w500,
+                  fontFamily: fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(
+                color: historyTtl > 0 ? p.accentSoft : p.hoverRow,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                _formatTtl(historyTtl),
+                style: TextStyle(
+                  color: historyTtl > 0 ? p.accent : p.textSecondary,
+                  fontSize: 11.2,
+                  fontWeight: FontWeight.w600,
+                  fontFamily: fontFamily,
+                ),
+              ),
+            ),
+          ],
+        ),
+        if (canEdit) ...<Widget>[
+          const SizedBox(height: 10),
+          ExteraPillSelector<int>(
+            palette: p,
+            fontFamily: fontFamily,
+            options: _ttlOptions,
+            value: activeVal,
+            onChanged: onChanged,
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _SimilarChannelsStripCard extends StatelessWidget {
+  const _SimilarChannelsStripCard({
+    required this.store,
+    required this.palette,
+    required this.fontFamily,
+    required this.cardRadius,
+    required this.avatarCorners,
+    required this.channels,
+    required this.onTapChannel,
+  });
+
+  final ChatStore store;
+  final ExteraPalette palette;
+  final String fontFamily;
+  final double cardRadius;
+  final double avatarCorners;
+  final List<SimilarChannelItem> channels;
+  final ValueChanged<SimilarChannelItem> onTapChannel;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    return ExteraSectionCard(
+      palette: p,
+      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+      radius: cardRadius,
+      showDividers: false,
+      padding: const EdgeInsets.fromLTRB(12, 11, 12, 12),
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.only(left: 2, bottom: 9),
+          child: Row(
+            children: <Widget>[
+              SolarIcon('channel', size: 15.5, color: p.accent),
+              const SizedBox(width: 7),
+              Text(
+                'Similar Channels',
+                style: TextStyle(
+                  color: p.textPrimary,
+                  fontSize: 13.4,
+                  fontWeight: FontWeight.w600,
+                  fontFamily: fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+            ],
+          ),
+        ),
+        SizedBox(
+          height: 112,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: channels.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 8),
+            itemBuilder: (context, idx) {
+              final ch = channels[idx];
+              return _SimilarChannelTile(
+                store: store,
+                palette: p,
+                fontFamily: fontFamily,
+                avatarCorners: avatarCorners,
+                channel: ch,
+                onTap: () => onTapChannel(ch),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _SimilarChannelTile extends StatefulWidget {
+  const _SimilarChannelTile({
+    required this.store,
+    required this.palette,
+    required this.fontFamily,
+    required this.avatarCorners,
+    required this.channel,
+    required this.onTap,
+  });
+
+  final ChatStore store;
+  final ExteraPalette palette;
+  final String fontFamily;
+  final double avatarCorners;
+  final SimilarChannelItem channel;
+  final VoidCallback onTap;
+
+  @override
+  State<_SimilarChannelTile> createState() => _SimilarChannelTileState();
+}
+
+class _SimilarChannelTileState extends State<_SimilarChannelTile> {
+  bool _hovered = false;
+
+  String _formatSubs(int count) {
+    if (count <= 0) return '';
+    if (count >= 1000000) {
+      final m = (count / 1000000.0).toStringAsFixed(1);
+      return '${m.endsWith('.0') ? m.substring(0, m.length - 2) : m}M subs';
+    }
+    if (count >= 1000) {
+      final k = (count / 1000.0).toStringAsFixed(1);
+      return '${k.endsWith('.0') ? k.substring(0, k.length - 2) : k}K subs';
+    }
+    return '$count subs';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final ch = widget.channel;
+    final subsText = _formatSubs(ch.subscribersCount);
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          width: 102,
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
+          decoration: BoxDecoration(
+            color: _hovered
+                ? p.hoverRow
+                : (p.isDark
+                    ? Colors.white.withValues(alpha: 0.04)
+                    : Colors.black.withValues(alpha: 0.035)),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: <Widget>[
+              PeerAvatar(
+                size: 40,
+                colorIndex: ch.colorIndex,
+                initials: ch.initials,
+                avatarCorners: widget.avatarCorners,
+                store: widget.store,
+                peerId: ch.peerId,
+                hasAvatar: ch.hasAvatar,
+              ),
+              const SizedBox(height: 7),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: <Widget>[
+                  Flexible(
+                    child: Text(
+                      ch.title.isNotEmpty ? ch.title : 'Channel',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: p.textPrimary,
+                        fontSize: 11.8,
+                        fontWeight: FontWeight.w500,
+                        fontFamily: widget.fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                  ),
+                  if (ch.isVerified) ...<Widget>[
+                    const SizedBox(width: 3),
+                    SolarIcon('verified', size: 12, color: p.accent),
+                  ],
+                ],
+              ),
+              if (subsText.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 2),
+                Text(
+                  subsText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: p.textSecondary,
+                    fontSize: 10.4,
+                    fontFamily: widget.fontFamily,
+                  ),
+                ),
+              ],
+            ],
           ),
         ),
       ),

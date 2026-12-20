@@ -90,6 +90,8 @@ class ChatStore extends ChangeNotifier {
   final ValueNotifier<({String slug, bool ok, String error, int seq})?>
       folderLinkJoinResultNotifier = ValueNotifier<
           ({String slug, bool ok, String error, int seq})?>(null);
+  final ValueNotifier<Map<String, dynamic>?> storySendResultNotifier =
+      ValueNotifier<Map<String, dynamic>?>(null);
 
   final Map<int, ValueNotifier<int>> _avatarNotifiers =
       <int, ValueNotifier<int>>{};
@@ -610,6 +612,56 @@ class ChatStore extends ChangeNotifier {
   bool _archiveAndMute = false;
   bool get archiveAndMute => _archiveAndMute;
 
+  List<ScreenSourceItem> _screenSources = const <ScreenSourceItem>[];
+  List<ScreenSourceItem> get screenSources => _screenSources;
+
+  List<CallHistoryItem> _callHistory = const <CallHistoryItem>[];
+  List<CallHistoryItem> get callHistory => _callHistory;
+
+  bool _callHistoryLoading = false;
+  bool get callHistoryLoading => _callHistoryLoading;
+
+  bool _callHistoryHasMore = false;
+  bool get callHistoryHasMore => _callHistoryHasMore;
+
+  int _callHistoryNextOffsetId = 0;
+  int get callHistoryNextOffsetId => _callHistoryNextOffsetId;
+
+  StoryVideoState _storyVideoState = const StoryVideoState.inactive();
+  StoryVideoState get storyVideoState => _storyVideoState;
+
+  List<StoryItem> _storyArchive = const <StoryItem>[];
+  List<StoryItem> get storyArchive => _storyArchive;
+
+  List<StoryItem> _storySavedProfile = const <StoryItem>[];
+  List<StoryItem> get storySavedProfile => _storySavedProfile;
+
+  StoryStealthState _storyStealthState = const StoryStealthState.inactive();
+  StoryStealthState get storyStealthState => _storyStealthState;
+
+  StoryViewsData? _storyViews;
+  StoryViewsData? get storyViews => _storyViews;
+
+  List<AdminLogEventItem> _adminLogEvents = const <AdminLogEventItem>[];
+  List<AdminLogEventItem> get adminLogEvents => _adminLogEvents;
+
+  List<JoinRequestItem> _joinRequests = const <JoinRequestItem>[];
+  List<JoinRequestItem> get joinRequests => _joinRequests;
+
+  List<int> _forumDefaultIcons = const <int>[];
+  List<int> get forumDefaultIcons => _forumDefaultIcons;
+
+  final Map<int, List<SimilarChannelItem>> _similarChannels =
+      <int, List<SimilarChannelItem>>{};
+  List<SimilarChannelItem> similarChannelsFor(int peerId) =>
+      _similarChannels[peerId] ?? const <SimilarChannelItem>[];
+
+  ChannelStatsData? _channelStats;
+  ChannelStatsData? get channelStats => _channelStats;
+
+  Map<String, dynamic>? _lastWebappEvent;
+  Map<String, dynamic>? get lastWebappEvent => _lastWebappEvent;
+
   AyuStats _ayuStats = const AyuStats.empty();
   AyuStats get ayuStats => _ayuStats;
 
@@ -725,6 +777,25 @@ class ChatStore extends ChangeNotifier {
     SchedulerBinding.instance.addPostFrameCallback((_) {
       image.dispose();
     });
+  }
+
+  void _clearStreamFrame(String key) {
+    _decodingStreamFrames.remove(key);
+    final stale = _streamFrames.remove(key);
+    if (stale != null) {
+      _deferImageDispose(stale);
+      _streamImageNotifiers[key]?.value++;
+    }
+  }
+
+  void _clearStreamFramesByPrefix(String prefix) {
+    final keys = _streamFrames.keys
+        .where((k) => k.startsWith(prefix))
+        .toList(growable: false);
+    for (final k in keys) {
+      _clearStreamFrame(k);
+    }
+    _decodingStreamFrames.removeWhere((k) => k.startsWith(prefix));
   }
 
   void _scheduleConfigSave() {
@@ -1372,6 +1443,12 @@ class ChatStore extends ChangeNotifier {
         break;
       case 'call_state':
         _callState = CallStateInfo.fromJson(event.payload);
+        if (!_callState.active ||
+            _callState.state == 'ended' ||
+            _callState.state == 'discarded') {
+          _clearStreamFrame('call:in');
+          _clearStreamFrame('call:out');
+        }
         _notifyShell();
         break;
       case 'storage_stats':
@@ -1533,6 +1610,9 @@ class ChatStore extends ChangeNotifier {
         break;
       case 'group_call_state':
         _groupCallState = GroupCallStateInfo.fromJson(event.payload);
+        if (!_groupCallState.active || _groupCallState.state == 'ended') {
+          _clearStreamFramesByPrefix('gcall:');
+        }
         _notifyShell();
         break;
       case 'media_devices_state':
@@ -1930,6 +2010,202 @@ class ChatStore extends ChangeNotifier {
         _archiveAndMute = event.payload['archiveAndMute'] as bool? ?? false;
         notifyListeners();
         break;
+      case 'screen_sources':
+        final raw = event.payload['sources'] as List<dynamic>? ??
+            event.payload['items'] as List<dynamic>? ??
+            const [];
+        _screenSources = raw
+            .whereType<Map<String, dynamic>>()
+            .map(ScreenSourceItem.fromJson)
+            .toList(growable: false);
+        notifyListeners();
+        break;
+      case 'call_history':
+        final raw = event.payload['items'] as List<dynamic>? ??
+            event.payload['calls'] as List<dynamic>? ??
+            const [];
+        final parsed = raw
+            .whereType<Map<String, dynamic>>()
+            .map(CallHistoryItem.fromJson)
+            .toList(growable: false);
+        final append = event.payload['append'] as bool? ?? false;
+        if (append && _callHistory.isNotEmpty) {
+          final seen = _callHistory
+              .map((c) => c.msgId)
+              .where((id) => id != 0)
+              .toSet();
+          _callHistory = <CallHistoryItem>[
+            ..._callHistory,
+            ...parsed.where((c) => c.msgId == 0 || !seen.contains(c.msgId)),
+          ];
+        } else {
+          _callHistory = parsed;
+        }
+        _callHistoryLoading = false;
+        _callHistoryHasMore = event.payload['hasMore'] as bool? ?? false;
+        _callHistoryNextOffsetId =
+            (event.payload['nextOffsetId'] as num?)?.toInt() ?? 0;
+        notifyListeners();
+        break;
+      case 'story_video_state':
+        _storyVideoState = StoryVideoState.fromJson(event.payload);
+        if (!_storyVideoState.active || _storyVideoState.stopped) {
+          _clearStreamFrame('story');
+          _clearStreamFramesByPrefix('story:');
+        }
+        notifyListeners();
+        break;
+      case 'story_archive':
+        final rawArchive = event.payload['archive'] as List<dynamic>?;
+        final rawSaved = event.payload['savedProfile'] as List<dynamic>?;
+        if (rawArchive != null || rawSaved != null) {
+          if (rawArchive != null) {
+            _storyArchive = rawArchive
+                .whereType<Map<String, dynamic>>()
+                .map(StoryItem.fromJson)
+                .toList(growable: false);
+          }
+          if (rawSaved != null) {
+            _storySavedProfile = rawSaved
+                .whereType<Map<String, dynamic>>()
+                .map(StoryItem.fromJson)
+                .toList(growable: false);
+          }
+        } else {
+          final albumId = (event.payload['albumId'] as num?)?.toInt() ?? -1;
+          final kind = event.payload['kind'] as String? ?? '';
+          final raw = event.payload['stories'] as List<dynamic>? ??
+              event.payload['items'] as List<dynamic>? ??
+              const [];
+          final parsed = raw
+              .whereType<Map<String, dynamic>>()
+              .map(StoryItem.fromJson)
+              .toList(growable: false);
+          if (kind == 'profile' || kind == 'saved' || albumId >= 0) {
+            _storySavedProfile = parsed;
+          } else {
+            _storyArchive = parsed;
+          }
+        }
+        notifyListeners();
+        break;
+      case 'story_stealth_state':
+        _storyStealthState = StoryStealthState.fromJson(event.payload);
+        notifyListeners();
+        break;
+      case 'story_views':
+        final incoming = StoryViewsData.fromJson(event.payload);
+        final append = event.payload['append'] as bool? ?? false;
+        final prev = _storyViews;
+        if (append &&
+            prev != null &&
+            prev.peerId == incoming.peerId &&
+            prev.storyId == incoming.storyId) {
+          final seen = prev.viewers.map((v) => v.peerId).toSet();
+          _storyViews = StoryViewsData(
+            peerId: incoming.peerId,
+            storyId: incoming.storyId,
+            viewsCount: incoming.viewsCount != 0
+                ? incoming.viewsCount
+                : prev.viewsCount,
+            forwardsCount: incoming.forwardsCount != 0
+                ? incoming.forwardsCount
+                : prev.forwardsCount,
+            reactionsCount: incoming.reactionsCount != 0
+                ? incoming.reactionsCount
+                : prev.reactionsCount,
+            nextOffset: incoming.nextOffset,
+            viewers: <StoryViewerItem>[
+              ...prev.viewers,
+              ...incoming.viewers
+                  .where((v) => v.peerId == 0 || !seen.contains(v.peerId)),
+            ],
+            loading: incoming.loading,
+            error: incoming.error,
+          );
+        } else {
+          _storyViews = incoming;
+        }
+        notifyListeners();
+        break;
+      case 'story_send_result':
+        final copy = Map<String, dynamic>.unmodifiable(event.payload);
+        storySendResultNotifier.value = copy;
+        final ok = event.payload['ok'] as bool? ?? false;
+        final err = event.payload['error'] as String? ?? '';
+        if (ok) {
+          showToast('Story posted');
+        } else if (err.isNotEmpty) {
+          showToast(err);
+        }
+        notifyListeners();
+        break;
+      case 'admin_log':
+        final raw = event.payload['events'] as List<dynamic>? ??
+            event.payload['items'] as List<dynamic>? ??
+            const [];
+        final parsed = raw
+            .whereType<Map<String, dynamic>>()
+            .map(AdminLogEventItem.fromJson)
+            .toList(growable: false);
+        final append = event.payload['append'] as bool? ?? false;
+        if (append && _adminLogEvents.isNotEmpty) {
+          final seen = _adminLogEvents
+              .map((e) => e.id)
+              .where((id) => id != 0)
+              .toSet();
+          _adminLogEvents = <AdminLogEventItem>[
+            ..._adminLogEvents,
+            ...parsed.where((e) => e.id == 0 || !seen.contains(e.id)),
+          ];
+        } else {
+          _adminLogEvents = parsed;
+        }
+        notifyListeners();
+        break;
+      case 'join_requests':
+        final raw = event.payload['requests'] as List<dynamic>? ??
+            event.payload['items'] as List<dynamic>? ??
+            const [];
+        _joinRequests = raw
+            .whereType<Map<String, dynamic>>()
+            .map(JoinRequestItem.fromJson)
+            .toList(growable: false);
+        notifyListeners();
+        break;
+      case 'forum_default_icons':
+        final raw = event.payload['docIds'] as List<dynamic>? ??
+            event.payload['icons'] as List<dynamic>? ??
+            const [];
+        _forumDefaultIcons = raw
+            .map((e) => parseUint64Id(
+                  e is Map ? (e['docId'] ?? e['id']) : e,
+                ))
+            .where((id) => id != 0)
+            .toList(growable: false);
+        notifyListeners();
+        break;
+      case 'similar_channels':
+        final pid = parseUint64Id(event.payload['peerId']);
+        final raw = event.payload['channels'] as List<dynamic>? ??
+            event.payload['items'] as List<dynamic>? ??
+            const [];
+        if (pid != 0) {
+          _similarChannels[pid] = raw
+              .whereType<Map<String, dynamic>>()
+              .map(SimilarChannelItem.fromJson)
+              .toList(growable: false);
+          notifyListeners();
+        }
+        break;
+      case 'channel_stats':
+        _channelStats = ChannelStatsData.fromJson(event.payload);
+        notifyListeners();
+        break;
+      case 'webapp_event':
+        _lastWebappEvent = Map<String, dynamic>.unmodifiable(event.payload);
+        notifyListeners();
+        break;
     }
   }
 
@@ -2037,7 +2313,13 @@ class ChatStore extends ChangeNotifier {
       _storyMediaNotifiers[key]?.value++;
     } else if (event.key.startsWith('frame:')) {
       final key = event.key.substring(6);
-      final isPushStream = key == 'vview' || key.startsWith('vnote:');
+      final isPushStream = key == 'vview' ||
+          key.startsWith('vnote:') ||
+          key == 'call:in' ||
+          key == 'call:out' ||
+          key.startsWith('gcall:') ||
+          key == 'story' ||
+          key.startsWith('story:');
       if ((!isPushStream && (_streamRefCounts[key] ?? 0) <= 0) ||
           _decodingStreamFrames.contains(key) ||
           event.bytes.lengthInBytes <= 8) {
@@ -2150,6 +2432,8 @@ class ChatStore extends ChangeNotifier {
     videoViewerStateNotifier.dispose();
     audioPlayerStateNotifier.dispose();
     exportedFolderLinkNotifier.dispose();
+    folderLinkJoinResultNotifier.dispose();
+    storySendResultNotifier.dispose();
     _config.saveSync();
     _jsonSub?.cancel();
     _mediaSub?.cancel();
