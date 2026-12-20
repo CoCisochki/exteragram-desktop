@@ -721,6 +721,56 @@ public:
 			const std::string &dataUtf8);
 	void OpenWebAppInvoice(const std::string &slugUtf8);
 
+	// Wave C methods.
+	void WalletAction(const std::string &jsonUtf8);
+	void LoadResaleStarGifts(
+			uint64_t giftId,
+			const std::string &sortModeUtf8,
+			bool starsOnly,
+			bool tonOnly,
+			const std::string &offsetUtf8);
+	void BuyResaleStarGift(
+			const std::string &slugUtf8,
+			int64_t toPeerIdRaw,
+			bool payTon,
+			const std::string &messageUtf8,
+			bool showName);
+	void UpdateStarGiftPrice(
+			const std::string &savedIdUtf8,
+			int64_t amount,
+			bool isTon);
+	void LoadStarGiftUpgradePreview(uint64_t giftId);
+	void UpgradeStarGift(
+			const std::string &savedIdUtf8,
+			bool keepOriginalDetails,
+			bool payStars);
+	void TransferStarGift(
+			const std::string &savedIdUtf8,
+			int64_t toPeerIdRaw,
+			bool payStars);
+	void StarGiftAuction(const std::string &jsonUtf8);
+	void StarGiftOffer(const std::string &jsonUtf8);
+	void StarGiftCraft(const std::string &jsonUtf8);
+	void StarGiftCollections(const std::string &jsonUtf8);
+	void WearStarGift(uint64_t collectibleId, const std::string &modeUtf8);
+	void LoadPremiumGiftOptions(int64_t peerIdRaw);
+	void GiftPremiumStars(
+			int64_t userIdRaw,
+			int32_t months,
+			const std::string &messageUtf8);
+	void GiftCodeAction(const std::string &slugUtf8, bool apply);
+	void LoadGiveawayInfo(int64_t peerIdRaw, int64_t msgId);
+	void LoadStarsOptions(int64_t userIdRaw);
+	void LoadStarsRevenue(int64_t peerIdRaw, bool isTon);
+	void WithdrawStarsRevenue(
+			int64_t peerIdRaw,
+			bool isTon,
+			int64_t amount,
+			const std::string &cloudPasswordUtf8);
+	void StarsSubscriptionsAction(const std::string &jsonUtf8);
+	void PaymentAction(const std::string &jsonUtf8);
+	void PaidReactionAction(const std::string &jsonUtf8);
+
 	void EmitStoryStealthState(const Data::StealthMode &stealth);
 	void EmitStoryVideoState(
 			bool force = false,
@@ -910,6 +960,8 @@ private:
 	std::unique_ptr<Api::Statistics> _activeStats;
 	rpl::lifetime _forumIconsLifetime;
 	rpl::lifetime _similarChannelsLifetime;
+	rpl::lifetime _walletPreviewLifetime;
+	rpl::lifetime _giftAuctionLifetime;
 };
 
 CoreBridgeController *TryController();

@@ -1480,4 +1480,156 @@ void tg_bridge_open_webapp_invoice(const char *slug) {
 	FlutterBridge::DispatchOpenWebAppInvoice(std::string(slug ? slug : ""));
 }
 
+void tg_bridge_wallet_action(const char *json_utf8) {
+	FlutterBridge::DispatchWalletAction(
+		std::string(json_utf8 ? json_utf8 : ""));
+}
+
+void tg_bridge_load_resale_star_gifts(
+		uint64_t gift_id,
+		const char *sort_mode,
+		int32_t stars_only,
+		int32_t ton_only,
+		const char *offset) {
+	FlutterBridge::DispatchLoadResaleStarGifts(
+		gift_id,
+		std::string(sort_mode ? sort_mode : ""),
+		stars_only != 0,
+		ton_only != 0,
+		std::string(offset ? offset : ""));
+}
+
+void tg_bridge_buy_resale_star_gift(
+		const char *slug,
+		int64_t to_peer_id,
+		int32_t pay_ton,
+		const char *message,
+		int32_t show_name) {
+	FlutterBridge::DispatchBuyResaleStarGift(
+		std::string(slug ? slug : ""),
+		to_peer_id,
+		pay_ton != 0,
+		std::string(message ? message : ""),
+		show_name != 0);
+}
+
+void tg_bridge_update_star_gift_price(
+		const char *saved_id,
+		int64_t amount,
+		int32_t is_ton) {
+	FlutterBridge::DispatchUpdateStarGiftPrice(
+		std::string(saved_id ? saved_id : ""),
+		amount,
+		is_ton != 0);
+}
+
+void tg_bridge_load_star_gift_upgrade_preview(uint64_t gift_id) {
+	FlutterBridge::DispatchLoadStarGiftUpgradePreview(gift_id);
+}
+
+void tg_bridge_upgrade_star_gift(
+		const char *saved_id,
+		int32_t keep_original_details,
+		int32_t pay_stars) {
+	FlutterBridge::DispatchUpgradeStarGift(
+		std::string(saved_id ? saved_id : ""),
+		keep_original_details != 0,
+		pay_stars != 0);
+}
+
+void tg_bridge_transfer_star_gift(
+		const char *saved_id,
+		int64_t to_peer_id,
+		int32_t pay_stars) {
+	FlutterBridge::DispatchTransferStarGift(
+		std::string(saved_id ? saved_id : ""),
+		to_peer_id,
+		pay_stars != 0);
+}
+
+void tg_bridge_star_gift_auction(const char *json_utf8) {
+	FlutterBridge::DispatchStarGiftAuction(
+		std::string(json_utf8 ? json_utf8 : ""));
+}
+
+void tg_bridge_star_gift_offer(const char *json_utf8) {
+	FlutterBridge::DispatchStarGiftOffer(
+		std::string(json_utf8 ? json_utf8 : ""));
+}
+
+void tg_bridge_star_gift_craft(const char *json_utf8) {
+	FlutterBridge::DispatchStarGiftCraft(
+		std::string(json_utf8 ? json_utf8 : ""));
+}
+
+void tg_bridge_star_gift_collections(const char *json_utf8) {
+	FlutterBridge::DispatchStarGiftCollections(
+		std::string(json_utf8 ? json_utf8 : ""));
+}
+
+void tg_bridge_wear_star_gift(uint64_t collectible_id, const char *mode) {
+	FlutterBridge::DispatchWearStarGift(
+		collectible_id,
+		std::string(mode ? mode : ""));
+}
+
+void tg_bridge_load_premium_gift_options(int64_t peer_id) {
+	FlutterBridge::DispatchLoadPremiumGiftOptions(peer_id);
+}
+
+void tg_bridge_gift_premium_stars(
+		int64_t user_id,
+		int32_t months,
+		const char *message) {
+	FlutterBridge::DispatchGiftPremiumStars(
+		user_id,
+		months,
+		std::string(message ? message : ""));
+}
+
+void tg_bridge_gift_code_action(const char *slug, int32_t apply) {
+	FlutterBridge::DispatchGiftCodeAction(
+		std::string(slug ? slug : ""),
+		apply != 0);
+}
+
+void tg_bridge_load_giveaway_info(int64_t peer_id, int64_t msg_id) {
+	FlutterBridge::DispatchLoadGiveawayInfo(peer_id, msg_id);
+}
+
+void tg_bridge_load_stars_options(int64_t user_id) {
+	FlutterBridge::DispatchLoadStarsOptions(user_id);
+}
+
+void tg_bridge_load_stars_revenue(int64_t peer_id, int32_t is_ton) {
+	FlutterBridge::DispatchLoadStarsRevenue(peer_id, is_ton != 0);
+}
+
+void tg_bridge_withdraw_stars_revenue(
+		int64_t peer_id,
+		int32_t is_ton,
+		int64_t amount,
+		const char *cloud_password) {
+	FlutterBridge::DispatchWithdrawStarsRevenue(
+		peer_id,
+		is_ton != 0,
+		amount,
+		std::string(cloud_password ? cloud_password : ""));
+}
+
+void tg_bridge_stars_subscriptions(const char *json_utf8) {
+	FlutterBridge::DispatchStarsSubscriptionsAction(
+		std::string(json_utf8 ? json_utf8 : ""));
+}
+
+void tg_bridge_payment_action(const char *json_utf8) {
+	FlutterBridge::DispatchPaymentAction(
+		std::string(json_utf8 ? json_utf8 : ""));
+}
+
+void tg_bridge_paid_reaction_action(const char *json_utf8) {
+	FlutterBridge::DispatchPaidReactionAction(
+		std::string(json_utf8 ? json_utf8 : ""));
+}
+
 } // extern "C"

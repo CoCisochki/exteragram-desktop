@@ -230,4 +230,177 @@ extension ChatStoreEcosystem on ChatStore {
       bridge.openWebAppInvoice(slug);
     }
   }
+
+  void walletAction(Map<String, dynamic> payload) {
+    bridge.walletAction(jsonEncode(payload));
+  }
+
+  void loadResaleStarGifts(
+    int giftId, {
+    String sortMode = 'price',
+    bool starsOnly = false,
+    bool tonOnly = false,
+    String offset = '',
+  }) {
+    if (giftId == 0) {
+      return;
+    }
+    _resaleAppendNext = offset.isNotEmpty;
+    bridge.loadResaleStarGifts(
+      giftId,
+      sortMode,
+      starsOnly: starsOnly,
+      tonOnly: tonOnly,
+      offset: offset,
+    );
+  }
+
+  void buyResaleStarGift(
+    String slug, {
+    int toPeerId = 0,
+    bool payTon = false,
+    String message = '',
+    bool showName = true,
+  }) {
+    if (slug.isEmpty) {
+      return;
+    }
+    bridge.buyResaleStarGift(
+      slug,
+      toPeerId: toPeerId,
+      payTon: payTon,
+      message: message,
+      showName: showName,
+    );
+  }
+
+  void updateStarGiftPrice(
+    String savedId,
+    int amount, {
+    bool isTon = false,
+  }) {
+    if (savedId.isEmpty) {
+      return;
+    }
+    bridge.updateStarGiftPrice(savedId, amount, isTon: isTon);
+  }
+
+  void loadStarGiftUpgradePreview(int giftId) {
+    if (giftId != 0) {
+      bridge.loadStarGiftUpgradePreview(giftId);
+    }
+  }
+
+  void upgradeStarGift(
+    String savedId, {
+    bool keepOriginalDetails = true,
+    bool payStars = true,
+  }) {
+    if (savedId.isEmpty) {
+      return;
+    }
+    bridge.upgradeStarGift(
+      savedId,
+      keepOriginalDetails: keepOriginalDetails,
+      payStars: payStars,
+    );
+  }
+
+  void transferStarGift(
+    String savedId,
+    int toPeerId, {
+    bool payStars = true,
+  }) {
+    if (savedId.isEmpty || toPeerId == 0) {
+      return;
+    }
+    bridge.transferStarGift(savedId, toPeerId, payStars: payStars);
+  }
+
+  void starGiftAuctionAction(Map<String, dynamic> payload) {
+    bridge.starGiftAuction(jsonEncode(payload));
+  }
+
+  void starGiftOfferAction(Map<String, dynamic> payload) {
+    bridge.starGiftOffer(jsonEncode(payload));
+  }
+
+  void starGiftCraftAction(Map<String, dynamic> payload) {
+    bridge.starGiftCraft(jsonEncode(payload));
+  }
+
+  void starGiftCollectionsAction(Map<String, dynamic> payload) {
+    bridge.starGiftCollections(jsonEncode(payload));
+  }
+
+  void wearStarGift(int collectibleId, String mode) {
+    bridge.wearStarGift(collectibleId, mode);
+  }
+
+  void loadPremiumGiftOptions({int peerId = 0}) {
+    bridge.loadPremiumGiftOptions(peerId: peerId);
+  }
+
+  void giftPremiumStars(
+    int userId,
+    int months, {
+    String message = '',
+  }) {
+    if (userId == 0 || months <= 0) {
+      return;
+    }
+    bridge.giftPremiumStars(userId, months, message: message);
+  }
+
+  void giftCodeAction(String slug, {bool apply = false}) {
+    if (slug.isEmpty) {
+      return;
+    }
+    bridge.giftCodeAction(slug, apply: apply);
+  }
+
+  void loadGiveawayInfo(int peerId, int msgId) {
+    if (peerId != 0 && msgId != 0) {
+      bridge.loadGiveawayInfo(peerId, msgId);
+    }
+  }
+
+  void loadStarsOptions({int userId = 0}) {
+    bridge.loadStarsOptions(userId: userId);
+  }
+
+  void loadStarsRevenue(int peerId, {bool isTon = false}) {
+    if (peerId != 0) {
+      bridge.loadStarsRevenue(peerId, isTon: isTon);
+    }
+  }
+
+  void withdrawStarsRevenue(
+    int peerId, {
+    bool isTon = false,
+    int amount = 0,
+    String cloudPassword = '',
+  }) {
+    if (peerId == 0) {
+      return;
+    }
+    bridge.withdrawStarsRevenue(
+      peerId,
+      isTon: isTon,
+      amount: amount,
+      cloudPassword: cloudPassword,
+    );
+  }
+
+  void starsSubscriptionsAction(Map<String, dynamic> payload) {
+    bridge.starsSubscriptions(jsonEncode(payload));
+  }
+
+  void paymentAction(Map<String, dynamic> payload) {
+    bridge.paymentAction(jsonEncode(payload));
+  }
+
+  void paidReactionAction(Map<String, dynamic> payload) {
+    bridge.paidReactionAction(jsonEncode(payload));
+  }
 }

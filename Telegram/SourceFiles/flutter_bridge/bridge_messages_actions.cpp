@@ -1,8 +1,11 @@
 #include "flutter_bridge/bridge_controller.h"
 
+#include "api/api_statistics_data_deserialize.h"
 #include "chat_helpers/stickers_dice_pack.h"
 #include "chat_helpers/stickers_gift_box_pack.h"
 #include "data/data_message_reactions.h"
+#include "data/data_statistics.h"
+#include "data/data_statistics_chart.h"
 #include "data/data_todo_list.h"
 
 namespace FlutterBridge::detail {
@@ -1077,10 +1080,11 @@ QJsonObject CoreBridgeController::SerializeMessage(
 	// Reactions
 	QJsonArray reactArr;
 	for (const auto &reaction : item->reactions()) {
+		if (reaction.id.paid()) {
+			continue;
+		}
 		QJsonObject rObj;
-		rObj[u"emoji"_q] = reaction.id.paid()
-			? u"*"_q
-			: reaction.id.emoji();
+		rObj[u"emoji"_q] = reaction.id.emoji();
 		rObj[u"customId"_q] = QString::number(reaction.id.custom());
 		rObj[u"count"_q] = reaction.count;
 		rObj[u"chosen"_q] = reaction.my;
@@ -1121,6 +1125,26 @@ QJsonObject CoreBridgeController::SerializeMessage(
 	int callDuration = 0;
 	bool callIsVideo = false;
 	QString callReason;
+	QString invoiceTitle;
+	QString invoiceDescription;
+	QString invoiceCurrency;
+	qint64 invoiceTotalAmount = 0;
+	QString invoiceReceiptMsgId = u"0"_q;
+	QString invoiceStartParam;
+	bool invoiceIsTest = false;
+	bool isGiveaway = false;
+	int giveawayMonths = 0;
+	qint64 giveawayStars = 0;
+	int giveawayQuantity = 0;
+	qint64 giveawayUntilDate = 0;
+	int giveawayWinnersCount = 0;
+	bool giveawayIsResults = false;
+	QString giveawayPrizeDescription;
+	QString giftOfferSlug;
+	qint64 giftOfferPrice = 0;
+	bool giftOfferIsTon = false;
+	bool giftOfferAccepted = false;
+	bool giftOfferDeclined = false;
 
 	QString fwdFromName;
 	QString fwdFromPeerId = u"0"_q;
@@ -1278,6 +1302,55 @@ QJsonObject CoreBridgeController::SerializeMessage(
 			mObj[u"todoList"_q] = tObj;
 			if (mediaLabel.isEmpty()) {
 				mediaLabel = tl->title.text;
+			}
+		}
+		if (const auto *inv = media->invoice()) {
+			invoiceTitle = inv->title;
+			invoiceDescription = inv->description.text;
+			invoiceCurrency = inv->currency;
+			invoiceTotalAmount = static_cast<qint64>(inv->amount);
+			invoiceReceiptMsgId = QString::number(inv->receiptMsgId.bare);
+			invoiceIsTest = inv->isTest;
+			if (!inv->isPaidMedia) {
+				if (mediaType == u"none"_q) {
+					mediaType = u"invoice"_q;
+				}
+				if (mediaLabel.isEmpty()) {
+					mediaLabel = inv->title.isEmpty()
+						? u"Invoice"_q
+						: inv->title;
+				}
+			}
+		}
+		if (const auto *gs = media->giveawayStart()) {
+			isGiveaway = true;
+			giveawayMonths = gs->months;
+			giveawayStars = static_cast<qint64>(gs->credits);
+			giveawayQuantity = gs->quantity;
+			giveawayUntilDate = static_cast<qint64>(gs->untilDate);
+			giveawayWinnersCount = gs->quantity;
+			giveawayIsResults = false;
+			giveawayPrizeDescription = gs->additionalPrize;
+			if (mediaType == u"none"_q) {
+				mediaType = u"giveaway"_q;
+			}
+			if (mediaLabel.isEmpty()) {
+				mediaLabel = u"Giveaway"_q;
+			}
+		} else if (const auto *gr = media->giveawayResults()) {
+			isGiveaway = true;
+			giveawayMonths = gr->months;
+			giveawayStars = static_cast<qint64>(gr->credits);
+			giveawayQuantity = gr->winnersCount;
+			giveawayUntilDate = static_cast<qint64>(gr->untilDate);
+			giveawayWinnersCount = gr->winnersCount;
+			giveawayIsResults = true;
+			giveawayPrizeDescription = gr->additionalPrize;
+			if (mediaType == u"none"_q) {
+				mediaType = u"giveaway_results"_q;
+			}
+			if (mediaLabel.isEmpty()) {
+				mediaLabel = u"Giveaway results"_q;
 			}
 		}
 		if (const auto *inv = media->invoice(); inv && inv->isPaidMedia) {
@@ -1582,6 +1655,77 @@ QJsonObject CoreBridgeController::SerializeMessage(
 			}
 			mObj[u"gift"_q] = gObj;
 		}
+	}
+	if (const auto *suggestion = item->Get<HistoryMessageSuggestion>()) {
+		giftOfferSlug = suggestion->gift
+			? suggestion->gift->slug
+			: QString();
+		giftOfferIsTon = suggestion->price.ton();
+		giftOfferPrice = giftOfferIsTon
+			? static_cast<qint64>(
+				suggestion->price.whole() * 1'000'000'000LL
+				+ suggestion->price.nano())
+			: static_cast<qint64>(suggestion->price.whole());
+		giftOfferAccepted = suggestion->accepted;
+		giftOfferDeclined = suggestion->rejected;
+	} else if (const auto *onchain = item->Get<HistoryServiceGiftOnchainOffer>()) {
+		giftOfferSlug = onchain->gift
+			? onchain->gift->slug
+			: QString();
+		giftOfferPrice = static_cast<qint64>(onchain->amount);
+		giftOfferIsTon = true;
+		giftOfferAccepted = onchain->accepted;
+		giftOfferDeclined = onchain->declined;
+	}
+	mObj[u"invoiceTitle"_q] = invoiceTitle;
+	mObj[u"invoiceDescription"_q] = invoiceDescription;
+	mObj[u"invoiceCurrency"_q] = invoiceCurrency;
+	mObj[u"invoiceTotalAmount"_q] = invoiceTotalAmount;
+	mObj[u"invoiceReceiptMsgId"_q] = invoiceReceiptMsgId;
+	mObj[u"invoiceStartParam"_q] = invoiceStartParam;
+	mObj[u"invoiceIsTest"_q] = invoiceIsTest;
+	mObj[u"isGiveaway"_q] = isGiveaway;
+	mObj[u"giveawayMonths"_q] = giveawayMonths;
+	mObj[u"giveawayStars"_q] = giveawayStars;
+	mObj[u"giveawayQuantity"_q] = giveawayQuantity;
+	mObj[u"giveawayUntilDate"_q] = giveawayUntilDate;
+	mObj[u"giveawayWinnersCount"_q] = giveawayWinnersCount;
+	mObj[u"giveawayIsResults"_q] = giveawayIsResults;
+	mObj[u"giveawayPrizeDescription"_q] = giveawayPrizeDescription;
+	mObj[u"giftOfferSlug"_q] = giftOfferSlug;
+	mObj[u"giftOfferPrice"_q] = giftOfferPrice;
+	mObj[u"giftOfferIsTon"_q] = giftOfferIsTon;
+	mObj[u"giftOfferAccepted"_q] = giftOfferAccepted;
+	mObj[u"giftOfferDeclined"_q] = giftOfferDeclined;
+	{
+		int paidReactionsCount = 0;
+		for (const auto &reaction : item->reactionsWithLocal()) {
+			if (reaction.id.paid()) {
+				paidReactionsCount = reaction.count;
+				break;
+			}
+		}
+		int myPaidReactions = 0;
+		QJsonArray topPaidArr;
+		for (const auto &tp : item->topPaidReactionsWithLocal()) {
+			if (tp.my) {
+				myPaidReactions = static_cast<int>(tp.count);
+			}
+			QJsonObject tpObj;
+			const bool anon = (tp.peer == nullptr);
+			tpObj[u"peerId"_q] = tp.peer
+				? QString::number(tp.peer->id.value)
+				: u"0"_q;
+			tpObj[u"name"_q] = tp.peer ? tp.peer->name() : u"Anonymous"_q;
+			tpObj[u"count"_q] = static_cast<int>(tp.count);
+			tpObj[u"anonymous"_q] = anon;
+			topPaidArr.append(tpObj);
+		}
+		mObj[u"paidReactionsCount"_q] = paidReactionsCount;
+		mObj[u"myPaidReactions"_q] = myPaidReactions;
+		mObj[u"paidReactionsAnonymous"_q] =
+			(item->reactionsLocalShownPeer() == PeerId());
+		mObj[u"topPaidReactors"_q] = topPaidArr;
 	}
 	mObj[u"contactName"_q] = contactName;
 	mObj[u"contactPhone"_q] = contactPhone;
@@ -2366,6 +2510,1377 @@ void CoreBridgeController::TranslateChat(
 	}).send();
 }
 
+namespace {
+
+void EmitEconomyActionResult(
+		const QString &action,
+		bool ok,
+		const QString &error = QString(),
+		const QJsonObject &extra = QJsonObject()) {
+	QJsonObject out = extra;
+	out[u"action"_q] = action;
+	out[u"ok"_q] = ok;
+	out[u"error"_q] = error;
+	PostJsonEvent("economy_action_result", ToUtf8Json(out));
+}
+
+uint64_t ParseJsonU64(const QJsonObject &obj, const QString &key) {
+	const auto val = obj.value(key);
+	if (val.isString()) {
+		bool ok = false;
+		const auto parsed = val.toString().toULongLong(&ok);
+		return ok ? static_cast<uint64_t>(parsed) : 0ULL;
+	}
+	if (val.isDouble()) {
+		const auto v = val.toInteger(0);
+		return (v > 0) ? static_cast<uint64_t>(v) : 0ULL;
+	}
+	return 0ULL;
+}
+
+int64_t ParseJsonI64(const QJsonObject &obj, const QString &key) {
+	const auto val = obj.value(key);
+	if (val.isString()) {
+		bool ok = false;
+		const auto parsed = val.toString().toLongLong(&ok);
+		return ok ? static_cast<int64_t>(parsed) : 0LL;
+	}
+	if (val.isDouble()) {
+		return static_cast<int64_t>(val.toInteger(0));
+	}
+	return 0LL;
+}
+
+UserData *ResolveUserForBridge(
+		not_null<Main::Session*> session,
+		int64_t userIdRaw) {
+	if (userIdRaw == 0) {
+		return nullptr;
+	}
+	const auto raw = static_cast<uint64>(userIdRaw);
+	if (auto *u = session->data().userLoaded(UserId(raw))) {
+		return u;
+	}
+	if (auto *p = session->data().peerLoaded(PeerId(raw))) {
+		return p->asUser();
+	}
+	return nullptr;
+}
+
+PeerData *ResolvePeerForBridge(
+		not_null<Main::Session*> session,
+		uint64_t peerIdRaw) {
+	if (peerIdRaw == 0) {
+		return nullptr;
+	}
+	if (auto *p = session->data().peerLoaded(PeerId(peerIdRaw))) {
+		return p;
+	}
+	if (auto *u = session->data().userLoaded(UserId(peerIdRaw))) {
+		return u;
+	}
+	return nullptr;
+}
+
+QString RevenueLineHexColor(const Data::StatisticalChart::Line &line) {
+	if (line.color.isValid()) {
+		return line.color.name(QColor::HexRgb);
+	}
+	if (line.colorKey == u"BLUE"_q) return u"#4CA4F5"_q;
+	if (line.colorKey == u"GREEN"_q) return u"#66C97E"_q;
+	if (line.colorKey == u"RED"_q) return u"#E06C75"_q;
+	if (line.colorKey == u"GOLDEN"_q) return u"#E5C07B"_q;
+	if (line.colorKey == u"LIGHTBLUE"_q) return u"#56B6C2"_q;
+	if (line.colorKey == u"LIGHTGREEN"_q) return u"#98C379"_q;
+	if (line.colorKey == u"ORANGE"_q) return u"#F0934D"_q;
+	if (line.colorKey == u"INDIGO"_q) return u"#6C7BFF"_q;
+	if (line.colorKey == u"PURPLE"_q) return u"#B388EB"_q;
+	if (line.colorKey == u"CYAN"_q) return u"#4ECDC4"_q;
+	return QString();
+}
+
+QJsonObject SerializeRevenueGraph(
+		const Data::StatisticalGraph &g,
+		const QString &id,
+		const QString &title) {
+	QJsonObject o;
+	o[u"id"_q] = id;
+	o[u"title"_q] = title;
+	o[u"type"_q] = u"line"_q;
+	o[u"isPercentage"_q] = g.chart.hasPercentages;
+	o[u"isStacked"_q] = false;
+	o[u"hasZoom"_q] = !g.zoomToken.isEmpty();
+	if (!g.error.isEmpty()) {
+		o[u"error"_q] = g.error;
+	}
+	if (!g.zoomToken.isEmpty()) {
+		o[u"token"_q] = g.zoomToken;
+	}
+	QJsonArray xArr;
+	for (const auto xVal : g.chart.x) {
+		xArr.append(static_cast<qint64>(xVal));
+	}
+	o[u"xTimestamps"_q] = xArr;
+	QJsonArray seriesArr;
+	for (const auto &line : g.chart.lines) {
+		QJsonObject so;
+		so[u"id"_q] = line.idString;
+		so[u"name"_q] = line.name;
+		const auto colorHex = RevenueLineHexColor(line);
+		if (!colorHex.isEmpty()) {
+			so[u"color"_q] = colorHex;
+		}
+		QJsonArray valArr;
+		for (const auto yVal : line.y) {
+			valArr.append(static_cast<double>(yVal));
+		}
+		so[u"values"_q] = valArr;
+		seriesArr.append(so);
+	}
+	o[u"series"_q] = seriesArr;
+	return o;
+}
+
+qint64 StarsAmountToInt64(const MTPStarsAmount &tl) {
+	return tl.match([](const MTPDstarsAmount &d) -> qint64 {
+		return static_cast<qint64>(d.vamount().v);
+	}, [](const MTPDstarsTonAmount &d) -> qint64 {
+		return static_cast<qint64>(d.vamount().v);
+	});
+}
+
+void AppendInvoiceFields(QJsonObject &out, const MTPDinvoice &inv) {
+	out[u"currency"_q] = qs(inv.vcurrency());
+	QJsonArray pricesArr;
+	qint64 totalAmount = 0;
+	for (const auto &lp : inv.vprices().v) {
+		const auto &lpd = lp.data();
+		const auto amt = static_cast<qint64>(lpd.vamount().v);
+		totalAmount += amt;
+		QJsonObject po;
+		po[u"label"_q] = qs(lpd.vlabel());
+		po[u"amount"_q] = amt;
+		pricesArr.append(po);
+	}
+	out[u"prices"_q] = pricesArr;
+	out[u"totalAmount"_q] = totalAmount;
+	out[u"isTest"_q] = inv.is_test();
+	out[u"isFlexible"_q] = inv.is_flexible();
+	out[u"isRecurring"_q] = inv.is_recurring();
+	out[u"nameRequested"_q] = inv.is_name_requested();
+	out[u"phoneRequested"_q] = inv.is_phone_requested();
+	out[u"emailRequested"_q] = inv.is_email_requested();
+	out[u"shippingRequested"_q] = inv.is_shipping_address_requested();
+	out[u"maxTipAmount"_q] = static_cast<qint64>(
+		inv.vmax_tip_amount().value_or_empty());
+	QJsonArray tipsArr;
+	if (const auto tips = inv.vsuggested_tip_amounts()) {
+		for (const auto &t : tips->v) {
+			tipsArr.append(static_cast<qint64>(t.v));
+		}
+	}
+	out[u"suggestedTips"_q] = tipsArr;
+	out[u"termsUrl"_q] = qs(inv.vterms_url().value_or_empty());
+	out[u"subscriptionPeriod"_q] = inv.vsubscription_period().value_or_empty();
+}
+
+} // namespace
+
+void CoreBridgeController::LoadPremiumGiftOptions(int64_t peerIdRaw) {
+	if (!_session) {
+		return;
+	}
+	auto *peer = (peerIdRaw != 0)
+		? ResolvePeerForBridge(_session, static_cast<uint64_t>(peerIdRaw))
+		: nullptr;
+	using Flag = MTPpayments_GetPremiumGiftCodeOptions::Flag;
+	const bool hasBoostPeer = (peer != nullptr && peer->isChannel());
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+	_session->api().request(MTPpayments_GetPremiumGiftCodeOptions(
+		MTP_flags(hasBoostPeer ? Flag::f_boost_peer : Flag(0)),
+		hasBoostPeer ? peer->input() : MTPInputPeer()
+	)).done([this, alive, capturedSession, peerIdRaw](
+			const MTPVector<MTPPremiumGiftCodeOption> &result) {
+		if (!*alive || _session != capturedSession || !_session) {
+			return;
+		}
+		QJsonArray optionsArr;
+		for (const auto &opt : result.v) {
+			const auto &d = opt.data();
+			const auto currency = qs(d.vcurrency());
+			const auto amount = static_cast<qint64>(d.vamount().v);
+			QJsonObject o;
+			o[u"months"_q] = d.vmonths().v;
+			o[u"currency"_q] = currency;
+			o[u"amount"_q] = amount;
+			o[u"starsAmount"_q] = (currency == u"XTR"_q)
+				? amount
+				: qint64(0);
+			o[u"users"_q] = d.vusers().v;
+			o[u"storeProduct"_q] = qs(d.vstore_product().value_or_empty());
+			optionsArr.append(o);
+		}
+		QJsonObject out;
+		out[u"peerId"_q] = QString::number(static_cast<qulonglong>(peerIdRaw));
+		out[u"options"_q] = optionsArr;
+		PostJsonEvent("premium_gift_options", ToUtf8Json(out));
+	}).fail([alive, peerIdRaw](const MTP::Error &error) {
+		if (!*alive) {
+			return;
+		}
+		QJsonObject out;
+		out[u"peerId"_q] = QString::number(static_cast<qulonglong>(peerIdRaw));
+		out[u"options"_q] = QJsonArray();
+		out[u"error"_q] = error.type();
+		PostJsonEvent("premium_gift_options", ToUtf8Json(out));
+	}).send();
+}
+
+void CoreBridgeController::GiftPremiumStars(
+		int64_t userIdRaw,
+		int32_t months,
+		const std::string &messageUtf8) {
+	if (!_session) {
+		return;
+	}
+	auto *user = ResolveUserForBridge(_session, userIdRaw);
+	if (!user) {
+		EmitEconomyActionResult(
+			u"gift_premium_stars"_q,
+			false,
+			u"USER_NOT_FOUND"_q);
+		return;
+	}
+	const auto msgQ = QString::fromStdString(messageUtf8).trimmed();
+	using Flag = MTPDinputInvoicePremiumGiftStars::Flag;
+	const auto invoice = MTP_inputInvoicePremiumGiftStars(
+		MTP_flags(msgQ.isEmpty() ? Flag(0) : Flag::f_message),
+		user->inputUser(),
+		MTP_int(months),
+		MTP_textWithEntities(
+			MTP_string(msgQ),
+			MTP_vector<MTPMessageEntity>()));
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+	_session->api().request(MTPpayments_GetPaymentForm(
+		MTP_flags(0),
+		invoice,
+		MTPDataJSON()
+	)).done([this, alive, capturedSession, invoice](
+			const MTPpayments_PaymentForm &result) {
+		if (!*alive || _session != capturedSession || !_session) {
+			return;
+		}
+		int64 formId = 0;
+		bool hasForm = false;
+		result.match([&](const MTPDpayments_paymentFormStars &data) {
+			formId = data.vform_id().v;
+			hasForm = true;
+		}, [&](const MTPDpayments_paymentFormStarGift &data) {
+			formId = data.vform_id().v;
+			hasForm = true;
+		}, [](const MTPDpayments_paymentForm &) {});
+		if (!hasForm) {
+			EmitEconomyActionResult(
+				u"gift_premium_stars"_q,
+				false,
+				u"UNEXPECTED_PAYMENT_FORM"_q);
+			return;
+		}
+		capturedSession->api().request(MTPpayments_SendStarsForm(
+			MTP_long(formId),
+			invoice
+		)).done([this, alive, capturedSession](
+				const MTPpayments_PaymentResult &payResult) {
+			if (!*alive || _session != capturedSession || !_session) {
+				return;
+			}
+			payResult.match([&](const MTPDpayments_paymentResult &data) {
+				capturedSession->api().applyUpdates(data.vupdates());
+				capturedSession->credits().load(true);
+				EmitEconomyActionResult(u"gift_premium_stars"_q, true);
+			}, [&](const MTPDpayments_paymentVerificationNeeded &data) {
+				QJsonObject extra;
+				extra[u"url"_q] = qs(data.vurl());
+				EmitEconomyActionResult(
+					u"gift_premium_stars"_q,
+					false,
+					u"VERIFICATION_NEEDED"_q,
+					extra);
+			});
+		}).fail([alive](const MTP::Error &error) {
+			if (!*alive) {
+				return;
+			}
+			EmitEconomyActionResult(
+				u"gift_premium_stars"_q,
+				false,
+				error.type());
+		}).send();
+	}).fail([alive](const MTP::Error &error) {
+		if (!*alive) {
+			return;
+		}
+		EmitEconomyActionResult(
+			u"gift_premium_stars"_q,
+			false,
+			error.type());
+	}).send();
+}
+
+void CoreBridgeController::GiftCodeAction(
+		const std::string &slugUtf8,
+		bool apply) {
+	if (!_session) {
+		return;
+	}
+	const auto slugQ = QString::fromStdString(slugUtf8).trimmed();
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+	if (slugQ.isEmpty()) {
+		if (apply) {
+			EmitEconomyActionResult(
+				u"apply_gift_code"_q,
+				false,
+				u"EMPTY_SLUG"_q);
+		} else {
+			QJsonObject out;
+			out[u"slug"_q] = QString();
+			out[u"valid"_q] = false;
+			out[u"error"_q] = u"EMPTY_SLUG"_q;
+			PostJsonEvent("gift_code_info", ToUtf8Json(out));
+		}
+		return;
+	}
+	if (apply) {
+		_session->api().request(MTPpayments_ApplyGiftCode(
+			MTP_string(slugQ)
+		)).done([this, alive, capturedSession](const MTPUpdates &result) {
+			if (!*alive || _session != capturedSession || !_session) {
+				return;
+			}
+			capturedSession->api().applyUpdates(result);
+			EmitEconomyActionResult(u"apply_gift_code"_q, true);
+		}).fail([alive](const MTP::Error &error) {
+			if (!*alive) {
+				return;
+			}
+			EmitEconomyActionResult(
+				u"apply_gift_code"_q,
+				false,
+				error.type());
+		}).send();
+		return;
+	}
+	_session->api().request(MTPpayments_CheckGiftCode(
+		MTP_string(slugQ)
+	)).done([this, alive, capturedSession, slugQ](
+			const MTPpayments_CheckedGiftCode &result) {
+		if (!*alive || _session != capturedSession || !_session) {
+			return;
+		}
+		const auto &d = result.data();
+		capturedSession->data().processUsers(d.vusers());
+		capturedSession->data().processChats(d.vchats());
+		const auto fromPeerId = d.vfrom_id()
+			? peerFromMTP(*d.vfrom_id())
+			: PeerId();
+		auto *fromPeer = fromPeerId
+			? capturedSession->data().peerLoaded(fromPeerId)
+			: nullptr;
+		const auto toPeerId = d.vto_id()
+			? peerFromUser(*d.vto_id())
+			: PeerId();
+		auto *toPeer = toPeerId
+			? capturedSession->data().peerLoaded(toPeerId)
+			: nullptr;
+		QJsonObject out;
+		out[u"slug"_q] = slugQ;
+		out[u"months"_q] = d.vdays().v / 30;
+		out[u"fromPeerId"_q] = QString::number(fromPeerId.value);
+		out[u"fromName"_q] = fromPeer ? fromPeer->name() : QString();
+		out[u"toPeerId"_q] = QString::number(toPeerId.value);
+		out[u"toName"_q] = toPeer ? toPeer->name() : QString();
+		out[u"date"_q] = static_cast<qint64>(d.vdate().v);
+		out[u"usedDate"_q] = static_cast<qint64>(d.vused_date().value_or_empty());
+		out[u"isGiveaway"_q] = d.is_via_giveaway();
+		out[u"giveawayMsgId"_q] = QString::number(
+			static_cast<qulonglong>(d.vgiveaway_msg_id().value_or_empty()));
+		out[u"valid"_q] = (d.vdays().v > 0);
+		out[u"error"_q] = QString();
+		PostJsonEvent("gift_code_info", ToUtf8Json(out));
+	}).fail([alive, slugQ](const MTP::Error &error) {
+		if (!*alive) {
+			return;
+		}
+		QJsonObject out;
+		out[u"slug"_q] = slugQ;
+		out[u"months"_q] = 0;
+		out[u"fromPeerId"_q] = u"0"_q;
+		out[u"fromName"_q] = QString();
+		out[u"toPeerId"_q] = u"0"_q;
+		out[u"usedDate"_q] = 0;
+		out[u"isGiveaway"_q] = false;
+		out[u"valid"_q] = false;
+		out[u"error"_q] = error.type();
+		PostJsonEvent("gift_code_info", ToUtf8Json(out));
+	}).send();
+}
+
+void CoreBridgeController::LoadGiveawayInfo(int64_t peerIdRaw, int64_t msgId) {
+	if (!_session || peerIdRaw == 0 || msgId == 0) {
+		return;
+	}
+	auto *peer = ResolvePeerForBridge(
+		_session,
+		static_cast<uint64_t>(peerIdRaw));
+	if (!peer) {
+		return;
+	}
+	int monthsFromMsg = 0;
+	qint64 starsFromMsg = 0;
+	if (auto *item = _session->data().message(
+			FullMsgId(peer->id, MsgId(msgId)))) {
+		if (const auto *media = item->media()) {
+			if (const auto *gs = media->giveawayStart()) {
+				monthsFromMsg = gs->months;
+				starsFromMsg = static_cast<qint64>(gs->credits);
+			} else if (const auto *gr = media->giveawayResults()) {
+				monthsFromMsg = gr->months;
+				starsFromMsg = static_cast<qint64>(gr->credits);
+			}
+		}
+	}
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+	_session->api().request(MTPpayments_GetGiveawayInfo(
+		peer->input(),
+		MTP_int(msgId)
+	)).done([this, alive, capturedSession, peerIdRaw, msgId, monthsFromMsg, starsFromMsg](
+			const MTPpayments_GiveawayInfo &result) {
+		if (!*alive || _session != capturedSession || !_session) {
+			return;
+		}
+		QJsonObject out;
+		out[u"peerId"_q] = QString::number(static_cast<qulonglong>(peerIdRaw));
+		out[u"msgId"_q] = QString::number(msgId);
+		out[u"months"_q] = monthsFromMsg;
+		result.match([&](const MTPDpayments_giveawayInfo &d) {
+			QString reason;
+			if (d.is_preparing_results()) {
+				reason = u"preparing_results"_q;
+			} else if (d.vjoined_too_early_date()) {
+				reason = u"joined_too_early"_q;
+			} else if (d.vadmin_disallowed_chat_id()) {
+				reason = u"admin_disallowed"_q;
+			} else if (d.vdisallowed_country()) {
+				reason = u"country:"_q + qs(*d.vdisallowed_country());
+			}
+			out[u"isResults"_q] = false;
+			out[u"preparingResults"_q] = d.is_preparing_results();
+			out[u"refunded"_q] = false;
+			out[u"startDate"_q] = static_cast<qint64>(d.vstart_date().v);
+			out[u"finishDate"_q] = 0;
+			out[u"joinedTooEarlyDate"_q] = static_cast<qint64>(
+				d.vjoined_too_early_date().value_or_empty());
+			out[u"adminDisallowedChatId"_q] = QString::number(
+				static_cast<qulonglong>(
+					d.vadmin_disallowed_chat_id().value_or_empty()));
+			out[u"disallowedCountry"_q] = d.vdisallowed_country()
+				? qs(*d.vdisallowed_country())
+				: QString();
+			out[u"winnersCount"_q] = 0;
+			out[u"activatedCount"_q] = 0;
+			out[u"isWinner"_q] = false;
+			out[u"giftCodeSlug"_q] = QString();
+			out[u"disallowedReason"_q] = reason;
+			out[u"participating"_q] = d.is_participating();
+			out[u"starsCount"_q] = starsFromMsg;
+		}, [&](const MTPDpayments_giveawayInfoResults &d) {
+			const auto starsPrize = static_cast<qint64>(
+				d.vstars_prize().value_or_empty());
+			out[u"isResults"_q] = true;
+			out[u"preparingResults"_q] = false;
+			out[u"refunded"_q] = d.is_refunded();
+			out[u"startDate"_q] = static_cast<qint64>(d.vstart_date().v);
+			out[u"finishDate"_q] = static_cast<qint64>(d.vfinish_date().v);
+			out[u"untilDate"_q] = static_cast<qint64>(d.vfinish_date().v);
+			out[u"winnersCount"_q] = d.vwinners_count().v;
+			out[u"activatedCount"_q] = d.vactivated_count().value_or_empty();
+			out[u"isWinner"_q] = d.is_winner();
+			out[u"giftCodeSlug"_q] = qs(d.vgift_code_slug().value_or_empty());
+			out[u"disallowedReason"_q] = d.is_refunded()
+				? u"refunded"_q
+				: QString();
+			out[u"participating"_q] = false;
+			out[u"starsCount"_q] = (starsPrize > 0) ? starsPrize : starsFromMsg;
+		});
+		PostJsonEvent("giveaway_info", ToUtf8Json(out));
+	}).fail([alive, peerIdRaw, msgId](const MTP::Error &error) {
+		if (!*alive) {
+			return;
+		}
+		QJsonObject out;
+		out[u"peerId"_q] = QString::number(static_cast<qulonglong>(peerIdRaw));
+		out[u"msgId"_q] = QString::number(msgId);
+		out[u"error"_q] = error.type();
+		PostJsonEvent("giveaway_info", ToUtf8Json(out));
+	}).send();
+}
+
+void CoreBridgeController::LoadStarsOptions(int64_t userIdRaw) {
+	if (!_session) {
+		return;
+	}
+	struct State {
+		bool topupDone = false;
+		bool giftDone = false;
+		QJsonArray topup;
+		QJsonArray gift;
+		QString error;
+	};
+	auto state = std::make_shared<State>();
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+	const auto maybeEmit = [this, alive, capturedSession, userIdRaw, state]() {
+		if (!*alive || _session != capturedSession || !_session) {
+			return;
+		}
+		if (!state->topupDone || !state->giftDone) {
+			return;
+		}
+		QJsonObject out;
+		out[u"userId"_q] = QString::number(static_cast<qulonglong>(userIdRaw));
+		out[u"topup"_q] = state->topup;
+		out[u"gift"_q] = state->gift;
+		if (!state->error.isEmpty()) {
+			out[u"error"_q] = state->error;
+		}
+		PostJsonEvent("stars_options", ToUtf8Json(out));
+	};
+
+	_session->api().request(MTPpayments_GetStarsTopupOptions(
+	)).done([state, maybeEmit](const MTPVector<MTPStarsTopupOption> &result) {
+		for (const auto &opt : result.v) {
+			const auto &d = opt.data();
+			QJsonObject o;
+			o[u"stars"_q] = static_cast<qint64>(d.vstars().v);
+			o[u"currency"_q] = qs(d.vcurrency());
+			o[u"amount"_q] = static_cast<qint64>(d.vamount().v);
+			o[u"extended"_q] = d.is_extended();
+			o[u"storeProduct"_q] = qs(d.vstore_product().value_or_empty());
+			state->topup.append(o);
+		}
+		state->topupDone = true;
+		maybeEmit();
+	}).fail([state, maybeEmit](const MTP::Error &error) {
+		if (state->error.isEmpty()) {
+			state->error = error.type();
+		}
+		state->topupDone = true;
+		maybeEmit();
+	}).send();
+
+	auto *user = ResolveUserForBridge(_session, userIdRaw);
+	using Flag = MTPpayments_GetStarsGiftOptions::Flag;
+	_session->api().request(MTPpayments_GetStarsGiftOptions(
+		MTP_flags(user ? Flag::f_user_id : Flag(0)),
+		user ? user->inputUser() : MTPInputUser()
+	)).done([state, maybeEmit](const MTPVector<MTPStarsGiftOption> &result) {
+		for (const auto &opt : result.v) {
+			const auto &d = opt.data();
+			QJsonObject o;
+			o[u"stars"_q] = static_cast<qint64>(d.vstars().v);
+			o[u"currency"_q] = qs(d.vcurrency());
+			o[u"amount"_q] = static_cast<qint64>(d.vamount().v);
+			o[u"extended"_q] = d.is_extended();
+			o[u"isGift"_q] = true;
+			o[u"storeProduct"_q] = qs(d.vstore_product().value_or_empty());
+			state->gift.append(o);
+		}
+		state->giftDone = true;
+		maybeEmit();
+	}).fail([state, maybeEmit](const MTP::Error &error) {
+		if (state->error.isEmpty()) {
+			state->error = error.type();
+		}
+		state->giftDone = true;
+		maybeEmit();
+	}).send();
+}
+
+void CoreBridgeController::LoadStarsRevenue(int64_t peerIdRaw, bool isTon) {
+	if (!_session) {
+		return;
+	}
+	auto *peer = (peerIdRaw == 0)
+		? static_cast<PeerData*>(_session->user())
+		: ResolvePeerForBridge(_session, static_cast<uint64_t>(peerIdRaw));
+	if (!peer) {
+		return;
+	}
+	using Flag = MTPpayments_GetStarsRevenueStats::Flag;
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+	_session->api().request(MTPpayments_GetStarsRevenueStats(
+		MTP_flags(isTon ? Flag::f_ton : Flag(0)),
+		peer->isSelf() ? MTP_inputPeerSelf() : peer->input()
+	)).done([this, alive, capturedSession, peerIdRaw, isTon](
+			const MTPpayments_StarsRevenueStats &result) {
+		if (!*alive || _session != capturedSession || !_session) {
+			return;
+		}
+		const auto &d = result.data();
+		const auto &st = d.vstatus().data();
+		QJsonArray graphs;
+		{
+			const auto revGraph = Api::StatisticalGraphFromTL(
+				d.vrevenue_graph());
+			graphs.append(SerializeRevenueGraph(
+				revGraph,
+				u"revenue"_q,
+				u"Revenue"_q));
+		}
+		if (const auto topHours = d.vtop_hours_graph()) {
+			const auto thGraph = Api::StatisticalGraphFromTL(*topHours);
+			graphs.append(SerializeRevenueGraph(
+				thGraph,
+				u"top_hours"_q,
+				u"Top Hours"_q));
+		}
+		QJsonObject out;
+		out[u"peerId"_q] = QString::number(static_cast<qulonglong>(peerIdRaw));
+		out[u"isTon"_q] = isTon;
+		out[u"currentBalance"_q] = StarsAmountToInt64(st.vcurrent_balance());
+		out[u"availableBalance"_q] = StarsAmountToInt64(
+			st.vavailable_balance());
+		out[u"overallRevenue"_q] = StarsAmountToInt64(st.voverall_revenue());
+		out[u"usdRate"_q] = d.vusd_rate().v;
+		out[u"withdrawalEnabled"_q] = st.is_withdrawal_enabled();
+		out[u"nextWithdrawalAt"_q] = static_cast<qint64>(
+			st.vnext_withdrawal_at().value_or_empty());
+		out[u"graphs"_q] = graphs;
+		PostJsonEvent("stars_revenue_stats", ToUtf8Json(out));
+	}).fail([alive, peerIdRaw, isTon](const MTP::Error &error) {
+		if (!*alive) {
+			return;
+		}
+		QJsonObject out;
+		out[u"peerId"_q] = QString::number(static_cast<qulonglong>(peerIdRaw));
+		out[u"isTon"_q] = isTon;
+		out[u"graphs"_q] = QJsonArray();
+		out[u"error"_q] = error.type();
+		PostJsonEvent("stars_revenue_stats", ToUtf8Json(out));
+	}).send();
+}
+
+void CoreBridgeController::WithdrawStarsRevenue(
+		int64_t peerIdRaw,
+		bool isTon,
+		int64_t amount,
+		const std::string &cloudPasswordUtf8) {
+	if (!_session) {
+		return;
+	}
+	const auto emitWithdrawal = [peerIdRaw, isTon](
+			bool ok,
+			const QString &url,
+			const QString &error) {
+		QJsonObject out;
+		out[u"ok"_q] = ok;
+		out[u"peerId"_q] = QString::number(static_cast<qulonglong>(peerIdRaw));
+		out[u"isTon"_q] = isTon;
+		out[u"url"_q] = url;
+		out[u"error"_q] = error;
+		PostJsonEvent("stars_withdrawal_result", ToUtf8Json(out));
+	};
+	auto *peer = (peerIdRaw == 0)
+		? static_cast<PeerData*>(_session->user())
+		: ResolvePeerForBridge(_session, static_cast<uint64_t>(peerIdRaw));
+	if (!peer) {
+		emitWithdrawal(false, QString(), u"PEER_NOT_FOUND"_q);
+		return;
+	}
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+	_session->api().cloudPassword().reload([
+			this,
+			alive,
+			capturedSession,
+			peer,
+			isTon,
+			amount,
+			cloudPasswordUtf8,
+			emitWithdrawal](std::optional<Core::CloudPasswordState> passOpt) {
+		if (!*alive || _session != capturedSession || !_session) {
+			return;
+		}
+		if (!passOpt) {
+			emitWithdrawal(false, QString(), u"PASSWORD_STATE_UNAVAILABLE"_q);
+			return;
+		}
+		const auto &pass = *passOpt;
+		MTPInputCheckPasswordSRP srp = MTP_inputCheckPasswordEmpty();
+		if (pass.hasPassword) {
+			if (cloudPasswordUtf8.empty()) {
+				emitWithdrawal(false, QString(), u"PASSWORD_REQUIRED"_q);
+				return;
+			}
+			if (!pass.mtp.request) {
+				emitWithdrawal(false, QString(), u"PASSWORD_STATE_INVALID"_q);
+				return;
+			}
+			const auto pwdBytes = QByteArray::fromStdString(cloudPasswordUtf8);
+			const auto hash = Core::ComputeCloudPasswordHash(
+				pass.mtp.request.algo,
+				bytes::make_span(pwdBytes));
+			const auto check = Core::ComputeCloudPasswordCheck(
+				pass.mtp.request,
+				hash);
+			if (!check) {
+				emitWithdrawal(false, QString(), u"PASSWORD_CHECK_FAILED"_q);
+				return;
+			}
+			srp = check.result;
+		}
+		using Flag = MTPpayments_GetStarsRevenueWithdrawalUrl::Flag;
+		using Flags = MTPpayments_GetStarsRevenueWithdrawalUrl::Flags;
+		auto flags = Flags(0);
+		if (isTon) {
+			flags |= Flag::f_ton;
+		}
+		if (amount > 0) {
+			flags |= Flag::f_amount;
+		}
+		capturedSession->api().request(
+			MTPpayments_GetStarsRevenueWithdrawalUrl(
+				MTP_flags(flags),
+				peer->isSelf() ? MTP_inputPeerSelf() : peer->input(),
+				MTP_long(amount),
+				srp)
+		).done([alive, emitWithdrawal](
+				const MTPpayments_StarsRevenueWithdrawalUrl &r) {
+			if (!*alive) {
+				return;
+			}
+			emitWithdrawal(true, qs(r.data().vurl()), QString());
+		}).fail([alive, emitWithdrawal](const MTP::Error &error) {
+			if (!*alive) {
+				return;
+			}
+			emitWithdrawal(false, QString(), error.type());
+		}).send();
+	});
+}
+
+void CoreBridgeController::StarsSubscriptionsAction(
+		const std::string &jsonUtf8) {
+	if (!_session) {
+		return;
+	}
+	const auto doc = QJsonDocument::fromJson(QByteArray::fromStdString(jsonUtf8));
+	const auto obj = doc.object();
+	const auto action = obj.value(u"action"_q).toString();
+	const auto peerIdRaw = ParseJsonU64(obj, u"peerId"_q);
+	const auto subId = obj.value(u"subscriptionId"_q).toString();
+	const auto offset = obj.value(u"offset"_q).toString();
+	const auto missingBalance = obj.value(u"missingBalance"_q).toBool(false);
+
+	auto *peer = (peerIdRaw == 0)
+		? static_cast<PeerData*>(_session->user())
+		: ResolvePeerForBridge(_session, peerIdRaw);
+	if (!peer) {
+		if (action == u"load"_q) {
+			QJsonObject out;
+			out[u"peerId"_q] = QString::number(static_cast<qulonglong>(peerIdRaw));
+			out[u"subscriptions"_q] = QJsonArray();
+			out[u"error"_q] = u"PEER_NOT_FOUND"_q;
+			PostJsonEvent("stars_subscriptions", ToUtf8Json(out));
+		} else {
+			EmitEconomyActionResult(action, false, u"PEER_NOT_FOUND"_q);
+		}
+		return;
+	}
+	const auto inputPeer = peer->isSelf()
+		? MTP_inputPeerSelf()
+		: peer->input();
+	const auto resolvedPeerId = peer->id.value;
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+
+	if (action == u"load"_q) {
+		using Flag = MTPpayments_GetStarsSubscriptions::Flag;
+		_session->api().request(MTPpayments_GetStarsSubscriptions(
+			MTP_flags(missingBalance ? Flag::f_missing_balance : Flag(0)),
+			inputPeer,
+			MTP_string(offset)
+		)).done([this, alive, capturedSession, resolvedPeerId](
+				const MTPpayments_StarsStatus &result) {
+			if (!*alive || _session != capturedSession || !_session) {
+				return;
+			}
+			const auto &d = result.data();
+			capturedSession->data().processUsers(d.vusers());
+			capturedSession->data().processChats(d.vchats());
+			QJsonArray subsArr;
+			if (const auto subs = d.vsubscriptions()) {
+				for (const auto &sub : subs->v) {
+					const auto &s = sub.data();
+					const auto subPeerId = peerFromMTP(s.vpeer());
+					auto *subPeer = capturedSession->data().peerLoaded(
+						subPeerId);
+					QJsonObject so;
+					so[u"id"_q] = qs(s.vid());
+					so[u"peerId"_q] = QString::number(subPeerId.value);
+					so[u"peerName"_q] = subPeer
+						? subPeer->name()
+						: QString();
+					so[u"title"_q] = qs(s.vtitle().value_or_empty());
+					so[u"starsAmount"_q] = static_cast<qint64>(
+						s.vpricing().data().vamount().v);
+					so[u"period"_q] = s.vpricing().data().vperiod().v;
+					so[u"untilDate"_q] = static_cast<qint64>(
+						s.vuntil_date().v);
+					so[u"canceled"_q] = s.is_canceled();
+					so[u"canRefulfill"_q] = s.is_can_refulfill();
+					so[u"missingBalance"_q] = s.is_missing_balance();
+					so[u"chatInviteHash"_q] = qs(
+						s.vchat_invite_hash().value_or_empty());
+					subsArr.append(so);
+				}
+			}
+			QJsonObject out;
+			out[u"peerId"_q] = QString::number(resolvedPeerId);
+			out[u"subscriptions"_q] = subsArr;
+			out[u"nextOffset"_q] = qs(
+				d.vsubscriptions_next_offset().value_or_empty());
+			PostJsonEvent("stars_subscriptions", ToUtf8Json(out));
+		}).fail([alive, resolvedPeerId](const MTP::Error &error) {
+			if (!*alive) {
+				return;
+			}
+			QJsonObject out;
+			out[u"peerId"_q] = QString::number(resolvedPeerId);
+			out[u"subscriptions"_q] = QJsonArray();
+			out[u"error"_q] = error.type();
+			PostJsonEvent("stars_subscriptions", ToUtf8Json(out));
+		}).send();
+		return;
+	}
+
+	if (action == u"cancel"_q || action == u"renew"_q) {
+		const bool canceled = (action == u"cancel"_q);
+		using Flag = MTPpayments_ChangeStarsSubscription::Flag;
+		_session->api().request(MTPpayments_ChangeStarsSubscription(
+			MTP_flags(Flag::f_canceled),
+			inputPeer,
+			MTP_string(subId),
+			MTP_bool(canceled)
+		)).done([alive, action](const MTPBool &) {
+			if (!*alive) {
+				return;
+			}
+			EmitEconomyActionResult(action, true);
+		}).fail([alive, action](const MTP::Error &error) {
+			if (!*alive) {
+				return;
+			}
+			EmitEconomyActionResult(action, false, error.type());
+		}).send();
+		return;
+	}
+
+	if (action == u"fulfill"_q) {
+		_session->api().request(MTPpayments_FulfillStarsSubscription(
+			inputPeer,
+			MTP_string(subId)
+		)).done([alive](const MTPBool &) {
+			if (!*alive) {
+				return;
+			}
+			EmitEconomyActionResult(u"fulfill"_q, true);
+		}).fail([alive](const MTP::Error &error) {
+			if (!*alive) {
+				return;
+			}
+			EmitEconomyActionResult(u"fulfill"_q, false, error.type());
+		}).send();
+		return;
+	}
+
+	EmitEconomyActionResult(action, false, u"UNKNOWN_ACTION"_q);
+}
+
+void CoreBridgeController::PaymentAction(const std::string &jsonUtf8) {
+	if (!_session) {
+		return;
+	}
+	const auto doc = QJsonDocument::fromJson(QByteArray::fromStdString(jsonUtf8));
+	const auto obj = doc.object();
+	const auto action = obj.value(u"action"_q).toString();
+	const auto peerIdRaw = ParseJsonU64(obj, u"peerId"_q);
+	const auto msgId = ParseJsonI64(obj, u"msgId"_q);
+	const auto slug = obj.value(u"slug"_q).toString().trimmed();
+	const auto formId = ParseJsonI64(obj, u"formId"_q);
+	const auto chatInviteHash = obj.value(u"chatInviteHash"_q).toString().trimmed();
+
+	auto *peer = ResolvePeerForBridge(_session, peerIdRaw);
+	const auto buildInvoice = [&](MTPInputInvoice &outInv) -> bool {
+		if (!slug.isEmpty()) {
+			outInv = MTP_inputInvoiceSlug(MTP_string(slug));
+			return true;
+		}
+		if (!chatInviteHash.isEmpty()) {
+			outInv = MTP_inputInvoiceChatInviteSubscription(
+				MTP_string(chatInviteHash));
+			return true;
+		}
+		if (peer && msgId != 0) {
+			outInv = MTP_inputInvoiceMessage(
+				peer->input(),
+				MTP_int(static_cast<int32_t>(msgId)));
+			return true;
+		}
+		return false;
+	};
+
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+
+	if (action == u"load_form"_q) {
+		MTPInputInvoice invoice;
+		if (!buildInvoice(invoice)) {
+			QJsonObject out;
+			out[u"peerId"_q] = QString::number(static_cast<qulonglong>(peerIdRaw));
+			out[u"msgId"_q] = QString::number(msgId);
+			out[u"slug"_q] = slug;
+			out[u"error"_q] = u"INVALID_INVOICE_TARGET"_q;
+			PostJsonEvent("payment_form", ToUtf8Json(out));
+			return;
+		}
+		_session->api().request(MTPpayments_GetPaymentForm(
+			MTP_flags(0),
+			invoice,
+			MTPDataJSON()
+		)).done([this, alive, capturedSession, peerIdRaw, msgId, slug](
+				const MTPpayments_PaymentForm &result) {
+			if (!*alive || _session != capturedSession || !_session) {
+				return;
+			}
+			QJsonObject out;
+			out[u"peerId"_q] = QString::number(static_cast<qulonglong>(peerIdRaw));
+			out[u"msgId"_q] = QString::number(msgId);
+			out[u"slug"_q] = slug;
+			result.match([&](const MTPDpayments_paymentForm &d) {
+				capturedSession->data().processUsers(d.vusers());
+				out[u"formId"_q] = QString::number(d.vform_id().v);
+				out[u"isStars"_q] = false;
+				out[u"botId"_q] = QString::number(d.vbot_id().v);
+				out[u"providerId"_q] = QString::number(d.vprovider_id().v);
+				out[u"title"_q] = qs(d.vtitle());
+				out[u"description"_q] = qs(d.vdescription());
+				out[u"url"_q] = qs(d.vurl());
+				out[u"nativeProvider"_q] = qs(
+					d.vnative_provider().value_or_empty());
+				out[u"canSaveCredentials"_q] = d.is_can_save_credentials();
+				out[u"passwordMissing"_q] = d.is_password_missing();
+				AppendInvoiceFields(out, d.vinvoice().data());
+				if (const auto info = d.vsaved_info()) {
+					const auto &id = info->data();
+					QJsonObject si;
+					si[u"name"_q] = qs(id.vname().value_or_empty());
+					si[u"phone"_q] = qs(id.vphone().value_or_empty());
+					si[u"email"_q] = qs(id.vemail().value_or_empty());
+					out[u"savedInfo"_q] = si;
+				}
+				if (const auto creds = d.vsaved_credentials()) {
+					QJsonArray credArr;
+					for (const auto &c : creds->v) {
+						QJsonObject co;
+						co[u"id"_q] = qs(c.data().vid());
+						co[u"title"_q] = qs(c.data().vtitle());
+						credArr.append(co);
+					}
+					out[u"savedCredentials"_q] = credArr;
+				}
+			}, [&](const MTPDpayments_paymentFormStars &d) {
+				capturedSession->data().processUsers(d.vusers());
+				out[u"formId"_q] = QString::number(d.vform_id().v);
+				out[u"isStars"_q] = true;
+				out[u"botId"_q] = QString::number(d.vbot_id().v);
+				out[u"title"_q] = qs(d.vtitle());
+				out[u"description"_q] = qs(d.vdescription());
+				AppendInvoiceFields(out, d.vinvoice().data());
+			}, [&](const MTPDpayments_paymentFormStarGift &d) {
+				out[u"formId"_q] = QString::number(d.vform_id().v);
+				out[u"isStars"_q] = true;
+				AppendInvoiceFields(out, d.vinvoice().data());
+			});
+			PostJsonEvent("payment_form", ToUtf8Json(out));
+		}).fail([alive, peerIdRaw, msgId, slug](const MTP::Error &error) {
+			if (!*alive) {
+				return;
+			}
+			QJsonObject out;
+			out[u"peerId"_q] = QString::number(static_cast<qulonglong>(peerIdRaw));
+			out[u"msgId"_q] = QString::number(msgId);
+			out[u"slug"_q] = slug;
+			out[u"error"_q] = error.type();
+			PostJsonEvent("payment_form", ToUtf8Json(out));
+		}).send();
+		return;
+	}
+
+	if (action == u"validate_info"_q) {
+		MTPInputInvoice invoice;
+		if (!buildInvoice(invoice)) {
+			EmitEconomyActionResult(
+				u"validate_info"_q,
+				false,
+				u"INVALID_INVOICE_TARGET"_q);
+			return;
+		}
+		const auto reqObj = obj.value(u"requestedInfo"_q).toObject();
+		const auto name = reqObj.value(u"name"_q).toString();
+		const auto phone = reqObj.value(u"phone"_q).toString();
+		const auto email = reqObj.value(u"email"_q).toString();
+		const auto addrObj = reqObj.value(u"shippingAddress"_q).toObject();
+		const bool hasAddr = !addrObj.isEmpty();
+		const bool saveInfo = obj.value(u"saveInfo"_q).toBool(false);
+		using InfoFlag = MTPDpaymentRequestedInfo::Flag;
+		const auto info = MTP_paymentRequestedInfo(
+			MTP_flags((name.isEmpty() ? InfoFlag(0) : InfoFlag::f_name)
+				| (phone.isEmpty() ? InfoFlag(0) : InfoFlag::f_phone)
+				| (email.isEmpty() ? InfoFlag(0) : InfoFlag::f_email)
+				| (hasAddr ? InfoFlag::f_shipping_address : InfoFlag(0))),
+			MTP_string(name),
+			MTP_string(phone),
+			MTP_string(email),
+			MTP_postAddress(
+				MTP_string(addrObj.value(u"street1"_q).toString()),
+				MTP_string(addrObj.value(u"street2"_q).toString()),
+				MTP_string(addrObj.value(u"city"_q).toString()),
+				MTP_string(addrObj.value(u"state"_q).toString()),
+				MTP_string(addrObj.value(u"countryIso2"_q).toString()),
+				MTP_string(addrObj.value(u"postCode"_q).toString())));
+		using ValFlag = MTPpayments_ValidateRequestedInfo::Flag;
+		_session->api().request(MTPpayments_ValidateRequestedInfo(
+			MTP_flags(saveInfo ? ValFlag::f_save : ValFlag(0)),
+			invoice,
+			info
+		)).done([alive](const MTPpayments_ValidatedRequestedInfo &result) {
+			if (!*alive) {
+				return;
+			}
+			const auto &d = result.data();
+			QJsonArray shipArr;
+			if (const auto opts = d.vshipping_options()) {
+				for (const auto &so : opts->v) {
+					const auto &sd = so.data();
+					qint64 amount = 0;
+					QJsonArray pricesArr;
+					for (const auto &lp : sd.vprices().v) {
+						const auto amt = static_cast<qint64>(
+							lp.data().vamount().v);
+						amount += amt;
+						QJsonObject po;
+						po[u"label"_q] = qs(lp.data().vlabel());
+						po[u"amount"_q] = amt;
+						pricesArr.append(po);
+					}
+					QJsonObject sop;
+					sop[u"id"_q] = qs(sd.vid());
+					sop[u"title"_q] = qs(sd.vtitle());
+					sop[u"amount"_q] = amount;
+					sop[u"prices"_q] = pricesArr;
+					shipArr.append(sop);
+				}
+			}
+			QJsonObject extra;
+			extra[u"requestedInfoId"_q] = qs(d.vid().value_or_empty());
+			extra[u"shippingOptions"_q] = shipArr;
+			EmitEconomyActionResult(u"validate_info"_q, true, QString(), extra);
+		}).fail([alive](const MTP::Error &error) {
+			if (!*alive) {
+				return;
+			}
+			EmitEconomyActionResult(u"validate_info"_q, false, error.type());
+		}).send();
+		return;
+	}
+
+	if (action == u"pay_stars"_q) {
+		MTPInputInvoice invoice;
+		if (!buildInvoice(invoice)) {
+			EmitEconomyActionResult(
+				u"pay_stars"_q,
+				false,
+				u"INVALID_INVOICE_TARGET"_q);
+			return;
+		}
+		_session->api().request(MTPpayments_SendStarsForm(
+			MTP_long(formId),
+			invoice
+		)).done([this, alive, capturedSession](
+				const MTPpayments_PaymentResult &payResult) {
+			if (!*alive || _session != capturedSession || !_session) {
+				return;
+			}
+			payResult.match([&](const MTPDpayments_paymentResult &data) {
+				capturedSession->api().applyUpdates(data.vupdates());
+				capturedSession->credits().load(true);
+				ScheduleHistoryEmit();
+				EmitEconomyActionResult(u"pay_stars"_q, true);
+			}, [&](const MTPDpayments_paymentVerificationNeeded &data) {
+				QJsonObject extra;
+				extra[u"url"_q] = qs(data.vurl());
+				EmitEconomyActionResult(
+					u"pay_stars"_q,
+					false,
+					u"VERIFICATION_NEEDED"_q,
+					extra);
+			});
+		}).fail([alive](const MTP::Error &error) {
+			if (!*alive) {
+				return;
+			}
+			EmitEconomyActionResult(u"pay_stars"_q, false, error.type());
+		}).send();
+		return;
+	}
+
+	if (action == u"pay_form"_q) {
+		MTPInputInvoice invoice;
+		if (!buildInvoice(invoice)) {
+			EmitEconomyActionResult(
+				u"pay_form"_q,
+				false,
+				u"INVALID_INVOICE_TARGET"_q);
+			return;
+		}
+		const auto reqInfoId = obj.value(u"requestedInfoId"_q).toString();
+		const auto shipOptId = obj.value(u"shippingOptionId"_q).toString();
+		const auto tipAmount = ParseJsonI64(obj, u"tipAmount"_q);
+		const auto credentialsId = obj.value(u"credentialsId"_q).toString();
+		const auto credentialsData = obj.value(u"credentialsData"_q).toString();
+		const bool saveCreds = obj.value(u"saveCredentials"_q).toBool(false);
+		const auto creds = !credentialsId.isEmpty()
+			? MTP_inputPaymentCredentialsSaved(
+				MTP_string(credentialsId),
+				MTP_bytes())
+			: MTP_inputPaymentCredentials(
+				MTP_flags(saveCreds
+					? MTPDinputPaymentCredentials::Flag::f_save
+					: MTPDinputPaymentCredentials::Flag(0)),
+				MTP_dataJSON(MTP_bytes(credentialsData.isEmpty()
+					? QByteArray("{}")
+					: credentialsData.toUtf8())));
+		using SendFlag = MTPpayments_SendPaymentForm::Flag;
+		_session->api().request(MTPpayments_SendPaymentForm(
+			MTP_flags((reqInfoId.isEmpty() ? SendFlag(0) : SendFlag::f_requested_info_id)
+				| (shipOptId.isEmpty() ? SendFlag(0) : SendFlag::f_shipping_option_id)
+				| (tipAmount > 0 ? SendFlag::f_tip_amount : SendFlag(0))),
+			MTP_long(formId),
+			invoice,
+			MTP_string(reqInfoId),
+			MTP_string(shipOptId),
+			creds,
+			MTP_long(tipAmount)
+		)).done([this, alive, capturedSession](
+				const MTPpayments_PaymentResult &payResult) {
+			if (!*alive || _session != capturedSession || !_session) {
+				return;
+			}
+			payResult.match([&](const MTPDpayments_paymentResult &data) {
+				capturedSession->api().applyUpdates(data.vupdates());
+				ScheduleHistoryEmit();
+				EmitEconomyActionResult(u"pay_form"_q, true);
+			}, [&](const MTPDpayments_paymentVerificationNeeded &data) {
+				QJsonObject extra;
+				extra[u"url"_q] = qs(data.vurl());
+				EmitEconomyActionResult(
+					u"pay_form"_q,
+					false,
+					u"VERIFICATION_NEEDED"_q,
+					extra);
+			});
+		}).fail([alive](const MTP::Error &error) {
+			if (!*alive) {
+				return;
+			}
+			EmitEconomyActionResult(u"pay_form"_q, false, error.type());
+		}).send();
+		return;
+	}
+
+	if (action == u"load_receipt"_q) {
+		if (!peer || msgId == 0) {
+			QJsonObject out;
+			out[u"peerId"_q] = QString::number(static_cast<qulonglong>(peerIdRaw));
+			out[u"msgId"_q] = QString::number(msgId);
+			out[u"error"_q] = u"INVALID_RECEIPT_TARGET"_q;
+			PostJsonEvent("payment_receipt", ToUtf8Json(out));
+			return;
+		}
+		_session->api().request(MTPpayments_GetPaymentReceipt(
+			peer->input(),
+			MTP_int(static_cast<int32_t>(msgId))
+		)).done([this, alive, capturedSession, peerIdRaw, msgId](
+				const MTPpayments_PaymentReceipt &result) {
+			if (!*alive || _session != capturedSession || !_session) {
+				return;
+			}
+			QJsonObject out;
+			out[u"peerId"_q] = QString::number(static_cast<qulonglong>(peerIdRaw));
+			out[u"msgId"_q] = QString::number(msgId);
+			result.match([&](const MTPDpayments_paymentReceipt &d) {
+				capturedSession->data().processUsers(d.vusers());
+				out[u"isStars"_q] = false;
+				out[u"date"_q] = static_cast<qint64>(d.vdate().v);
+				out[u"botId"_q] = QString::number(d.vbot_id().v);
+				out[u"providerId"_q] = QString::number(d.vprovider_id().v);
+				out[u"title"_q] = qs(d.vtitle());
+				out[u"description"_q] = qs(d.vdescription());
+				out[u"currency"_q] = qs(d.vcurrency());
+				out[u"totalAmount"_q] = static_cast<qint64>(
+					d.vtotal_amount().v);
+				out[u"tipAmount"_q] = static_cast<qint64>(
+					d.vtip_amount().value_or_empty());
+				out[u"credentialsTitle"_q] = qs(d.vcredentials_title());
+				if (const auto sh = d.vshipping()) {
+					out[u"shippingTitle"_q] = qs(sh->data().vtitle());
+				}
+			}, [&](const MTPDpayments_paymentReceiptStars &d) {
+				capturedSession->data().processUsers(d.vusers());
+				out[u"isStars"_q] = true;
+				out[u"date"_q] = static_cast<qint64>(d.vdate().v);
+				out[u"botId"_q] = QString::number(d.vbot_id().v);
+				out[u"title"_q] = qs(d.vtitle());
+				out[u"description"_q] = qs(d.vdescription());
+				out[u"currency"_q] = qs(d.vcurrency());
+				out[u"totalAmount"_q] = static_cast<qint64>(
+					d.vtotal_amount().v);
+				out[u"transactionId"_q] = qs(d.vtransaction_id());
+			});
+			PostJsonEvent("payment_receipt", ToUtf8Json(out));
+		}).fail([alive, peerIdRaw, msgId](const MTP::Error &error) {
+			if (!*alive) {
+				return;
+			}
+			QJsonObject out;
+			out[u"peerId"_q] = QString::number(static_cast<qulonglong>(peerIdRaw));
+			out[u"msgId"_q] = QString::number(msgId);
+			out[u"error"_q] = error.type();
+			PostJsonEvent("payment_receipt", ToUtf8Json(out));
+		}).send();
+		return;
+	}
+
+	EmitEconomyActionResult(action, false, u"UNKNOWN_ACTION"_q);
+}
+
+void CoreBridgeController::PaidReactionAction(const std::string &jsonUtf8) {
+	if (!_session) {
+		return;
+	}
+	const auto doc = QJsonDocument::fromJson(QByteArray::fromStdString(jsonUtf8));
+	const auto obj = doc.object();
+	const auto action = obj.value(u"action"_q).toString();
+	const auto peerIdRaw = ParseJsonU64(obj, u"peerId"_q);
+	const auto msgId = ParseJsonI64(obj, u"msgId"_q);
+	const auto count = std::max<int>(1, obj.value(u"count"_q).toInt(1));
+	const auto privacyVal = obj.value(u"privacy"_q);
+	const auto shownPeerIdRaw = ParseJsonU64(obj, u"shownPeerId"_q);
+
+	auto *peer = ResolvePeerForBridge(_session, peerIdRaw);
+	if (!peer || msgId == 0) {
+		EmitEconomyActionResult(
+			action.isEmpty() ? u"paid_reaction"_q : action,
+			false,
+			u"INVALID_TARGET"_q);
+		return;
+	}
+
+	const auto privacyStr = privacyVal.isString()
+		? privacyVal.toString()
+		: QString();
+	const bool isAnon = (privacyStr == u"anonymous"_q)
+		|| (privacyVal.isBool() && privacyVal.toBool());
+	const bool hasPrivacy = !privacyVal.isNull()
+		&& !privacyVal.isUndefined()
+		&& (!privacyVal.isString() || !privacyStr.isEmpty());
+
+	MTPPaidReactionPrivacy privacyTL = MTP_paidReactionPrivacyDefault();
+	if (isAnon) {
+		privacyTL = MTP_paidReactionPrivacyAnonymous();
+	} else if (privacyStr == u"peer"_q || shownPeerIdRaw != 0) {
+		if (auto *shownPeer = ResolvePeerForBridge(_session, shownPeerIdRaw)) {
+			privacyTL = MTP_paidReactionPrivacyPeer(shownPeer->input());
+		}
+	}
+
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+
+	if (action == u"send"_q) {
+		using Flag = MTPmessages_SendPaidReaction::Flag;
+		const auto randomId = base::unixtime::mtproto_msg_id();
+		_session->api().request(MTPmessages_SendPaidReaction(
+			MTP_flags((hasPrivacy || shownPeerIdRaw != 0)
+				? Flag::f_private
+				: Flag(0)),
+			peer->input(),
+			MTP_int(static_cast<int32_t>(msgId)),
+			MTP_int(count),
+			MTP_long(randomId),
+			privacyTL
+		)).done([this, alive, capturedSession](const MTPUpdates &result) {
+			if (!*alive || _session != capturedSession || !_session) {
+				return;
+			}
+			capturedSession->api().applyUpdates(result);
+			capturedSession->credits().load(true);
+			ScheduleHistoryEmit();
+			EmitEconomyActionResult(u"send_paid_reaction"_q, true);
+		}).fail([alive](const MTP::Error &error) {
+			if (!*alive) {
+				return;
+			}
+			EmitEconomyActionResult(
+				u"send_paid_reaction"_q,
+				false,
+				error.type());
+		}).send();
+		return;
+	}
+
+	if (action == u"toggle_privacy"_q) {
+		_session->api().request(MTPmessages_TogglePaidReactionPrivacy(
+			peer->input(),
+			MTP_int(static_cast<int32_t>(msgId)),
+			privacyTL
+		)).done([this, alive, capturedSession](const MTPBool &) {
+			if (!*alive || _session != capturedSession || !_session) {
+				return;
+			}
+			ScheduleHistoryEmit();
+			EmitEconomyActionResult(u"toggle_paid_reaction_privacy"_q, true);
+		}).fail([alive](const MTP::Error &error) {
+			if (!*alive) {
+				return;
+			}
+			EmitEconomyActionResult(
+				u"toggle_paid_reaction_privacy"_q,
+				false,
+				error.type());
+		}).send();
+		return;
+	}
+
+	EmitEconomyActionResult(action, false, u"UNKNOWN_ACTION"_q);
+}
+
 } // namespace FlutterBridge::detail
 
 
@@ -2725,6 +4240,100 @@ void DispatchTranslateChat(
 	DispatchOnQtMain([peerIdRaw, toLangUtf8 = std::move(toLangUtf8), enabled] {
 		if (auto *c = TryController()) {
 			c->TranslateChat(peerIdRaw, toLangUtf8, enabled);
+		}
+	});
+}
+
+void DispatchLoadPremiumGiftOptions(int64_t peerIdRaw) {
+	DispatchOnQtMain([peerIdRaw] {
+		if (auto *c = TryController()) {
+			c->LoadPremiumGiftOptions(peerIdRaw);
+		}
+	});
+}
+
+void DispatchGiftPremiumStars(
+		int64_t userIdRaw,
+		int32_t months,
+		std::string messageUtf8) {
+	DispatchOnQtMain([userIdRaw, months, messageUtf8 = std::move(messageUtf8)] {
+		if (auto *c = TryController()) {
+			c->GiftPremiumStars(userIdRaw, months, messageUtf8);
+		}
+	});
+}
+
+void DispatchGiftCodeAction(std::string slugUtf8, bool apply) {
+	DispatchOnQtMain([slugUtf8 = std::move(slugUtf8), apply] {
+		if (auto *c = TryController()) {
+			c->GiftCodeAction(slugUtf8, apply);
+		}
+	});
+}
+
+void DispatchLoadGiveawayInfo(int64_t peerIdRaw, int64_t msgId) {
+	DispatchOnQtMain([peerIdRaw, msgId] {
+		if (auto *c = TryController()) {
+			c->LoadGiveawayInfo(peerIdRaw, msgId);
+		}
+	});
+}
+
+void DispatchLoadStarsOptions(int64_t userIdRaw) {
+	DispatchOnQtMain([userIdRaw] {
+		if (auto *c = TryController()) {
+			c->LoadStarsOptions(userIdRaw);
+		}
+	});
+}
+
+void DispatchLoadStarsRevenue(int64_t peerIdRaw, bool isTon) {
+	DispatchOnQtMain([peerIdRaw, isTon] {
+		if (auto *c = TryController()) {
+			c->LoadStarsRevenue(peerIdRaw, isTon);
+		}
+	});
+}
+
+void DispatchWithdrawStarsRevenue(
+		int64_t peerIdRaw,
+		bool isTon,
+		int64_t amount,
+		std::string cloudPasswordUtf8) {
+	DispatchOnQtMain([peerIdRaw,
+			isTon,
+			amount,
+			cloudPasswordUtf8 = std::move(cloudPasswordUtf8)] {
+		if (auto *c = TryController()) {
+			c->WithdrawStarsRevenue(
+				peerIdRaw,
+				isTon,
+				amount,
+				cloudPasswordUtf8);
+		}
+	});
+}
+
+void DispatchStarsSubscriptionsAction(std::string jsonUtf8) {
+	DispatchOnQtMain([jsonUtf8 = std::move(jsonUtf8)] {
+		if (auto *c = TryController()) {
+			c->StarsSubscriptionsAction(jsonUtf8);
+		}
+	});
+}
+
+void DispatchPaymentAction(std::string jsonUtf8) {
+	DispatchOnQtMain([jsonUtf8 = std::move(jsonUtf8)] {
+		if (auto *c = TryController()) {
+			c->PaymentAction(jsonUtf8);
+		}
+	});
+}
+
+void DispatchPaidReactionAction(std::string jsonUtf8) {
+	DispatchOnQtMain([jsonUtf8 = std::move(jsonUtf8)] {
+		if (auto *c = TryController()) {
+			c->PaidReactionAction(jsonUtf8);
 		}
 	});
 }

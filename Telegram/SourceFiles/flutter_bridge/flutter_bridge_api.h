@@ -549,6 +549,66 @@ TG_BRIDGE_EXPORT void tg_bridge_send_webapp_data(
 	const char *data);
 TG_BRIDGE_EXPORT void tg_bridge_open_webapp_invoice(const char *slug);
 
+// Wave C: Wallet Actions, Star Gifts (Resale/Upgrade/Transfer/Auction/Offer/Craft/Collections/Wear),
+// Premium Gifting, Giveaways, Stars Topup/Revenue/Subscriptions, Payments & Paid Reactions.
+TG_BRIDGE_EXPORT void tg_bridge_wallet_action(const char *json_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_load_resale_star_gifts(
+	uint64_t gift_id,
+	const char *sort_mode,
+	int32_t stars_only,
+	int32_t ton_only,
+	const char *offset);
+TG_BRIDGE_EXPORT void tg_bridge_buy_resale_star_gift(
+	const char *slug,
+	int64_t to_peer_id,
+	int32_t pay_ton,
+	const char *message,
+	int32_t show_name);
+TG_BRIDGE_EXPORT void tg_bridge_update_star_gift_price(
+	const char *saved_id,
+	int64_t amount,
+	int32_t is_ton);
+TG_BRIDGE_EXPORT void tg_bridge_load_star_gift_upgrade_preview(
+	uint64_t gift_id);
+TG_BRIDGE_EXPORT void tg_bridge_upgrade_star_gift(
+	const char *saved_id,
+	int32_t keep_original_details,
+	int32_t pay_stars);
+TG_BRIDGE_EXPORT void tg_bridge_transfer_star_gift(
+	const char *saved_id,
+	int64_t to_peer_id,
+	int32_t pay_stars);
+TG_BRIDGE_EXPORT void tg_bridge_star_gift_auction(const char *json_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_star_gift_offer(const char *json_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_star_gift_craft(const char *json_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_star_gift_collections(const char *json_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_wear_star_gift(
+	uint64_t collectible_id,
+	const char *mode);
+TG_BRIDGE_EXPORT void tg_bridge_load_premium_gift_options(int64_t peer_id);
+TG_BRIDGE_EXPORT void tg_bridge_gift_premium_stars(
+	int64_t user_id,
+	int32_t months,
+	const char *message);
+TG_BRIDGE_EXPORT void tg_bridge_gift_code_action(
+	const char *slug,
+	int32_t apply);
+TG_BRIDGE_EXPORT void tg_bridge_load_giveaway_info(
+	int64_t peer_id,
+	int64_t msg_id);
+TG_BRIDGE_EXPORT void tg_bridge_load_stars_options(int64_t user_id);
+TG_BRIDGE_EXPORT void tg_bridge_load_stars_revenue(
+	int64_t peer_id,
+	int32_t is_ton);
+TG_BRIDGE_EXPORT void tg_bridge_withdraw_stars_revenue(
+	int64_t peer_id,
+	int32_t is_ton,
+	int64_t amount,
+	const char *cloud_password);
+TG_BRIDGE_EXPORT void tg_bridge_stars_subscriptions(const char *json_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_payment_action(const char *json_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_paid_reaction_action(const char *json_utf8);
+
 #ifdef __cplusplus
 } // extern "C"
 #endif

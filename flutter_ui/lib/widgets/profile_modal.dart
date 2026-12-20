@@ -18,6 +18,7 @@ import 'media_viewer_dialog.dart';
 import 'peer_avatar.dart';
 import 'qr_code_modal.dart';
 import 'solar_icon.dart';
+import 'star_gift_detail_modal.dart';
 import 'star_gift_shop_modal.dart';
 
 Future<void> showPeerProfileModal(
@@ -81,6 +82,7 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
   final Map<int, bool> _blockedOverrides = <int, bool>{};
 
   _ProfileTab _activeTab = _ProfileTab.media;
+  int _selectedCollectionId = 0;
   _CopyField? _copiedField;
   Timer? _copyTimer;
   bool _scrolled = false;
@@ -109,6 +111,10 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
     }
     widget.store.loadProfileInfo(pid);
     widget.store.loadStarGifts(peerId: pid);
+    widget.store.starGiftCollectionsAction(<String, dynamic>{
+      'action': 'load',
+      'peerId': pid.toString(),
+    });
     _requestedMedia.add('photos');
     widget.store.loadSharedMedia(pid, 'photos');
 
@@ -306,6 +312,10 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
     }
     if (tab == _ProfileTab.gifts) {
       widget.store.loadStarGifts(peerId: pid);
+      widget.store.starGiftCollectionsAction(<String, dynamic>{
+        'action': 'load',
+        'peerId': pid.toString(),
+      });
       return;
     }
     if (tab == _ProfileTab.groups) {
@@ -488,215 +498,293 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
     );
   }
 
-  Future<void> _openGiftDetail(
-    StarGiftItem gift,
+  Future<void> _openManageCollectionsModal(
+    int pid,
     ExteraPalette p,
     ExteraConfig config,
-    String fontFamily, {
-    required bool isSelf,
-  }) async {
-    final title =
-        gift.number > 0 ? '${gift.title} #${gift.number}' : gift.title;
-    final sender = gift.anonymous ? 'Anonymous' : gift.fromName;
-    final dateText = _formatDate(gift.date);
-    final animateGift =
-        widget.store.coreSettings.isAnimationEnabled(PowerSavingBits.stickersPanel);
-    final pid = _targetPeerId;
-    final canManage = isSelf && gift.savedId.isNotEmpty;
-    var confirmingConvert = false;
+    String fontFamily,
+  ) async {
+    final titleCtrl = TextEditingController();
+    final selectedSavedIds = <String>{};
+    int? editingCollectionId;
 
     await showDialog<void>(
       context: context,
       barrierColor: Colors.black54,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => ExteraDialogShell(
-          palette: p,
-          config: config,
-          title: title,
-          width: 372,
-          maxHeight: 560,
-          fontFamily: fontFamily,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(18, 10, 18, 18),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Container(
-                  width: 112,
-                  height: 112,
-                  decoration: _giftDecoration(gift, p, radius: 22),
-                  alignment: Alignment.center,
-                  child: _GiftStickerPreview(
-                    store: widget.store,
-                    gift: gift,
-                    size: 82,
-                    animate: animateGift,
-                    palette: p,
+        builder: (ctx, setDialogState) {
+          return ListenableBuilder(
+            listenable: widget.store,
+            builder: (context, _) {
+              final collections = widget.store.starGiftCollectionsFor(pid);
+              final gifts = widget.store
+                  .starGiftsFor(pid)
+                  .where((g) => g.savedId.isNotEmpty && !g.refunded)
+                  .toList(growable: false);
+
+              return ExteraDialogShell(
+                palette: p,
+                config: config,
+                title: editingCollectionId != null
+                    ? 'Edit Collection'
+                    : 'Manage Collections',
+                width: 410,
+                maxHeight: 580,
+                fontFamily: fontFamily,
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 18),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      ExteraTextField(
+                        controller: titleCtrl,
+                        palette: p,
+                        fontFamily: fontFamily,
+                        labelText: editingCollectionId != null
+                            ? 'Collection Name'
+                            : 'New Collection Name',
+                        hintText: 'e.g. Favorites',
+                        prefixIcon: 'folder',
+                      ),
+                      const SizedBox(height: 10),
+                      if (gifts.isNotEmpty && editingCollectionId == null) ...<Widget>[
+                        ExteraSectionHeader(
+                          title: 'Include Gifts (${selectedSavedIds.length})',
+                          palette: p,
+                          fontFamily: fontFamily,
+                        ),
+                        SizedBox(
+                          height: 42,
+                          child: ListView.separated(
+                            scrollDirection: Axis.horizontal,
+                            itemCount: gifts.length,
+                            separatorBuilder: (_, __) => const SizedBox(width: 6),
+                            itemBuilder: (_, idx) {
+                              final g = gifts[idx];
+                              final picked =
+                                  selectedSavedIds.contains(g.savedId);
+                              final numVal = g.num > 0 ? g.num : g.number;
+                              return GestureDetector(
+                                onTap: () => setDialogState(() {
+                                  if (picked) {
+                                    selectedSavedIds.remove(g.savedId);
+                                  } else {
+                                    selectedSavedIds.add(g.savedId);
+                                  }
+                                }),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 8,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: picked
+                                        ? p.accent.withValues(alpha: 0.18)
+                                        : (p.isDark
+                                            ? Colors.white.withValues(alpha: 0.06)
+                                            : Colors.black.withValues(alpha: 0.05)),
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(
+                                      color: picked
+                                          ? p.accent
+                                          : Colors.transparent,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    numVal > 0
+                                        ? '${g.title} #$numVal'
+                                        : g.title,
+                                    style: TextStyle(
+                                      color: picked ? p.accent : p.textPrimary,
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w500,
+                                      fontFamily: fontFamily,
+                                    ),
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                      ],
+                      Row(
+                        children: <Widget>[
+                          if (editingCollectionId != null) ...<Widget>[
+                            Expanded(
+                              child: ExteraTonalButton(
+                                palette: p,
+                                fontFamily: fontFamily,
+                                label: 'Cancel',
+                                onTap: () => setDialogState(() {
+                                  editingCollectionId = null;
+                                  titleCtrl.clear();
+                                }),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                          ],
+                          Expanded(
+                            child: ExteraPrimaryButton(
+                              palette: p,
+                              fontFamily: fontFamily,
+                              icon: editingCollectionId != null ? 'check' : 'add',
+                              label: editingCollectionId != null
+                                  ? 'Rename Collection'
+                                  : 'Create Collection',
+                              onTap: () {
+                                final title = titleCtrl.text.trim();
+                                if (title.isEmpty) {
+                                  return;
+                                }
+                                if (editingCollectionId != null) {
+                                  widget.store.starGiftCollectionsAction(
+                                    <String, dynamic>{
+                                      'action': 'update',
+                                      'peerId': pid.toString(),
+                                      'collectionId': editingCollectionId,
+                                      'title': title,
+                                    },
+                                  );
+                                  setDialogState(() {
+                                    editingCollectionId = null;
+                                    titleCtrl.clear();
+                                  });
+                                } else {
+                                  widget.store.starGiftCollectionsAction(
+                                    <String, dynamic>{
+                                      'action': 'create',
+                                      'peerId': pid.toString(),
+                                      'title': title,
+                                      'savedIds': selectedSavedIds.toList(),
+                                    },
+                                  );
+                                  setDialogState(() {
+                                    titleCtrl.clear();
+                                    selectedSavedIds.clear();
+                                  });
+                                }
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (collections.isNotEmpty) ...<Widget>[
+                        const SizedBox(height: 14),
+                        ExteraSectionHeader(
+                          title: 'Existing Collections',
+                          palette: p,
+                          fontFamily: fontFamily,
+                        ),
+                        ExteraSectionCard(
+                          palette: p,
+                          margin: EdgeInsets.zero,
+                          radius: config.sectionRadius,
+                          showDividers: config.dividerStyle == DividerStyle.line,
+                          children: List<Widget>.generate(collections.length, (i) {
+                            final col = collections[i];
+                            return Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 8,
+                              ),
+                              child: Row(
+                                children: <Widget>[
+                                  SolarIcon('folder', size: 17, color: p.accent),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: <Widget>[
+                                        Text(
+                                          col.title,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: p.textPrimary,
+                                            fontSize: 13.2,
+                                            fontWeight: FontWeight.w500,
+                                            fontFamily: fontFamily,
+                                          ),
+                                        ),
+                                        Text(
+                                          '${col.giftsCount} gifts',
+                                          style: TextStyle(
+                                            color: p.textSecondary,
+                                            fontSize: 11.2,
+                                            fontFamily: fontFamily,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  if (i > 0)
+                                    _IconActionBtn(
+                                      tooltip: 'Move up',
+                                      palette: p,
+                                      icon: 'back',
+                                      onTap: () {
+                                        final order = collections
+                                            .map((c) => c.collectionId)
+                                            .toList();
+                                        final tmp = order[i - 1];
+                                        order[i - 1] = order[i];
+                                        order[i] = tmp;
+                                        widget.store.starGiftCollectionsAction(
+                                          <String, dynamic>{
+                                            'action': 'reorder',
+                                            'peerId': pid.toString(),
+                                            'order': order,
+                                          },
+                                        );
+                                      },
+                                    ),
+                                  _IconActionBtn(
+                                    tooltip: 'Rename',
+                                    palette: p,
+                                    icon: 'edit',
+                                    onTap: () => setDialogState(() {
+                                      editingCollectionId = col.collectionId;
+                                      titleCtrl.text = col.title;
+                                    }),
+                                  ),
+                                  _IconActionBtn(
+                                    tooltip: 'Delete',
+                                    palette: p,
+                                    icon: 'delete',
+                                    iconColor: p.danger,
+                                    onTap: () {
+                                      if (_selectedCollectionId ==
+                                          col.collectionId) {
+                                        setState(
+                                            () => _selectedCollectionId = 0);
+                                      }
+                                      widget.store.starGiftCollectionsAction(
+                                        <String, dynamic>{
+                                          'action': 'delete',
+                                          'peerId': pid.toString(),
+                                          'collectionId': col.collectionId,
+                                        },
+                                      );
+                                    },
+                                  ),
+                                ],
+                              ),
+                            );
+                          }),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
-                const SizedBox(height: 14),
-                ExteraSectionCard(
-                  palette: p,
-                  margin: EdgeInsets.zero,
-                  radius: config.sectionRadius,
-                  children: <Widget>[
-                    ExteraSettingsRow(
-                      palette: p,
-                      fontFamily: fontFamily,
-                      title: 'From',
-                      trailingText: sender,
-                      minHeight: 44,
-                    ),
-                    if (dateText.isNotEmpty)
-                      ExteraSettingsRow(
-                        palette: p,
-                        fontFamily: fontFamily,
-                        title: 'Date',
-                        trailingText: dateText,
-                        minHeight: 44,
-                      ),
-                    if (gift.stars > 0)
-                      ExteraSettingsRow(
-                        palette: p,
-                        fontFamily: fontFamily,
-                        title: 'Value',
-                        trailingText: '${_formatCount(gift.stars)} Stars',
-                        minHeight: 44,
-                      ),
-                    if (gift.pinned || gift.hidden)
-                      ExteraSettingsRow(
-                        palette: p,
-                        fontFamily: fontFamily,
-                        title: 'Visibility',
-                        trailingText: gift.hidden
-                            ? 'Hidden from Profile'
-                            : 'Pinned on Profile',
-                        minHeight: 44,
-                      ),
-                    if (gift.message.trim().isNotEmpty)
-                      ExteraSettingsRow(
-                        palette: p,
-                        fontFamily: fontFamily,
-                        title: 'Message',
-                        subtitle: gift.message.trim(),
-                        minHeight: 44,
-                      ),
-                  ],
-                ),
-                if (gift.slug.isNotEmpty) ...<Widget>[
-                  const SizedBox(height: 10),
-                  ExteraTonalButton(
-                    palette: p,
-                    fontFamily: fontFamily,
-                    icon: 'external',
-                    label: 'View Collectible',
-                    onTap: () => unawaited(
-                      openExternalUrl('https://t.me/nft/${gift.slug}'),
-                    ),
-                  ),
-                ],
-                if (canManage) ...<Widget>[
-                  const SizedBox(height: 10),
-                  if (!gift.hidden)
-                    ExteraTonalButton(
-                      palette: p,
-                      fontFamily: fontFamily,
-                      icon: gift.pinned ? 'unpin' : 'pin',
-                      label: gift.pinned ? 'Unpin Gift' : 'Pin on Profile',
-                      onTap: () {
-                        widget.store.manageStarGift(
-                          pid,
-                          gift.savedId,
-                          gift.pinned ? 'unpin' : 'pin',
-                        );
-                        widget.store.showToast(
-                          gift.pinned ? 'Gift unpinned' : 'Gift pinned',
-                        );
-                        Navigator.of(ctx).pop();
-                      },
-                    ),
-                  if (!gift.hidden) const SizedBox(height: 8),
-                  ExteraTonalButton(
-                    palette: p,
-                    fontFamily: fontFamily,
-                    icon: (gift.hidden || gift.canSave || !gift.saved)
-                        ? 'eye'
-                        : 'eye_off',
-                    label: (gift.hidden || gift.canSave || !gift.saved)
-                        ? 'Display on Profile'
-                        : 'Hide from Profile',
-                    onTap: () {
-                      final showOnProfile =
-                          gift.hidden || gift.canSave || !gift.saved;
-                      widget.store.manageStarGift(
-                        pid,
-                        gift.savedId,
-                        showOnProfile ? 'save' : 'unsave',
-                      );
-                      widget.store.showToast(
-                        showOnProfile
-                            ? 'Gift displayed on profile'
-                            : 'Gift hidden from profile',
-                      );
-                      Navigator.of(ctx).pop();
-                    },
-                  ),
-                  if (gift.canConvert && !gift.isUnique) ...<Widget>[
-                    const SizedBox(height: 8),
-                    ExteraDangerButton(
-                      palette: p,
-                      fontFamily: fontFamily,
-                      icon: 'star',
-                      label: confirmingConvert
-                          ? 'Confirm Convert to Stars'
-                          : (gift.stars > 0
-                              ? 'Convert to ${_formatCount(gift.stars)} Stars'
-                              : 'Convert to Stars'),
-                      onTap: () {
-                        if (!confirmingConvert) {
-                          setDialogState(() => confirmingConvert = true);
-                          return;
-                        }
-                        widget.store.manageStarGift(
-                          pid,
-                          gift.savedId,
-                          'convert',
-                        );
-                        widget.store.showToast('Converting gift to Stars...');
-                        Navigator.of(ctx).pop();
-                      },
-                    ),
-                  ],
-                ],
-              ],
-            ),
-          ),
-        ),
+              );
+            },
+          );
+        },
       ),
     );
-  }
-
-  static String _formatDate(int unixSec) {
-    if (unixSec <= 0) {
-      return '';
-    }
-    final dt = DateTime.fromMillisecondsSinceEpoch(unixSec * 1000);
-    const months = <String>[
-      'Jan',
-      'Feb',
-      'Mar',
-      'Apr',
-      'May',
-      'Jun',
-      'Jul',
-      'Aug',
-      'Sep',
-      'Oct',
-      'Nov',
-      'Dec',
-    ];
-    final m = months[(dt.month - 1).clamp(0, 11)];
-    return '$m ${dt.day}, ${dt.year}';
+    titleCtrl.dispose();
   }
 
   @override
@@ -1473,46 +1561,110 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
             : gifts
                 .where((g) => !g.hidden && !g.refunded)
                 .toList(growable: false);
-        final list = visibleGifts.isNotEmpty || isSelf ? visibleGifts : gifts;
-        if (list.isEmpty) {
-          return _EmptyTabState(
-            icon: 'gift',
-            title: 'No Star Gifts',
-            subtitle: 'Gifts displayed on this profile will appear here.',
-            palette: p,
-            fontFamily: fontFamily,
-          );
-        }
+        final baseList = visibleGifts.isNotEmpty || isSelf ? visibleGifts : gifts;
+        final collections = store.starGiftCollectionsFor(peerId);
+        final list = _selectedCollectionId == 0
+            ? baseList
+            : baseList
+                .where((g) => g.collectionIds.contains(_selectedCollectionId))
+                .toList(growable: false);
+        final showCollectionStrip = collections.isNotEmpty || isSelf;
         final animateGifts = store.coreSettings
             .isAnimationEnabled(PowerSavingBits.stickersPanel);
-        return GridView.builder(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(10, 4, 10, 12),
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 3,
-            crossAxisSpacing: 8,
-            mainAxisSpacing: 8,
-            childAspectRatio: 0.92,
-          ),
-          itemCount: list.length,
-          itemBuilder: (context, index) {
-            final gift = list[index];
-            return _GiftGridTile(
-              store: store,
-              palette: p,
-              gift: gift,
-              animate: animateGifts,
-              fontFamily: fontFamily,
-              onTap: () => _openGiftDetail(
-                gift,
-                p,
-                config,
-                fontFamily,
-                isSelf: isSelf,
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            if (showCollectionStrip)
+              SizedBox(
+                height: 36,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.fromLTRB(10, 0, 10, 4),
+                  children: <Widget>[
+                    _CollectionPill(
+                      label: 'All (${baseList.length})',
+                      selected: _selectedCollectionId == 0,
+                      palette: p,
+                      fontFamily: fontFamily,
+                      onTap: () => setState(() => _selectedCollectionId = 0),
+                    ),
+                    for (final col in collections)
+                      Padding(
+                        padding: const EdgeInsets.only(left: 6),
+                        child: _CollectionPill(
+                          label: '${col.title} (${col.giftsCount})',
+                          selected: _selectedCollectionId == col.collectionId,
+                          palette: p,
+                          fontFamily: fontFamily,
+                          onTap: () => setState(
+                            () => _selectedCollectionId = col.collectionId,
+                          ),
+                        ),
+                      ),
+                    if (isSelf)
+                      Padding(
+                        padding: const EdgeInsets.only(left: 6),
+                        child: _CollectionPill(
+                          label: 'Manage',
+                          icon: 'folder',
+                          selected: false,
+                          palette: p,
+                          fontFamily: fontFamily,
+                          onTap: () => _openManageCollectionsModal(
+                            peerId,
+                            p,
+                            config,
+                            fontFamily,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
               ),
-            );
-          },
+            if (list.isEmpty)
+              _EmptyTabState(
+                icon: 'gift',
+                title: _selectedCollectionId != 0
+                    ? 'No Gifts in Collection'
+                    : 'No Star Gifts',
+                subtitle: _selectedCollectionId != 0
+                    ? 'Assign gifts to this collection from their detail sheet.'
+                    : 'Gifts displayed on this profile will appear here.',
+                palette: p,
+                fontFamily: fontFamily,
+              )
+            else
+              GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(10, 4, 10, 12),
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 3,
+                  crossAxisSpacing: 8,
+                  mainAxisSpacing: 8,
+                  childAspectRatio: 0.92,
+                ),
+                itemCount: list.length,
+                itemBuilder: (context, index) {
+                  final gift = list[index];
+                  return _GiftGridTile(
+                    store: store,
+                    palette: p,
+                    gift: gift,
+                    animate: animateGifts,
+                    fontFamily: fontFamily,
+                    onTap: () => StarGiftDetailModal.show(
+                      context,
+                      store,
+                      gift,
+                      peerId: peerId,
+                      isOwner: isSelf,
+                    ),
+                  );
+                },
+              ),
+          ],
         );
       case _ProfileTab.groups:
         if (commonGroups.isEmpty) {
@@ -2652,4 +2804,65 @@ String _formatFileSize(int bytes) {
     return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
   }
   return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+}
+
+class _CollectionPill extends StatelessWidget {
+  const _CollectionPill({
+    required this.label,
+    required this.selected,
+    required this.palette,
+    required this.fontFamily,
+    required this.onTap,
+    this.icon,
+  });
+
+  final String label;
+  final bool selected;
+  final ExteraPalette palette;
+  final String fontFamily;
+  final VoidCallback onTap;
+  final String? icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 140),
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+        decoration: BoxDecoration(
+          color: selected
+              ? p.accent
+              : (p.isDark
+                  ? Colors.white.withValues(alpha: 0.06)
+                  : Colors.black.withValues(alpha: 0.05)),
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            if (icon != null) ...<Widget>[
+              SolarIcon(
+                icon!,
+                size: 13,
+                color: selected ? p.onAccent : p.accent,
+              ),
+              const SizedBox(width: 5),
+            ],
+            Text(
+              label,
+              style: TextStyle(
+                color: selected ? p.onAccent : p.textPrimary,
+                fontSize: 11.8,
+                fontWeight: FontWeight.w600,
+                fontFamily: fontFamily,
+                fontFamilyFallback: ExteraTypography.fallbackChain,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

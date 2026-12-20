@@ -661,7 +661,7 @@ class _MessageBubbleState extends State<MessageBubble> {
       );
     }
 
-    if (msg.isService) {
+    if (msg.isService && msg.giftOfferSlug.isEmpty) {
       return _buildServicePill(msg, p, config);
     }
 
@@ -877,6 +877,9 @@ class _MessageBubbleState extends State<MessageBubble> {
     final hasTodo = msg.todoList != null;
     final hasPaidMedia = msg.paidMedia != null;
     final hasFactcheck = msg.factcheckText.isNotEmpty;
+    final hasInvoice = msg.invoiceTitle.isNotEmpty;
+    final hasGiveaway = msg.isGiveaway;
+    final hasGiftOffer = msg.giftOfferSlug.isNotEmpty;
     final translatedText = forPreview
         ? null
         : widget.store.translatedTextFor(msg.peerId, msg.msgId);
@@ -884,8 +887,22 @@ class _MessageBubbleState extends State<MessageBubble> {
         translatedText != null && translatedText.isNotEmpty;
     final hasText = msg.text.isNotEmpty;
     final hasReactions = msg.reactions.isNotEmpty;
-    final hasOtherMedia = !isVisualMedia && msg.mediaType != 'none';
-    final hasExtraCards = hasTodo || hasPaidMedia || hasFactcheck;
+    final hasPaidReactions = msg.paidReactionsCount > 0 ||
+        msg.myPaidReactions > 0 ||
+        msg.topPaidReactors.isNotEmpty;
+    final hasAnyReactions = hasReactions || hasPaidReactions;
+    final hasOtherMedia = !isVisualMedia &&
+        msg.mediaType != 'none' &&
+        !(hasInvoice && msg.mediaType == 'invoice') &&
+        !(hasGiveaway &&
+            (msg.mediaType == 'giveaway' ||
+                msg.mediaType == 'giveaway_results'));
+    final hasExtraCards = hasTodo ||
+        hasPaidMedia ||
+        hasFactcheck ||
+        hasInvoice ||
+        hasGiveaway ||
+        hasGiftOffer;
     final isVisualOnly = isVisualMedia &&
         !hasText &&
         !hasWebpage &&
@@ -909,10 +926,11 @@ class _MessageBubbleState extends State<MessageBubble> {
         core.largeEmoji &&
         !isVisualMedia &&
         !hasOtherMedia &&
+        !hasExtraCards &&
         !hasWebpage &&
         !hasTranslation &&
         !hasReply &&
-        !hasReactions) {
+        !hasAnyReactions) {
       if (_isPureCustomEmoji(msg)) {
         return _wrapDeletedOpacity(
           msg,
@@ -961,18 +979,18 @@ class _MessageBubbleState extends State<MessageBubble> {
         hasTranslation &&
         !hasWebpage &&
         !hasExtraCards &&
-        !hasReactions;
+        !hasAnyReactions;
     final embedMetaInLastText = showOverlayTimeInBubble &&
         hasText &&
         !hasTranslation &&
         !hasWebpage &&
         !hasExtraCards &&
-        !hasReactions &&
+        !hasAnyReactions &&
         lastSegmentIsText;
     final renderBottomFlowMeta = showOverlayTimeInBubble &&
         !embedMetaInTranslation &&
         !embedMetaInLastText &&
-        !hasReactions &&
+        !hasAnyReactions &&
         (hasWebpage || hasExtraCards || (hasText && !lastSegmentIsText));
     final usePositionedOverlayMeta = showOverlayTimeInBubble &&
         !embedMetaInTranslation &&
@@ -1164,7 +1182,7 @@ class _MessageBubbleState extends State<MessageBubble> {
                       hasTranslation ||
                       hasWebpage ||
                       hasExtraCards ||
-                      hasReactions ||
+                      hasAnyReactions ||
                       hasCommentsFooter,
                   showTimePill: isVisualOnly,
                   forPreview: forPreview,
@@ -1182,7 +1200,7 @@ class _MessageBubbleState extends State<MessageBubble> {
                       hasTranslation ||
                       hasWebpage ||
                       hasExtraCards ||
-                      hasReactions ||
+                      hasAnyReactions ||
                       hasCommentsFooter,
                   metaReserveWidth: metaReserveWidth,
                   forPreview: forPreview,
@@ -1193,7 +1211,7 @@ class _MessageBubbleState extends State<MessageBubble> {
                     10,
                     (hasHeaderAbove || isVisualMedia || hasOtherMedia) ? 4 : 7,
                     10,
-                    (hasText || hasTodo || hasFactcheck || hasTranslation || hasWebpage || hasReactions)
+                    (hasText || hasTodo || hasInvoice || hasGiveaway || hasGiftOffer || hasFactcheck || hasTranslation || hasWebpage || hasAnyReactions)
                         ? 5
                         : 6,
                   ),
@@ -1208,13 +1226,73 @@ class _MessageBubbleState extends State<MessageBubble> {
                     forPreview: forPreview,
                   ),
                 ),
-              if (hasTodo)
+              if (hasInvoice)
                 Padding(
                   padding: EdgeInsets.fromLTRB(
                     10,
                     (hasHeaderAbove || isVisualMedia || hasOtherMedia || hasPaidMedia) ? 4 : 7,
                     10,
-                    (hasText || hasFactcheck || hasTranslation || hasWebpage || hasReactions)
+                    (hasText || hasTodo || hasGiveaway || hasGiftOffer || hasFactcheck || hasTranslation || hasWebpage || hasAnyReactions)
+                        ? 5
+                        : 6,
+                  ),
+                  child: BubbleInvoiceCard(
+                    message: msg,
+                    palette: p,
+                    config: config,
+                    store: widget.store,
+                    textColor: textColor,
+                    isOut: isOut,
+                    forPreview: forPreview,
+                  ),
+                ),
+              if (hasGiveaway)
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    10,
+                    (hasHeaderAbove || isVisualMedia || hasOtherMedia || hasPaidMedia || hasInvoice) ? 4 : 7,
+                    10,
+                    (hasText || hasTodo || hasGiftOffer || hasFactcheck || hasTranslation || hasWebpage || hasAnyReactions)
+                        ? 5
+                        : 6,
+                  ),
+                  child: BubbleGiveawayCard(
+                    message: msg,
+                    palette: p,
+                    config: config,
+                    store: widget.store,
+                    textColor: textColor,
+                    isOut: isOut,
+                    forPreview: forPreview,
+                  ),
+                ),
+              if (hasGiftOffer)
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    10,
+                    (hasHeaderAbove || isVisualMedia || hasOtherMedia || hasPaidMedia || hasInvoice || hasGiveaway) ? 4 : 7,
+                    10,
+                    (hasText || hasTodo || hasFactcheck || hasTranslation || hasWebpage || hasAnyReactions)
+                        ? 5
+                        : 6,
+                  ),
+                  child: BubbleGiftOfferCard(
+                    message: msg,
+                    palette: p,
+                    config: config,
+                    store: widget.store,
+                    textColor: textColor,
+                    isOut: isOut,
+                    forPreview: forPreview,
+                  ),
+                ),
+              if (hasTodo)
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    10,
+                    (hasHeaderAbove || isVisualMedia || hasOtherMedia || hasPaidMedia || hasInvoice || hasGiveaway || hasGiftOffer) ? 4 : 7,
+                    10,
+                    (hasText || hasFactcheck || hasTranslation || hasWebpage || hasAnyReactions)
                         ? 5
                         : 6,
                   ),
@@ -1236,15 +1314,15 @@ class _MessageBubbleState extends State<MessageBubble> {
                           10,
                           6,
                           10,
-                          (hasTranslation || hasWebpage || hasReactions)
+                          (hasTranslation || hasWebpage || hasAnyReactions)
                               ? 5
                               : 6,
                         )
                       : EdgeInsets.fromLTRB(
                           10,
-                          (hasHeaderAbove || hasOtherMedia) ? 0 : 7,
+                          (hasHeaderAbove || hasOtherMedia || hasPaidMedia || hasInvoice || hasGiveaway || hasGiftOffer || hasTodo) ? 0 : 7,
                           10,
-                          (hasTranslation || hasWebpage || hasReactions)
+                          (hasTranslation || hasWebpage || hasAnyReactions)
                               ? 5
                               : 6,
                         ),
@@ -1283,7 +1361,7 @@ class _MessageBubbleState extends State<MessageBubble> {
                       10,
                       hasText ? 1 : 6,
                       10,
-                      (hasWebpage || hasFactcheck || hasReactions) ? 5 : 6,
+                      (hasWebpage || hasFactcheck || hasAnyReactions) ? 5 : 6,
                     ),
                     child: BubbleTranslationCard(
                       translatedText: translatedText,
@@ -1306,7 +1384,7 @@ class _MessageBubbleState extends State<MessageBubble> {
                     10,
                     (hasHeaderAbove || hasText || hasTranslation) ? 2 : 6,
                     10,
-                    (hasWebpage || hasReactions) ? 5 : 6,
+                    (hasWebpage || hasAnyReactions) ? 5 : 6,
                   ),
                   child: BubbleFactcheckCard(
                     text: msg.factcheckText,
@@ -1329,7 +1407,7 @@ class _MessageBubbleState extends State<MessageBubble> {
                         ? 2
                         : 7,
                     10,
-                    hasReactions ? 4 : 6,
+                    hasAnyReactions ? 4 : 6,
                   ),
                   child: BubbleWebpagePreview(
                     message: msg,
@@ -1353,12 +1431,15 @@ class _MessageBubbleState extends State<MessageBubble> {
                   !isVisualMedia &&
                   !hasOtherMedia &&
                   !hasPaidMedia &&
+                  !hasInvoice &&
+                  !hasGiveaway &&
+                  !hasGiftOffer &&
                   !hasTodo &&
                   !hasText &&
                   !hasTranslation &&
                   !hasFactcheck &&
                   !hasWebpage &&
-                  !hasReactions)
+                  !hasAnyReactions)
                 SizedBox(
                   width: metaReserveWidth + 20,
                   height: 28,
@@ -1374,6 +1455,35 @@ class _MessageBubbleState extends State<MessageBubble> {
                   isVisualOnly: isVisualOnly,
                   metaReserveWidth: metaReserveWidth,
                   forPreview: forPreview,
+                  padding: hasPaidReactions
+                      ? EdgeInsets.fromLTRB(
+                          10,
+                          isVisualOnly ? 6 : 4,
+                          isVisualOnly ? 10 : metaReserveWidth + 10,
+                          4,
+                        )
+                      : null,
+                ),
+              if (hasPaidReactions)
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    10,
+                    hasReactions ? 0 : (isVisualOnly ? 6 : 4),
+                    isVisualOnly ? 10 : metaReserveWidth + 10,
+                    6,
+                  ),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: BubblePaidReactionPill(
+                      message: msg,
+                      palette: p,
+                      config: config,
+                      store: widget.store,
+                      textColor: textColor,
+                      isOut: isOut,
+                      forPreview: forPreview,
+                    ),
+                  ),
                 ),
             ],
           ),

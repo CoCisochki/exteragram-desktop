@@ -35,6 +35,7 @@ void DispatchPingOnQtMain(
 	int64_t clientTsUs,
 	std::function<void(PingReply)> onReply);
 void ShutdownCoreBridge();
+void ResetWalletBridgeState();
 
 void DispatchRequestInitialState();
 void DispatchSelectFolder(int32_t folderKind, int32_t filterId);
@@ -444,6 +445,56 @@ void DispatchSendWebAppData(
 	std::string buttonTextUtf8,
 	std::string dataUtf8);
 void DispatchOpenWebAppInvoice(std::string slugUtf8);
+
+// Wave C dispatches.
+void DispatchWalletAction(std::string jsonUtf8);
+void DispatchLoadResaleStarGifts(
+	uint64_t giftId,
+	std::string sortModeUtf8,
+	bool starsOnly,
+	bool tonOnly,
+	std::string offsetUtf8);
+void DispatchBuyResaleStarGift(
+	std::string slugUtf8,
+	int64_t toPeerIdRaw,
+	bool payTon,
+	std::string messageUtf8,
+	bool showName);
+void DispatchUpdateStarGiftPrice(
+	std::string savedIdUtf8,
+	int64_t amount,
+	bool isTon);
+void DispatchLoadStarGiftUpgradePreview(uint64_t giftId);
+void DispatchUpgradeStarGift(
+	std::string savedIdUtf8,
+	bool keepOriginalDetails,
+	bool payStars);
+void DispatchTransferStarGift(
+	std::string savedIdUtf8,
+	int64_t toPeerIdRaw,
+	bool payStars);
+void DispatchStarGiftAuction(std::string jsonUtf8);
+void DispatchStarGiftOffer(std::string jsonUtf8);
+void DispatchStarGiftCraft(std::string jsonUtf8);
+void DispatchStarGiftCollections(std::string jsonUtf8);
+void DispatchWearStarGift(uint64_t collectibleId, std::string modeUtf8);
+void DispatchLoadPremiumGiftOptions(int64_t peerIdRaw);
+void DispatchGiftPremiumStars(
+	int64_t userIdRaw,
+	int32_t months,
+	std::string messageUtf8);
+void DispatchGiftCodeAction(std::string slugUtf8, bool apply);
+void DispatchLoadGiveawayInfo(int64_t peerIdRaw, int64_t msgId);
+void DispatchLoadStarsOptions(int64_t userIdRaw);
+void DispatchLoadStarsRevenue(int64_t peerIdRaw, bool isTon);
+void DispatchWithdrawStarsRevenue(
+	int64_t peerIdRaw,
+	bool isTon,
+	int64_t amount,
+	std::string cloudPasswordUtf8);
+void DispatchStarsSubscriptionsAction(std::string jsonUtf8);
+void DispatchPaymentAction(std::string jsonUtf8);
+void DispatchPaidReactionAction(std::string jsonUtf8);
 
 // Host window activity tracking (for online/idle handling under -new-ui).
 void SetHostWindowActive(bool active);

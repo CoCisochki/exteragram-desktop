@@ -92,6 +92,14 @@ class ChatStore extends ChangeNotifier {
           ({String slug, bool ok, String error, int seq})?>(null);
   final ValueNotifier<Map<String, dynamic>?> storySendResultNotifier =
       ValueNotifier<Map<String, dynamic>?>(null);
+  final ValueNotifier<Map<String, dynamic>?> walletActionResultNotifier =
+      ValueNotifier<Map<String, dynamic>?>(null);
+  final ValueNotifier<Map<String, dynamic>?> starGiftActionNotifier =
+      ValueNotifier<Map<String, dynamic>?>(null);
+  final ValueNotifier<Map<String, dynamic>?> starsWithdrawalNotifier =
+      ValueNotifier<Map<String, dynamic>?>(null);
+  final ValueNotifier<Map<String, dynamic>?> economyActionNotifier =
+      ValueNotifier<Map<String, dynamic>?>(null);
 
   final Map<int, ValueNotifier<int>> _avatarNotifiers =
       <int, ValueNotifier<int>>{};
@@ -542,6 +550,82 @@ class ChatStore extends ChangeNotifier {
   ({bool ok, String hash, String error, int seq})? get walletSendResult =>
       _walletSendResult;
 
+  List<String> _walletWordSuggestions = const <String>[];
+  List<String> get walletWordSuggestions => _walletWordSuggestions;
+
+  List<String> _walletRevealedPhrase = const <String>[];
+  List<String> get walletRevealedPhrase => _walletRevealedPhrase;
+
+  WalletStakingInfo? _walletStakingInfo;
+  WalletStakingInfo? get walletStakingInfo => _walletStakingInfo;
+
+  String _walletOnrampUrl = '';
+  String get walletOnrampUrl => _walletOnrampUrl;
+
+  int _walletActionSeq = 0;
+
+  List<StarGiftItem> _resaleStarGifts = const <StarGiftItem>[];
+  List<StarGiftItem> get resaleStarGifts => _resaleStarGifts;
+  bool _resaleStarGiftsHasMore = false;
+  bool get resaleStarGiftsHasMore => _resaleStarGiftsHasMore;
+  String _resaleStarGiftsNextOffset = '';
+  String get resaleStarGiftsNextOffset => _resaleStarGiftsNextOffset;
+  bool _resaleAppendNext = false;
+
+  StarGiftUpgradePreview? _starGiftUpgradePreview;
+  StarGiftUpgradePreview? get starGiftUpgradePreview => _starGiftUpgradePreview;
+
+  List<StarGiftAuctionState> _activeStarGiftAuctions =
+      const <StarGiftAuctionState>[];
+  List<StarGiftAuctionState> get activeStarGiftAuctions =>
+      _activeStarGiftAuctions;
+
+  StarGiftAuctionState? _starGiftAuctionState;
+  StarGiftAuctionState? get starGiftAuctionState => _starGiftAuctionState;
+
+  List<StarGiftItem> _craftEligibleGifts = const <StarGiftItem>[];
+  List<StarGiftItem> get craftEligibleGifts => _craftEligibleGifts;
+
+  final Map<int, List<StarGiftCollectionItem>> _starGiftCollections =
+      <int, List<StarGiftCollectionItem>>{};
+  List<StarGiftCollectionItem> starGiftCollectionsFor(int peerId) =>
+      _starGiftCollections[peerId] ?? const <StarGiftCollectionItem>[];
+
+  int _starGiftActionSeq = 0;
+
+  List<PremiumGiftOptionItem> _premiumGiftOptions =
+      const <PremiumGiftOptionItem>[];
+  List<PremiumGiftOptionItem> get premiumGiftOptions => _premiumGiftOptions;
+
+  GiftCodeInfo? _giftCodeInfo;
+  GiftCodeInfo? get giftCodeInfo => _giftCodeInfo;
+
+  GiveawayInfoData? _giveawayInfo;
+  GiveawayInfoData? get giveawayInfo => _giveawayInfo;
+
+  List<StarsOptionItem> _starsTopupOptions = const <StarsOptionItem>[];
+  List<StarsOptionItem> get starsTopupOptions => _starsTopupOptions;
+
+  List<StarsOptionItem> _starsGiftOptions = const <StarsOptionItem>[];
+  List<StarsOptionItem> get starsGiftOptions => _starsGiftOptions;
+
+  StarsRevenueStatsData? _starsRevenueStats;
+  StarsRevenueStatsData? get starsRevenueStats => _starsRevenueStats;
+
+  int _starsWithdrawalSeq = 0;
+
+  List<StarSubscriptionItem> _starsSubscriptions =
+      const <StarSubscriptionItem>[];
+  List<StarSubscriptionItem> get starsSubscriptions => _starsSubscriptions;
+
+  PaymentFormData? _paymentForm;
+  PaymentFormData? get paymentForm => _paymentForm;
+
+  PaymentReceiptData? _paymentReceipt;
+  PaymentReceiptData? get paymentReceipt => _paymentReceipt;
+
+  int _economyActionSeq = 0;
+
   final Map<int, BoostsState> _boostsByPeer = <int, BoostsState>{};
   BoostsState? boostsFor(int peerId) => _boostsByPeer[peerId];
 
@@ -880,6 +964,32 @@ class ChatStore extends ChangeNotifier {
           _walletState = const WalletState.empty();
           _walletFeeEstimate = null;
           _walletSendResult = null;
+          _walletWordSuggestions = const <String>[];
+          _walletRevealedPhrase = const <String>[];
+          _walletStakingInfo = null;
+          _walletOnrampUrl = '';
+          walletActionResultNotifier.value = null;
+          _resaleStarGifts = const <StarGiftItem>[];
+          _resaleStarGiftsHasMore = false;
+          _resaleStarGiftsNextOffset = '';
+          _resaleAppendNext = false;
+          _starGiftUpgradePreview = null;
+          _activeStarGiftAuctions = const <StarGiftAuctionState>[];
+          _starGiftAuctionState = null;
+          _craftEligibleGifts = const <StarGiftItem>[];
+          _starGiftCollections.clear();
+          starGiftActionNotifier.value = null;
+          _premiumGiftOptions = const <PremiumGiftOptionItem>[];
+          _giftCodeInfo = null;
+          _giveawayInfo = null;
+          _starsTopupOptions = const <StarsOptionItem>[];
+          _starsGiftOptions = const <StarsOptionItem>[];
+          _starsRevenueStats = null;
+          starsWithdrawalNotifier.value = null;
+          _starsSubscriptions = const <StarSubscriptionItem>[];
+          _paymentForm = null;
+          _paymentReceipt = null;
+          economyActionNotifier.value = null;
           _boostsByPeer.clear();
           _globalSearchTab = 'all';
           _globalSearchQuery = '';
@@ -1778,6 +1888,252 @@ class ChatStore extends ChangeNotifier {
         }
         notifyListeners();
         break;
+      case 'wallet_wordlist':
+        final rawWords = event.payload['words'] as List<dynamic>? ??
+            event.payload['suggestions'] as List<dynamic>? ??
+            event.payload['list'] as List<dynamic>? ??
+            const [];
+        _walletWordSuggestions = rawWords
+            .map((e) => e.toString())
+            .where((s) => s.isNotEmpty)
+            .toList(growable: false);
+        notifyListeners();
+        break;
+      case 'wallet_phrase':
+        final rawPhrase = event.payload['words'] as List<dynamic>? ??
+            event.payload['phrase'] as List<dynamic>? ??
+            const [];
+        if (rawPhrase.isNotEmpty) {
+          _walletRevealedPhrase = rawPhrase
+              .map((e) => e.toString())
+              .where((s) => s.isNotEmpty)
+              .toList(growable: false);
+        } else {
+          final phraseStr = event.payload['phrase'] as String? ?? '';
+          _walletRevealedPhrase = phraseStr.trim().isEmpty
+              ? const <String>[]
+              : phraseStr.trim().split(RegExp(r'\s+')).toList(growable: false);
+        }
+        notifyListeners();
+        break;
+      case 'wallet_staking':
+        _walletStakingInfo = WalletStakingInfo.fromJson(event.payload);
+        notifyListeners();
+        break;
+      case 'wallet_onramp_url':
+        _walletOnrampUrl = event.payload['url'] as String? ?? '';
+        notifyListeners();
+        break;
+      case 'wallet_action_result':
+        final ok = event.payload['ok'] as bool? ?? false;
+        final err = event.payload['error'] as String? ?? '';
+        walletActionResultNotifier.value = <String, dynamic>{
+          ...event.payload,
+          'seq': ++_walletActionSeq,
+        };
+        if (ok) {
+          bridge.loadWalletState();
+        } else if (err.isNotEmpty) {
+          showToast(err);
+        }
+        notifyListeners();
+        break;
+      case 'resale_star_gifts':
+        final rawResale = event.payload['gifts'] as List<dynamic>? ??
+            event.payload['items'] as List<dynamic>? ??
+            const [];
+        final parsedResale = rawResale
+            .whereType<Map<String, dynamic>>()
+            .map(StarGiftItem.fromJson)
+            .toList(growable: false);
+        final appendResale =
+            event.payload['append'] as bool? ?? _resaleAppendNext;
+        _resaleAppendNext = false;
+        if (appendResale && _resaleStarGifts.isNotEmpty) {
+          _resaleStarGifts = <StarGiftItem>[
+            ..._resaleStarGifts,
+            ...parsedResale,
+          ];
+        } else {
+          _resaleStarGifts = parsedResale;
+        }
+        final nextOffset = event.payload['nextOffset'] as String? ?? '';
+        _resaleStarGiftsNextOffset = nextOffset;
+        _resaleStarGiftsHasMore =
+            event.payload['hasMore'] as bool? ?? nextOffset.isNotEmpty;
+        notifyListeners();
+        break;
+      case 'star_gift_upgrade_preview':
+        _starGiftUpgradePreview =
+            StarGiftUpgradePreview.fromJson(event.payload);
+        notifyListeners();
+        break;
+      case 'star_gift_auctions':
+        final rawAuctions = event.payload['auctions'] as List<dynamic>? ??
+            event.payload['items'] as List<dynamic>? ??
+            const [];
+        _activeStarGiftAuctions = rawAuctions
+            .whereType<Map<String, dynamic>>()
+            .map(StarGiftAuctionState.fromJson)
+            .toList(growable: false);
+        notifyListeners();
+        break;
+      case 'star_gift_auction_state':
+        _starGiftAuctionState = StarGiftAuctionState.fromJson(event.payload);
+        notifyListeners();
+        break;
+      case 'star_gift_craft_eligible':
+        final rawCraft = event.payload['gifts'] as List<dynamic>? ??
+            event.payload['items'] as List<dynamic>? ??
+            const [];
+        _craftEligibleGifts = rawCraft
+            .whereType<Map<String, dynamic>>()
+            .map(StarGiftItem.fromJson)
+            .toList(growable: false);
+        notifyListeners();
+        break;
+      case 'star_gift_collections':
+        final peerId = parseUint64Id(event.payload['peerId']);
+        final rawCols = event.payload['collections'] as List<dynamic>? ??
+            event.payload['items'] as List<dynamic>? ??
+            const [];
+        final cols = rawCols
+            .whereType<Map<String, dynamic>>()
+            .map(StarGiftCollectionItem.fromJson)
+            .toList(growable: false);
+        _starGiftCollections[peerId] = cols;
+        notifyListeners();
+        break;
+      case 'star_gift_action_result':
+        final ok = event.payload['ok'] as bool? ?? false;
+        final peerId = parseUint64Id(event.payload['peerId']);
+        final err = event.payload['error'] as String? ?? '';
+        starGiftActionNotifier.value = <String, dynamic>{
+          ...event.payload,
+          'seq': ++_starGiftActionSeq,
+        };
+        if (ok) {
+          if (peerId != 0) {
+            bridge.loadStarGifts(peerId);
+          }
+          bridge.loadPremiumStars();
+        } else if (err.isNotEmpty) {
+          showToast(err);
+        }
+        notifyListeners();
+        break;
+      case 'premium_gift_options':
+        final rawPremOpts = event.payload['options'] as List<dynamic>? ??
+            event.payload['items'] as List<dynamic>? ??
+            const [];
+        _premiumGiftOptions = rawPremOpts
+            .whereType<Map<String, dynamic>>()
+            .map(PremiumGiftOptionItem.fromJson)
+            .toList(growable: false);
+        notifyListeners();
+        break;
+      case 'gift_code_info':
+        _giftCodeInfo = GiftCodeInfo.fromJson(event.payload);
+        notifyListeners();
+        break;
+      case 'giveaway_info':
+        _giveawayInfo = GiveawayInfoData.fromJson(event.payload);
+        notifyListeners();
+        break;
+      case 'stars_options':
+        final rawTopup = event.payload['topupOptions'] as List<dynamic>? ??
+            event.payload['topup'] as List<dynamic>?;
+        final rawGiftOpts = event.payload['giftOptions'] as List<dynamic>? ??
+            event.payload['gift'] as List<dynamic>?;
+        if (rawTopup != null) {
+          _starsTopupOptions = rawTopup
+              .whereType<Map<String, dynamic>>()
+              .map(StarsOptionItem.fromJson)
+              .toList(growable: false);
+        }
+        if (rawGiftOpts != null) {
+          _starsGiftOptions = rawGiftOpts
+              .whereType<Map<String, dynamic>>()
+              .map(StarsOptionItem.fromJson)
+              .toList(growable: false);
+        }
+        final rawOpts = event.payload['options'] as List<dynamic>? ??
+            event.payload['items'] as List<dynamic>?;
+        if (rawOpts != null) {
+          final parsed = rawOpts
+              .whereType<Map<String, dynamic>>()
+              .map(StarsOptionItem.fromJson)
+              .toList(growable: false);
+          final isGiftPayload = event.payload['isGift'] as bool? ??
+              (event.payload['mode'] as String? ?? '') == 'gift';
+          if (isGiftPayload) {
+            _starsGiftOptions = parsed;
+          } else if (rawTopup == null && rawGiftOpts == null) {
+            final gifts = parsed.where((o) => o.isGift).toList(growable: false);
+            final topups =
+                parsed.where((o) => !o.isGift).toList(growable: false);
+            if (gifts.isNotEmpty) {
+              _starsGiftOptions = gifts;
+            }
+            if (topups.isNotEmpty || gifts.isEmpty) {
+              _starsTopupOptions = topups;
+            }
+          }
+        }
+        notifyListeners();
+        break;
+      case 'stars_revenue_stats':
+        _starsRevenueStats = StarsRevenueStatsData.fromJson(event.payload);
+        notifyListeners();
+        break;
+      case 'stars_withdrawal_result':
+        final ok = event.payload['ok'] as bool? ?? false;
+        final peerId = parseUint64Id(event.payload['peerId']);
+        final isTon = event.payload['isTon'] as bool? ?? false;
+        final err = event.payload['error'] as String? ?? '';
+        starsWithdrawalNotifier.value = <String, dynamic>{
+          ...event.payload,
+          'seq': ++_starsWithdrawalSeq,
+        };
+        if (ok && peerId != 0) {
+          bridge.loadStarsRevenue(peerId, isTon: isTon);
+        } else if (!ok && err.isNotEmpty) {
+          showToast(err);
+        }
+        notifyListeners();
+        break;
+      case 'stars_subscriptions':
+        final rawSubs = event.payload['subscriptions'] as List<dynamic>? ??
+            event.payload['items'] as List<dynamic>? ??
+            const [];
+        _starsSubscriptions = rawSubs
+            .whereType<Map<String, dynamic>>()
+            .map(StarSubscriptionItem.fromJson)
+            .toList(growable: false);
+        notifyListeners();
+        break;
+      case 'payment_form':
+        _paymentForm = PaymentFormData.fromJson(event.payload);
+        notifyListeners();
+        break;
+      case 'payment_receipt':
+        _paymentReceipt = PaymentReceiptData.fromJson(event.payload);
+        notifyListeners();
+        break;
+      case 'economy_action_result':
+        final ok = event.payload['ok'] as bool? ?? false;
+        final err = event.payload['error'] as String? ?? '';
+        economyActionNotifier.value = <String, dynamic>{
+          ...event.payload,
+          'seq': ++_economyActionSeq,
+        };
+        if (ok) {
+          bridge.loadPremiumStars();
+        } else if (err.isNotEmpty) {
+          showToast(err);
+        }
+        notifyListeners();
+        break;
       case 'video_viewer_state':
         _videoViewerState = VideoViewerState.fromJson(event.payload);
         if (!_videoViewerState.active || _videoViewerState.stopped) {
@@ -2434,6 +2790,10 @@ class ChatStore extends ChangeNotifier {
     exportedFolderLinkNotifier.dispose();
     folderLinkJoinResultNotifier.dispose();
     storySendResultNotifier.dispose();
+    walletActionResultNotifier.dispose();
+    starGiftActionNotifier.dispose();
+    starsWithdrawalNotifier.dispose();
+    economyActionNotifier.dispose();
     _config.saveSync();
     _jsonSub?.cancel();
     _mediaSub?.cancel();

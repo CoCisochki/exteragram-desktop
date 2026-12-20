@@ -570,6 +570,9 @@ void CoreBridgeController::Shutdown() {
 	_activeStats.reset();
 	_forumIconsLifetime.destroy();
 	_similarChannelsLifetime.destroy();
+	_walletPreviewLifetime.destroy();
+	_giftAuctionLifetime.destroy();
+	FlutterBridge::ResetWalletBridgeState();
 	_storageStatsLifetime.destroy();
 	_langListLifetime.destroy();
 	if (Media::Capture::instance()->started()) {
@@ -751,6 +754,9 @@ void CoreBridgeController::OnSessionChanged(Main::Session *session) {
 	_activeStats.reset();
 	_forumIconsLifetime.destroy();
 	_similarChannelsLifetime.destroy();
+	_walletPreviewLifetime.destroy();
+	_giftAuctionLifetime.destroy();
+	FlutterBridge::ResetWalletBridgeState();
 	if (_session && _inlineBotReqId) {
 		_session->api().request(base::take(_inlineBotReqId)).cancel();
 	}

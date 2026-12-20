@@ -7,6 +7,13 @@ int parseUint64Id(dynamic raw) {
   return 0;
 }
 
+int _parseInt(dynamic raw, [int fallback = 0]) {
+  if (raw is int) return raw;
+  if (raw is num) return raw.toInt();
+  if (raw is String) return int.tryParse(raw.trim()) ?? fallback;
+  return fallback;
+}
+
 String formatUint64Id(int id) => BigInt.from(id).toUnsigned(64).toString();
 
 List<String> _parseStringList(dynamic raw) {
@@ -333,6 +340,41 @@ class ChatMessage {
     this.paidMedia,
     this.transcribedText = '',
     this.transcribePending = false,
+    this.invoiceTitle = '',
+    this.invoiceDescription = '',
+    this.invoiceCurrency = '',
+    this.invoiceTotalAmount = 0,
+    this.invoiceIsTest = false,
+    this.invoiceReceiptMsgId = 0,
+    this.invoiceStartParam = '',
+    this.invoiceIsStars = false,
+    this.isGiveaway = false,
+    this.giveawayQuantity = 0,
+    this.giveawayMonths = 0,
+    this.giveawayStars = 0,
+    this.giveawayUntilDate = 0,
+    this.giveawayWinnersCount = 0,
+    this.giveawayUnclaimedCount = 0,
+    this.giveawayIsResults = false,
+    this.giveawayPrizeDescription = '',
+    this.giveawayChannelIds = const <int>[],
+    this.giveawayCountries = const <String>[],
+    this.isGiftOffer = false,
+    this.giftOfferStars = 0,
+    this.giftOfferNanoTon = 0,
+    this.giftOfferDuration = 0,
+    this.giftOfferExpiresAt = 0,
+    this.giftOfferAccepted = false,
+    this.giftOfferDeclined = false,
+    this.giftOfferCanceled = false,
+    this.giftOfferSlug = '',
+    this.giftOfferTitle = '',
+    this.giftOfferPrice = 0,
+    this.giftOfferIsTon = false,
+    this.paidReactionsCount = 0,
+    this.myPaidReactions = 0,
+    this.paidReactionsAnonymous = false,
+    this.topPaidReactors = const <PaidReactionReactorItem>[],
   });
 
   factory ChatMessage.fromJson(Map<String, dynamic> json) {
@@ -343,6 +385,36 @@ class ChatMessage {
     final rawGift = json['gift'] as Map<String, dynamic>?;
     final rawTodo = json['todoList'] as Map<String, dynamic>?;
     final rawPaid = json['paidMedia'] as Map<String, dynamic>?;
+    final rawInvoice = json['invoice'] as Map<String, dynamic>?;
+    final rawGiveaway = json['giveaway'] as Map<String, dynamic>?;
+    final rawGiftOffer = json['giftOffer'] as Map<String, dynamic>?;
+    final rawGiveawayChannels =
+        (json['giveawayChannelIds'] ?? rawGiveaway?['channelIds'])
+                as List<dynamic>? ??
+            const [];
+    final rawGiveawayCountries =
+        (json['giveawayCountries'] ?? rawGiveaway?['countries'])
+                as List<dynamic>? ??
+            const [];
+    final rawTopPaidReactors =
+        json['topPaidReactors'] as List<dynamic>? ?? const [];
+    final invoiceCurrency = (json['invoiceCurrency'] as String?) ??
+        (rawInvoice?['currency'] as String?) ??
+        '';
+    final giftOfferIsTon = (json['giftOfferIsTon'] as bool?) ??
+        (rawGiftOffer?['isTon'] as bool?) ??
+        false;
+    final giftOfferPrice = parseUint64Id(
+        json['giftOfferPrice'] ?? rawGiftOffer?['price']);
+    final giftOfferStars = (json['giftOfferStars'] as num?)?.toInt() ??
+        (rawGiftOffer?['stars'] as num?)?.toInt() ??
+        (!giftOfferIsTon ? giftOfferPrice : 0);
+    final giftOfferNanoTon = parseUint64Id(json['giftOfferNanoTon'] ??
+        rawGiftOffer?['nanoTon'] ??
+        (giftOfferIsTon ? giftOfferPrice : 0));
+    final giftOfferSlug = (json['giftOfferSlug'] as String?) ??
+        (rawGiftOffer?['slug'] as String?) ??
+        '';
     final rawDiceDocIds = json['diceDocIds'] as List<dynamic>? ?? const [];
     final rawInlineRows = json['inlineButtons'] as List<dynamic>? ?? const [];
     final inlineButtons = rawInlineRows
@@ -440,6 +512,103 @@ class ChatMessage {
       paidMedia: rawPaid != null ? PaidMediaData.fromJson(rawPaid) : null,
       transcribedText: json['transcribedText'] as String? ?? '',
       transcribePending: json['transcribePending'] as bool? ?? false,
+      invoiceTitle: (json['invoiceTitle'] as String?) ??
+          (rawInvoice?['title'] as String?) ??
+          '',
+      invoiceDescription: (json['invoiceDescription'] as String?) ??
+          (rawInvoice?['description'] as String?) ??
+          '',
+      invoiceCurrency: invoiceCurrency,
+      invoiceTotalAmount:
+          (json['invoiceTotalAmount'] as num?)?.toInt() ??
+              (rawInvoice?['totalAmount'] as num?)?.toInt() ??
+              0,
+      invoiceIsTest: (json['invoiceIsTest'] as bool?) ??
+          (rawInvoice?['isTest'] as bool?) ??
+          false,
+      invoiceReceiptMsgId: parseUint64Id(
+          json['invoiceReceiptMsgId'] ?? rawInvoice?['receiptMsgId']),
+      invoiceStartParam: (json['invoiceStartParam'] as String?) ??
+          (rawInvoice?['startParam'] as String?) ??
+          '',
+      invoiceIsStars: (json['invoiceIsStars'] as bool?) ??
+          (rawInvoice?['isStars'] as bool?) ??
+          (invoiceCurrency == 'XTR'),
+      isGiveaway: (json['isGiveaway'] as bool?) ?? (rawGiveaway != null),
+      giveawayQuantity: (json['giveawayQuantity'] as num?)?.toInt() ??
+          (rawGiveaway?['quantity'] as num?)?.toInt() ??
+          0,
+      giveawayMonths: (json['giveawayMonths'] as num?)?.toInt() ??
+          (rawGiveaway?['months'] as num?)?.toInt() ??
+          0,
+      giveawayStars: (json['giveawayStars'] as num?)?.toInt() ??
+          (rawGiveaway?['stars'] as num?)?.toInt() ??
+          0,
+      giveawayUntilDate: (json['giveawayUntilDate'] as num?)?.toInt() ??
+          (rawGiveaway?['untilDate'] as num?)?.toInt() ??
+          0,
+      giveawayWinnersCount:
+          (json['giveawayWinnersCount'] as num?)?.toInt() ??
+              (rawGiveaway?['winnersCount'] as num?)?.toInt() ??
+              0,
+      giveawayUnclaimedCount:
+          (json['giveawayUnclaimedCount'] as num?)?.toInt() ??
+              (rawGiveaway?['unclaimedCount'] as num?)?.toInt() ??
+              0,
+      giveawayIsResults: (json['giveawayIsResults'] as bool?) ??
+          (rawGiveaway?['isResults'] as bool?) ??
+          false,
+      giveawayPrizeDescription:
+          (json['giveawayPrizeDescription'] as String?) ??
+              (rawGiveaway?['prizeDescription'] as String?) ??
+              '',
+      giveawayChannelIds: rawGiveawayChannels
+          .map(parseUint64Id)
+          .where((id) => id != 0)
+          .toList(growable: false),
+      giveawayCountries: rawGiveawayCountries
+          .map((e) => e.toString())
+          .where((s) => s.isNotEmpty)
+          .toList(growable: false),
+      isGiftOffer: (json['isGiftOffer'] as bool?) ??
+          (rawGiftOffer != null ||
+              giftOfferStars != 0 ||
+              giftOfferNanoTon != 0 ||
+              giftOfferSlug.isNotEmpty),
+      giftOfferStars: giftOfferStars,
+      giftOfferNanoTon: giftOfferNanoTon,
+      giftOfferDuration: (json['giftOfferDuration'] as num?)?.toInt() ??
+          (rawGiftOffer?['duration'] as num?)?.toInt() ??
+          0,
+      giftOfferExpiresAt: (json['giftOfferExpiresAt'] as num?)?.toInt() ??
+          (rawGiftOffer?['expiresAt'] as num?)?.toInt() ??
+          0,
+      giftOfferAccepted: (json['giftOfferAccepted'] as bool?) ??
+          (rawGiftOffer?['accepted'] as bool?) ??
+          false,
+      giftOfferDeclined: (json['giftOfferDeclined'] as bool?) ??
+          (rawGiftOffer?['declined'] as bool?) ??
+          false,
+      giftOfferCanceled: (json['giftOfferCanceled'] as bool?) ??
+          (rawGiftOffer?['canceled'] as bool?) ??
+          false,
+      giftOfferSlug: giftOfferSlug,
+      giftOfferTitle: (json['giftOfferTitle'] as String?) ??
+          (rawGiftOffer?['title'] as String?) ??
+          '',
+      giftOfferPrice: giftOfferPrice != 0
+          ? giftOfferPrice
+          : (giftOfferIsTon ? giftOfferNanoTon : giftOfferStars),
+      giftOfferIsTon: giftOfferIsTon || giftOfferNanoTon != 0,
+      paidReactionsCount:
+          (json['paidReactionsCount'] as num?)?.toInt() ?? 0,
+      myPaidReactions: (json['myPaidReactions'] as num?)?.toInt() ?? 0,
+      paidReactionsAnonymous:
+          json['paidReactionsAnonymous'] as bool? ?? false,
+      topPaidReactors: rawTopPaidReactors
+          .whereType<Map<String, dynamic>>()
+          .map(PaidReactionReactorItem.fromJson)
+          .toList(growable: false),
     );
   }
 
@@ -518,12 +687,55 @@ class ChatMessage {
   final PaidMediaData? paidMedia;
   final String transcribedText;
   final bool transcribePending;
+  final String invoiceTitle;
+  final String invoiceDescription;
+  final String invoiceCurrency;
+  final int invoiceTotalAmount;
+  final bool invoiceIsTest;
+  final int invoiceReceiptMsgId;
+  final String invoiceStartParam;
+  final bool invoiceIsStars;
+  final bool isGiveaway;
+  final int giveawayQuantity;
+  final int giveawayMonths;
+  final int giveawayStars;
+  final int giveawayUntilDate;
+  final int giveawayWinnersCount;
+  final int giveawayUnclaimedCount;
+  final bool giveawayIsResults;
+  final String giveawayPrizeDescription;
+  final List<int> giveawayChannelIds;
+  final List<String> giveawayCountries;
+  final bool isGiftOffer;
+  final int giftOfferStars;
+  final int giftOfferNanoTon;
+  final int giftOfferDuration;
+  final int giftOfferExpiresAt;
+  final bool giftOfferAccepted;
+  final bool giftOfferDeclined;
+  final bool giftOfferCanceled;
+  final String giftOfferSlug;
+  final String giftOfferTitle;
+  final int giftOfferPrice;
+  final bool giftOfferIsTon;
+  final int paidReactionsCount;
+  final int myPaidReactions;
+  final bool paidReactionsAnonymous;
+  final List<PaidReactionReactorItem> topPaidReactors;
 
   ChatMessage copyWith({
     String? transcribedText,
     bool? transcribePending,
     TodoListData? todoList,
     PaidMediaData? paidMedia,
+    int? invoiceReceiptMsgId,
+    bool? giftOfferAccepted,
+    bool? giftOfferDeclined,
+    bool? giftOfferCanceled,
+    int? paidReactionsCount,
+    int? myPaidReactions,
+    bool? paidReactionsAnonymous,
+    List<PaidReactionReactorItem>? topPaidReactors,
   }) {
     return ChatMessage(
       msgId: msgId,
@@ -601,6 +813,42 @@ class ChatMessage {
       paidMedia: paidMedia ?? this.paidMedia,
       transcribedText: transcribedText ?? this.transcribedText,
       transcribePending: transcribePending ?? this.transcribePending,
+      invoiceTitle: invoiceTitle,
+      invoiceDescription: invoiceDescription,
+      invoiceCurrency: invoiceCurrency,
+      invoiceTotalAmount: invoiceTotalAmount,
+      invoiceIsTest: invoiceIsTest,
+      invoiceReceiptMsgId: invoiceReceiptMsgId ?? this.invoiceReceiptMsgId,
+      invoiceStartParam: invoiceStartParam,
+      invoiceIsStars: invoiceIsStars,
+      isGiveaway: isGiveaway,
+      giveawayQuantity: giveawayQuantity,
+      giveawayMonths: giveawayMonths,
+      giveawayStars: giveawayStars,
+      giveawayUntilDate: giveawayUntilDate,
+      giveawayWinnersCount: giveawayWinnersCount,
+      giveawayUnclaimedCount: giveawayUnclaimedCount,
+      giveawayIsResults: giveawayIsResults,
+      giveawayPrizeDescription: giveawayPrizeDescription,
+      giveawayChannelIds: giveawayChannelIds,
+      giveawayCountries: giveawayCountries,
+      isGiftOffer: isGiftOffer,
+      giftOfferStars: giftOfferStars,
+      giftOfferNanoTon: giftOfferNanoTon,
+      giftOfferDuration: giftOfferDuration,
+      giftOfferExpiresAt: giftOfferExpiresAt,
+      giftOfferAccepted: giftOfferAccepted ?? this.giftOfferAccepted,
+      giftOfferDeclined: giftOfferDeclined ?? this.giftOfferDeclined,
+      giftOfferCanceled: giftOfferCanceled ?? this.giftOfferCanceled,
+      giftOfferSlug: giftOfferSlug,
+      giftOfferTitle: giftOfferTitle,
+      giftOfferPrice: giftOfferPrice,
+      giftOfferIsTon: giftOfferIsTon,
+      paidReactionsCount: paidReactionsCount ?? this.paidReactionsCount,
+      myPaidReactions: myPaidReactions ?? this.myPaidReactions,
+      paidReactionsAnonymous:
+          paidReactionsAnonymous ?? this.paidReactionsAnonymous,
+      topPaidReactors: topPaidReactors ?? this.topPaidReactors,
     );
   }
 
@@ -2956,29 +3204,73 @@ class StarGiftItem {
     this.canConvert = false,
     this.canSave = false,
     this.canUpgrade = false,
+    this.uniqueId = 0,
+    this.num = 0,
+    this.availabilityIssued = 0,
+    this.availabilityTotal = 0,
+    this.modelName = '',
+    this.modelRarity = 0,
+    this.patternName = '',
+    this.patternRarity = 0,
+    this.backdropName = '',
+    this.backdropCenterColor = 0,
+    this.backdropEdgeColor = 0,
+    this.resaleStars = 0,
+    this.resaleNanoTon = 0,
+    this.transferStars = 0,
+    this.canCraftAt = 0,
+    this.collectionIds = const <int>[],
+    this.ownerName = '',
+    this.ownerPeerId = 0,
+    this.resaleTonOnly = false,
+    this.canResellAt = 0,
+    this.canTransferAt = 0,
+    this.craftChancePermille = 0,
+    this.crafted = false,
+    this.burned = false,
+    this.worn = false,
+    this.convertStars = 0,
+    this.upgradeStars = 0,
   });
 
   factory StarGiftItem.fromJson(Map<String, dynamic> json) {
+    final giftNum = _parseInt(
+      json['num'],
+      _parseInt(json['number']),
+    );
+    final giftNumber = _parseInt(
+      json['number'],
+      _parseInt(json['num']),
+    );
+    final centerColor = _parseInt(
+      json['backdropCenterColor'],
+      _parseInt(json['backdropCenter']),
+    );
+    final edgeColor = _parseInt(
+      json['backdropEdgeColor'],
+      _parseInt(json['backdropEdge']),
+    );
+    final rawCols = json['collectionIds'] as List<dynamic>? ?? const [];
     return StarGiftItem(
       id: parseUint64Id(json['id']),
       docId: parseUint64Id(json['docId']),
-      stars: (json['stars'] as num?)?.toInt() ?? 0,
+      stars: _parseInt(json['stars']),
       message: json['message'] as String? ?? '',
-      date: (json['date'] as num?)?.toInt() ?? 0,
+      date: _parseInt(json['date']),
       anonymous: json['anonymous'] as bool? ?? false,
       pinned: json['pinned'] as bool? ?? false,
       upgradable: json['upgradable'] as bool? ?? false,
-      limitedCount: (json['limitedCount'] as num?)?.toInt() ?? 0,
-      limitedLeft: (json['limitedLeft'] as num?)?.toInt() ?? 0,
+      limitedCount: _parseInt(json['limitedCount']),
+      limitedLeft: _parseInt(json['limitedLeft']),
       title: json['title'] as String? ?? 'Star Gift',
-      number: (json['number'] as num?)?.toInt() ?? 0,
+      number: giftNumber,
       slug: json['slug'] as String? ?? '',
       fromName: json['fromName'] as String? ?? 'Anonymous',
       isUnique: json['isUnique'] as bool? ?? false,
-      backdropCenter: (json['backdropCenter'] as num?)?.toInt() ?? 0,
-      backdropEdge: (json['backdropEdge'] as num?)?.toInt() ?? 0,
-      backdropPattern: (json['backdropPattern'] as num?)?.toInt() ?? 0,
-      backdropText: (json['backdropText'] as num?)?.toInt() ?? 0,
+      backdropCenter: _parseInt(json['backdropCenter'], centerColor),
+      backdropEdge: _parseInt(json['backdropEdge'], edgeColor),
+      backdropPattern: _parseInt(json['backdropPattern']),
+      backdropText: _parseInt(json['backdropText']),
       hidden: json['hidden'] as bool? ?? false,
       refunded: json['refunded'] as bool? ?? false,
       converted: json['converted'] as bool? ?? false,
@@ -2987,6 +3279,39 @@ class StarGiftItem {
       canConvert: json['canConvert'] as bool? ?? false,
       canSave: json['canSave'] as bool? ?? false,
       canUpgrade: json['canUpgrade'] as bool? ?? false,
+      uniqueId: parseUint64Id(json['uniqueId']),
+      num: giftNum,
+      availabilityIssued: _parseInt(json['availabilityIssued']),
+      availabilityTotal: _parseInt(
+        json['availabilityTotal'],
+        _parseInt(json['limitedCount']),
+      ),
+      modelName: json['modelName'] as String? ?? '',
+      modelRarity: _parseInt(json['modelRarity']),
+      patternName: json['patternName'] as String? ?? '',
+      patternRarity: _parseInt(json['patternRarity']),
+      backdropName: json['backdropName'] as String? ?? '',
+      backdropCenterColor: centerColor,
+      backdropEdgeColor: edgeColor,
+      resaleStars: _parseInt(json['resaleStars']),
+      resaleNanoTon: parseUint64Id(json['resaleNanoTon']),
+      transferStars: _parseInt(json['transferStars']),
+      canCraftAt: _parseInt(json['canCraftAt']),
+      collectionIds: rawCols
+          .map((e) => _parseInt(e))
+          .where((id) => id != 0)
+          .toList(growable: false),
+      ownerName: json['ownerName'] as String? ?? '',
+      ownerPeerId: parseUint64Id(json['ownerPeerId']),
+      resaleTonOnly: json['resaleTonOnly'] as bool? ?? false,
+      canResellAt: _parseInt(json['canResellAt']),
+      canTransferAt: _parseInt(json['canTransferAt']),
+      craftChancePermille: _parseInt(json['craftChancePermille']),
+      crafted: json['crafted'] as bool? ?? false,
+      burned: json['burned'] as bool? ?? false,
+      worn: json['worn'] as bool? ?? false,
+      convertStars: _parseInt(json['convertStars']),
+      upgradeStars: _parseInt(json['upgradeStars']),
     );
   }
 
@@ -3017,6 +3342,33 @@ class StarGiftItem {
   final bool canConvert;
   final bool canSave;
   final bool canUpgrade;
+  final int uniqueId;
+  final int num;
+  final int availabilityIssued;
+  final int availabilityTotal;
+  final String modelName;
+  final int modelRarity;
+  final String patternName;
+  final int patternRarity;
+  final String backdropName;
+  final int backdropCenterColor;
+  final int backdropEdgeColor;
+  final int resaleStars;
+  final int resaleNanoTon;
+  final int transferStars;
+  final int canCraftAt;
+  final List<int> collectionIds;
+  final String ownerName;
+  final int ownerPeerId;
+  final bool resaleTonOnly;
+  final int canResellAt;
+  final int canTransferAt;
+  final int craftChancePermille;
+  final bool crafted;
+  final bool burned;
+  final bool worn;
+  final int convertStars;
+  final int upgradeStars;
 }
 
 class BoostSlotItem {
@@ -3412,9 +3764,18 @@ class StarGiftCatalogItem {
     this.availabilityRemains = 0,
     this.availabilityTotal = 0,
     this.title = '',
+    this.resellCount = 0,
+    this.resellMinStars = 0,
+    this.auctionSlug = '',
+    this.auctionStartDate = 0,
+    this.isAuction = false,
+    this.resellTonOnly = false,
+    this.auctionGiftsPerRound = 0,
+    this.lockedUntilDate = 0,
   });
 
   factory StarGiftCatalogItem.fromJson(Map<String, dynamic> json) {
+    final auctionSlug = json['auctionSlug'] as String? ?? '';
     return StarGiftCatalogItem(
       id: parseUint64Id(json['id']),
       docId: parseUint64Id(json['docId']),
@@ -3428,6 +3789,17 @@ class StarGiftCatalogItem {
       availabilityRemains: (json['availabilityRemains'] as num?)?.toInt() ?? 0,
       availabilityTotal: (json['availabilityTotal'] as num?)?.toInt() ?? 0,
       title: json['title'] as String? ?? '',
+      resellCount: (json['resellCount'] as num?)?.toInt() ?? 0,
+      resellMinStars: (json['resellMinStars'] as num?)?.toInt() ??
+          (json['starsResellMin'] as num?)?.toInt() ??
+          0,
+      auctionSlug: auctionSlug,
+      auctionStartDate: (json['auctionStartDate'] as num?)?.toInt() ?? 0,
+      isAuction: (json['isAuction'] as bool?) ?? auctionSlug.isNotEmpty,
+      resellTonOnly: json['resellTonOnly'] as bool? ?? false,
+      auctionGiftsPerRound:
+          (json['auctionGiftsPerRound'] as num?)?.toInt() ?? 0,
+      lockedUntilDate: (json['lockedUntilDate'] as num?)?.toInt() ?? 0,
     );
   }
 
@@ -3443,12 +3815,22 @@ class StarGiftCatalogItem {
   final int availabilityRemains;
   final int availabilityTotal;
   final String title;
+  final int resellCount;
+  final int resellMinStars;
+  final String auctionSlug;
+  final int auctionStartDate;
+  final bool isAuction;
+  final bool resellTonOnly;
+  final int auctionGiftsPerRound;
+  final int lockedUntilDate;
 }
 
 class WalletTransferItem {
   const WalletTransferItem({
     this.id = '',
     this.hash = '',
+    this.kind = '',
+    this.status = '',
     this.incoming = false,
     this.amountNano = 0,
     this.feeNano = 0,
@@ -3458,12 +3840,19 @@ class WalletTransferItem {
     this.date = 0,
     this.pending = false,
     this.failed = false,
+    this.stakingKind = '',
+    this.nftAddress = '',
+    this.nftName = '',
   });
 
   factory WalletTransferItem.fromJson(Map<String, dynamic> json) {
+    final status = json['status'] as String? ?? '';
+    final statusLower = status.toLowerCase();
     return WalletTransferItem(
       id: json['id']?.toString() ?? '',
       hash: json['hash'] as String? ?? '',
+      kind: json['kind'] as String? ?? '',
+      status: status,
       incoming: json['incoming'] as bool? ?? false,
       amountNano: parseUint64Id(json['amountNano']),
       feeNano: parseUint64Id(json['feeNano']),
@@ -3471,13 +3860,18 @@ class WalletTransferItem {
       counterpartyName: json['counterpartyName'] as String? ?? '',
       comment: json['comment'] as String? ?? '',
       date: (json['date'] as num?)?.toInt() ?? 0,
-      pending: json['pending'] as bool? ?? false,
-      failed: json['failed'] as bool? ?? false,
+      pending: (json['pending'] as bool?) ?? (statusLower == 'pending'),
+      failed: (json['failed'] as bool?) ?? (statusLower == 'failed'),
+      stakingKind: json['stakingKind'] as String? ?? '',
+      nftAddress: json['nftAddress'] as String? ?? '',
+      nftName: json['nftName'] as String? ?? '',
     );
   }
 
   final String id;
   final String hash;
+  final String kind;
+  final String status;
   final bool incoming;
   final int amountNano;
   final int feeNano;
@@ -3487,6 +3881,9 @@ class WalletTransferItem {
   final int date;
   final bool pending;
   final bool failed;
+  final String stakingKind;
+  final String nftAddress;
+  final String nftName;
 }
 
 class WalletCollectibleItem {
@@ -3497,20 +3894,30 @@ class WalletCollectibleItem {
     this.description = '',
     this.imageUrl = '',
     this.slug = '',
+    this.kind = '',
     this.docId = 0,
+    this.giftId = 0,
     this.onSale = false,
+    this.onCard = false,
+    this.isGift = false,
   });
 
   factory WalletCollectibleItem.fromJson(Map<String, dynamic> json) {
     return WalletCollectibleItem(
       address: json['address'] as String? ?? '',
-      title: json['title'] as String? ?? '',
-      collectionTitle: json['collectionTitle'] as String? ?? '',
+      title: (json['title'] as String?) ?? (json['name'] as String?) ?? '',
+      collectionTitle: (json['collectionTitle'] as String?) ??
+          (json['collectionName'] as String?) ??
+          '',
       description: json['description'] as String? ?? '',
       imageUrl: json['imageUrl'] as String? ?? '',
       slug: json['slug'] as String? ?? '',
+      kind: json['kind'] as String? ?? '',
       docId: parseUint64Id(json['docId']),
+      giftId: parseUint64Id(json['giftId']),
       onSale: json['onSale'] as bool? ?? false,
+      onCard: json['onCard'] as bool? ?? false,
+      isGift: json['isGift'] as bool? ?? false,
     );
   }
 
@@ -3520,8 +3927,15 @@ class WalletCollectibleItem {
   final String description;
   final String imageUrl;
   final String slug;
+  final String kind;
   final int docId;
+  final int giftId;
   final bool onSale;
+  final bool onCard;
+  final bool isGift;
+
+  String get name => title;
+  String get collectionName => collectionTitle;
 }
 
 class TonConnectSessionItem {
@@ -3531,15 +3945,20 @@ class TonConnectSessionItem {
     this.appUrl = '',
     this.iconUrl = '',
     this.connectedAt = 0,
+    this.status = '',
   });
 
   factory TonConnectSessionItem.fromJson(Map<String, dynamic> json) {
     return TonConnectSessionItem(
       id: json['id']?.toString() ?? '',
-      appName: json['appName'] as String? ?? '',
-      appUrl: json['appUrl'] as String? ?? '',
+      appName:
+          (json['appName'] as String?) ?? (json['name'] as String?) ?? '',
+      appUrl: (json['appUrl'] as String?) ?? (json['url'] as String?) ?? '',
       iconUrl: json['iconUrl'] as String? ?? '',
-      connectedAt: (json['connectedAt'] as num?)?.toInt() ?? 0,
+      connectedAt: (json['connectedAt'] as num?)?.toInt() ??
+          (json['date'] as num?)?.toInt() ??
+          0,
+      status: json['status'] as String? ?? '',
     );
   }
 
@@ -3548,7 +3967,157 @@ class TonConnectSessionItem {
   final String appUrl;
   final String iconUrl;
   final int connectedAt;
+  final String status;
+
+  String get name => appName;
+  String get url => appUrl;
+  int get date => connectedAt;
 }
+
+class WalletOwnCardState {
+  const WalletOwnCardState({
+    this.address = '',
+    this.balanceNano = 0,
+    this.backgroundAddress = '',
+    this.stickersComplete = true,
+    this.stickers = const <Map<String, dynamic>>[],
+    this.stickerAddresses = const <String>[],
+  });
+
+  const WalletOwnCardState.empty() : this();
+
+  factory WalletOwnCardState.fromJson(Map<String, dynamic> json) {
+    final rawStickers = json['stickers'] as List<dynamic>? ?? const [];
+    final stickers = rawStickers
+        .whereType<Map<String, dynamic>>()
+        .toList(growable: false);
+    final rawAddrs = json['stickerAddresses'] as List<dynamic>?;
+    final stickerAddresses = rawAddrs != null
+        ? rawAddrs.map((e) => e.toString()).toList(growable: false)
+        : stickers
+            .map((s) => s['address']?.toString() ?? '')
+            .where((a) => a.isNotEmpty)
+            .toList(growable: false);
+    return WalletOwnCardState(
+      address: json['address'] as String? ?? '',
+      balanceNano: parseUint64Id(json['balanceNano'] ?? json['balance']),
+      backgroundAddress: json['backgroundAddress'] as String? ?? '',
+      stickersComplete: json['stickersComplete'] as bool? ?? true,
+      stickers: stickers,
+      stickerAddresses: stickerAddresses,
+    );
+  }
+
+  final String address;
+  final int balanceNano;
+  final String backgroundAddress;
+  final bool stickersComplete;
+  final List<Map<String, dynamic>> stickers;
+  final List<String> stickerAddresses;
+}
+
+class WalletStakingInfo {
+  const WalletStakingInfo({
+    this.stakedNano = 0,
+    this.availableNano = 0,
+    this.pendingNano = 0,
+    this.yearlyNano = 0,
+    this.apr = 0.0,
+    this.roundClosesAt = 0,
+    this.halted = false,
+    this.depositsClosed = false,
+    this.error = '',
+  });
+
+  const WalletStakingInfo.empty() : this();
+
+  factory WalletStakingInfo.fromJson(Map<String, dynamic> json) {
+    return WalletStakingInfo(
+      stakedNano: parseUint64Id(json['stakedNano']),
+      availableNano: parseUint64Id(json['availableNano']),
+      pendingNano: parseUint64Id(json['pendingNano']),
+      yearlyNano: parseUint64Id(json['yearlyNano']),
+      apr: (json['apr'] as num?)?.toDouble() ?? 0.0,
+      roundClosesAt: (json['roundClosesAt'] as num?)?.toInt() ?? 0,
+      halted: json['halted'] as bool? ?? false,
+      depositsClosed: json['depositsClosed'] as bool? ?? false,
+      error: json['error'] as String? ?? '',
+    );
+  }
+
+  final int stakedNano;
+  final int availableNano;
+  final int pendingNano;
+  final int yearlyNano;
+  final double apr;
+  final int roundClosesAt;
+  final bool halted;
+  final bool depositsClosed;
+  final String error;
+}
+
+class TonConnectPendingRequest {
+  const TonConnectPendingRequest({
+    this.id = '',
+    this.sessionId = '',
+    this.kind = '',
+    this.method = '',
+    this.appName = '',
+    this.appUrl = '',
+    this.iconUrl = '',
+    this.domain = '',
+    this.recipient = '',
+    this.amountNano = 0,
+    this.feeNano = 0,
+    this.comment = '',
+    this.summary = '',
+    this.validUntil = 0,
+    this.messagesCount = 0,
+    this.raw = const <String, dynamic>{},
+  });
+
+  factory TonConnectPendingRequest.fromJson(Map<String, dynamic> json) {
+    return TonConnectPendingRequest(
+      id: json['id']?.toString() ?? '',
+      sessionId: json['sessionId']?.toString() ?? '',
+      kind: json['kind'] as String? ?? '',
+      method: json['method'] as String? ?? '',
+      appName:
+          (json['appName'] as String?) ?? (json['name'] as String?) ?? '',
+      appUrl: (json['appUrl'] as String?) ?? (json['url'] as String?) ?? '',
+      iconUrl:
+          (json['iconUrl'] as String?) ?? (json['icon'] as String?) ?? '',
+      domain: json['domain'] as String? ?? '',
+      recipient: json['recipient'] as String? ?? '',
+      amountNano: parseUint64Id(json['amountNano']),
+      feeNano: parseUint64Id(json['feeNano']),
+      comment: json['comment'] as String? ?? '',
+      summary: json['summary'] as String? ?? '',
+      validUntil: (json['validUntil'] as num?)?.toInt() ?? 0,
+      messagesCount: (json['messagesCount'] as num?)?.toInt() ?? 0,
+      raw: json,
+    );
+  }
+
+  final String id;
+  final String sessionId;
+  final String kind;
+  final String method;
+  final String appName;
+  final String appUrl;
+  final String iconUrl;
+  final String domain;
+  final String recipient;
+  final int amountNano;
+  final int feeNano;
+  final String comment;
+  final String summary;
+  final int validUntil;
+  final int messagesCount;
+  final Map<String, dynamic> raw;
+}
+
+typedef WalletStateInfo = WalletState;
 
 class WalletState {
   const WalletState({
@@ -3556,43 +4125,103 @@ class WalletState {
     this.ready = false,
     this.locked = false,
     this.status = '',
+    this.custodyMode = '',
+    this.signingReady = false,
+    this.vaultUnlocked = false,
+    this.backupEnabled = false,
+    this.canExportPhrase = false,
+    this.canEnableBackup = false,
     this.address = '',
+    this.addressFriendly = '',
     this.balanceNano = 0,
+    this.fiatCurrency = '',
     this.tonUsdRate = 0.0,
     this.transfers = const <WalletTransferItem>[],
+    this.historyHasNext = false,
     this.collectibles = const <WalletCollectibleItem>[],
+    this.collectiblesHasNext = false,
     this.tonConnectSessions = const <TonConnectSessionItem>[],
+    this.pendingTonConnect,
+    this.pendingTonConnectList = const <TonConnectPendingRequest>[],
+    this.ownCard,
     this.error = '',
   });
 
   const WalletState.empty() : this();
 
   factory WalletState.fromJson(Map<String, dynamic> json) {
-    final rawTransfers = json['transfers'] as List<dynamic>? ?? const [];
+    final rawTransfers = json['transfers'] as List<dynamic>? ??
+        json['history'] as List<dynamic>? ??
+        const [];
     final rawCollectibles =
         json['collectibles'] as List<dynamic>? ?? const [];
     final rawSessions =
         json['tonConnectSessions'] as List<dynamic>? ?? const [];
+    final status =
+        (json['status'] as String?) ?? (json['presence'] as String?) ?? '';
+    final statusLower = status.toLowerCase();
+    final available = json['available'] as bool? ?? false;
+    final signingReady = json['signingReady'] as bool? ?? false;
+    final rawPending = json['pendingTonConnect'];
+    TonConnectPendingRequest? pendingTc;
+    List<TonConnectPendingRequest> pendingTcList =
+        const <TonConnectPendingRequest>[];
+    if (rawPending is Map<String, dynamic>) {
+      pendingTc = TonConnectPendingRequest.fromJson(rawPending);
+      pendingTcList = <TonConnectPendingRequest>[pendingTc];
+    } else if (rawPending is List) {
+      pendingTcList = rawPending
+          .whereType<Map<String, dynamic>>()
+          .map(TonConnectPendingRequest.fromJson)
+          .toList(growable: false);
+      if (pendingTcList.isNotEmpty) {
+        pendingTc = pendingTcList.first;
+      }
+    }
+    final rawOwnCard = json['ownCard'];
     return WalletState(
-      available: json['available'] as bool? ?? false,
-      ready: json['ready'] as bool? ?? false,
-      locked: json['locked'] as bool? ?? false,
-      status: json['status'] as String? ?? '',
+      available: available,
+      ready: (json['ready'] as bool?) ??
+          (statusLower == 'ready' ||
+              statusLower == 'active' ||
+              (available && signingReady)),
+      locked: (json['locked'] as bool?) ??
+          (statusLower == 'locked' || statusLower == 'vault_locked'),
+      status: status,
+      custodyMode: json['custodyMode'] as String? ?? '',
+      signingReady: signingReady,
+      vaultUnlocked: json['vaultUnlocked'] as bool? ?? false,
+      backupEnabled: json['backupEnabled'] as bool? ?? false,
+      canExportPhrase: json['canExportPhrase'] as bool? ?? false,
+      canEnableBackup: json['canEnableBackup'] as bool? ?? false,
       address: json['address'] as String? ?? '',
+      addressFriendly: (json['addressFriendly'] as String?) ??
+          (json['address'] as String?) ??
+          '',
       balanceNano: parseUint64Id(json['balanceNano']),
-      tonUsdRate: (json['tonUsdRate'] as num?)?.toDouble() ?? 0.0,
+      fiatCurrency: json['fiatCurrency'] as String? ?? '',
+      tonUsdRate: (json['tonUsdRate'] as num?)?.toDouble() ??
+          (json['fiatRate'] as num?)?.toDouble() ??
+          0.0,
       transfers: rawTransfers
           .whereType<Map<String, dynamic>>()
           .map(WalletTransferItem.fromJson)
           .toList(growable: false),
+      historyHasNext: json['historyHasNext'] as bool? ?? false,
       collectibles: rawCollectibles
           .whereType<Map<String, dynamic>>()
           .map(WalletCollectibleItem.fromJson)
           .toList(growable: false),
+      collectiblesHasNext: json['collectiblesHasNext'] as bool? ?? false,
       tonConnectSessions: rawSessions
           .whereType<Map<String, dynamic>>()
           .map(TonConnectSessionItem.fromJson)
           .toList(growable: false),
+      pendingTonConnect: pendingTc,
+      pendingTonConnectList: pendingTcList,
+      ownCard: rawOwnCard is Map<String, dynamic>
+          ? WalletOwnCardState.fromJson(rawOwnCard)
+          : null,
       error: json['error'] as String? ?? '',
     );
   }
@@ -3601,14 +4230,30 @@ class WalletState {
   final bool ready;
   final bool locked;
   final String status;
+  final String custodyMode;
+  final bool signingReady;
+  final bool vaultUnlocked;
+  final bool backupEnabled;
+  final bool canExportPhrase;
+  final bool canEnableBackup;
   final String address;
+  final String addressFriendly;
   final int balanceNano;
+  final String fiatCurrency;
   final double tonUsdRate;
   final List<WalletTransferItem> transfers;
+  final bool historyHasNext;
   final List<WalletCollectibleItem> collectibles;
+  final bool collectiblesHasNext;
   final List<TonConnectSessionItem> tonConnectSessions;
+  final TonConnectPendingRequest? pendingTonConnect;
+  final List<TonConnectPendingRequest> pendingTonConnectList;
+  final WalletOwnCardState? ownCard;
   final String error;
 
+  String get presence => status;
+  double get fiatRate => tonUsdRate;
+  List<WalletTransferItem> get history => transfers;
   double get balanceTon => balanceNano / 1000000000.0;
 }
 
@@ -4764,4 +5409,936 @@ class ChannelStatsData {
   final List<ChannelStatsPosterItem> topPosters;
   final bool loading;
   final String error;
+}
+
+class StarGiftAttrItem {
+  const StarGiftAttrItem({
+    this.name = '',
+    this.rarityPermille = 0,
+    this.rarityType = '',
+    this.rarityText = '',
+    this.docId = 0,
+    this.kind = '',
+  });
+
+  factory StarGiftAttrItem.fromJson(Map<String, dynamic> json) {
+    return StarGiftAttrItem(
+      name: json['name'] as String? ?? '',
+      rarityPermille: (json['rarityPermille'] as num?)?.toInt() ??
+          (json['rarity'] as num?)?.toInt() ??
+          0,
+      rarityType: json['rarityType'] as String? ?? '',
+      rarityText: json['rarityText'] as String? ?? '',
+      docId: parseUint64Id(json['docId']),
+      kind: json['kind'] as String? ?? '',
+    );
+  }
+
+  final String name;
+  final int rarityPermille;
+  final String rarityType;
+  final String rarityText;
+  final int docId;
+  final String kind;
+}
+
+class StarGiftBackdropItem {
+  const StarGiftBackdropItem({
+    this.id = 0,
+    this.name = '',
+    this.rarityPermille = 0,
+    this.rarityType = '',
+    this.centerColor = 0,
+    this.edgeColor = 0,
+    this.patternColor = 0,
+    this.textColor = 0,
+  });
+
+  factory StarGiftBackdropItem.fromJson(Map<String, dynamic> json) {
+    return StarGiftBackdropItem(
+      id: (json['id'] as num?)?.toInt() ?? 0,
+      name: json['name'] as String? ?? '',
+      rarityPermille: (json['rarityPermille'] as num?)?.toInt() ??
+          (json['rarity'] as num?)?.toInt() ??
+          0,
+      rarityType: json['rarityType'] as String? ?? '',
+      centerColor: (json['centerColor'] as num?)?.toInt() ??
+          (json['center'] as num?)?.toInt() ??
+          0,
+      edgeColor: (json['edgeColor'] as num?)?.toInt() ??
+          (json['edge'] as num?)?.toInt() ??
+          0,
+      patternColor: (json['patternColor'] as num?)?.toInt() ??
+          (json['pattern'] as num?)?.toInt() ??
+          0,
+      textColor: (json['textColor'] as num?)?.toInt() ??
+          (json['text'] as num?)?.toInt() ??
+          0,
+    );
+  }
+
+  final int id;
+  final String name;
+  final int rarityPermille;
+  final String rarityType;
+  final int centerColor;
+  final int edgeColor;
+  final int patternColor;
+  final int textColor;
+}
+
+class StarGiftUpgradePreview {
+  const StarGiftUpgradePreview({
+    this.giftId = 0,
+    this.models = const <StarGiftAttrItem>[],
+    this.patterns = const <StarGiftAttrItem>[],
+    this.backdrops = const <StarGiftBackdropItem>[],
+    this.upgradeStars = 0,
+    this.prices = const <Map<String, dynamic>>[],
+    this.error = '',
+  });
+
+  const StarGiftUpgradePreview.empty() : this();
+
+  factory StarGiftUpgradePreview.fromJson(Map<String, dynamic> json) {
+    final rawModels = json['models'] as List<dynamic>? ?? const [];
+    final rawPatterns = json['patterns'] as List<dynamic>? ?? const [];
+    final rawBackdrops = json['backdrops'] as List<dynamic>? ?? const [];
+    final rawPrices = json['prices'] as List<dynamic>? ?? const [];
+    return StarGiftUpgradePreview(
+      giftId: parseUint64Id(json['giftId']),
+      models: rawModels
+          .whereType<Map<String, dynamic>>()
+          .map(StarGiftAttrItem.fromJson)
+          .toList(growable: false),
+      patterns: rawPatterns
+          .whereType<Map<String, dynamic>>()
+          .map(StarGiftAttrItem.fromJson)
+          .toList(growable: false),
+      backdrops: rawBackdrops
+          .whereType<Map<String, dynamic>>()
+          .map(StarGiftBackdropItem.fromJson)
+          .toList(growable: false),
+      upgradeStars: (json['upgradeStars'] as num?)?.toInt() ?? 0,
+      prices: rawPrices
+          .whereType<Map<String, dynamic>>()
+          .toList(growable: false),
+      error: json['error'] as String? ?? '',
+    );
+  }
+
+  final int giftId;
+  final List<StarGiftAttrItem> models;
+  final List<StarGiftAttrItem> patterns;
+  final List<StarGiftBackdropItem> backdrops;
+  final int upgradeStars;
+  final List<Map<String, dynamic>> prices;
+  final String error;
+}
+
+class StarGiftCollectionItem {
+  const StarGiftCollectionItem({
+    this.collectionId = 0,
+    this.title = '',
+    this.giftsCount = 0,
+    this.iconDocId = 0,
+    this.hash = 0,
+  });
+
+  factory StarGiftCollectionItem.fromJson(Map<String, dynamic> json) {
+    return StarGiftCollectionItem(
+      collectionId: (json['collectionId'] as num?)?.toInt() ??
+          (json['id'] as num?)?.toInt() ??
+          0,
+      title: json['title'] as String? ?? '',
+      giftsCount: (json['giftsCount'] as num?)?.toInt() ??
+          (json['count'] as num?)?.toInt() ??
+          0,
+      iconDocId: parseUint64Id(json['iconDocId'] ?? json['docId']),
+      hash: parseUint64Id(json['hash']),
+    );
+  }
+
+  final int collectionId;
+  final String title;
+  final int giftsCount;
+  final int iconDocId;
+  final int hash;
+
+  int get id => collectionId;
+}
+
+class StarGiftAuctionBidItem {
+  const StarGiftAuctionBidItem({
+    this.position = 0,
+    this.peerId = 0,
+    this.peerName = '',
+    this.amountStars = 0,
+    this.date = 0,
+    this.isSelf = false,
+  });
+
+  factory StarGiftAuctionBidItem.fromJson(Map<String, dynamic> json) {
+    return StarGiftAuctionBidItem(
+      position: (json['position'] as num?)?.toInt() ?? 0,
+      peerId: parseUint64Id(json['peerId']),
+      peerName: (json['peerName'] as String?) ??
+          (json['name'] as String?) ??
+          '',
+      amountStars: (json['amountStars'] as num?)?.toInt() ??
+          (json['stars'] as num?)?.toInt() ??
+          (json['amount'] as num?)?.toInt() ??
+          0,
+      date: (json['date'] as num?)?.toInt() ?? 0,
+      isSelf: (json['isSelf'] as bool?) ?? (json['isMe'] as bool?) ?? false,
+    );
+  }
+
+  final int position;
+  final int peerId;
+  final String peerName;
+  final int amountStars;
+  final int date;
+  final bool isSelf;
+}
+
+class StarGiftAuctionState {
+  const StarGiftAuctionState({
+    this.slug = '',
+    this.giftId = 0,
+    this.docId = 0,
+    this.title = '',
+    this.active = true,
+    this.finished = false,
+    this.round = 0,
+    this.totalRounds = 0,
+    this.giftsPerRound = 0,
+    this.giftsLeft = 0,
+    this.startDate = 0,
+    this.endDate = 0,
+    this.roundEndDate = 0,
+    this.minBidStars = 0,
+    this.myBidStars = 0,
+    this.myPosition = 0,
+    this.acquiredCount = 0,
+    this.topBids = const <StarGiftAuctionBidItem>[],
+    this.bidLevels = const <int>[],
+    this.error = '',
+  });
+
+  const StarGiftAuctionState.empty() : this();
+
+  factory StarGiftAuctionState.fromJson(Map<String, dynamic> json) {
+    final rawBids = json['topBids'] as List<dynamic>? ??
+        json['bids'] as List<dynamic>? ??
+        const [];
+    final rawLevels = json['bidLevels'] as List<dynamic>? ?? const [];
+    final rawMy = json['my'];
+    final myMap = rawMy is Map<String, dynamic> ? rawMy : null;
+    return StarGiftAuctionState(
+      slug: json['slug'] as String? ?? '',
+      giftId: parseUint64Id(json['giftId']),
+      docId: parseUint64Id(json['docId']),
+      title: json['title'] as String? ?? '',
+      active: json['active'] as bool? ?? true,
+      finished: (json['finished'] as bool?) ??
+          (json['isFinished'] as bool?) ??
+          false,
+      round: (json['round'] as num?)?.toInt() ??
+          (json['currentRound'] as num?)?.toInt() ??
+          0,
+      totalRounds: (json['totalRounds'] as num?)?.toInt() ?? 0,
+      giftsPerRound: (json['giftsPerRound'] as num?)?.toInt() ?? 0,
+      giftsLeft: (json['giftsLeft'] as num?)?.toInt() ?? 0,
+      startDate: (json['startDate'] as num?)?.toInt() ?? 0,
+      endDate: (json['endDate'] as num?)?.toInt() ?? 0,
+      roundEndDate: (json['roundEndDate'] as num?)?.toInt() ??
+          (json['nextRoundAt'] as num?)?.toInt() ??
+          0,
+      minBidStars: (json['minBidStars'] as num?)?.toInt() ??
+          (json['minBidAmount'] as num?)?.toInt() ??
+          (json['minBid'] as num?)?.toInt() ??
+          0,
+      myBidStars: (json['myBidStars'] as num?)?.toInt() ??
+          (json['myBid'] as num?)?.toInt() ??
+          (myMap?['bid'] as num?)?.toInt() ??
+          0,
+      myPosition: (json['myPosition'] as num?)?.toInt() ?? 0,
+      acquiredCount: (json['acquiredCount'] as num?)?.toInt() ??
+          (json['myGotCount'] as num?)?.toInt() ??
+          (myMap?['gotCount'] as num?)?.toInt() ??
+          0,
+      topBids: rawBids
+          .whereType<Map<String, dynamic>>()
+          .map(StarGiftAuctionBidItem.fromJson)
+          .toList(growable: false),
+      bidLevels: rawLevels
+          .map((e) {
+            if (e is num) {
+              return e.toInt();
+            }
+            if (e is Map<String, dynamic>) {
+              return (e['amount'] as num?)?.toInt() ??
+                  (e['amountStars'] as num?)?.toInt() ??
+                  (e['stars'] as num?)?.toInt() ??
+                  0;
+            }
+            return 0;
+          })
+          .where((v) => v != 0)
+          .toList(growable: false),
+      error: json['error'] as String? ?? '',
+    );
+  }
+
+  final String slug;
+  final int giftId;
+  final int docId;
+  final String title;
+  final bool active;
+  final bool finished;
+  final int round;
+  final int totalRounds;
+  final int giftsPerRound;
+  final int giftsLeft;
+  final int startDate;
+  final int endDate;
+  final int roundEndDate;
+  final int minBidStars;
+  final int myBidStars;
+  final int myPosition;
+  final int acquiredCount;
+  final List<StarGiftAuctionBidItem> topBids;
+  final List<int> bidLevels;
+  final String error;
+}
+
+class PremiumGiftOptionItem {
+  const PremiumGiftOptionItem({
+    this.months = 0,
+    this.currency = '',
+    this.amount = 0,
+    this.stars = 0,
+    this.users = 1,
+    this.botUrl = '',
+    this.storeProduct = '',
+    this.formattedPrice = '',
+    this.discountPercent = 0,
+  });
+
+  factory PremiumGiftOptionItem.fromJson(Map<String, dynamic> json) {
+    return PremiumGiftOptionItem(
+      months: (json['months'] as num?)?.toInt() ?? 0,
+      currency: json['currency'] as String? ?? '',
+      amount: (json['amount'] as num?)?.toInt() ?? 0,
+      stars: (json['stars'] as num?)?.toInt() ??
+          (json['starsAmount'] as num?)?.toInt() ??
+          0,
+      users: (json['users'] as num?)?.toInt() ?? 1,
+      botUrl: json['botUrl'] as String? ?? '',
+      storeProduct: json['storeProduct'] as String? ?? '',
+      formattedPrice: json['formattedPrice'] as String? ?? '',
+      discountPercent: (json['discountPercent'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  final int months;
+  final String currency;
+  final int amount;
+  final int stars;
+  final int users;
+  final String botUrl;
+  final String storeProduct;
+  final String formattedPrice;
+  final int discountPercent;
+}
+
+class GiftCodeInfo {
+  const GiftCodeInfo({
+    this.slug = '',
+    this.months = 0,
+    this.fromPeerId = 0,
+    this.fromName = '',
+    this.toPeerId = 0,
+    this.toName = '',
+    this.date = 0,
+    this.usedDate = 0,
+    this.isGiveaway = false,
+    this.giveawayMsgId = 0,
+    this.applied = false,
+    this.valid = false,
+    this.error = '',
+  });
+
+  const GiftCodeInfo.empty() : this();
+
+  factory GiftCodeInfo.fromJson(Map<String, dynamic> json) {
+    return GiftCodeInfo(
+      slug: json['slug'] as String? ?? '',
+      months: (json['months'] as num?)?.toInt() ?? 0,
+      fromPeerId: parseUint64Id(json['fromPeerId']),
+      fromName: json['fromName'] as String? ?? '',
+      toPeerId: parseUint64Id(json['toPeerId']),
+      toName: json['toName'] as String? ?? '',
+      date: (json['date'] as num?)?.toInt() ?? 0,
+      usedDate: (json['usedDate'] as num?)?.toInt() ?? 0,
+      isGiveaway: json['isGiveaway'] as bool? ?? false,
+      giveawayMsgId: parseUint64Id(json['giveawayMsgId']),
+      applied: json['applied'] as bool? ?? false,
+      valid: json['valid'] as bool? ?? (json['error'] as String? ?? '').isEmpty,
+      error: json['error'] as String? ?? '',
+    );
+  }
+
+  final String slug;
+  final int months;
+  final int fromPeerId;
+  final String fromName;
+  final int toPeerId;
+  final String toName;
+  final int date;
+  final int usedDate;
+  final bool isGiveaway;
+  final int giveawayMsgId;
+  final bool applied;
+  final bool valid;
+  final String error;
+}
+
+class GiveawayInfoData {
+  const GiveawayInfoData({
+    this.peerId = 0,
+    this.msgId = 0,
+    this.startDate = 0,
+    this.untilDate = 0,
+    this.months = 0,
+    this.stars = 0,
+    this.quantity = 0,
+    this.winnersCount = 0,
+    this.activatedCount = 0,
+    this.participating = false,
+    this.preparingResults = false,
+    this.finished = false,
+    this.refunded = false,
+    this.isWinner = false,
+    this.giftCodeSlug = '',
+    this.disallowedReason = '',
+    this.joinedTooEarlyDate = 0,
+    this.adminDisallowedChatId = 0,
+    this.disallowedCountry = '',
+    this.channelIds = const <int>[],
+    this.countries = const <String>[],
+    this.prizeDescription = '',
+    this.error = '',
+  });
+
+  const GiveawayInfoData.empty() : this();
+
+  factory GiveawayInfoData.fromJson(Map<String, dynamic> json) {
+    final rawChannels = json['channelIds'] as List<dynamic>? ?? const [];
+    final rawCountries = json['countries'] as List<dynamic>? ?? const [];
+    return GiveawayInfoData(
+      peerId: parseUint64Id(json['peerId']),
+      msgId: parseUint64Id(json['msgId']),
+      startDate: (json['startDate'] as num?)?.toInt() ?? 0,
+      untilDate: (json['untilDate'] as num?)?.toInt() ??
+          (json['finishDate'] as num?)?.toInt() ??
+          0,
+      months: (json['months'] as num?)?.toInt() ?? 0,
+      stars: (json['stars'] as num?)?.toInt() ??
+          (json['starsCount'] as num?)?.toInt() ??
+          0,
+      quantity: (json['quantity'] as num?)?.toInt() ?? 0,
+      winnersCount: (json['winnersCount'] as num?)?.toInt() ?? 0,
+      activatedCount: (json['activatedCount'] as num?)?.toInt() ?? 0,
+      participating: json['participating'] as bool? ?? false,
+      preparingResults: json['preparingResults'] as bool? ?? false,
+      finished: (json['finished'] as bool?) ??
+          (json['isResults'] as bool?) ??
+          false,
+      refunded: json['refunded'] as bool? ?? false,
+      isWinner: json['isWinner'] as bool? ?? false,
+      giftCodeSlug: json['giftCodeSlug'] as String? ?? '',
+      disallowedReason: json['disallowedReason'] as String? ?? '',
+      joinedTooEarlyDate: (json['joinedTooEarlyDate'] as num?)?.toInt() ?? 0,
+      adminDisallowedChatId: parseUint64Id(json['adminDisallowedChatId']),
+      disallowedCountry: json['disallowedCountry'] as String? ?? '',
+      channelIds: rawChannels
+          .map(parseUint64Id)
+          .where((id) => id != 0)
+          .toList(growable: false),
+      countries: rawCountries
+          .map((e) => e.toString())
+          .where((s) => s.isNotEmpty)
+          .toList(growable: false),
+      prizeDescription: json['prizeDescription'] as String? ?? '',
+      error: json['error'] as String? ?? '',
+    );
+  }
+
+  final int peerId;
+  final int msgId;
+  final int startDate;
+  final int untilDate;
+  final int months;
+  final int stars;
+  final int quantity;
+  final int winnersCount;
+  final int activatedCount;
+  final bool participating;
+  final bool preparingResults;
+  final bool finished;
+  final bool refunded;
+  final bool isWinner;
+  final String giftCodeSlug;
+  final String disallowedReason;
+  final int joinedTooEarlyDate;
+  final int adminDisallowedChatId;
+  final String disallowedCountry;
+  final List<int> channelIds;
+  final List<String> countries;
+  final String prizeDescription;
+  final String error;
+}
+
+class StarsOptionItem {
+  const StarsOptionItem({
+    this.stars = 0,
+    this.currency = '',
+    this.amount = 0,
+    this.formattedPrice = '',
+    this.storeProduct = '',
+    this.isExtended = false,
+    this.isGift = false,
+    this.botUrl = '',
+  });
+
+  factory StarsOptionItem.fromJson(Map<String, dynamic> json) {
+    return StarsOptionItem(
+      stars: (json['stars'] as num?)?.toInt() ?? 0,
+      currency: json['currency'] as String? ?? '',
+      amount: (json['amount'] as num?)?.toInt() ?? 0,
+      formattedPrice: json['formattedPrice'] as String? ?? '',
+      storeProduct: json['storeProduct'] as String? ?? '',
+      isExtended: (json['isExtended'] as bool?) ??
+          (json['extended'] as bool?) ??
+          false,
+      isGift: json['isGift'] as bool? ?? false,
+      botUrl: json['botUrl'] as String? ?? '',
+    );
+  }
+
+  final int stars;
+  final String currency;
+  final int amount;
+  final String formattedPrice;
+  final String storeProduct;
+  final bool isExtended;
+  final bool isGift;
+  final String botUrl;
+}
+
+class StarsRevenueStatsData {
+  const StarsRevenueStatsData({
+    this.peerId = 0,
+    this.isTon = false,
+    this.currentBalance = 0,
+    this.availableBalance = 0,
+    this.overallRevenue = 0,
+    this.usdRate = 0.0,
+    this.withdrawalEnabled = false,
+    this.nextWithdrawalAt = 0,
+    this.revenueGraph,
+    this.balancesGraph,
+    this.graphs = const <ChannelStatsGraph>[],
+    this.transactions = const <StarsTransactionItem>[],
+    this.error = '',
+  });
+
+  const StarsRevenueStatsData.empty() : this();
+
+  factory StarsRevenueStatsData.fromJson(Map<String, dynamic> json) {
+    final rawRevGraph = json['revenueGraph'];
+    final rawBalGraph = json['balancesGraph'];
+    final rawGraphs = json['graphs'] as List<dynamic>? ?? const [];
+    final rawTx = json['transactions'] as List<dynamic>? ?? const [];
+    final revGraph = rawRevGraph is Map<String, dynamic>
+        ? ChannelStatsGraph.fromJson(rawRevGraph)
+        : null;
+    final balGraph = rawBalGraph is Map<String, dynamic>
+        ? ChannelStatsGraph.fromJson(rawBalGraph)
+        : null;
+    var graphs = rawGraphs
+        .whereType<Map<String, dynamic>>()
+        .map(ChannelStatsGraph.fromJson)
+        .toList(growable: false);
+    if (graphs.isEmpty && (revGraph != null || balGraph != null)) {
+      graphs = <ChannelStatsGraph>[
+        if (revGraph != null) revGraph,
+        if (balGraph != null) balGraph,
+      ];
+    }
+    return StarsRevenueStatsData(
+      peerId: parseUint64Id(json['peerId']),
+      isTon: json['isTon'] as bool? ?? false,
+      currentBalance: parseUint64Id(json['currentBalance']),
+      availableBalance: parseUint64Id(json['availableBalance']),
+      overallRevenue: parseUint64Id(json['overallRevenue']),
+      usdRate: (json['usdRate'] as num?)?.toDouble() ?? 0.0,
+      withdrawalEnabled: json['withdrawalEnabled'] as bool? ?? false,
+      nextWithdrawalAt: (json['nextWithdrawalAt'] as num?)?.toInt() ?? 0,
+      revenueGraph: revGraph ?? (graphs.isNotEmpty ? graphs.first : null),
+      balancesGraph:
+          balGraph ?? (graphs.length > 1 ? graphs[1] : null),
+      graphs: graphs,
+      transactions: rawTx
+          .whereType<Map<String, dynamic>>()
+          .map(StarsTransactionItem.fromJson)
+          .toList(growable: false),
+      error: json['error'] as String? ?? '',
+    );
+  }
+
+  final int peerId;
+  final bool isTon;
+  final int currentBalance;
+  final int availableBalance;
+  final int overallRevenue;
+  final double usdRate;
+  final bool withdrawalEnabled;
+  final int nextWithdrawalAt;
+  final ChannelStatsGraph? revenueGraph;
+  final ChannelStatsGraph? balancesGraph;
+  final List<ChannelStatsGraph> graphs;
+  final List<StarsTransactionItem> transactions;
+  final String error;
+}
+
+class StarSubscriptionItem {
+  const StarSubscriptionItem({
+    this.id = '',
+    this.peerId = 0,
+    this.title = '',
+    this.peerName = '',
+    this.untilDate = 0,
+    this.stars = 0,
+    this.period = 0,
+    this.canceled = false,
+    this.canRefulfill = false,
+    this.missingBalance = false,
+    this.botCanceled = false,
+    this.chatInviteHash = '',
+    this.photoDocId = 0,
+  });
+
+  factory StarSubscriptionItem.fromJson(Map<String, dynamic> json) {
+    return StarSubscriptionItem(
+      id: json['id']?.toString() ?? '',
+      peerId: parseUint64Id(json['peerId']),
+      title: json['title'] as String? ?? '',
+      peerName: json['peerName'] as String? ?? '',
+      untilDate: (json['untilDate'] as num?)?.toInt() ?? 0,
+      stars: (json['stars'] as num?)?.toInt() ??
+          (json['starsAmount'] as num?)?.toInt() ??
+          0,
+      period: (json['period'] as num?)?.toInt() ?? 0,
+      canceled: json['canceled'] as bool? ?? false,
+      canRefulfill: json['canRefulfill'] as bool? ?? false,
+      missingBalance: json['missingBalance'] as bool? ?? false,
+      botCanceled: json['botCanceled'] as bool? ?? false,
+      chatInviteHash: json['chatInviteHash'] as String? ?? '',
+      photoDocId: parseUint64Id(json['photoDocId']),
+    );
+  }
+
+  final String id;
+  final int peerId;
+  final String title;
+  final String peerName;
+  final int untilDate;
+  final int stars;
+  final int period;
+  final bool canceled;
+  final bool canRefulfill;
+  final bool missingBalance;
+  final bool botCanceled;
+  final String chatInviteHash;
+  final int photoDocId;
+}
+
+class PaymentPriceItem {
+  const PaymentPriceItem({
+    this.label = '',
+    this.amount = 0,
+  });
+
+  factory PaymentPriceItem.fromJson(Map<String, dynamic> json) {
+    return PaymentPriceItem(
+      label: json['label'] as String? ?? '',
+      amount: (json['amount'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  final String label;
+  final int amount;
+}
+
+class PaymentFormData {
+  const PaymentFormData({
+    this.formId = 0,
+    this.botId = 0,
+    this.providerId = 0,
+    this.peerId = 0,
+    this.msgId = 0,
+    this.title = '',
+    this.description = '',
+    this.currency = '',
+    this.totalAmount = 0,
+    this.prices = const <PaymentPriceItem>[],
+    this.isStars = false,
+    this.isTest = false,
+    this.isFlexible = false,
+    this.isRecurring = false,
+    this.subscriptionPeriod = 0,
+    this.maxTipAmount = 0,
+    this.suggestedTips = const <int>[],
+    this.canSaveCredentials = false,
+    this.passwordMissing = false,
+    this.url = '',
+    this.nativeProvider = '',
+    this.nativeParamsJson = '',
+    this.savedInfoName = '',
+    this.savedInfoPhone = '',
+    this.savedInfoEmail = '',
+    this.savedCredentialsTitle = '',
+    this.savedCredentialsId = '',
+    this.needName = false,
+    this.needPhone = false,
+    this.needEmail = false,
+    this.needShippingAddress = false,
+    this.termsUrl = '',
+    this.error = '',
+  });
+
+  const PaymentFormData.empty() : this();
+
+  factory PaymentFormData.fromJson(Map<String, dynamic> json) {
+    final currency = json['currency'] as String? ?? '';
+    final rawPrices = json['prices'] as List<dynamic>? ?? const [];
+    final rawSavedInfo = json['savedInfo'] as Map<String, dynamic>?;
+    final rawSavedCreds = json['savedCredentials'] as List<dynamic>? ?? const [];
+    final firstCred = rawSavedCreds.whereType<Map<String, dynamic>>().firstOrNull;
+    final rawTips = json['suggestedTips'] as List<dynamic>? ?? const [];
+    return PaymentFormData(
+      formId: parseUint64Id(json['formId']),
+      botId: parseUint64Id(json['botId']),
+      providerId: parseUint64Id(json['providerId']),
+      peerId: parseUint64Id(json['peerId']),
+      msgId: parseUint64Id(json['msgId']),
+      title: json['title'] as String? ?? '',
+      description: json['description'] as String? ?? '',
+      currency: currency,
+      totalAmount: (json['totalAmount'] as num?)?.toInt() ?? 0,
+      prices: rawPrices
+          .whereType<Map<String, dynamic>>()
+          .map(PaymentPriceItem.fromJson)
+          .toList(growable: false),
+      isStars: (json['isStars'] as bool?) ?? (currency == 'XTR'),
+      isTest: json['isTest'] as bool? ?? false,
+      isFlexible: json['isFlexible'] as bool? ?? false,
+      isRecurring: json['isRecurring'] as bool? ?? false,
+      subscriptionPeriod: (json['subscriptionPeriod'] as num?)?.toInt() ?? 0,
+      maxTipAmount: (json['maxTipAmount'] as num?)?.toInt() ?? 0,
+      suggestedTips: rawTips
+          .map((e) => (e as num?)?.toInt() ?? 0)
+          .where((v) => v != 0)
+          .toList(growable: false),
+      canSaveCredentials: json['canSaveCredentials'] as bool? ?? false,
+      passwordMissing: json['passwordMissing'] as bool? ?? false,
+      url: json['url'] as String? ?? '',
+      nativeProvider: json['nativeProvider'] as String? ?? '',
+      nativeParamsJson: json['nativeParamsJson'] as String? ?? '',
+      savedInfoName: (json['savedInfoName'] as String?) ??
+          (rawSavedInfo?['name'] as String?) ??
+          '',
+      savedInfoPhone: (json['savedInfoPhone'] as String?) ??
+          (rawSavedInfo?['phone'] as String?) ??
+          '',
+      savedInfoEmail: (json['savedInfoEmail'] as String?) ??
+          (rawSavedInfo?['email'] as String?) ??
+          '',
+      savedCredentialsTitle: (json['savedCredentialsTitle'] as String?) ??
+          (firstCred?['title'] as String?) ??
+          '',
+      savedCredentialsId: json['savedCredentialsId']?.toString() ??
+          firstCred?['id']?.toString() ??
+          '',
+      needName: (json['needName'] as bool?) ??
+          (json['nameRequested'] as bool?) ??
+          false,
+      needPhone: (json['needPhone'] as bool?) ??
+          (json['phoneRequested'] as bool?) ??
+          false,
+      needEmail: (json['needEmail'] as bool?) ??
+          (json['emailRequested'] as bool?) ??
+          false,
+      needShippingAddress: (json['needShippingAddress'] as bool?) ??
+          (json['shippingRequested'] as bool?) ??
+          false,
+      termsUrl: json['termsUrl'] as String? ?? '',
+      error: json['error'] as String? ?? '',
+    );
+  }
+
+  final int formId;
+  final int botId;
+  final int providerId;
+  final int peerId;
+  final int msgId;
+  final String title;
+  final String description;
+  final String currency;
+  final int totalAmount;
+  final List<PaymentPriceItem> prices;
+  final bool isStars;
+  final bool isTest;
+  final bool isFlexible;
+  final bool isRecurring;
+  final int subscriptionPeriod;
+  final int maxTipAmount;
+  final List<int> suggestedTips;
+  final bool canSaveCredentials;
+  final bool passwordMissing;
+  final String url;
+  final String nativeProvider;
+  final String nativeParamsJson;
+  final String savedInfoName;
+  final String savedInfoPhone;
+  final String savedInfoEmail;
+  final String savedCredentialsTitle;
+  final String savedCredentialsId;
+  final bool needName;
+  final bool needPhone;
+  final bool needEmail;
+  final bool needShippingAddress;
+  final String termsUrl;
+  final String error;
+}
+
+class PaymentReceiptData {
+  const PaymentReceiptData({
+    this.peerId = 0,
+    this.msgId = 0,
+    this.date = 0,
+    this.botId = 0,
+    this.providerId = 0,
+    this.title = '',
+    this.description = '',
+    this.currency = '',
+    this.totalAmount = 0,
+    this.prices = const <PaymentPriceItem>[],
+    this.isStars = false,
+    this.credentialsTitle = '',
+    this.shippingTitle = '',
+    this.shippingAmount = 0,
+    this.tipAmount = 0,
+    this.infoName = '',
+    this.infoPhone = '',
+    this.infoEmail = '',
+    this.transactionId = '',
+    this.error = '',
+  });
+
+  const PaymentReceiptData.empty() : this();
+
+  factory PaymentReceiptData.fromJson(Map<String, dynamic> json) {
+    final currency = json['currency'] as String? ?? '';
+    final rawPrices = json['prices'] as List<dynamic>? ?? const [];
+    return PaymentReceiptData(
+      peerId: parseUint64Id(json['peerId']),
+      msgId: parseUint64Id(json['msgId']),
+      date: (json['date'] as num?)?.toInt() ?? 0,
+      botId: parseUint64Id(json['botId']),
+      providerId: parseUint64Id(json['providerId']),
+      title: json['title'] as String? ?? '',
+      description: json['description'] as String? ?? '',
+      currency: currency,
+      totalAmount: (json['totalAmount'] as num?)?.toInt() ?? 0,
+      prices: rawPrices
+          .whereType<Map<String, dynamic>>()
+          .map(PaymentPriceItem.fromJson)
+          .toList(growable: false),
+      isStars: (json['isStars'] as bool?) ?? (currency == 'XTR'),
+      credentialsTitle: json['credentialsTitle'] as String? ?? '',
+      shippingTitle: json['shippingTitle'] as String? ?? '',
+      shippingAmount: (json['shippingAmount'] as num?)?.toInt() ?? 0,
+      tipAmount: (json['tipAmount'] as num?)?.toInt() ?? 0,
+      infoName: json['infoName'] as String? ?? '',
+      infoPhone: json['infoPhone'] as String? ?? '',
+      infoEmail: json['infoEmail'] as String? ?? '',
+      transactionId: json['transactionId']?.toString() ?? '',
+      error: json['error'] as String? ?? '',
+    );
+  }
+
+  final int peerId;
+  final int msgId;
+  final int date;
+  final int botId;
+  final int providerId;
+  final String title;
+  final String description;
+  final String currency;
+  final int totalAmount;
+  final List<PaymentPriceItem> prices;
+  final bool isStars;
+  final String credentialsTitle;
+  final String shippingTitle;
+  final int shippingAmount;
+  final int tipAmount;
+  final String infoName;
+  final String infoPhone;
+  final String infoEmail;
+  final String transactionId;
+  final String error;
+}
+
+class PaidReactionReactorItem {
+  const PaidReactionReactorItem({
+    this.peerId = 0,
+    this.name = '',
+    this.count = 0,
+    this.isTop = false,
+    this.isMe = false,
+    this.isAnonymous = false,
+    this.colorIndex = 0,
+    this.initials = '?',
+    this.hasAvatar = false,
+  });
+
+  factory PaidReactionReactorItem.fromJson(Map<String, dynamic> json) {
+    return PaidReactionReactorItem(
+      peerId: parseUint64Id(json['peerId']),
+      name: json['name'] as String? ?? '',
+      count: (json['count'] as num?)?.toInt() ?? 0,
+      isTop: json['isTop'] as bool? ?? false,
+      isMe: json['isMe'] as bool? ?? false,
+      isAnonymous: (json['isAnonymous'] as bool?) ??
+          (json['anonymous'] as bool?) ??
+          false,
+      colorIndex: (json['colorIndex'] as num?)?.toInt() ?? 0,
+      initials: json['initials'] as String? ?? '?',
+      hasAvatar: json['hasAvatar'] as bool? ?? false,
+    );
+  }
+
+  final int peerId;
+  final String name;
+  final int count;
+  final bool isTop;
+  final bool isMe;
+  final bool isAnonymous;
+  final int colorIndex;
+  final String initials;
+  final bool hasAvatar;
 }

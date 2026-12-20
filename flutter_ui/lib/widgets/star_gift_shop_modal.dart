@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -9,10 +11,13 @@ import '../theme/extera_theme.dart';
 import 'animated_media_frame.dart';
 import 'extera_m3_controls.dart';
 import 'glass_surface.dart';
+import 'peer_avatar.dart';
 import 'solar_icon.dart';
+import 'star_gift_detail_modal.dart';
 
 const Color _kStarGold = Color(0xFFF59E0B);
 const Color _kGiftRose = Color(0xFFFF4D6D);
+const Color _kTonBlue = Color(0xFF0098EA);
 
 Future<void> showSendStarGiftModal(
   BuildContext context,
@@ -54,7 +59,13 @@ Future<void> showSendStarGiftModal(
   );
 }
 
+enum _ShopTab { catalog, marketplace, auctions, craft }
+
 enum _GiftFilter { all, limited, upgradable }
+
+enum _ResaleSort { price, num }
+
+enum _ResaleCurrency { all, stars, ton }
 
 class _StarGiftShopModal extends StatefulWidget {
   const _StarGiftShopModal({
@@ -73,9 +84,21 @@ class _StarGiftShopModal extends StatefulWidget {
 
 class _StarGiftShopModalState extends State<_StarGiftShopModal> {
   final TextEditingController _captionCtrl = TextEditingController();
+  final TextEditingController _resaleMsgCtrl = TextEditingController();
+  final TextEditingController _bidAmountCtrl = TextEditingController();
+  final TextEditingController _bidMsgCtrl = TextEditingController();
+  final TextEditingController _peerSearchCtrl = TextEditingController();
   final FocusNode _dialogFocus = FocusNode();
 
+  _ShopTab _tab = _ShopTab.catalog;
   _GiftFilter _filter = _GiftFilter.all;
+
+  // Recipient override (for Catalog send, Resale buy, Auction bid)
+  int _recipientPeerId = 0;
+  String _recipientTitle = '';
+  bool _pickingRecipient = false;
+
+  // Catalog send sheet
   StarGiftCatalogItem? _selectedGift;
   bool _hideName = false;
   bool _includeUpgrade = false;
@@ -83,22 +106,53 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
   String _sendError = '';
   int _lastSeenSendSeq = 0;
 
-  int get _targetPeerId =>
-      widget.peerId != 0 ? widget.peerId : widget.store.session.selfId;
+  // Marketplace resale
+  int _resaleModelGiftId = 0;
+  _ResaleSort _resaleSort = _ResaleSort.price;
+  _ResaleCurrency _resaleCurrency = _ResaleCurrency.all;
+  StarGiftItem? _selectedResaleGift;
+  bool _resalePayTon = false;
+  bool _resaleShowName = true;
+
+  // Auctions
+  StarGiftAuctionState? _selectedAuction;
+  bool _bidHideName = false;
+  Timer? _countdownTimer;
+
+  // Craft
+  int _craftBaseGiftId = 0;
+  final Set<String> _craftSelectedIds = <String>{};
+
+  // Shared gift action feedback
+  bool _actionBusy = false;
+  String _actionError = '';
+  int _lastGiftActionSeq = 0;
 
   @override
   void initState() {
     super.initState();
+    _recipientPeerId =
+        widget.peerId != 0 ? widget.peerId : widget.store.session.selfId;
+    _recipientTitle = widget.peerTitle?.trim() ?? '';
     _lastSeenSendSeq = widget.store.starGiftSendResultNotifier.value?.seq ?? 0;
+    _lastGiftActionSeq =
+        widget.store.starGiftActionNotifier.value?['seq'] as int? ?? 0;
     widget.store.starGiftSendResultNotifier.addListener(_onSendResult);
+    widget.store.starGiftActionNotifier.addListener(_onGiftActionResult);
     widget.store.loadStarGiftCatalog();
     widget.store.loadPremiumStars();
   }
 
   @override
   void dispose() {
+    _countdownTimer?.cancel();
     widget.store.starGiftSendResultNotifier.removeListener(_onSendResult);
+    widget.store.starGiftActionNotifier.removeListener(_onGiftActionResult);
     _captionCtrl.dispose();
+    _resaleMsgCtrl.dispose();
+    _bidAmountCtrl.dispose();
+    _bidMsgCtrl.dispose();
+    _peerSearchCtrl.dispose();
     _dialogFocus.dispose();
     super.dispose();
   }
@@ -118,18 +172,148 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
         _sendError = '';
       });
       widget.store.loadPremiumStars();
-      if (_targetPeerId != 0) {
-        widget.store.loadStarGifts(peerId: _targetPeerId);
+      if (_recipientPeerId != 0) {
+        widget.store.loadStarGifts(peerId: _recipientPeerId);
       }
       Navigator.of(context).pop();
     } else {
       setState(() {
         _sending = false;
-        _sendError = res.error.isNotEmpty
-            ? res.error
-            : 'Unable to send Star Gift';
+        _sendError =
+            res.error.isNotEmpty ? res.error : 'Unable to send Star Gift';
       });
     }
+  }
+
+  void _onGiftActionResult() {
+    final res = widget.store.starGiftActionNotifier.value;
+    if (!mounted || res == null) {
+      return;
+    }
+    final seq = (res['seq'] as num?)?.toInt() ?? 0;
+    if (seq <= _lastGiftActionSeq) {
+      return;
+    }
+    _lastGiftActionSeq = seq;
+    final ok = res['ok'] as bool? ?? false;
+    final err = res['error'] as String? ?? '';
+    setState(() {
+      _actionBusy = false;
+      if (ok) {
+        _actionError = '';
+        if (_selectedResaleGift != null) {
+          _selectedResaleGift = null;
+          _loadResaleForCurrentModel();
+        }
+        if (_tab == _ShopTab.craft && _craftSelectedIds.isNotEmpty) {
+          _craftSelectedIds.clear();
+          if (_craftBaseGiftId != 0) {
+            widget.store.starGiftCraftAction(<String, dynamic>{
+              'action': 'load',
+              'giftId': _craftBaseGiftId.toString(),
+            });
+          }
+        }
+        if (_selectedAuction != null) {
+          widget.store.starGiftAuctionAction(<String, dynamic>{
+            'action': 'load_state',
+            'giftId': _selectedAuction!.giftId.toString(),
+            'slug': _selectedAuction!.slug,
+          });
+        }
+      } else {
+        _actionError = err.isNotEmpty ? err : 'Action failed';
+      }
+    });
+  }
+
+  void _onTabChanged(_ShopTab next) {
+    setState(() {
+      _tab = next;
+      _selectedGift = null;
+      _selectedResaleGift = null;
+      _selectedAuction = null;
+      _pickingRecipient = false;
+      _actionError = '';
+    });
+    _countdownTimer?.cancel();
+    if (next == _ShopTab.marketplace) {
+      _ensureResaleLoaded();
+    } else if (next == _ShopTab.auctions) {
+      widget.store.starGiftAuctionAction(
+        const <String, dynamic>{'action': 'load_active'},
+      );
+    } else if (next == _ShopTab.craft) {
+      _ensureCraftLoaded();
+    }
+  }
+
+  void _ensureResaleLoaded() {
+    if (_resaleModelGiftId == 0) {
+      final catalog = widget.store.starGiftCatalog;
+      final candidates = catalog
+          .where((g) => g.resellCount > 0 || g.resellMinStars > 0 || g.limited)
+          .toList(growable: false);
+      final list = candidates.isNotEmpty ? candidates : catalog;
+      if (list.isNotEmpty) {
+        _resaleModelGiftId = list.first.id;
+      }
+    }
+    if (_resaleModelGiftId != 0) {
+      _loadResaleForCurrentModel();
+    }
+  }
+
+  void _loadResaleForCurrentModel({String offset = ''}) {
+    if (_resaleModelGiftId == 0) {
+      return;
+    }
+    widget.store.loadResaleStarGifts(
+      _resaleModelGiftId,
+      sortMode: _resaleSort == _ResaleSort.price ? 'price' : 'num',
+      starsOnly: _resaleCurrency == _ResaleCurrency.stars,
+      tonOnly: _resaleCurrency == _ResaleCurrency.ton,
+      offset: offset,
+    );
+  }
+
+  void _ensureCraftLoaded() {
+    if (_craftBaseGiftId == 0) {
+      final catalog = widget.store.starGiftCatalog;
+      final candidates = catalog
+          .where((g) => g.upgradeStars > 0 || g.limited)
+          .toList(growable: false);
+      final list = candidates.isNotEmpty ? candidates : catalog;
+      if (list.isNotEmpty) {
+        _craftBaseGiftId = list.first.id;
+      }
+    }
+    if (_craftBaseGiftId != 0) {
+      widget.store.starGiftCraftAction(<String, dynamic>{
+        'action': 'load',
+        'giftId': _craftBaseGiftId.toString(),
+      });
+    }
+  }
+
+  void _openAuctionDetail(StarGiftAuctionState auction) {
+    _countdownTimer?.cancel();
+    setState(() {
+      _selectedAuction = auction;
+      _actionError = '';
+      _bidAmountCtrl.text =
+          auction.minBidStars > 0 ? auction.minBidStars.toString() : '';
+    });
+    widget.store.starGiftAuctionAction(<String, dynamic>{
+      'action': 'load_state',
+      'giftId': auction.giftId.toString(),
+      'slug': auction.slug,
+    });
+    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) {
+        setState(() {});
+      }
+    });
   }
 
   void _selectGift(StarGiftCatalogItem gift) {
@@ -146,19 +330,36 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
     });
   }
 
-  void _backToCatalog() {
-    if (_sending) {
+  bool get _inSubView =>
+      _pickingRecipient ||
+      _selectedGift != null ||
+      _selectedResaleGift != null ||
+      _selectedAuction != null;
+
+  void _navigateBack() {
+    if (_sending || _actionBusy) {
       return;
     }
     setState(() {
-      _selectedGift = null;
-      _sendError = '';
+      if (_pickingRecipient) {
+        _pickingRecipient = false;
+      } else if (_selectedGift != null) {
+        _selectedGift = null;
+        _sendError = '';
+      } else if (_selectedResaleGift != null) {
+        _selectedResaleGift = null;
+        _actionError = '';
+      } else if (_selectedAuction != null) {
+        _selectedAuction = null;
+        _countdownTimer?.cancel();
+        _actionError = '';
+      }
     });
   }
 
   void _submitSend() {
     final gift = _selectedGift;
-    final pid = _targetPeerId;
+    final pid = _recipientPeerId;
     if (gift == null || pid == 0 || gift.id == 0 || _sending) {
       return;
     }
@@ -187,6 +388,38 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
     return value < 0 ? '-${buf.toString()}' : buf.toString();
   }
 
+  static String _formatTon(int nano) {
+    if (nano <= 0) {
+      return '0';
+    }
+    final whole = nano ~/ 1000000000;
+    final frac = nano % 1000000000;
+    if (frac == 0) {
+      return '$whole';
+    }
+    var fracStr = frac.toString().padLeft(9, '0').substring(0, 3);
+    fracStr = fracStr.replaceFirst(RegExp(r'0+$'), '');
+    return fracStr.isEmpty ? '$whole' : '$whole.$fracStr';
+  }
+
+  static String _formatCountdown(int targetUnixSec) {
+    if (targetUnixSec <= 0) {
+      return '--:--';
+    }
+    final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final diff = targetUnixSec - nowSec;
+    if (diff <= 0) {
+      return 'Ended';
+    }
+    final h = diff ~/ 3600;
+    final m = (diff % 3600) ~/ 60;
+    final s = diff % 60;
+    if (h > 0) {
+      return '${h}h ${m.toString().padLeft(2, '0')}m';
+    }
+    return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
+  }
+
   List<StarGiftCatalogItem> _filteredCatalog(List<StarGiftCatalogItem> all) {
     switch (_filter) {
       case _GiftFilter.all:
@@ -198,21 +431,41 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
     }
   }
 
+  String _recipientLabel() {
+    if (_recipientPeerId == 0 ||
+        _recipientPeerId == widget.store.session.selfId) {
+      return 'Yourself';
+    }
+    if (_recipientTitle.isNotEmpty) {
+      return _recipientTitle;
+    }
+    for (final d in widget.store.dialogs) {
+      if (d.peerId == _recipientPeerId) {
+        return d.title;
+      }
+    }
+    return 'Peer $_recipientPeerId';
+  }
+
   String _headerTitle() {
-    final pid = _targetPeerId;
-    final isSelf = pid != 0 && pid == widget.store.session.selfId;
-    final cleanTitle = widget.peerTitle?.trim() ?? '';
+    if (_pickingRecipient) {
+      return 'Choose Recipient';
+    }
     if (_selectedGift != null) {
       final gt = _selectedGift!.title.trim();
       return gt.isNotEmpty ? gt : 'Send Star Gift';
     }
-    if (isSelf) {
-      return 'Gift to Myself';
+    if (_selectedResaleGift != null) {
+      final g = _selectedResaleGift!;
+      final n = g.num > 0 ? g.num : g.number;
+      return n > 0 ? '${g.title} #$n' : g.title;
     }
-    if (cleanTitle.isNotEmpty) {
-      return 'Gift · $cleanTitle';
+    if (_selectedAuction != null) {
+      return _selectedAuction!.title.isNotEmpty
+          ? _selectedAuction!.title
+          : 'Live Auction';
     }
-    return 'Send a Gift';
+    return 'Star Gifts';
   }
 
   @override
@@ -226,8 +479,8 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
           onKeyEvent: (_, event) {
             if (event is KeyDownEvent &&
                 event.logicalKey == LogicalKeyboardKey.escape) {
-              if (_selectedGift != null && !_sending) {
-                _backToCatalog();
+              if (_inSubView) {
+                _navigateBack();
               } else {
                 Navigator.of(context).pop();
               }
@@ -264,8 +517,8 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
                   surfaceStyle: surfaceStyle,
                   outlineStyle: outlineStyle,
                   borderRadius: BorderRadius.circular(24),
-                  width: 472,
-                  height: 600,
+                  width: 500,
+                  height: 620,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
@@ -273,12 +526,12 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
                         padding: const EdgeInsets.fromLTRB(16, 14, 14, 10),
                         child: Row(
                           children: <Widget>[
-                            if (_selectedGift != null) ...<Widget>[
+                            if (_inSubView) ...<Widget>[
                               _CircleHeaderButton(
                                 palette: p,
                                 icon: 'back',
-                                tooltip: 'Back to gifts',
-                                onTap: _backToCatalog,
+                                tooltip: 'Back',
+                                onTap: _navigateBack,
                               ),
                               const SizedBox(width: 8),
                             ] else ...<Widget>[
@@ -333,7 +586,7 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
                                   ),
                                   const SizedBox(width: 5),
                                   Text(
-                                    'My Stars: ${_formatCount(starsBalance)}',
+                                    _formatCount(starsBalance),
                                     style: TextStyle(
                                       color: _kStarGold,
                                       fontSize: 12.0,
@@ -356,31 +609,87 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
                           ],
                         ),
                       ),
-                      Expanded(
-                        child: AnimatedSwitcher(
-                          duration: Material3Tokens.durationFor(
-                            config.transitionMode,
-                            springMs: 200,
-                            standardMs: 140,
+                      if (!_inSubView)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                          child: ExteraPillSelector<_ShopTab>(
+                            palette: p,
+                            fontFamily: fontFamily,
+                            value: _tab,
+                            options: const <({_ShopTab value, String label})>[
+                              (value: _ShopTab.catalog, label: 'Catalog'),
+                              (value: _ShopTab.marketplace, label: 'Market'),
+                              (value: _ShopTab.auctions, label: 'Auctions'),
+                              (value: _ShopTab.craft, label: 'Craft'),
+                            ],
+                            onChanged: _onTabChanged,
                           ),
-                          child: _selectedGift != null
-                              ? _buildSendSheet(
-                                  p: p,
-                                  config: config,
-                                  fontFamily: fontFamily,
-                                  gift: _selectedGift!,
-                                  starsBalance: starsBalance,
-                                  animateStickers: animateStickers,
-                                )
-                              : _buildCatalogView(
-                                  p: p,
-                                  config: config,
-                                  fontFamily: fontFamily,
-                                  catalog: catalog,
-                                  filtered: filtered,
-                                  animateStickers: animateStickers,
-                                ),
                         ),
+                      Expanded(
+                        child: _pickingRecipient
+                            ? _buildRecipientPicker(p, config, fontFamily)
+                            : _selectedGift != null
+                                ? _buildSendSheet(
+                                    p: p,
+                                    config: config,
+                                    fontFamily: fontFamily,
+                                    gift: _selectedGift!,
+                                    starsBalance: starsBalance,
+                                    animateStickers: animateStickers,
+                                  )
+                                : _selectedResaleGift != null
+                                    ? _buildBuyResaleSheet(
+                                        p: p,
+                                        config: config,
+                                        fontFamily: fontFamily,
+                                        gift: _selectedResaleGift!,
+                                        animateStickers: animateStickers,
+                                      )
+                                    : _selectedAuction != null
+                                        ? _buildAuctionBidSheet(
+                                            p: p,
+                                            config: config,
+                                            fontFamily: fontFamily,
+                                            fallbackAuction: _selectedAuction!,
+                                            animateStickers: animateStickers,
+                                          )
+                                        : switch (_tab) {
+                                            _ShopTab.catalog =>
+                                              _buildCatalogView(
+                                                p: p,
+                                                config: config,
+                                                fontFamily: fontFamily,
+                                                catalog: catalog,
+                                                filtered: filtered,
+                                                animateStickers:
+                                                    animateStickers,
+                                              ),
+                                            _ShopTab.marketplace =>
+                                              _buildMarketplaceView(
+                                                p: p,
+                                                config: config,
+                                                fontFamily: fontFamily,
+                                                catalog: catalog,
+                                                animateStickers:
+                                                    animateStickers,
+                                              ),
+                                            _ShopTab.auctions =>
+                                              _buildAuctionsView(
+                                                p: p,
+                                                config: config,
+                                                fontFamily: fontFamily,
+                                                animateStickers:
+                                                    animateStickers,
+                                              ),
+                                            _ShopTab.craft => _buildCraftView(
+                                                p: p,
+                                                config: config,
+                                                fontFamily: fontFamily,
+                                                catalog: catalog,
+                                                animateStickers:
+                                                    animateStickers,
+                                              ),
+                                          },
                       ),
                     ],
                   ),
@@ -390,6 +699,186 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildRecipientRow(
+    ExteraPalette p,
+    String fontFamily,
+  ) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => setState(() => _pickingRecipient = true),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: p.isDark
+              ? Colors.white.withValues(alpha: 0.05)
+              : Colors.black.withValues(alpha: 0.04),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Row(
+          children: <Widget>[
+            SolarIcon('profile', size: 17, color: p.accent),
+            const SizedBox(width: 10),
+            Text(
+              'Recipient',
+              style: TextStyle(
+                color: p.textSecondary,
+                fontSize: 13.0,
+                fontFamily: fontFamily,
+              ),
+            ),
+            const Spacer(),
+            Text(
+              _recipientLabel(),
+              style: TextStyle(
+                color: p.textPrimary,
+                fontSize: 13.2,
+                fontWeight: FontWeight.w600,
+                fontFamily: fontFamily,
+              ),
+            ),
+            const SizedBox(width: 6),
+            SolarIcon('chevron_right', size: 15, color: p.iconSecondary),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRecipientPicker(
+    ExteraPalette p,
+    ExteraConfig config,
+    String fontFamily,
+  ) {
+    final store = widget.store;
+    final query = _peerSearchCtrl.text.trim().toLowerCase();
+    final peers = store.dialogs
+        .where((d) =>
+            d.peerId != 0 &&
+            (d.peerKind == 'user' || d.peerKind == 'channel') &&
+            (query.isEmpty || d.title.toLowerCase().contains(query)))
+        .take(30)
+        .toList(growable: false);
+    final selfId = store.session.selfId;
+
+    return Column(
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+          child: ExteraSearchBar(
+            controller: _peerSearchCtrl,
+            palette: p,
+            hintText: 'Search chats or channels...',
+            fontFamily: fontFamily,
+            onChanged: (_) => setState(() {}),
+          ),
+        ),
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            children: <Widget>[
+              if (selfId != 0)
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => setState(() {
+                    _recipientPeerId = selfId;
+                    _recipientTitle = 'Yourself';
+                    _pickingRecipient = false;
+                  }),
+                  child: Container(
+                    margin: const EdgeInsets.only(bottom: 6),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: _recipientPeerId == selfId
+                          ? p.accent.withValues(alpha: 0.16)
+                          : (p.isDark
+                              ? Colors.white.withValues(alpha: 0.045)
+                              : Colors.black.withValues(alpha: 0.035)),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        SolarIcon('saved', size: 20, color: p.accent),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            'Yourself (Saved Profile)',
+                            style: TextStyle(
+                              color: p.textPrimary,
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w500,
+                              fontFamily: fontFamily,
+                            ),
+                          ),
+                        ),
+                        if (_recipientPeerId == selfId)
+                          SolarIcon('check_circle', size: 18, color: p.accent),
+                      ],
+                    ),
+                  ),
+                ),
+              for (final d in peers)
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => setState(() {
+                    _recipientPeerId = d.peerId;
+                    _recipientTitle = d.title;
+                    _pickingRecipient = false;
+                  }),
+                  child: Container(
+                    margin: const EdgeInsets.only(bottom: 5),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: _recipientPeerId == d.peerId
+                          ? p.accent.withValues(alpha: 0.16)
+                          : (p.isDark
+                              ? Colors.white.withValues(alpha: 0.04)
+                              : Colors.black.withValues(alpha: 0.03)),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        PeerAvatar(
+                          size: 32,
+                          colorIndex: d.colorIndex,
+                          initials: d.initials,
+                          store: store,
+                          peerId: d.peerId,
+                          hasAvatar: d.hasAvatar,
+                          avatarCorners: config.avatarCorners,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            d.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: p.textPrimary,
+                              fontSize: 13.2,
+                              fontWeight: FontWeight.w500,
+                              fontFamily: fontFamily,
+                            ),
+                          ),
+                        ),
+                        if (_recipientPeerId == d.peerId)
+                          SolarIcon('check_circle', size: 18, color: p.accent),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 
@@ -411,7 +900,7 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
             palette: p,
             fontFamily: fontFamily,
             value: _filter,
-            options: const <({ _GiftFilter value, String label })>[
+            options: const <({_GiftFilter value, String label})>[
               (value: _GiftFilter.all, label: 'All'),
               (value: _GiftFilter.limited, label: 'Limited'),
               (value: _GiftFilter.upgradable, label: 'Upgradable'),
@@ -498,13 +987,8 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
     required int starsBalance,
     required bool animateStickers,
   }) {
-    final totalStars =
-        gift.stars + (_includeUpgrade && gift.upgradeStars > 0 ? gift.upgradeStars : 0);
-    final recipientLabel = _targetPeerId == widget.store.session.selfId
-        ? 'Yourself'
-        : (widget.peerTitle?.trim().isNotEmpty == true
-            ? widget.peerTitle!.trim()
-            : 'Recipient');
+    final totalStars = gift.stars +
+        (_includeUpgrade && gift.upgradeStars > 0 ? gift.upgradeStars : 0);
 
     return ListView(
       key: ValueKey<int>(gift.id),
@@ -512,8 +996,8 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
       children: <Widget>[
         Center(
           child: Container(
-            width: 140,
-            height: 140,
+            width: 130,
+            height: 130,
             decoration: BoxDecoration(
               color: p.isDark
                   ? Colors.white.withValues(alpha: 0.05)
@@ -524,12 +1008,12 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
             child: _CatalogStickerPreview(
               store: widget.store,
               docId: gift.docId,
-              size: 106,
+              size: 98,
               animate: animateStickers,
             ),
           ),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 10),
         Text(
           gift.title.trim().isNotEmpty ? gift.title.trim() : 'Star Gift',
           textAlign: TextAlign.center,
@@ -541,19 +1025,21 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
             fontFamilyFallback: ExteraTypography.fallbackChain,
           ),
         ),
-        const SizedBox(height: 4),
-        Text(
-          'To: $recipientLabel'
-          '${gift.limited && gift.availabilityTotal > 0 ? '  ·  ${_formatCount(gift.availabilityRemains)} of ${_formatCount(gift.availabilityTotal)} left' : ''}',
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            color: p.textSecondary,
-            fontSize: 12.5,
-            fontFamily: fontFamily,
-            fontFamilyFallback: ExteraTypography.fallbackChain,
+        if (gift.limited && gift.availabilityTotal > 0) ...<Widget>[
+          const SizedBox(height: 3),
+          Text(
+            '${_formatCount(gift.availabilityRemains)} of ${_formatCount(gift.availabilityTotal)} left',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: p.textSecondary,
+              fontSize: 12.2,
+              fontFamily: fontFamily,
+            ),
           ),
-        ),
-        const SizedBox(height: 14),
+        ],
+        const SizedBox(height: 12),
+        _buildRecipientRow(p, fontFamily),
+        const SizedBox(height: 10),
         ExteraTextField(
           controller: _captionCtrl,
           palette: p,
@@ -595,31 +1081,7 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
         ),
         if (_sendError.isNotEmpty) ...<Widget>[
           const SizedBox(height: 10),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            decoration: BoxDecoration(
-              color: p.danger.withValues(alpha: 0.13),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Row(
-              children: <Widget>[
-                SolarIcon('info', size: 16, color: p.danger),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    _sendError,
-                    style: TextStyle(
-                      color: p.danger,
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w500,
-                      fontFamily: fontFamily,
-                      fontFamilyFallback: ExteraTypography.fallbackChain,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
+          _ErrorBox(palette: p, fontFamily: fontFamily, text: _sendError),
         ] else if (starsBalance > 0 && totalStars > starsBalance) ...<Widget>[
           const SizedBox(height: 10),
           Container(
@@ -636,7 +1098,6 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
                 fontSize: 12.2,
                 fontWeight: FontWeight.w500,
                 fontFamily: fontFamily,
-                fontFamilyFallback: ExteraTypography.fallbackChain,
               ),
             ),
           ),
@@ -652,6 +1113,1195 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
           onTap: _sending ? null : _submitSend,
         ),
       ],
+    );
+  }
+
+  Widget _buildMarketplaceView({
+    required ExteraPalette p,
+    required ExteraConfig config,
+    required String fontFamily,
+    required List<StarGiftCatalogItem> catalog,
+    required bool animateStickers,
+  }) {
+    final store = widget.store;
+    final candidates = catalog
+        .where((g) => g.resellCount > 0 || g.resellMinStars > 0 || g.limited)
+        .toList(growable: false);
+    final models = candidates.isNotEmpty ? candidates : catalog;
+    final resale = store.resaleStarGifts;
+
+    return Column(
+      key: const ValueKey<String>('marketplace'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        if (models.isNotEmpty)
+          SizedBox(
+            height: 62,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              itemCount: models.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 8),
+              itemBuilder: (_, idx) {
+                final m = models[idx];
+                final selected = m.id == _resaleModelGiftId;
+                return GestureDetector(
+                  onTap: () {
+                    setState(() => _resaleModelGiftId = m.id);
+                    _loadResaleForCurrentModel();
+                  },
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 140),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: selected
+                          ? p.accent.withValues(alpha: 0.18)
+                          : (p.isDark
+                              ? Colors.white.withValues(alpha: 0.05)
+                              : Colors.black.withValues(alpha: 0.04)),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: selected ? p.accent : Colors.transparent,
+                        width: 1.2,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        _CatalogStickerPreview(
+                          store: store,
+                          docId: m.docId,
+                          size: 30,
+                          animate: false,
+                        ),
+                        const SizedBox(width: 6),
+                        Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              m.title.isNotEmpty ? m.title : 'Model',
+                              style: TextStyle(
+                                color: p.textPrimary,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                fontFamily: fontFamily,
+                              ),
+                            ),
+                            if (m.resellCount > 0)
+                              Text(
+                                '${_formatCount(m.resellCount)} listed',
+                                style: TextStyle(
+                                  color: p.textSecondary,
+                                  fontSize: 10.0,
+                                  fontFamily: fontFamily,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+          child: Row(
+            children: <Widget>[
+              Expanded(
+                child: ExteraPillSelector<_ResaleSort>(
+                  palette: p,
+                  fontFamily: fontFamily,
+                  value: _resaleSort,
+                  options: const <({_ResaleSort value, String label})>[
+                    (value: _ResaleSort.price, label: 'Price'),
+                    (value: _ResaleSort.num, label: 'Number'),
+                  ],
+                  onChanged: (next) {
+                    setState(() => _resaleSort = next);
+                    _loadResaleForCurrentModel();
+                  },
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: ExteraPillSelector<_ResaleCurrency>(
+                  palette: p,
+                  fontFamily: fontFamily,
+                  value: _resaleCurrency,
+                  options: const <({_ResaleCurrency value, String label})>[
+                    (value: _ResaleCurrency.all, label: 'All'),
+                    (value: _ResaleCurrency.stars, label: 'Stars'),
+                    (value: _ResaleCurrency.ton, label: 'TON'),
+                  ],
+                  onChanged: (next) {
+                    setState(() => _resaleCurrency = next);
+                    _loadResaleForCurrentModel();
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: resale.isEmpty
+              ? Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      SolarIcon('filter_trade', size: 32, color: p.textMuted),
+                      const SizedBox(height: 10),
+                      Text(
+                        'No resale listings for this model',
+                        style: TextStyle(
+                          color: p.textSecondary,
+                          fontSize: 13.0,
+                          fontFamily: fontFamily,
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              : ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                  children: <Widget>[
+                    GridView.builder(
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      gridDelegate:
+                          const SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: 3,
+                        crossAxisSpacing: 10,
+                        mainAxisSpacing: 10,
+                        childAspectRatio: 0.76,
+                      ),
+                      itemCount: resale.length,
+                      itemBuilder: (_, idx) {
+                        final item = resale[idx];
+                        return _ResaleGiftTile(
+                          store: store,
+                          palette: p,
+                          item: item,
+                          animate: animateStickers,
+                          fontFamily: fontFamily,
+                          onTap: () => setState(() {
+                            _selectedResaleGift = item;
+                            _resalePayTon = item.resaleTonOnly ||
+                                (item.resaleStars <= 0 &&
+                                    item.resaleNanoTon > 0);
+                            _resaleShowName = true;
+                            _resaleMsgCtrl.clear();
+                            _actionError = '';
+                          }),
+                        );
+                      },
+                    ),
+                    if (store.resaleStarGiftsHasMore) ...<Widget>[
+                      const SizedBox(height: 12),
+                      ExteraTonalButton(
+                        palette: p,
+                        fontFamily: fontFamily,
+                        label: 'Load More Listings',
+                        onTap: () => _loadResaleForCurrentModel(
+                          offset: store.resaleStarGiftsNextOffset,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildBuyResaleSheet({
+    required ExteraPalette p,
+    required ExteraConfig config,
+    required String fontFamily,
+    required StarGiftItem gift,
+    required bool animateStickers,
+  }) {
+    final store = widget.store;
+    final hasStars = gift.resaleStars > 0 && !gift.resaleTonOnly;
+    final hasTon = gift.resaleNanoTon > 0;
+    final effectiveTon =
+        gift.resaleTonOnly || (!hasStars && hasTon) || _resalePayTon;
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 18),
+      children: <Widget>[
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: _uniqueDecoration(gift, p, radius: 20),
+          child: Column(
+            children: <Widget>[
+              _CatalogStickerPreview(
+                store: store,
+                docId: gift.docId,
+                size: 96,
+                animate: animateStickers,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                gift.num > 0 ? '${gift.title} #${gift.num}' : gift.title,
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 16.5,
+                  fontWeight: FontWeight.w700,
+                  fontFamily: fontFamily,
+                ),
+              ),
+              if (gift.modelName.isNotEmpty ||
+                  gift.backdropName.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 4),
+                Text(
+                  [
+                    if (gift.modelName.isNotEmpty) gift.modelName,
+                    if (gift.patternName.isNotEmpty) gift.patternName,
+                    if (gift.backdropName.isNotEmpty) gift.backdropName,
+                  ].join(' · '),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.85),
+                    fontSize: 11.8,
+                    fontFamily: fontFamily,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        if (hasStars && hasTon) ...<Widget>[
+          ExteraPillSelector<bool>(
+            palette: p,
+            fontFamily: fontFamily,
+            value: _resalePayTon,
+            options: <({bool value, String label})>[
+              (
+                value: false,
+                label: '${_formatCount(gift.resaleStars)} Stars',
+              ),
+              (
+                value: true,
+                label: '${_formatTon(gift.resaleNanoTon)} TON',
+              ),
+            ],
+            onChanged: (v) => setState(() => _resalePayTon = v),
+          ),
+          const SizedBox(height: 10),
+        ],
+        _buildRecipientRow(p, fontFamily),
+        const SizedBox(height: 10),
+        ExteraTextField(
+          controller: _resaleMsgCtrl,
+          palette: p,
+          fontFamily: fontFamily,
+          hintText: 'Gift message (optional)',
+          maxLines: 2,
+        ),
+        const SizedBox(height: 10),
+        ExteraSectionCard(
+          palette: p,
+          margin: EdgeInsets.zero,
+          radius: config.sectionRadius,
+          children: <Widget>[
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: fontFamily,
+              icon: 'eye',
+              title: 'Show my name',
+              subtitle: 'Display your profile as sender',
+              switchValue: _resaleShowName,
+              md3Controls: config.md3Controls,
+              transitionMode: config.transitionMode,
+              onSwitchChanged: (v) => setState(() => _resaleShowName = v),
+            ),
+          ],
+        ),
+        if (_actionError.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 10),
+          _ErrorBox(palette: p, fontFamily: fontFamily, text: _actionError),
+        ],
+        const SizedBox(height: 12),
+        ExteraTonalButton(
+          palette: p,
+          fontFamily: fontFamily,
+          icon: 'info',
+          label: 'Inspect Traits & Make Offer',
+          onTap: () => StarGiftDetailModal.show(
+            context,
+            store,
+            gift,
+            peerId: _recipientPeerId,
+            isOwner: false,
+          ),
+        ),
+        const SizedBox(height: 8),
+        ExteraPrimaryButton(
+          palette: p,
+          fontFamily: fontFamily,
+          icon: effectiveTon ? 'filter_money' : 'star',
+          label: _actionBusy
+              ? 'Purchasing...'
+              : effectiveTon
+                  ? 'Buy for ${_formatTon(gift.resaleNanoTon)} TON'
+                  : 'Buy for ${_formatCount(gift.resaleStars)} Stars',
+          onTap: _actionBusy || gift.slug.isEmpty
+              ? null
+              : () {
+                  setState(() {
+                    _actionBusy = true;
+                    _actionError = '';
+                  });
+                  store.buyResaleStarGift(
+                    gift.slug,
+                    toPeerId: _recipientPeerId,
+                    payTon: effectiveTon,
+                    message: _resaleMsgCtrl.text.trim(),
+                    showName: _resaleShowName,
+                  );
+                },
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAuctionsView({
+    required ExteraPalette p,
+    required ExteraConfig config,
+    required String fontFamily,
+    required bool animateStickers,
+  }) {
+    final store = widget.store;
+    final auctions = store.activeStarGiftAuctions;
+    return Column(
+      key: const ValueKey<String>('auctions'),
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          child: Row(
+            children: <Widget>[
+              Text(
+                'Active Gift Auctions',
+                style: TextStyle(
+                  color: p.textSecondary,
+                  fontSize: 12.2,
+                  fontWeight: FontWeight.w500,
+                  fontFamily: fontFamily,
+                ),
+              ),
+              const Spacer(),
+              GestureDetector(
+                onTap: () => store.starGiftAuctionAction(
+                  const <String, dynamic>{'action': 'load_active'},
+                ),
+                child: Text(
+                  'Refresh',
+                  style: TextStyle(
+                    color: p.accent,
+                    fontSize: 12.2,
+                    fontWeight: FontWeight.w600,
+                    fontFamily: fontFamily,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: auctions.isEmpty
+              ? Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      SolarIcon('settings_stars', size: 32, color: p.textMuted),
+                      const SizedBox(height: 10),
+                      Text(
+                        'No active auctions right now',
+                        style: TextStyle(
+                          color: p.textSecondary,
+                          fontSize: 13.0,
+                          fontFamily: fontFamily,
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              : ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                  itemCount: auctions.length,
+                  itemBuilder: (_, idx) {
+                    final a = auctions[idx];
+                    return GestureDetector(
+                      onTap: () => _openAuctionDetail(a),
+                      child: Container(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: p.isDark
+                              ? Colors.white.withValues(alpha: 0.05)
+                              : Colors.black.withValues(alpha: 0.035),
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: Row(
+                          children: <Widget>[
+                            _CatalogStickerPreview(
+                              store: store,
+                              docId: a.docId,
+                              size: 54,
+                              animate: animateStickers,
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  Text(
+                                    a.title.isNotEmpty
+                                        ? a.title
+                                        : 'Gift Auction',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: p.textPrimary,
+                                      fontSize: 14.0,
+                                      fontWeight: FontWeight.w600,
+                                      fontFamily: fontFamily,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    a.finished
+                                        ? 'Finished'
+                                        : 'Round ${a.round}/${a.totalRounds} · ${a.giftsLeft} left',
+                                    style: TextStyle(
+                                      color: p.textSecondary,
+                                      fontSize: 11.8,
+                                      fontFamily: fontFamily,
+                                    ),
+                                  ),
+                                  if (a.myBidStars > 0)
+                                    Text(
+                                      'Your bid: ${_formatCount(a.myBidStars)} Stars'
+                                      '${a.myPosition > 0 ? ' (Rank #${a.myPosition})' : ''}',
+                                      style: TextStyle(
+                                        color: p.accent,
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w600,
+                                        fontFamily: fontFamily,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: <Widget>[
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 4,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: _kStarGold.withValues(alpha: 0.16),
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: Text(
+                                    'Min ${_formatCount(a.minBidStars)}',
+                                    style: TextStyle(
+                                      color: _kStarGold,
+                                      fontSize: 11.0,
+                                      fontWeight: FontWeight.w700,
+                                      fontFamily: fontFamily,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                SolarIcon(
+                                  'chevron_right',
+                                  size: 15,
+                                  color: p.iconSecondary,
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAuctionBidSheet({
+    required ExteraPalette p,
+    required ExteraConfig config,
+    required String fontFamily,
+    required StarGiftAuctionState fallbackAuction,
+    required bool animateStickers,
+  }) {
+    final store = widget.store;
+    final live = store.starGiftAuctionState;
+    final state = (live != null &&
+            (live.giftId == fallbackAuction.giftId ||
+                (fallbackAuction.slug.isNotEmpty &&
+                    live.slug == fallbackAuction.slug)))
+        ? live
+        : fallbackAuction;
+    final isUpdate = state.myBidStars > 0;
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 18),
+      children: <Widget>[
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: p.isDark
+                ? Colors.white.withValues(alpha: 0.05)
+                : Colors.black.withValues(alpha: 0.04),
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: Row(
+            children: <Widget>[
+              _CatalogStickerPreview(
+                store: store,
+                docId: state.docId,
+                size: 64,
+                animate: animateStickers,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      state.finished
+                          ? 'Auction Finished'
+                          : 'Round ${state.round} of ${state.totalRounds}',
+                      style: TextStyle(
+                        color: p.textPrimary,
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w600,
+                        fontFamily: fontFamily,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      '${state.giftsLeft} gifts left · Ends in ${_formatCountdown(state.roundEndDate > 0 ? state.roundEndDate : state.endDate)}',
+                      style: TextStyle(
+                        color: p.textSecondary,
+                        fontSize: 12.0,
+                        fontFamily: fontFamily,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Row(
+                      children: <Widget>[
+                        Text(
+                          'Min bid: ${_formatCount(state.minBidStars)} Stars',
+                          style: TextStyle(
+                            color: _kStarGold,
+                            fontSize: 12.0,
+                            fontWeight: FontWeight.w600,
+                            fontFamily: fontFamily,
+                          ),
+                        ),
+                        if (state.myPosition > 0) ...<Widget>[
+                          const SizedBox(width: 10),
+                          Text(
+                            'Rank #${state.myPosition}',
+                            style: TextStyle(
+                              color: p.accent,
+                              fontSize: 12.0,
+                              fontWeight: FontWeight.w700,
+                              fontFamily: fontFamily,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (state.bidLevels.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: state.bidLevels.take(6).map((lvl) {
+              return GestureDetector(
+                onTap: () => _bidAmountCtrl.text = lvl.toString(),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: _kStarGold.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    '${_formatCount(lvl)} Stars',
+                    style: TextStyle(
+                      color: _kStarGold,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      fontFamily: fontFamily,
+                    ),
+                  ),
+                ),
+              );
+            }).toList(growable: false),
+          ),
+        ],
+        const SizedBox(height: 10),
+        ExteraTextField(
+          controller: _bidAmountCtrl,
+          palette: p,
+          fontFamily: fontFamily,
+          labelText: isUpdate ? 'New Bid Amount (Stars)' : 'Bid Amount (Stars)',
+          hintText: state.minBidStars.toString(),
+          prefixIcon: 'star',
+          keyboardType: TextInputType.number,
+        ),
+        const SizedBox(height: 10),
+        _buildRecipientRow(p, fontFamily),
+        const SizedBox(height: 10),
+        ExteraTextField(
+          controller: _bidMsgCtrl,
+          palette: p,
+          fontFamily: fontFamily,
+          hintText: 'Message (optional)',
+        ),
+        const SizedBox(height: 8),
+        ExteraSectionCard(
+          palette: p,
+          margin: EdgeInsets.zero,
+          radius: config.sectionRadius,
+          children: <Widget>[
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: fontFamily,
+              icon: 'eye_off',
+              title: 'Hide my name',
+              switchValue: _bidHideName,
+              md3Controls: config.md3Controls,
+              transitionMode: config.transitionMode,
+              onSwitchChanged: (v) => setState(() => _bidHideName = v),
+            ),
+          ],
+        ),
+        if (_actionError.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 10),
+          _ErrorBox(palette: p, fontFamily: fontFamily, text: _actionError),
+        ],
+        const SizedBox(height: 12),
+        ExteraPrimaryButton(
+          palette: p,
+          fontFamily: fontFamily,
+          icon: 'star',
+          label: _actionBusy
+              ? 'Submitting Bid...'
+              : (isUpdate ? 'Update Bid' : 'Place Bid'),
+          onTap: _actionBusy || state.finished
+              ? null
+              : () {
+                  final amt = int.tryParse(_bidAmountCtrl.text.trim()) ?? 0;
+                  if (amt <= 0 || amt < state.minBidStars) {
+                    setState(
+                      () => _actionError =
+                          'Minimum bid is ${_formatCount(state.minBidStars)} Stars',
+                    );
+                    return;
+                  }
+                  setState(() {
+                    _actionBusy = true;
+                    _actionError = '';
+                  });
+                  store.starGiftAuctionAction(<String, dynamic>{
+                    'action': 'bid',
+                    'giftId': state.giftId.toString(),
+                    'amount': amt,
+                    'peerId': _recipientPeerId.toString(),
+                    'message': _bidMsgCtrl.text.trim(),
+                    'hideName': _bidHideName,
+                    'updateBid': isUpdate,
+                  });
+                },
+        ),
+        if (state.topBids.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 14),
+          ExteraSectionHeader(
+            title: 'Recent & Top Bids',
+            palette: p,
+            fontFamily: fontFamily,
+          ),
+          ExteraSectionCard(
+            palette: p,
+            margin: EdgeInsets.zero,
+            radius: config.sectionRadius,
+            showDividers: config.dividerStyle == DividerStyle.line,
+            children: state.topBids.take(10).map((b) {
+              return ExteraSettingsRow(
+                palette: p,
+                fontFamily: fontFamily,
+                title: b.peerName.isNotEmpty
+                    ? '#${b.position} · ${b.peerName}'
+                    : 'Rank #${b.position}',
+                titleColor: b.isSelf ? p.accent : null,
+                trailingText: '${_formatCount(b.amountStars)} Stars',
+                minHeight: 40,
+              );
+            }).toList(growable: false),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildCraftView({
+    required ExteraPalette p,
+    required ExteraConfig config,
+    required String fontFamily,
+    required List<StarGiftCatalogItem> catalog,
+    required bool animateStickers,
+  }) {
+    final store = widget.store;
+    final candidates = catalog
+        .where((g) => g.upgradeStars > 0 || g.limited)
+        .toList(growable: false);
+    final bases = candidates.isNotEmpty ? candidates : catalog;
+    final eligible = store.craftEligibleGifts;
+
+    var combinedChance = 0;
+    for (final g in eligible) {
+      if (_craftSelectedIds.contains(g.savedId)) {
+        combinedChance += g.craftChancePermille;
+      }
+    }
+    combinedChance = combinedChance.clamp(0, 1000);
+
+    return Column(
+      key: const ValueKey<String>('craft'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        if (bases.isNotEmpty)
+          SizedBox(
+            height: 58,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              itemCount: bases.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 8),
+              itemBuilder: (_, idx) {
+                final m = bases[idx];
+                final selected = m.id == _craftBaseGiftId;
+                return GestureDetector(
+                  onTap: () {
+                    setState(() {
+                      _craftBaseGiftId = m.id;
+                      _craftSelectedIds.clear();
+                      _actionError = '';
+                    });
+                    store.starGiftCraftAction(<String, dynamic>{
+                      'action': 'load',
+                      'giftId': m.id.toString(),
+                    });
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: selected
+                          ? p.accent.withValues(alpha: 0.18)
+                          : (p.isDark
+                              ? Colors.white.withValues(alpha: 0.05)
+                              : Colors.black.withValues(alpha: 0.04)),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: selected ? p.accent : Colors.transparent,
+                        width: 1.2,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        _CatalogStickerPreview(
+                          store: store,
+                          docId: m.docId,
+                          size: 28,
+                          animate: false,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          m.title.isNotEmpty ? m.title : 'Gift',
+                          style: TextStyle(
+                            color: p.textPrimary,
+                            fontSize: 11.8,
+                            fontWeight: FontWeight.w600,
+                            fontFamily: fontFamily,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        Expanded(
+          child: eligible.isEmpty
+              ? Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      SolarIcon('settings_gift', size: 32, color: p.textMuted),
+                      const SizedBox(height: 10),
+                      Text(
+                        'No eligible gifts available for crafting',
+                        style: TextStyle(
+                          color: p.textSecondary,
+                          fontSize: 13.0,
+                          fontFamily: fontFamily,
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              : GridView.builder(
+                  padding: const EdgeInsets.fromLTRB(16, 2, 16, 12),
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 3,
+                    crossAxisSpacing: 10,
+                    mainAxisSpacing: 10,
+                    childAspectRatio: 0.80,
+                  ),
+                  itemCount: eligible.length,
+                  itemBuilder: (_, idx) {
+                    final g = eligible[idx];
+                    final selected = g.savedId.isNotEmpty &&
+                        _craftSelectedIds.contains(g.savedId);
+                    final numVal = g.num > 0 ? g.num : g.number;
+                    return GestureDetector(
+                      onTap: g.savedId.isEmpty
+                          ? null
+                          : () {
+                              setState(() {
+                                if (selected) {
+                                  _craftSelectedIds.remove(g.savedId);
+                                } else {
+                                  _craftSelectedIds.add(g.savedId);
+                                }
+                              });
+                            },
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 120),
+                        padding: const EdgeInsets.all(8),
+                        decoration: _uniqueDecoration(g, p, radius: 16).copyWith(
+                          border: Border.all(
+                            color: selected ? p.accent : Colors.transparent,
+                            width: 2,
+                          ),
+                        ),
+                        child: Stack(
+                          children: <Widget>[
+                            Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: <Widget>[
+                                Expanded(
+                                  child: Center(
+                                    child: _CatalogStickerPreview(
+                                      store: store,
+                                      docId: g.docId,
+                                      size: 62,
+                                      animate: animateStickers,
+                                    ),
+                                  ),
+                                ),
+                                Text(
+                                  numVal > 0
+                                      ? '${g.title} #$numVal'
+                                      : g.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    color: g.isUnique
+                                        ? Colors.white
+                                        : p.textPrimary,
+                                    fontSize: 10.8,
+                                    fontWeight: FontWeight.w600,
+                                    fontFamily: fontFamily,
+                                  ),
+                                ),
+                                if (g.craftChancePermille > 0)
+                                  Text(
+                                    '+${(g.craftChancePermille / 10.0).toStringAsFixed(1)}%',
+                                    style: TextStyle(
+                                      color: _kStarGold,
+                                      fontSize: 10.0,
+                                      fontWeight: FontWeight.w700,
+                                      fontFamily: fontFamily,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            if (selected)
+                              Positioned(
+                                top: 0,
+                                right: 0,
+                                child: SolarIcon(
+                                  'check_circle',
+                                  size: 18,
+                                  color: p.accent,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        ),
+        if (_actionError.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: _ErrorBox(
+              palette: p,
+              fontFamily: fontFamily,
+              text: _actionError,
+            ),
+          ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+          child: ExteraPrimaryButton(
+            palette: p,
+            fontFamily: fontFamily,
+            icon: 'settings_gift',
+            label: _actionBusy
+                ? 'Crafting...'
+                : (_craftSelectedIds.isEmpty
+                    ? 'Select Gifts to Craft'
+                    : 'Craft (${_craftSelectedIds.length} selected'
+                        '${combinedChance > 0 ? ' · ${(combinedChance / 10.0).toStringAsFixed(1)}%' : ''})'),
+            onTap: _actionBusy || _craftSelectedIds.isEmpty
+                ? null
+                : () {
+                    setState(() {
+                      _actionBusy = true;
+                      _actionError = '';
+                    });
+                    store.starGiftCraftAction(<String, dynamic>{
+                      'action': 'craft',
+                      'savedIds': _craftSelectedIds.toList(growable: false),
+                    });
+                  },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+Color _resolveBgColor(int raw) {
+  if ((raw & 0xFF000000) == 0) {
+    return Color(0xFF000000 | raw);
+  }
+  return Color(raw);
+}
+
+BoxDecoration _uniqueDecoration(
+  StarGiftItem gift,
+  ExteraPalette p, {
+  double radius = 16,
+}) {
+  if (gift.isUnique &&
+      (gift.backdropCenterColor != 0 ||
+          gift.backdropEdgeColor != 0 ||
+          gift.backdropCenter != 0 ||
+          gift.backdropEdge != 0)) {
+    final c = _resolveBgColor(gift.backdropCenterColor != 0
+        ? gift.backdropCenterColor
+        : (gift.backdropCenter != 0
+            ? gift.backdropCenter
+            : gift.backdropEdge));
+    final e = _resolveBgColor(gift.backdropEdgeColor != 0
+        ? gift.backdropEdgeColor
+        : (gift.backdropEdge != 0
+            ? gift.backdropEdge
+            : gift.backdropCenter));
+    return BoxDecoration(
+      borderRadius: BorderRadius.circular(radius),
+      gradient: RadialGradient(
+        center: Alignment.center,
+        radius: 0.95,
+        colors: <Color>[c, e],
+      ),
+    );
+  }
+  return BoxDecoration(
+    borderRadius: BorderRadius.circular(radius),
+    color: p.isDark
+        ? Colors.white.withValues(alpha: 0.05)
+        : Colors.black.withValues(alpha: 0.035),
+  );
+}
+
+class _ResaleGiftTile extends StatefulWidget {
+  const _ResaleGiftTile({
+    required this.store,
+    required this.palette,
+    required this.item,
+    required this.animate,
+    required this.fontFamily,
+    required this.onTap,
+  });
+
+  final ChatStore store;
+  final ExteraPalette palette;
+  final StarGiftItem item;
+  final bool animate;
+  final String fontFamily;
+  final VoidCallback onTap;
+
+  @override
+  State<_ResaleGiftTile> createState() => _ResaleGiftTileState();
+}
+
+class _ResaleGiftTileState extends State<_ResaleGiftTile> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final item = widget.item;
+    final numVal = item.num > 0 ? item.num : item.number;
+    final hasBackdrop = item.isUnique &&
+        (item.backdropCenterColor != 0 || item.backdropCenter != 0);
+    final priceLabel = item.resaleTonOnly ||
+            (item.resaleStars <= 0 && item.resaleNanoTon > 0)
+        ? '${_StarGiftShopModalState._formatTon(item.resaleNanoTon)} TON'
+        : '${_StarGiftShopModalState._formatCount(item.resaleStars)} Stars';
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: AnimatedScale(
+          scale: _hovered ? 1.03 : 1.0,
+          duration: const Duration(milliseconds: 120),
+          child: Container(
+            padding: const EdgeInsets.all(8),
+            decoration: _uniqueDecoration(item, p, radius: 16),
+            child: Column(
+              children: <Widget>[
+                Expanded(
+                  child: Center(
+                    child: _CatalogStickerPreview(
+                      store: widget.store,
+                      docId: item.docId,
+                      size: 64,
+                      animate: widget.animate,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  numVal > 0 ? '#$numVal' : item.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: hasBackdrop ? Colors.white : p.textPrimary,
+                    fontSize: 11.2,
+                    fontWeight: FontWeight.w600,
+                    fontFamily: widget.fontFamily,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: (item.resaleTonOnly ? _kTonBlue : _kStarGold)
+                        .withValues(alpha: hasBackdrop ? 0.35 : 0.16),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    priceLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: hasBackdrop
+                          ? Colors.white
+                          : (item.resaleTonOnly ? _kTonBlue : _kStarGold),
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      fontFamily: widget.fontFamily,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ErrorBox extends StatelessWidget {
+  const _ErrorBox({
+    required this.palette,
+    required this.fontFamily,
+    required this.text,
+  });
+
+  final ExteraPalette palette;
+  final String fontFamily;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: palette.danger.withValues(alpha: 0.13),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: <Widget>[
+          SolarIcon('info', size: 16, color: palette.danger),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(
+                color: palette.danger,
+                fontSize: 12.2,
+                fontWeight: FontWeight.w500,
+                fontFamily: fontFamily,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -753,11 +2403,13 @@ class _GiftCatalogTileState extends State<_GiftCatalogTile> {
           child: Opacity(
             opacity: soldOut ? 0.52 : 1.0,
             child: Container(
-              padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
+              padding: const EdgeInsets.all(8),
               decoration: BoxDecoration(
                 color: p.isDark
-                    ? Colors.white.withValues(alpha: _hovered && !soldOut ? 0.09 : 0.05)
-                    : Colors.black.withValues(alpha: _hovered && !soldOut ? 0.06 : 0.035),
+                    ? Colors.white
+                        .withValues(alpha: _hovered && !soldOut ? 0.09 : 0.05)
+                    : Colors.black.withValues(
+                        alpha: _hovered && !soldOut ? 0.06 : 0.035),
                 borderRadius: BorderRadius.circular(16),
                 border: Border.all(
                   color: item.upgradeStars > 0
@@ -815,8 +2467,6 @@ class _GiftCatalogTileState extends State<_GiftCatalogTile> {
                                   fontSize: 10.5,
                                   fontWeight: FontWeight.w600,
                                   fontFamily: widget.fontFamily,
-                                  fontFamilyFallback:
-                                      ExteraTypography.fallbackChain,
                                 ),
                               )
                             : Row(
@@ -837,8 +2487,6 @@ class _GiftCatalogTileState extends State<_GiftCatalogTile> {
                                       fontSize: 11.0,
                                       fontWeight: FontWeight.w700,
                                       fontFamily: widget.fontFamily,
-                                      fontFamilyFallback:
-                                          ExteraTypography.fallbackChain,
                                     ),
                                   ),
                                 ],
@@ -866,7 +2514,6 @@ class _GiftCatalogTileState extends State<_GiftCatalogTile> {
                             fontSize: 9.5,
                             fontWeight: FontWeight.w600,
                             fontFamily: widget.fontFamily,
-                            fontFamilyFallback: ExteraTypography.fallbackChain,
                           ),
                         ),
                       ),
