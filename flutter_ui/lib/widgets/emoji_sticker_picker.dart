@@ -192,12 +192,21 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker> {
   final ScrollController _emojiScrollController = ScrollController();
   final ScrollController _packRailController = ScrollController();
   final GlobalKey _pickerBoxKey = GlobalKey();
+  final GlobalKey _recentSectionKey = GlobalKey();
+  final List<GlobalKey> _categorySectionKeys = List<GlobalKey>.generate(
+    kAppleEmojiCategories.length,
+    (_) => GlobalKey(),
+  );
+  final Map<int, GlobalKey> _customPackSectionKeys = <int, GlobalKey>{};
 
   _PickerTab _activeTab = _PickerTab.emoji;
   String _query = '';
   int _selectedSetIndex = 0;
-  int _activeCategoryNavIndex = -1; // -2=recent, -1=custom, >=0 apple category
+  int _activeCategoryNavIndex = 0; // -2=recent, 0..7=apple, >=100=custom pack
   Timer? _gifDebounce;
+
+  GlobalKey _keyForCustomPack(int setId) =>
+      _customPackSectionKeys.putIfAbsent(setId, GlobalKey.new);
 
   String? _toneMenuBaseEmoji;
   Offset? _toneMenuLocalPos;
@@ -326,11 +335,21 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker> {
     });
   }
 
-  void _jumpToSection(int navIndex, double offset) {
+  void _jumpToSection(int navIndex, double offset, {GlobalKey? targetKey}) {
     setState(() {
       _activeCategoryNavIndex = navIndex;
       _toneMenuBaseEmoji = null;
     });
+    final ctx = targetKey?.currentContext;
+    if (ctx != null) {
+      Scrollable.ensureVisible(
+        ctx,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+        alignment: 0.0,
+      );
+      return;
+    }
     if (!_emojiScrollController.hasClients) {
       return;
     }
@@ -395,7 +414,7 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker> {
       padding: const EdgeInsets.symmetric(horizontal: 10),
       child: Row(
         children: <Widget>[
-          SolarIcon('search', size: 15, color: p.textSecondary),
+          SolarIcon('search', size: 15, color: p.iconSecondary),
           const SizedBox(width: 7),
           Expanded(
             child: TextField(
@@ -433,7 +452,7 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker> {
                   child: SolarIcon(
                     'close',
                     size: 14,
-                    color: p.textSecondary,
+                    color: p.iconSecondary,
                   ),
                 ),
               ),
@@ -677,16 +696,15 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker> {
     if (normalized.isEmpty && _sessionRecentEmojis.isNotEmpty) {
       runningOffset += sectionHeight(_sessionRecentEmojis.length);
     }
-    final customOffset = runningOffset;
-    if (matchingCustomSets.isNotEmpty) {
-      for (final s in matchingCustomSets) {
-        runningOffset += sectionHeight(s.items.length);
-      }
-    }
     final categoryOffsets = <double>[];
     for (final cat in categories) {
       categoryOffsets.add(runningOffset);
       runningOffset += sectionHeight(cat.emojis.length);
+    }
+    final customPackOffsets = <double>[];
+    for (final s in matchingCustomSets) {
+      customPackOffsets.add(runningOffset);
+      runningOffset += sectionHeight(s.items.length);
     }
 
     return Column(
@@ -696,34 +714,70 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker> {
         if (normalized.isEmpty) ...<Widget>[
           SizedBox(
             height: 30,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
+            child: Row(
               children: <Widget>[
                 _CategoryJumpIcon(
                   palette: p,
-                  icon: 'reactions',
+                  icon: 'emoji_recent',
                   tooltip: 'Recent',
+                  size: 25,
                   selected: _activeCategoryNavIndex == -2,
-                  onTap: () => _jumpToSection(-2, recentOffset),
-                ),
-                if (customSets.isNotEmpty) ...<Widget>[
-                  const SizedBox(width: 4),
-                  _CategoryJumpIcon(
-                    palette: p,
-                    icon: 'star',
-                    tooltip: 'Custom Emoji',
-                    selected: _activeCategoryNavIndex == -1,
-                    onTap: () => _jumpToSection(-1, customOffset),
+                  onTap: () => _jumpToSection(
+                    -2,
+                    recentOffset,
+                    targetKey: _recentSectionKey,
                   ),
-                ],
+                ),
                 for (var i = 0; i < kAppleEmojiCategories.length; i++) ...<Widget>[
-                  const SizedBox(width: 4),
+                  const SizedBox(width: 2),
                   _CategoryJumpIcon(
                     palette: p,
                     icon: kAppleEmojiCategories[i].icon,
                     tooltip: kAppleEmojiCategories[i].label,
+                    size: 25,
                     selected: _activeCategoryNavIndex == i,
-                    onTap: () => _jumpToSection(i, categoryOffsets[i]),
+                    onTap: () => _jumpToSection(
+                      i,
+                      categoryOffsets[i],
+                      targetKey: _categorySectionKeys[i],
+                    ),
+                  ),
+                ],
+                if (customSets.isNotEmpty) ...<Widget>[
+                  Container(
+                    width: 1,
+                    height: 18,
+                    margin: const EdgeInsets.symmetric(horizontal: 4),
+                    color: p.divider.withValues(alpha: p.isDark ? 0.5 : 0.8),
+                  ),
+                  Expanded(
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: customSets.length,
+                      separatorBuilder: (_, __) => const SizedBox(width: 2),
+                      itemBuilder: (context, idx) {
+                        final set = customSets[idx];
+                        final thumbDocId = set.thumbDocId > 0
+                            ? set.thumbDocId
+                            : (set.items.isNotEmpty ? set.items.first.docId : 0);
+                        final fallbackEmoji =
+                            set.items.isNotEmpty ? set.items.first.emoji : '';
+                        final navIdx = 100 + idx;
+                        return _CustomPackJumpThumb(
+                          palette: p,
+                          store: widget.store,
+                          docId: thumbDocId,
+                          fallbackEmoji: fallbackEmoji,
+                          tooltip: set.title,
+                          selected: _activeCategoryNavIndex == navIdx,
+                          onTap: () => _jumpToSection(
+                            navIdx,
+                            customPackOffsets[idx],
+                            targetKey: _keyForCustomPack(set.id),
+                          ),
+                        );
+                      },
+                    ),
                   ),
                 ],
               ],
@@ -754,10 +808,13 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker> {
                           padding: const EdgeInsets.only(bottom: 4),
                           child: SizedBox(
                             height: 18,
-                            child: _SectionLabel(
-                              title: 'Recent',
-                              palette: p,
-                              fontFamily: fontFamily,
+                            child: KeyedSubtree(
+                              key: _recentSectionKey,
+                              child: _SectionLabel(
+                                title: 'Recent',
+                                palette: p,
+                                fontFamily: fontFamily,
+                              ),
                             ),
                           ),
                         ),
@@ -784,56 +841,22 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker> {
                       ),
                       const SliverToBoxAdapter(child: SizedBox(height: 10)),
                     ],
-                    if (matchingCustomSets.isNotEmpty) ...<Widget>[
-                      for (final set in matchingCustomSets) ...<Widget>[
-                        SliverToBoxAdapter(
-                          child: Padding(
-                            padding: const EdgeInsets.only(bottom: 4),
-                            child: SizedBox(
-                              height: 18,
-                              child: _SectionLabel(
-                                title: set.title,
-                                palette: p,
-                                fontFamily: fontFamily,
-                              ),
-                            ),
-                          ),
-                        ),
-                        SliverGrid(
-                          gridDelegate:
-                              const SliverGridDelegateWithFixedCrossAxisCount(
-                            crossAxisCount: 8,
-                            mainAxisSpacing: 2,
-                            crossAxisSpacing: 2,
-                            mainAxisExtent: kCellExtent,
-                          ),
-                          delegate: SliverChildBuilderDelegate(
-                            (context, idx) {
-                              final item = set.items[idx];
-                              return _CustomEmojiCell(
-                                store: widget.store,
-                                item: item,
-                                palette: p,
-                                animate: animatePanel,
-                                onTap: () => _pickCustomEmoji(item),
-                              );
-                            },
-                            childCount: set.items.length,
-                          ),
-                        ),
-                        const SliverToBoxAdapter(child: SizedBox(height: 10)),
-                      ],
-                    ],
                     for (var c = 0; c < categories.length; c++) ...<Widget>[
                       SliverToBoxAdapter(
                         child: Padding(
                           padding: const EdgeInsets.only(bottom: 4),
                           child: SizedBox(
                             height: 18,
-                            child: _SectionLabel(
-                              title: categories[c].label,
-                              palette: p,
-                              fontFamily: fontFamily,
+                            child: KeyedSubtree(
+                              key: normalized.isEmpty &&
+                                      c < _categorySectionKeys.length
+                                  ? _categorySectionKeys[c]
+                                  : null,
+                              child: _SectionLabel(
+                                title: categories[c].label,
+                                palette: p,
+                                fontFamily: fontFamily,
+                              ),
                             ),
                           ),
                         ),
@@ -869,6 +892,49 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker> {
                         ),
                       ),
                       const SliverToBoxAdapter(child: SizedBox(height: 10)),
+                    ],
+                    if (matchingCustomSets.isNotEmpty) ...<Widget>[
+                      for (final set in matchingCustomSets) ...<Widget>[
+                        SliverToBoxAdapter(
+                          child: Padding(
+                            padding: const EdgeInsets.only(bottom: 4),
+                            child: SizedBox(
+                              height: 18,
+                              child: KeyedSubtree(
+                                key: _keyForCustomPack(set.id),
+                                child: _SectionLabel(
+                                  title: set.title,
+                                  palette: p,
+                                  fontFamily: fontFamily,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        SliverGrid(
+                          gridDelegate:
+                              const SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: 8,
+                            mainAxisSpacing: 2,
+                            crossAxisSpacing: 2,
+                            mainAxisExtent: kCellExtent,
+                          ),
+                          delegate: SliverChildBuilderDelegate(
+                            (context, idx) {
+                              final item = set.items[idx];
+                              return _CustomEmojiCell(
+                                store: widget.store,
+                                item: item,
+                                palette: p,
+                                animate: animatePanel,
+                                onTap: () => _pickCustomEmoji(item),
+                              );
+                            },
+                            childCount: set.items.length,
+                          ),
+                        ),
+                        const SliverToBoxAdapter(child: SizedBox(height: 10)),
+                      ],
                     ],
                   ],
                 ),
@@ -1410,6 +1476,7 @@ class _CategoryJumpIcon extends StatefulWidget {
     required this.tooltip,
     required this.selected,
     required this.onTap,
+    this.size = 30.0,
   });
 
   final ExteraPalette palette;
@@ -1417,6 +1484,7 @@ class _CategoryJumpIcon extends StatefulWidget {
   final String tooltip;
   final bool selected;
   final VoidCallback onTap;
+  final double size;
 
   @override
   State<_CategoryJumpIcon> createState() => _CategoryJumpIconState();
@@ -1439,13 +1507,13 @@ class _CategoryJumpIconState extends State<_CategoryJumpIcon> {
           behavior: HitTestBehavior.opaque,
           onTap: widget.onTap,
           child: Container(
-            width: 30,
-            height: 30,
+            width: widget.size,
+            height: 28,
             decoration: BoxDecoration(
               color: active
                   ? p.accentSoft
                   : (_hovered ? p.hoverRow : Colors.transparent),
-              borderRadius: BorderRadius.circular(10),
+              borderRadius: BorderRadius.circular(9),
             ),
             alignment: Alignment.center,
             child: SolarIcon(
@@ -1453,8 +1521,79 @@ class _CategoryJumpIconState extends State<_CategoryJumpIcon> {
               size: 16,
               color: active
                   ? p.accent
-                  : (_hovered ? p.textPrimary : p.textSecondary),
+                  : (_hovered ? p.iconPrimary : p.iconSecondary),
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CustomPackJumpThumb extends StatefulWidget {
+  const _CustomPackJumpThumb({
+    required this.palette,
+    required this.store,
+    required this.docId,
+    required this.fallbackEmoji,
+    required this.tooltip,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final ExteraPalette palette;
+  final ChatStore store;
+  final int docId;
+  final String fallbackEmoji;
+  final String tooltip;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  State<_CustomPackJumpThumb> createState() => _CustomPackJumpThumbState();
+}
+
+class _CustomPackJumpThumbState extends State<_CustomPackJumpThumb> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final active = widget.selected;
+    return Tooltip(
+      message: widget.tooltip,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: Container(
+            width: 28,
+            height: 28,
+            decoration: BoxDecoration(
+              color: active
+                  ? p.accentSoft
+                  : (_hovered ? p.hoverRow : Colors.transparent),
+              borderRadius: BorderRadius.circular(9),
+            ),
+            alignment: Alignment.center,
+            child: (widget.docId > 0 || widget.fallbackEmoji.isNotEmpty)
+                ? AnimatedCustomEmoji(
+                    store: widget.store,
+                    docId: widget.docId,
+                    fallbackEmoji: widget.fallbackEmoji,
+                    size: 20,
+                    animate: false,
+                  )
+                : SolarIcon(
+                    'emoji_custom',
+                    size: 16,
+                    color: active
+                        ? p.accent
+                        : (_hovered ? p.iconPrimary : p.iconSecondary),
+                  ),
           ),
         ),
       ),
@@ -1694,7 +1833,7 @@ class _CloseIconBtnState extends State<_CloseIconBtn> {
             child: SolarIcon(
               'close',
               size: 15,
-              color: _hovered ? p.textPrimary : p.textSecondary,
+              color: _hovered ? p.iconPrimary : p.iconSecondary,
             ),
           ),
         ),
@@ -1948,7 +2087,7 @@ class _PackRailTileState extends State<_PackRailTile> {
                     child: SolarIcon(
                       'sticker',
                       size: 16,
-                      color: widget.selected ? p.accent : p.textSecondary,
+                      color: widget.selected ? p.accent : p.iconSecondary,
                     ),
                   ),
           ),

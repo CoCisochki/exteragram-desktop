@@ -339,6 +339,7 @@ void CoreBridgeController::LoadStarGifts(int64_t peerIdRaw) {
 		for (const auto &tlGift : data.vgifts().v) {
 			const auto parsed = Api::FromTL(peer, tlGift);
 			if (!parsed) continue;
+			RegisterDoc(parsed->info.document);
 			QJsonObject o;
 			o[u"id"_q] = QString::number(static_cast<qulonglong>(parsed->info.id));
 			o[u"docId"_q] = QString::number(static_cast<qulonglong>(parsed->info.document->id));
@@ -348,16 +349,38 @@ void CoreBridgeController::LoadStarGifts(int64_t peerIdRaw) {
 			o[u"anonymous"_q] = parsed->anonymous;
 			o[u"pinned"_q] = parsed->pinned;
 			o[u"upgradable"_q] = parsed->upgradable;
+			o[u"hidden"_q] = parsed->hidden;
+			o[u"refunded"_q] = parsed->refunded;
+			o[u"converted"_q] = (parsed->starsConverted > 0);
+			o[u"saved"_q] = !parsed->hidden;
 			o[u"limitedCount"_q] = parsed->info.limitedCount;
 			o[u"limitedLeft"_q] = parsed->info.limitedLeft;
-			if (parsed->info.unique) {
-				o[u"title"_q] = parsed->info.unique->title;
-				o[u"number"_q] = parsed->info.unique->number;
-				o[u"slug"_q] = parsed->info.unique->slug;
+			const bool isUnique = (parsed->info.unique != nullptr);
+			o[u"isUnique"_q] = isUnique;
+			if (const auto &unique = parsed->info.unique) {
+				o[u"title"_q] = unique->title;
+				o[u"number"_q] = unique->number;
+				o[u"slug"_q] = unique->slug;
+				o[u"backdropCenter"_q] = static_cast<qint64>(unique->backdrop.centerColor.rgba());
+				o[u"backdropEdge"_q] = static_cast<qint64>(unique->backdrop.edgeColor.rgba());
+				o[u"backdropPattern"_q] = static_cast<qint64>(unique->backdrop.patternColor.rgba());
+				o[u"backdropText"_q] = static_cast<qint64>(unique->backdrop.textColor.rgba());
+			} else if (const auto &bg = parsed->info.background) {
+				o[u"title"_q] = u"Star Gift"_q;
+				o[u"number"_q] = 0;
+				o[u"slug"_q] = QString();
+				o[u"backdropCenter"_q] = static_cast<qint64>(bg->center.rgba());
+				o[u"backdropEdge"_q] = static_cast<qint64>(bg->edge.rgba());
+				o[u"backdropPattern"_q] = static_cast<qint64>(bg->edge.rgba());
+				o[u"backdropText"_q] = static_cast<qint64>(bg->text.rgba());
 			} else {
 				o[u"title"_q] = u"Star Gift"_q;
 				o[u"number"_q] = 0;
 				o[u"slug"_q] = QString();
+				o[u"backdropCenter"_q] = 0;
+				o[u"backdropEdge"_q] = 0;
+				o[u"backdropPattern"_q] = 0;
+				o[u"backdropText"_q] = 0;
 			}
 			QString fromName = u"Anonymous"_q;
 			if (!parsed->anonymous && parsed->fromId) {

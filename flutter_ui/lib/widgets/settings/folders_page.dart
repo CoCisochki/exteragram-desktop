@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../../kit/extera_kit.dart';
@@ -5,8 +7,48 @@ import '../../models/chat_models.dart';
 import '../../state/chat_store.dart';
 import '../../state/extera_config.dart';
 import '../../theme/extera_theme.dart';
+import '../peer_avatar.dart';
 import '../solar_icon.dart';
 import 'settings_routes.dart';
+
+const List<String> _kFolderFilterIcons = <String>[
+  'filter_custom',
+  'filter_private',
+  'filter_group',
+  'filter_channels',
+  'filter_bots',
+  'filter_unread',
+  'filter_unmuted',
+  'filter_favorite',
+  'filter_love',
+  'filter_like',
+  'filter_work',
+  'filter_study',
+  'filter_home',
+  'filter_game',
+  'filter_travel',
+  'filter_money',
+  'filter_note',
+  'filter_book',
+  'filter_cat',
+  'filter_crown',
+  'filter_flower',
+  'filter_light',
+  'filter_mask',
+  'filter_palette',
+  'filter_party',
+  'filter_sport',
+  'filter_trade',
+  'filter_airplane',
+  'filter_all',
+];
+
+String _resolveFolderIconName(String raw) {
+  if (raw.startsWith('filter_') && _kFolderFilterIcons.contains(raw)) {
+    return raw;
+  }
+  return 'filter_custom';
+}
 
 class FoldersPage extends StatefulWidget {
   const FoldersPage({
@@ -244,7 +286,7 @@ class _FoldersPageState extends State<FoldersPage> {
               ExteraSettingsRow(
                 palette: p,
                 fontFamily: ff,
-                icon: 'folder',
+                icon: _resolveFolderIconName(f.icon),
                 iconColor: p.accent,
                 title: f.title,
                 subtitle: _folderSummary(f),
@@ -427,6 +469,7 @@ class _FolderEditorDialogState extends State<_FolderEditorDialog> {
   late final TextEditingController _includeSearchCtrl;
   late final TextEditingController _excludeSearchCtrl;
 
+  late String _selectedIcon;
   late bool _contacts;
   late bool _nonContacts;
   late bool _groups;
@@ -448,6 +491,7 @@ class _FolderEditorDialogState extends State<_FolderEditorDialog> {
     _titleCtrl = TextEditingController(text: f?.title ?? '');
     _includeSearchCtrl = TextEditingController();
     _excludeSearchCtrl = TextEditingController();
+    _selectedIcon = _resolveFolderIconName(f?.icon ?? '');
     _contacts = f?.contacts ?? true;
     _nonContacts = f?.nonContacts ?? true;
     _groups = f?.groups ?? true;
@@ -480,20 +524,6 @@ class _FolderEditorDialogState extends State<_FolderEditorDialog> {
         .where((d) => d.title.toLowerCase().contains(q))
         .take(24)
         .toList(growable: false);
-  }
-
-  String _peerKindIcon(String kind) {
-    switch (kind) {
-      case 'group':
-      case 'supergroup':
-        return 'group';
-      case 'channel':
-        return 'channel';
-      case 'bot':
-        return 'bot';
-      default:
-        return 'profile';
-    }
   }
 
   Widget _toggleRow(String title, bool value, ValueChanged<bool> onChanged) {
@@ -549,10 +579,10 @@ class _FolderEditorDialogState extends State<_FolderEditorDialog> {
               ),
             )
           else
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 156),
+            SizedBox(
+              height: math.min(220.0, peers.length * 44.0),
               child: ListView.builder(
-                shrinkWrap: true,
+                itemExtent: 44.0,
                 itemCount: peers.length,
                 itemBuilder: (context, index) {
                   final peer = peers[index];
@@ -571,59 +601,51 @@ class _FolderEditorDialogState extends State<_FolderEditorDialog> {
                           }
                         });
                       },
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 110),
-                        margin: const EdgeInsets.symmetric(vertical: 2),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 7,
-                        ),
-                        decoration: BoxDecoration(
-                          color: selected
-                              ? p.accent.withValues(alpha: 0.14)
-                              : Colors.transparent,
-                          borderRadius: BorderRadius.circular(11),
-                        ),
-                        child: Row(
-                          children: <Widget>[
-                            Container(
-                              width: 26,
-                              height: 26,
-                              decoration: BoxDecoration(
-                                color: ExteraTokens.peerColor(peer.colorIndex)
-                                    .withValues(alpha: 0.18),
-                                borderRadius: BorderRadius.circular(8),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 2),
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 110),
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          decoration: BoxDecoration(
+                            color: selected
+                                ? p.accent.withValues(alpha: 0.14)
+                                : Colors.transparent,
+                            borderRadius: BorderRadius.circular(11),
+                          ),
+                          child: Row(
+                            children: <Widget>[
+                              PeerAvatar(
+                                size: 32,
+                                colorIndex: peer.colorIndex,
+                                initials: peer.initials,
+                                avatarCorners: widget.config.avatarCorners,
+                                store: widget.store,
+                                peerId: peer.peerId,
+                                hasAvatar: peer.hasAvatar,
                               ),
-                              child: Center(
-                                child: SolarIcon(
-                                  _peerKindIcon(peer.peerKind),
-                                  size: 14,
-                                  color: ExteraTokens.peerColor(peer.colorIndex),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  peer.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: selected ? p.accent : p.textPrimary,
+                                    fontSize: 13.2,
+                                    fontWeight: selected
+                                        ? FontWeight.w500
+                                        : FontWeight.w400,
+                                    fontFamily: ff,
+                                    fontFamilyFallback:
+                                        ExteraTypography.fallbackChain,
+                                  ),
                                 ),
                               ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                peer.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: selected ? p.accent : p.textPrimary,
-                                  fontSize: 13.2,
-                                  fontWeight: selected
-                                      ? FontWeight.w500
-                                      : FontWeight.w400,
-                                  fontFamily: ff,
-                                  fontFamilyFallback:
-                                      ExteraTypography.fallbackChain,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            if (selected)
-                              SolarIcon('check', size: 16, color: p.accent),
-                          ],
+                              const SizedBox(width: 8),
+                              if (selected)
+                                SolarIcon('check', size: 16, color: p.accent),
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -645,7 +667,7 @@ class _FolderEditorDialogState extends State<_FolderEditorDialog> {
     final payload = <String, dynamic>{
       'id': widget.existing?.id ?? 0,
       'title': name,
-      'icon': widget.existing?.icon ?? '',
+      'icon': _selectedIcon,
       'contacts': _contacts,
       'nonContacts': _nonContacts,
       'groups': _groups,
@@ -699,6 +721,52 @@ class _FolderEditorDialogState extends State<_FolderEditorDialog> {
                     hintText: 'Work, News, Friends...',
                     autofocus: !isEdit,
                     onSubmitted: (_) => _save(),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 2),
+                  child: SizedBox(
+                    height: 38,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: _kFolderFilterIcons.length,
+                      separatorBuilder: (_, __) => const SizedBox(width: 6),
+                      itemBuilder: (context, idx) {
+                        final iconName = _kFolderFilterIcons[idx];
+                        final selected = _selectedIcon == iconName;
+                        return MouseRegion(
+                          cursor: SystemMouseCursors.click,
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () =>
+                                setState(() => _selectedIcon = iconName),
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 110),
+                              width: 36,
+                              height: 36,
+                              decoration: BoxDecoration(
+                                color: selected
+                                    ? p.accentSoft
+                                    : p.settingsCard,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: selected
+                                      ? p.accent
+                                      : p.divider.withValues(alpha: 0.4),
+                                  width: selected ? 1.5 : 0.75,
+                                ),
+                              ),
+                              alignment: Alignment.center,
+                              child: SolarIcon(
+                                iconName,
+                                size: 19,
+                                color: selected ? p.accent : p.iconSecondary,
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
                   ),
                 ),
                 ExteraSectionHeader(

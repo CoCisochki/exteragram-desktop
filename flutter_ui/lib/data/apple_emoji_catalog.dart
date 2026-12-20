@@ -342,7 +342,7 @@ const List<AppleEmojiCategory> kAppleEmojiCategories = <AppleEmojiCategory>[
   AppleEmojiCategory(
     id: 'smileys_people',
     label: 'Smileys & People',
-    icon: 'emoji',
+    icon: 'emoji_smileys',
     emojis: <String>[
       '\u{1f600}', '\u{1f603}', '\u{1f604}', '\u{1f601}', '\u{1f606}', '\u{1f979}', '\u{1f605}', '\u{1f602}', '\u{1f923}', '\u{1f972}', '\u{263a}', '\u{1f60a}',
       '\u{1f607}', '\u{1f642}', '\u{1f643}', '\u{1f609}', '\u{1f60c}', '\u{1f60d}', '\u{1f970}', '\u{1f618}', '\u{1f617}', '\u{1f619}', '\u{1f61a}', '\u{1f60b}',
@@ -388,7 +388,7 @@ const List<AppleEmojiCategory> kAppleEmojiCategories = <AppleEmojiCategory>[
   AppleEmojiCategory(
     id: 'animals_nature',
     label: 'Animals & Nature',
-    icon: 'star',
+    icon: 'emoji_animals',
     emojis: <String>[
       '\u{1f436}', '\u{1f431}', '\u{1f42d}', '\u{1f439}', '\u{1f430}', '\u{1f98a}', '\u{1f43b}', '\u{1f43c}', '\u{1f43b}\u{200d}\u{2744}', '\u{1f428}', '\u{1f42f}', '\u{1f981}',
       '\u{1f42e}', '\u{1f437}', '\u{1f43d}', '\u{1f438}', '\u{1f435}', '\u{1f648}', '\u{1f649}', '\u{1f64a}', '\u{1f412}', '\u{1f414}', '\u{1f427}', '\u{1f426}',
@@ -414,7 +414,7 @@ const List<AppleEmojiCategory> kAppleEmojiCategories = <AppleEmojiCategory>[
   AppleEmojiCategory(
     id: 'food_drink',
     label: 'Food & Drink',
-    icon: 'reactions',
+    icon: 'emoji_food',
     emojis: <String>[
       '\u{1f34f}', '\u{1f34e}', '\u{1f350}', '\u{1f34a}', '\u{1f34b}', '\u{1f34b}\u{200d}\u{1f7e9}', '\u{1f34c}', '\u{1f349}', '\u{1f347}', '\u{1f353}', '\u{1fad0}', '\u{1f348}',
       '\u{1f352}', '\u{1f351}', '\u{1f96d}', '\u{1f34d}', '\u{1f965}', '\u{1f95d}', '\u{1f345}', '\u{1f346}', '\u{1f951}', '\u{1fadb}', '\u{1f966}', '\u{1f96c}',
@@ -432,7 +432,7 @@ const List<AppleEmojiCategory> kAppleEmojiCategories = <AppleEmojiCategory>[
   AppleEmojiCategory(
     id: 'activity',
     label: 'Activity',
-    icon: 'bot',
+    icon: 'emoji_activities',
     emojis: <String>[
       '\u{26bd}', '\u{1f3c0}', '\u{1f3c8}', '\u{26be}', '\u{1f94e}', '\u{1f3be}', '\u{1f3d0}', '\u{1f3c9}', '\u{1f94f}', '\u{1f3b1}', '\u{1fa80}', '\u{1f3d3}',
       '\u{1f3f8}', '\u{1f3d2}', '\u{1f3d1}', '\u{1f94d}', '\u{1f3cf}', '\u{1fa83}', '\u{1f945}', '\u{26f3}', '\u{1fa81}', '\u{1f6dd}', '\u{1f3f9}', '\u{1f3a3}',
@@ -450,7 +450,7 @@ const List<AppleEmojiCategory> kAppleEmojiCategories = <AppleEmojiCategory>[
   AppleEmojiCategory(
     id: 'travel_places',
     label: 'Travel & Places',
-    icon: 'palette',
+    icon: 'emoji_travel',
     emojis: <String>[
       '\u{1f697}', '\u{1f695}', '\u{1f699}', '\u{1f68c}', '\u{1f68e}', '\u{1f3ce}', '\u{1f693}', '\u{1f691}', '\u{1f692}', '\u{1f690}', '\u{1f6fb}', '\u{1f69a}',
       '\u{1f69b}', '\u{1f69c}', '\u{1f9af}', '\u{1f9bd}', '\u{1f9bc}', '\u{1fa7c}', '\u{1f6f4}', '\u{1f6b2}', '\u{1f6f5}', '\u{1f3cd}', '\u{1f6fa}', '\u{1f6de}',
@@ -468,7 +468,7 @@ const List<AppleEmojiCategory> kAppleEmojiCategories = <AppleEmojiCategory>[
   AppleEmojiCategory(
     id: 'objects',
     label: 'Objects',
-    icon: 'link',
+    icon: 'emoji_objects',
     emojis: <String>[
       '\u{231a}', '\u{1f4f1}', '\u{1f4f2}', '\u{1f4bb}', '\u{2328}', '\u{1f5a5}', '\u{1f5a8}', '\u{1f5b1}', '\u{1f5b2}', '\u{1f579}', '\u{1f5dc}', '\u{1f4bd}',
       '\u{1f4be}', '\u{1f4bf}', '\u{1f4c0}', '\u{1f4fc}', '\u{1f4f7}', '\u{1f4f8}', '\u{1f4f9}', '\u{1f3a5}', '\u{1f4fd}', '\u{1f39e}', '\u{1f4de}', '\u{260e}',
@@ -494,7 +494,7 @@ const List<AppleEmojiCategory> kAppleEmojiCategories = <AppleEmojiCategory>[
   AppleEmojiCategory(
     id: 'symbols',
     label: 'Symbols',
-    icon: 'code',
+    icon: 'emoji_symbols',
     emojis: <String>[
       '\u{1fa77}', '\u{2764}', '\u{1f9e1}', '\u{1f49b}', '\u{1f49a}', '\u{1fa75}', '\u{1f499}', '\u{1f49c}', '\u{1f5a4}', '\u{1fa76}', '\u{1f90d}', '\u{1f90e}',
       '\u{1f494}', '\u{2764}\u{200d}\u{1f525}', '\u{2764}\u{200d}\u{1fa79}', '\u{2763}', '\u{1f495}', '\u{1f49e}', '\u{1f493}', '\u{1f497}', '\u{1f496}', '\u{1f498}', '\u{1f49d}', '\u{1f49f}',
@@ -527,7 +527,7 @@ const List<AppleEmojiCategory> kAppleEmojiCategories = <AppleEmojiCategory>[
   AppleEmojiCategory(
     id: 'flags',
     label: 'Flags',
-    icon: 'pin',
+    icon: 'emoji_flags',
     emojis: <String>[
       '\u{1f3f3}', '\u{1f3f4}', '\u{1f3f4}\u{200d}\u{2620}', '\u{1f3c1}', '\u{1f6a9}', '\u{1f3f3}\u{200d}\u{1f308}', '\u{1f3f3}\u{200d}\u{26a7}', '\u{1f1fa}\u{1f1f3}', '\u{1f1e6}\u{1f1eb}', '\u{1f1e6}\u{1f1fd}', '\u{1f1e6}\u{1f1f1}', '\u{1f1e9}\u{1f1ff}',
       '\u{1f1e6}\u{1f1f8}', '\u{1f1e6}\u{1f1e9}', '\u{1f1e6}\u{1f1f4}', '\u{1f1e6}\u{1f1ee}', '\u{1f1e6}\u{1f1f6}', '\u{1f1e6}\u{1f1ec}', '\u{1f1e6}\u{1f1f7}', '\u{1f1e6}\u{1f1f2}', '\u{1f1e6}\u{1f1fc}', '\u{1f1e6}\u{1f1fa}', '\u{1f1e6}\u{1f1f9}', '\u{1f1e6}\u{1f1ff}',

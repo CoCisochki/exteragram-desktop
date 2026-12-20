@@ -1,5 +1,8 @@
 #include "flutter_bridge/bridge_controller.h"
 
+#include "chat_helpers/stickers_dice_pack.h"
+#include "chat_helpers/stickers_gift_box_pack.h"
+
 namespace FlutterBridge::detail {
 
 void CoreBridgeController::OpenChat(int64_t peerIdRaw) {
@@ -1059,6 +1062,194 @@ QJsonObject CoreBridgeController::SerializeMessage(
 			if (mediaLabel.isEmpty()) {
 				mediaLabel = callReason;
 			}
+		} else if (const auto *dice = dynamic_cast<const Data::MediaDice*>(media)) {
+			mediaType = u"dice"_q;
+			const auto emoji = dice->emoji();
+			const auto value = dice->value();
+			mObj[u"diceEmoji"_q] = emoji;
+			mObj[u"diceValue"_q] = value;
+			const auto origin = Data::FileOrigin(item->fullId());
+			auto &packs = _session->diceStickersPacks();
+			if (Stickers::DicePacks::IsSlot(emoji)) {
+				constexpr int kShifts[3] = { 3, 9, 15 };
+				const auto partVal = [&](int p) {
+					return ((value - 1) >> (p * 2)) & 0x03;
+				};
+				const auto complexIdx = [&](int p) {
+					if (value <= 0 || value > 64) {
+						return kShifts[p] + 5;
+					}
+					if (value == 64) {
+						return kShifts[p] + 0;
+					}
+					switch (partVal(p)) {
+					case 0: return kShifts[p] + 2;
+					case 1: return kShifts[p] + 3;
+					case 2: return kShifts[p] + 4;
+					default: return kShifts[p] + 1;
+					}
+				};
+				const bool isWin = (value > 0 && value <= 64
+					&& partVal(0) == partVal(1)
+					&& partVal(1) == partVal(2));
+				const std::array<int, 5> indices = {
+					isWin ? 1 : 0,
+					2,
+					complexIdx(0),
+					complexIdx(1),
+					complexIdx(2),
+				};
+				QJsonArray slotDocIds;
+				bool missingAny = false;
+				for (const int idx : indices) {
+					if (auto *doc = packs.lookup(emoji, idx)) {
+						RegisterDoc(doc);
+						if (ResolveDocLocalPath(doc).isEmpty() && !doc->loading()) {
+							doc->save(origin, QString(), LoadFromCloudOrLocal, true);
+						}
+						slotDocIds.append(
+							QString::number(static_cast<qulonglong>(doc->id)));
+					} else {
+						slotDocIds.append(u"0"_q);
+						missingAny = true;
+					}
+				}
+				mObj[u"diceDocIds"_q] = slotDocIds;
+				mObj[u"diceDocId"_q] = slotDocIds.isEmpty()
+					? u"0"_q
+					: slotDocIds[0].toString();
+				if (missingAny && !_stickerRefreshTimer.isActive()) {
+					_stickerRefreshTimer.callOnce(600);
+				}
+			} else {
+				if (auto *doc = packs.lookup(emoji, value)) {
+					RegisterDoc(doc);
+					if (ResolveDocLocalPath(doc).isEmpty() && !doc->loading()) {
+						doc->save(origin, QString(), LoadFromCloudOrLocal, true);
+					}
+					mObj[u"diceDocId"_q] = QString::number(
+						static_cast<qulonglong>(doc->id));
+				} else {
+					mObj[u"diceDocId"_q] = u"0"_q;
+					if (!_stickerRefreshTimer.isActive()) {
+						_stickerRefreshTimer.callOnce(600);
+					}
+				}
+			}
+		}
+		if (const auto *gift = media->gift()) {
+			mediaType = u"gift"_q;
+			QString giftTypeStr = u"star_gift"_q;
+			switch (gift->type) {
+			case Data::GiftType::Premium: giftTypeStr = u"premium"_q; break;
+			case Data::GiftType::Credits: giftTypeStr = u"credits"_q; break;
+			case Data::GiftType::Ton: giftTypeStr = u"ton"_q; break;
+			case Data::GiftType::StarGift: giftTypeStr = u"star_gift"_q; break;
+			case Data::GiftType::ChatTheme: giftTypeStr = u"chat_theme"_q; break;
+			case Data::GiftType::BirthdaySuggest: giftTypeStr = u"birthday"_q; break;
+			case Data::GiftType::GiftOffer: giftTypeStr = u"offer"_q; break;
+			case Data::GiftType::OnchainOffer: giftTypeStr = u"onchain_offer"_q; break;
+			}
+			QJsonObject gObj;
+			gObj[u"giftType"_q] = giftTypeStr;
+			gObj[u"isUnique"_q] = (gift->unique != nullptr);
+			gObj[u"count"_q] = static_cast<qint64>(gift->count);
+			gObj[u"stars"_q] = (gift->type == Data::GiftType::StarGift
+					|| gift->type == Data::GiftType::Credits)
+				? static_cast<qint64>(gift->count)
+				: static_cast<qint64>(0);
+			gObj[u"starsConverted"_q] = gift->starsConverted;
+			gObj[u"starsToUpgrade"_q] = gift->starsToUpgrade;
+			gObj[u"giftId"_q] = QString::number(
+				static_cast<qulonglong>(gift->stargiftId));
+			gObj[u"title"_q] = gift->unique
+				? gift->unique->title
+				: gift->giftTitle;
+			gObj[u"slug"_q] = gift->unique
+				? gift->unique->slug
+				: gift->slug;
+			gObj[u"number"_q] = gift->unique
+				? gift->unique->number
+				: gift->giftNum;
+			gObj[u"limitedCount"_q] = gift->limitedCount;
+			gObj[u"limitedLeft"_q] = gift->limitedLeft;
+			gObj[u"anonymous"_q] = gift->anonymous;
+			gObj[u"converted"_q] = gift->converted;
+			gObj[u"upgraded"_q] = gift->upgraded;
+			gObj[u"saved"_q] = gift->saved;
+			gObj[u"refunded"_q] = gift->refunded;
+			gObj[u"upgradable"_q] = gift->upgradable;
+			gObj[u"message"_q] = gift->message.text;
+			gObj[u"summaryText"_q] = item->notificationText().text;
+			const auto *giftBox = dynamic_cast<const Data::MediaGiftBox*>(media);
+			PeerData *giftFrom = giftBox ? giftBox->from().get() : sender.get();
+			gObj[u"fromName"_q] = gift->anonymous
+				? u"Anonymous"_q
+				: (giftFrom ? giftFrom->name() : QString());
+			gObj[u"fromPeerId"_q] = (!gift->anonymous && giftFrom)
+				? QString::number(giftFrom->id.value)
+				: u"0"_q;
+
+			DocumentData *giftDoc = gift->unique
+				? gift->unique->model.document.get()
+				: nullptr;
+			Data::FileOrigin giftOrigin = Data::FileOrigin(item->fullId());
+			if (!giftDoc && gift->document) {
+				giftDoc = gift->document;
+			}
+			if (!giftDoc) {
+				auto &packs = _session->giftBoxStickersPacks();
+				if (gift->type == Data::GiftType::Ton) {
+					packs.tonLoad();
+					giftDoc = packs.tonLookup(
+						static_cast<int>(gift->count / 1'000'000'000LL));
+					giftOrigin = packs.tonOrigin();
+				} else {
+					packs.load();
+					const int months = (gift->type == Data::GiftType::Credits)
+						? packs.monthsForStars(static_cast<int>(gift->count))
+						: (gift->type == Data::GiftType::Premium
+							? static_cast<int>(gift->count / 30)
+							: 3);
+					giftDoc = packs.lookup(months);
+					giftOrigin = packs.origin();
+				}
+			}
+			if (giftDoc) {
+				RegisterDoc(giftDoc);
+				if (ResolveDocLocalPath(giftDoc).isEmpty() && !giftDoc->loading()) {
+					giftDoc->save(giftOrigin, QString(), LoadFromCloudOrLocal, true);
+				}
+				gObj[u"stickerDocId"_q] = QString::number(
+					static_cast<qulonglong>(giftDoc->id));
+			} else {
+				gObj[u"stickerDocId"_q] = u"0"_q;
+			}
+
+			if (const auto &unique = gift->unique) {
+				gObj[u"backdropCenter"_q] = static_cast<qint64>(
+					unique->backdrop.centerColor.rgba());
+				gObj[u"backdropEdge"_q] = static_cast<qint64>(
+					unique->backdrop.edgeColor.rgba());
+				gObj[u"backdropPattern"_q] = static_cast<qint64>(
+					unique->backdrop.patternColor.rgba());
+				gObj[u"backdropText"_q] = static_cast<qint64>(
+					unique->backdrop.textColor.rgba());
+				gObj[u"modelName"_q] = unique->model.name;
+				gObj[u"patternName"_q] = unique->pattern.name;
+				gObj[u"backdropName"_q] = unique->backdrop.name;
+				gObj[u"ownerName"_q] = unique->ownerName;
+			} else {
+				gObj[u"backdropCenter"_q] = 0;
+				gObj[u"backdropEdge"_q] = 0;
+				gObj[u"backdropPattern"_q] = 0;
+				gObj[u"backdropText"_q] = 0;
+				gObj[u"modelName"_q] = QString();
+				gObj[u"patternName"_q] = QString();
+				gObj[u"backdropName"_q] = QString();
+				gObj[u"ownerName"_q] = QString();
+			}
+			mObj[u"gift"_q] = gObj;
 		}
 	}
 	mObj[u"contactName"_q] = contactName;

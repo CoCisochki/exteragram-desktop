@@ -57,6 +57,10 @@ class ChatStore extends ChangeNotifier {
 
   final List<int> _mruPeers = <int>[];
   List<int> get mruPeers => List<int>.unmodifiable(_mruPeers);
+  final List<int> _navBackStack = <int>[];
+  final List<int> _navForwardStack = <int>[];
+  bool _navigatingHistory = false;
+  VoidCallback? activeModalBackHandler;
   final ValueNotifier<int> focusDialogsSearchTick = ValueNotifier<int>(0);
   final ValueNotifier<int> clearDialogSearchTick = ValueNotifier<int>(0);
   final ValueNotifier<int> closeEmojiPickerTick = ValueNotifier<int>(0);
@@ -189,6 +193,20 @@ class ChatStore extends ChangeNotifier {
       <int, List<ForumTopicItem>>{};
   List<ForumTopicItem> forumTopicsFor(int peerId) =>
       _forumTopics[peerId] ?? const <ForumTopicItem>[];
+
+  int _activeForumMembersCount = 0;
+  int get activeForumMembersCount => _activeForumMembersCount;
+
+  final Map<int, PeerInfo> _profileCache = <int, PeerInfo>{};
+  PeerInfo? profileFor(int peerId) => _profileCache[peerId];
+
+  final Map<int, List<CommonGroupItem>> _commonGroupsCache =
+      <int, List<CommonGroupItem>>{};
+  List<CommonGroupItem> commonGroupsFor(int peerId) =>
+      _commonGroupsCache[peerId] ?? const <CommonGroupItem>[];
+
+  final Map<String, EncodedQrData> _qrCache = <String, EncodedQrData>{};
+  EncodedQrData? encodedQrFor(String text) => _qrCache[text];
 
   List<ChatMessage> _messages = const <ChatMessage>[];
   List<ChatMessage> get messages => _messages;
@@ -831,6 +849,10 @@ class ChatStore extends ChangeNotifier {
         final peerId =
             int.tryParse(event.payload['peerId'] as String? ?? '0') ?? 0;
         if (peerId != 0) {
+          if (peerId == _activeForumPeerId || _activeForumPeerId == 0) {
+            _activeForumMembersCount =
+                (event.payload['membersCount'] as num?)?.toInt() ?? 0;
+          }
           final raw = event.payload['topics'] as List<dynamic>? ?? const [];
           _forumTopics[peerId] = raw
               .whereType<Map<String, dynamic>>()
@@ -840,20 +862,109 @@ class ChatStore extends ChangeNotifier {
         }
         break;
       case 'peer_info':
-        final peerId =
-            int.tryParse(event.payload['peerId'] as String? ?? '0') ?? 0;
+        final rawPid = event.payload['peerId'];
+        final peerId = rawPid is num
+            ? rawPid.toInt()
+            : int.tryParse(rawPid?.toString() ?? '0') ?? 0;
         if (peerId == 0) {
           _peerInfo = null;
-        } else if (peerId == _activePeerId) {
-          _peerInfo = PeerInfo.fromJson(event.payload);
-          _peerOnline[peerId] = _peerInfo!.isOnline;
+        } else {
+          final parsed = PeerInfo.fromJson(event.payload);
+          final existing = _profileCache[peerId];
+          final merged = existing == null
+              ? parsed
+              : PeerInfo(
+                  peerId: parsed.peerId,
+                  bareId: parsed.bareId,
+                  botApiId: parsed.botApiId,
+                  title: parsed.title,
+                  username: parsed.username,
+                  subtitle: parsed.subtitle,
+                  about: parsed.about.isNotEmpty ? parsed.about : existing.about,
+                  peerKind: parsed.peerKind,
+                  isMuted: parsed.isMuted,
+                  isVerified: parsed.isVerified,
+                  colorIndex: parsed.colorIndex,
+                  initials: parsed.initials,
+                  hasAvatar: parsed.hasAvatar,
+                  isOnline: parsed.isOnline,
+                  isForum: parsed.isForum,
+                  hasMainApp: parsed.hasMainApp,
+                  botMenuButtonText: parsed.botMenuButtonText,
+                  botMenuButtonUrl: parsed.botMenuButtonUrl,
+                  emojiStatusDocId: parsed.emojiStatusDocId,
+                  canJoin: parsed.canJoin,
+                  isArchived: parsed.isArchived,
+                  botCommands: parsed.botCommands.isNotEmpty
+                      ? parsed.botCommands
+                      : existing.botCommands,
+                  isSelf: parsed.isSelf || existing.isSelf,
+                  membersCount: parsed.membersCount != 0
+                      ? parsed.membersCount
+                      : existing.membersCount,
+                  phone:
+                      parsed.phone.isNotEmpty ? parsed.phone : existing.phone,
+                  isPremium: parsed.isPremium || existing.isPremium,
+                  commonChatsCount: parsed.commonChatsCount != 0
+                      ? parsed.commonChatsCount
+                      : existing.commonChatsCount,
+                  giftsCount: parsed.giftsCount != 0
+                      ? parsed.giftsCount
+                      : existing.giftsCount,
+                  birthday: parsed.birthday.isNotEmpty
+                      ? parsed.birthday
+                      : existing.birthday,
+                );
+          _profileCache[peerId] = merged;
+          _peerOnline[peerId] = parsed.isOnline;
           _onlineNotifiers[peerId]?.value = (
-            isOnline: _peerInfo!.isOnline,
-            onlineText: _peerOnlineText[peerId] ?? _peerInfo!.subtitle,
+            isOnline: parsed.isOnline,
+            onlineText: _peerOnlineText[peerId] ?? parsed.subtitle,
           );
+          if (peerId == _activePeerId) {
+            _peerInfo = parsed;
+          }
         }
         messagesTick.value++;
         _notifyPeerInfo();
+        break;
+      case 'profile_info':
+        final info = PeerInfo.fromJson(event.payload);
+        if (info.peerId != 0) {
+          _profileCache[info.peerId] = info;
+          _peerOnline[info.peerId] = info.isOnline;
+          _onlineNotifiers[info.peerId]?.value = (
+            isOnline: info.isOnline,
+            onlineText: _peerOnlineText[info.peerId] ?? info.subtitle,
+          );
+          if (info.peerId == _activePeerId) {
+            _peerInfo = info;
+          }
+          _notifyPeerInfo();
+        }
+        break;
+      case 'common_groups':
+        final rawPid = event.payload['peerId'];
+        final peerId = rawPid is num
+            ? rawPid.toInt()
+            : int.tryParse(rawPid?.toString() ?? '0') ?? 0;
+        if (peerId != 0) {
+          final raw = event.payload['groups'] as List<dynamic>? ??
+              event.payload['items'] as List<dynamic>? ??
+              const [];
+          _commonGroupsCache[peerId] = raw
+              .whereType<Map<String, dynamic>>()
+              .map(CommonGroupItem.fromJson)
+              .toList(growable: false);
+          _notifyPeerInfo();
+        }
+        break;
+      case 'qr_encoded':
+        final qr = EncodedQrData.fromJson(event.payload);
+        if (qr.text.isNotEmpty) {
+          _qrCache[qr.text] = qr;
+          _notifyPeerInfo();
+        }
         break;
       case 'peer_status':
         final peerId =

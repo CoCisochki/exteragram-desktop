@@ -1067,4 +1067,16 @@ void tg_bridge_send_album(
 		reply_to_msg_id);
 }
 
+void tg_bridge_load_peer_info(uint64_t peer_id_raw) {
+	FlutterBridge::DispatchLoadPeerInfo(peer_id_raw);
+}
+
+void tg_bridge_load_common_groups(uint64_t peer_id_raw) {
+	FlutterBridge::DispatchLoadCommonGroups(peer_id_raw);
+}
+
+void tg_bridge_encode_qr(const char *text) {
+	FlutterBridge::DispatchEncodeQr(text ? text : "");
+}
+
 } // extern "C"

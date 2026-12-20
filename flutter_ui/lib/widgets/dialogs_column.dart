@@ -221,6 +221,19 @@ class _DialogsColumnState extends State<DialogsColumn> {
     return 'Folder';
   }
 
+  String _activeFilterIcon(ChatStore store) {
+    for (final f in store.folders) {
+      if (f.kind == store.activeFolderKind &&
+          f.filterId == store.activeFilterId) {
+        if (f.icon.startsWith('filter_')) {
+          return f.icon;
+        }
+        return 'filter_custom';
+      }
+    }
+    return 'filter_custom';
+  }
+
   @override
   Widget build(BuildContext context) {
     final store = widget.store;
@@ -355,7 +368,7 @@ class _DialogsColumnState extends State<DialogsColumn> {
               _FilterArchiveHeader(
                 palette: p,
                 fontFamily: fontFamily,
-                icon: 'folder',
+                icon: _activeFilterIcon(store),
                 title: _activeFilterTitle(store),
                 count: 0,
                 disableRounding: config.disableNumberRounding,
@@ -646,7 +659,7 @@ class _DialogsColumnState extends State<DialogsColumn> {
                       style: TextStyle(
                         color: p.textMuted,
                         fontSize: 11.0,
-                        fontWeight: FontWeight.w600,
+                        fontWeight: FontWeight.w500,
                         letterSpacing: 0.6,
                         fontFamily: fontFamily,
                         fontFamilyFallback: ExteraTypography.fallbackChain,
@@ -722,7 +735,7 @@ class _DialogsColumnState extends State<DialogsColumn> {
                       style: TextStyle(
                         color: p.textMuted,
                         fontSize: 11.0,
-                        fontWeight: FontWeight.w600,
+                        fontWeight: FontWeight.w500,
                         letterSpacing: 0.6,
                         fontFamily: fontFamily,
                         fontFamilyFallback: ExteraTypography.fallbackChain,
@@ -766,7 +779,7 @@ class _DialogsColumnState extends State<DialogsColumn> {
                       style: TextStyle(
                         color: p.textMuted,
                         fontSize: 11.0,
-                        fontWeight: FontWeight.w600,
+                        fontWeight: FontWeight.w500,
                         letterSpacing: 0.6,
                         fontFamily: fontFamily,
                         fontFamilyFallback: ExteraTypography.fallbackChain,
@@ -807,7 +820,7 @@ class _DialogsColumnState extends State<DialogsColumn> {
                       style: TextStyle(
                         color: p.textMuted,
                         fontSize: 11.0,
-                        fontWeight: FontWeight.w600,
+                        fontWeight: FontWeight.w500,
                         letterSpacing: 0.6,
                         fontFamily: fontFamily,
                         fontFamilyFallback: ExteraTypography.fallbackChain,
@@ -962,7 +975,7 @@ class _DialogsColumnState extends State<DialogsColumn> {
                 style: TextStyle(
                   color: palette.textMuted,
                   fontSize: 11.0,
-                  fontWeight: FontWeight.w600,
+                  fontWeight: FontWeight.w500,
                   letterSpacing: 0.6,
                   fontFamily: fontFamily,
                   fontFamilyFallback: ExteraTypography.fallbackChain,
@@ -2085,7 +2098,7 @@ class _DialogRowState extends State<_DialogRow> {
                                     ? p.selectedRowSolid
                                     : Colors.white,
                                 fontSize: 11.5,
-                                fontWeight: FontWeight.w600,
+                                fontWeight: FontWeight.w500,
                                 fontFamily: widget.fontFamily,
                                 fontFamilyFallback:
                                     ExteraTypography.fallbackChain,
@@ -2632,7 +2645,7 @@ class _CompactDialogTileState extends State<_CompactDialogTile> {
                         style: TextStyle(
                           color: Colors.white,
                           fontSize: 9.5,
-                          fontWeight: FontWeight.w600,
+                          fontWeight: FontWeight.w500,
                           height: 1.0,
                           fontFamily: widget.fontFamily,
                           fontFamilyFallback: ExteraTypography.fallbackChain,

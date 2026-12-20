@@ -210,7 +210,7 @@ class BubbleMediaTimePill extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.center,
           children: <Widget>[
             if (message.isDeletedLocally) ...<Widget>[
-              const SolarIcon('deleted', size: 10.5, color: Colors.white),
+              const SolarIcon('deleted', size: 11.5, color: Colors.white),
               const SizedBox(width: 3.5),
             ],
             if (message.editHistoryCount > 0) ...<Widget>[
@@ -227,7 +227,7 @@ class BubbleMediaTimePill extends StatelessWidget {
             ],
             if (message.editDate > 0) ...<Widget>[
               if (config.replaceEditedWithIcon)
-                const SolarIcon('edit', size: 10.5, color: Colors.white)
+                const SolarIcon('edit', size: 11.5, color: Colors.white)
               else
                 Text(
                   'edited',
@@ -290,7 +290,7 @@ class _DeletedBadgePill extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          SolarIcon('deleted', size: 10, color: color),
+          SolarIcon('deleted', size: 11.5, color: color),
           const SizedBox(width: 2.5),
           Text(
             'deleted',
@@ -352,7 +352,7 @@ class _EditHistoryCountPillState extends State<_EditHistoryCountPill> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              SolarIcon('history', size: 10, color: widget.color),
+              SolarIcon('history', size: 11.5, color: widget.color),
               const SizedBox(width: 2.5),
               Text(
                 '${widget.count}',

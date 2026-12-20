@@ -37,6 +37,17 @@ extension ChatStoreDialogs on ChatStore {
       }
       return;
     }
+    if (!_navigatingHistory) {
+      if (_activePeerId != 0 &&
+          _activePeerId != peerId &&
+          (_navBackStack.isEmpty || _navBackStack.last != _activePeerId)) {
+        _navBackStack.add(_activePeerId);
+        if (_navBackStack.length > 64) {
+          _navBackStack.removeAt(0);
+        }
+      }
+      _navForwardStack.clear();
+    }
     _activePeerId = peerId;
     _activeTopicRootId = 0;
     _activeTopicTitle = '';
@@ -71,6 +82,9 @@ extension ChatStoreDialogs on ChatStore {
     if (peerId == 0) {
       return;
     }
+    if (_activeForumPeerId != peerId) {
+      _activeForumMembersCount = 0;
+    }
     _activeForumPeerId = peerId;
     bridge.loadForumTopics(peerId);
     _notify();
@@ -79,6 +93,7 @@ extension ChatStoreDialogs on ChatStore {
   void closeForumPane() {
     if (_activeForumPeerId != 0) {
       _activeForumPeerId = 0;
+      _activeForumMembersCount = 0;
       _notify();
     }
   }
@@ -167,6 +182,61 @@ extension ChatStoreDialogs on ChatStore {
     _chatSearchResults = const <ChatMessage>[];
     bridge.openChat(0);
     _notify();
+  }
+
+  bool navigateBack() {
+    if (_navBackStack.isNotEmpty) {
+      final prev = _navBackStack.removeLast();
+      if (_activePeerId != 0 &&
+          _activePeerId != prev &&
+          (_navForwardStack.isEmpty ||
+              _navForwardStack.last != _activePeerId)) {
+        _navForwardStack.add(_activePeerId);
+        if (_navForwardStack.length > 64) {
+          _navForwardStack.removeAt(0);
+        }
+      }
+      _navigatingHistory = true;
+      try {
+        openChat(prev);
+      } finally {
+        _navigatingHistory = false;
+      }
+      return true;
+    }
+    if (_activePeerId != 0) {
+      if (_navForwardStack.isEmpty || _navForwardStack.last != _activePeerId) {
+        _navForwardStack.add(_activePeerId);
+        if (_navForwardStack.length > 64) {
+          _navForwardStack.removeAt(0);
+        }
+      }
+      closeActiveChat();
+      return true;
+    }
+    return false;
+  }
+
+  bool navigateForward() {
+    if (_navForwardStack.isEmpty) {
+      return false;
+    }
+    final next = _navForwardStack.removeLast();
+    if (_activePeerId != 0 &&
+        _activePeerId != next &&
+        (_navBackStack.isEmpty || _navBackStack.last != _activePeerId)) {
+      _navBackStack.add(_activePeerId);
+      if (_navBackStack.length > 64) {
+        _navBackStack.removeAt(0);
+      }
+    }
+    _navigatingHistory = true;
+    try {
+      openChat(next);
+    } finally {
+      _navigatingHistory = false;
+    }
+    return true;
   }
 
   void switchRelativeDialog(int delta) {

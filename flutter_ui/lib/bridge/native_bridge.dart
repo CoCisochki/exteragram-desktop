@@ -71,6 +71,9 @@ typedef _SetSearchInt32Dart = void Function(Pointer<Utf8>, int);
 typedef _Int64CallNative = Void Function(Int64);
 typedef _Int64CallDart = void Function(int);
 
+typedef _Uint64CallNative = Void Function(Uint64);
+typedef _Uint64CallDart = void Function(int);
+
 typedef _SendTextNative = Void Function(Int64, Pointer<Utf8>, Int64);
 typedef _SendTextDart = void Function(int, Pointer<Utf8>, int);
 
@@ -374,6 +377,9 @@ class NativeBridge {
   _Int32CallDart? _callSetVolume;
   _Int64CallDart? _joinGroupCall;
   _SetSearchDart? _groupCallAction;
+  _Uint64CallDart? _loadPeerInfo;
+  _Uint64CallDart? _loadCommonGroups;
+  _SetSearchDart? _encodeQr;
 
   void _bind() {
     try {
@@ -907,6 +913,20 @@ class NativeBridge {
       _sendAlbum = lib.lookupFunction<_SendFileNative, _SendFileDart>(
         'tg_bridge_send_album',
       );
+      try {
+        _loadPeerInfo = lib.lookupFunction<_Uint64CallNative, _Uint64CallDart>(
+          'tg_bridge_load_peer_info',
+        );
+        _loadCommonGroups =
+            lib.lookupFunction<_Uint64CallNative, _Uint64CallDart>(
+          'tg_bridge_load_common_groups',
+        );
+        _encodeQr = lib.lookupFunction<_SetSearchNative, _SetSearchDart>(
+          'tg_bridge_encode_qr',
+        );
+      } on Object {
+        // Optional until native bridge binary is rebuilt with these symbols.
+      }
 
       final initResult = initApi(NativeApi.initializeApiDLData);
       if (initResult != 0) {
@@ -1989,6 +2009,29 @@ class NativeBridge {
     } finally {
       calloc.free(pathsPtr);
       calloc.free(capPtr);
+    }
+  }
+
+  void loadPeerInfo(int peerId) {
+    if (_connected && peerId != 0) {
+      _loadPeerInfo?.call(peerId);
+    }
+  }
+
+  void loadCommonGroups(int peerId) {
+    if (_connected && peerId != 0) {
+      _loadCommonGroups?.call(peerId);
+    }
+  }
+
+  void encodeQr(String text) {
+    final fn = _encodeQr;
+    if (!_connected || fn == null || text.isEmpty) return;
+    final ptr = text.toNativeUtf8();
+    try {
+      fn(ptr);
+    } finally {
+      calloc.free(ptr);
     }
   }
 

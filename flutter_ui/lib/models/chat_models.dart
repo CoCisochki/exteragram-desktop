@@ -1,3 +1,10 @@
+int _parseIntId(dynamic value) {
+  if (value is int) return value;
+  if (value is num) return value.toInt();
+  if (value is String) return int.tryParse(value) ?? 0;
+  return 0;
+}
+
 class SessionState {
   const SessionState({
     required this.authorized,
@@ -280,6 +287,11 @@ class ChatMessage {
     this.callDuration = 0,
     this.callIsVideo = false,
     this.callReason = '',
+    this.diceEmoji = '',
+    this.diceValue = 0,
+    this.diceDocId = '',
+    this.diceDocIds = const <String>[],
+    this.gift,
   });
 
   factory ChatMessage.fromJson(Map<String, dynamic> json) {
@@ -287,6 +299,8 @@ class ChatMessage {
     final rawReactions = json['reactions'] as List<dynamic>? ?? const [];
     final rawWaveform = json['waveform'] as List<dynamic>? ?? const [];
     final rawPoll = json['poll'] as Map<String, dynamic>?;
+    final rawGift = json['gift'] as Map<String, dynamic>?;
+    final rawDiceDocIds = json['diceDocIds'] as List<dynamic>? ?? const [];
     final rawInlineRows = json['inlineButtons'] as List<dynamic>? ?? const [];
     final inlineButtons = rawInlineRows
         .whereType<List<dynamic>>()
@@ -363,6 +377,14 @@ class ChatMessage {
       callDuration: (json['callDuration'] as num?)?.toInt() ?? 0,
       callIsVideo: json['callIsVideo'] as bool? ?? false,
       callReason: json['callReason'] as String? ?? '',
+      diceEmoji: json['diceEmoji'] as String? ?? '',
+      diceValue: (json['diceValue'] as num?)?.toInt() ?? 0,
+      diceDocId: json['diceDocId']?.toString() ?? '',
+      diceDocIds: rawDiceDocIds
+          .map((e) => e.toString())
+          .where((s) => s.isNotEmpty)
+          .toList(growable: false),
+      gift: rawGift != null ? MessageGiftData.fromJson(rawGift) : null,
     );
   }
 
@@ -425,6 +447,11 @@ class ChatMessage {
   final int callDuration;
   final bool callIsVideo;
   final String callReason;
+  final String diceEmoji;
+  final int diceValue;
+  final String diceDocId;
+  final List<String> diceDocIds;
+  final MessageGiftData? gift;
 
   bool get isSticker =>
       mediaType == 'sticker' ||
@@ -457,6 +484,13 @@ class PeerInfo {
     this.canJoin = false,
     this.isArchived = false,
     this.botCommands = const <({String command, String description})>[],
+    this.isSelf = false,
+    this.membersCount = 0,
+    this.phone = '',
+    this.isPremium = false,
+    this.commonChatsCount = 0,
+    this.giftsCount = 0,
+    this.birthday = '',
   });
 
   factory PeerInfo.fromJson(Map<String, dynamic> json) {
@@ -494,6 +528,13 @@ class PeerInfo {
       canJoin: json['canJoin'] as bool? ?? false,
       isArchived: json['isArchived'] as bool? ?? false,
       botCommands: botCommands,
+      isSelf: json['isSelf'] as bool? ?? false,
+      membersCount: (json['membersCount'] as num?)?.toInt() ?? 0,
+      phone: json['phone'] as String? ?? '',
+      isPremium: json['isPremium'] as bool? ?? false,
+      commonChatsCount: (json['commonChatsCount'] as num?)?.toInt() ?? 0,
+      giftsCount: (json['giftsCount'] as num?)?.toInt() ?? 0,
+      birthday: json['birthday'] as String? ?? '',
     );
   }
 
@@ -519,6 +560,13 @@ class PeerInfo {
   final bool canJoin;
   final bool isArchived;
   final List<({String command, String description})> botCommands;
+  final bool isSelf;
+  final int membersCount;
+  final String phone;
+  final bool isPremium;
+  final int commonChatsCount;
+  final int giftsCount;
+  final String birthday;
 }
 
 class GlobalSearchPeer {
@@ -1355,6 +1403,12 @@ class ForumTopicItem {
     required this.lastPreview,
     required this.lastDate,
     required this.lastFromName,
+    this.lastMsgOut = false,
+    this.lastMsgRead = true,
+    this.lastMsgSenderIsSelf = false,
+    this.unreadMentions = 0,
+    this.unreadReactions = 0,
+    this.hidden = false,
   });
 
   factory ForumTopicItem.fromJson(Map<String, dynamic> json) {
@@ -1371,6 +1425,12 @@ class ForumTopicItem {
       lastPreview: json['lastPreview'] as String? ?? '',
       lastDate: json['lastDate'] as int? ?? 0,
       lastFromName: json['lastFromName'] as String? ?? '',
+      lastMsgOut: json['lastMsgOut'] as bool? ?? false,
+      lastMsgRead: json['lastMsgRead'] as bool? ?? true,
+      lastMsgSenderIsSelf: json['lastMsgSenderIsSelf'] as bool? ?? false,
+      unreadMentions: (json['unreadMentions'] as num?)?.toInt() ?? 0,
+      unreadReactions: (json['unreadReactions'] as num?)?.toInt() ?? 0,
+      hidden: json['hidden'] as bool? ?? false,
     );
   }
 
@@ -1386,6 +1446,12 @@ class ForumTopicItem {
   final String lastPreview;
   final int lastDate;
   final String lastFromName;
+  final bool lastMsgOut;
+  final bool lastMsgRead;
+  final bool lastMsgSenderIsSelf;
+  final int unreadMentions;
+  final int unreadReactions;
+  final bool hidden;
 }
 
 class NotifyExceptionItem {
@@ -2484,6 +2550,15 @@ class StarGiftItem {
     required this.number,
     required this.slug,
     required this.fromName,
+    this.isUnique = false,
+    this.backdropCenter = 0,
+    this.backdropEdge = 0,
+    this.backdropPattern = 0,
+    this.backdropText = 0,
+    this.hidden = false,
+    this.refunded = false,
+    this.converted = false,
+    this.saved = true,
   });
 
   factory StarGiftItem.fromJson(Map<String, dynamic> json) {
@@ -2502,6 +2577,15 @@ class StarGiftItem {
       number: (json['number'] as num?)?.toInt() ?? 0,
       slug: json['slug'] as String? ?? '',
       fromName: json['fromName'] as String? ?? 'Anonymous',
+      isUnique: json['isUnique'] as bool? ?? false,
+      backdropCenter: (json['backdropCenter'] as num?)?.toInt() ?? 0,
+      backdropEdge: (json['backdropEdge'] as num?)?.toInt() ?? 0,
+      backdropPattern: (json['backdropPattern'] as num?)?.toInt() ?? 0,
+      backdropText: (json['backdropText'] as num?)?.toInt() ?? 0,
+      hidden: json['hidden'] as bool? ?? false,
+      refunded: json['refunded'] as bool? ?? false,
+      converted: json['converted'] as bool? ?? false,
+      saved: json['saved'] as bool? ?? true,
     );
   }
 
@@ -2519,6 +2603,15 @@ class StarGiftItem {
   final int number;
   final String slug;
   final String fromName;
+  final bool isUnique;
+  final int backdropCenter;
+  final int backdropEdge;
+  final int backdropPattern;
+  final int backdropText;
+  final bool hidden;
+  final bool refunded;
+  final bool converted;
+  final bool saved;
 }
 
 class BoostSlotItem {
@@ -2674,4 +2767,157 @@ class ChatExportProgress {
   bool get isError => state == 'error';
   double get progress =>
       total > 0 ? (fetched / total).clamp(0.0, 1.0) : 0.0;
+}
+
+class MessageGiftData {
+  const MessageGiftData({
+    this.giftType = '',
+    this.isUnique = false,
+    this.count = 0,
+    this.stars = 0,
+    this.starsConverted = 0,
+    this.starsToUpgrade = 0,
+    this.giftId = 0,
+    this.title = '',
+    this.slug = '',
+    this.number = 0,
+    this.limitedCount = 0,
+    this.limitedLeft = 0,
+    this.anonymous = false,
+    this.converted = false,
+    this.upgraded = false,
+    this.saved = false,
+    this.refunded = false,
+    this.upgradable = false,
+    this.message = '',
+    this.summaryText = '',
+    this.fromName = '',
+    this.fromPeerId = 0,
+    this.stickerDocId = 0,
+    this.backdropCenter = 0,
+    this.backdropEdge = 0,
+    this.backdropPattern = 0,
+    this.backdropText = 0,
+    this.modelName = '',
+    this.patternName = '',
+    this.backdropName = '',
+    this.ownerName = '',
+  });
+
+  factory MessageGiftData.fromJson(Map<String, dynamic> json) {
+    return MessageGiftData(
+      giftType: json['giftType'] as String? ?? '',
+      isUnique: json['isUnique'] as bool? ?? false,
+      count: (json['count'] as num?)?.toInt() ?? 0,
+      stars: (json['stars'] as num?)?.toInt() ?? 0,
+      starsConverted: (json['starsConverted'] as num?)?.toInt() ?? 0,
+      starsToUpgrade: (json['starsToUpgrade'] as num?)?.toInt() ?? 0,
+      giftId: _parseIntId(json['giftId']),
+      title: json['title'] as String? ?? '',
+      slug: json['slug'] as String? ?? '',
+      number: (json['number'] as num?)?.toInt() ?? 0,
+      limitedCount: (json['limitedCount'] as num?)?.toInt() ?? 0,
+      limitedLeft: (json['limitedLeft'] as num?)?.toInt() ?? 0,
+      anonymous: json['anonymous'] as bool? ?? false,
+      converted: json['converted'] as bool? ?? false,
+      upgraded: json['upgraded'] as bool? ?? false,
+      saved: json['saved'] as bool? ?? false,
+      refunded: json['refunded'] as bool? ?? false,
+      upgradable: json['upgradable'] as bool? ?? false,
+      message: json['message'] as String? ?? '',
+      summaryText: json['summaryText'] as String? ?? '',
+      fromName: json['fromName'] as String? ?? '',
+      fromPeerId: _parseIntId(json['fromPeerId']),
+      stickerDocId: _parseIntId(json['stickerDocId']),
+      backdropCenter: (json['backdropCenter'] as num?)?.toInt() ?? 0,
+      backdropEdge: (json['backdropEdge'] as num?)?.toInt() ?? 0,
+      backdropPattern: (json['backdropPattern'] as num?)?.toInt() ?? 0,
+      backdropText: (json['backdropText'] as num?)?.toInt() ?? 0,
+      modelName: json['modelName'] as String? ?? '',
+      patternName: json['patternName'] as String? ?? '',
+      backdropName: json['backdropName'] as String? ?? '',
+      ownerName: json['ownerName'] as String? ?? '',
+    );
+  }
+
+  final String giftType;
+  final bool isUnique;
+  final int count;
+  final int stars;
+  final int starsConverted;
+  final int starsToUpgrade;
+  final int giftId;
+  final String title;
+  final String slug;
+  final int number;
+  final int limitedCount;
+  final int limitedLeft;
+  final bool anonymous;
+  final bool converted;
+  final bool upgraded;
+  final bool saved;
+  final bool refunded;
+  final bool upgradable;
+  final String message;
+  final String summaryText;
+  final String fromName;
+  final int fromPeerId;
+  final int stickerDocId;
+  final int backdropCenter;
+  final int backdropEdge;
+  final int backdropPattern;
+  final int backdropText;
+  final String modelName;
+  final String patternName;
+  final String backdropName;
+  final String ownerName;
+}
+
+class CommonGroupItem {
+  const CommonGroupItem({
+    required this.peerId,
+    required this.title,
+    required this.membersCount,
+    required this.colorIndex,
+    required this.initials,
+    required this.hasAvatar,
+  });
+
+  factory CommonGroupItem.fromJson(Map<String, dynamic> json) {
+    return CommonGroupItem(
+      peerId: _parseIntId(json['peerId']),
+      title: json['title'] as String? ?? '',
+      membersCount: (json['membersCount'] as num?)?.toInt() ?? 0,
+      colorIndex: (json['colorIndex'] as num?)?.toInt() ?? 0,
+      initials: json['initials'] as String? ?? '?',
+      hasAvatar: json['hasAvatar'] as bool? ?? false,
+    );
+  }
+
+  final int peerId;
+  final String title;
+  final int membersCount;
+  final int colorIndex;
+  final String initials;
+  final bool hasAvatar;
+}
+
+class EncodedQrData {
+  const EncodedQrData({
+    required this.text,
+    required this.size,
+    required this.bits,
+  });
+
+  factory EncodedQrData.fromJson(Map<String, dynamic> json) {
+    return EncodedQrData(
+      text: json['text'] as String? ?? '',
+      size: (json['size'] as num?)?.toInt() ?? 0,
+      bits: json['bits'] as String? ?? '',
+    );
+  }
+
+  final String text;
+  final int size;
+  final String bits;
 }

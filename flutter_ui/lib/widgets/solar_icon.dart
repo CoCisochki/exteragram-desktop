@@ -45,11 +45,16 @@ class SolarIcon extends StatelessWidget {
       IconPack.remix => 'remix',
       IconPack.defaultPack => 'default',
     };
-    return SvgPicture.asset(
-      'assets/icons/$folder/$name.svg',
-      width: size,
-      height: size,
-      colorFilter: ColorFilter.mode(color, BlendMode.srcIn),
+    return SizedBox.square(
+      dimension: size,
+      child: SvgPicture.asset(
+        'assets/icons/$folder/$name.svg',
+        width: size,
+        height: size,
+        fit: BoxFit.contain,
+        alignment: Alignment.center,
+        colorFilter: ColorFilter.mode(color, BlendMode.srcIn),
+      ),
     );
   }
 }

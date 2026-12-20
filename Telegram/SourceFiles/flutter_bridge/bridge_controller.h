@@ -225,6 +225,9 @@ public:
 	void LoadMoreDialogs();
 	void SetDialogSearch(const std::string &queryUtf8);
 	void OpenChat(int64_t peerIdRaw);
+	void LoadPeerInfo(uint64_t peerIdRaw);
+	void LoadCommonGroups(uint64_t peerIdRaw);
+	void EncodeQr(const QString &text);
 	void LoadForumTopics(int64_t peerIdRaw);
 	void OpenForumTopic(
 			int64_t peerIdRaw,
@@ -546,6 +549,9 @@ public:
 			PeerId contextPeerId,
 			int32_t precomputedEditCount = -1);
 	void EmitHistorySlice();
+	QJsonObject BuildPeerInfoObject(not_null<PeerData*> peer);
+	void RegisterDoc(not_null<DocumentData*> doc);
+	DocumentData *LookupDocById(DocumentId docId) const;
 	void EmitPeerInfo();
 	void EmitFoldersDetail();
 	void EmitContactsList();
@@ -570,6 +576,8 @@ private:
 	int32_t _filterId = 0;
 	QString _searchQuery;
 	PeerId _activePeerId;
+	PeerId _profilePeerId;
+	rpl::lifetime _profilePeerLifetime;
 	MsgId _activeTopicRootId = 0;
 	bool _isCommentThread = false;
 	PeerId _activeForumPeerId;
@@ -587,6 +595,8 @@ private:
 	base::Timer _historyTimer;
 	base::Timer _connectionTimer;
 	base::Timer _flushMediaTimer;
+	base::Timer _stickerRefreshTimer;
+	std::unordered_map<DocumentId, not_null<DocumentData*>> _docById;
 	std::unordered_set<uint64> _emittedDialogPeers;
 	std::unordered_map<uint64, std::pair<bool, QString>> _lastEmittedPeerStatus;
 	std::unordered_map<uint64, QString> _lastEmittedTyping;

@@ -1118,7 +1118,7 @@ class _ComposerBarState extends State<ComposerBar> {
     final config = widget.config;
     final isEditing = widget.editingMessage != null;
     final hasTopStrip = widget.replyingTo != null || isEditing;
-    final fadeHeight = (hasTopStrip ? 132.0 : 86.0) +
+    final fadeHeight = (hasTopStrip ? 120.0 : 76.0) +
         (widget.pendingAttachments.isNotEmpty ? 68.0 : 0.0) +
         (_formattingBarOpen ? 44.0 : 0.0) +
         (((widget.store?.replyKeyboard.isNotEmpty ?? false) &&
@@ -1694,7 +1694,7 @@ class _BannerCloseButtonState extends State<_BannerCloseButton> {
             child: SolarIcon(
               'close',
               size: 16,
-              color: _hovered ? p.textPrimary : p.textSecondary,
+              color: _hovered ? p.iconPrimary : p.iconSecondary,
             ),
           ),
         ),
@@ -2715,7 +2715,7 @@ class _PendingAttachmentTile extends StatelessWidget {
                     ],
                   ),
                   alignment: Alignment.center,
-                  child: SolarIcon('close', size: 10, color: p.textPrimary),
+                  child: SolarIcon('close', size: 13, color: p.iconPrimary),
                 ),
               ),
             ),
@@ -3532,7 +3532,7 @@ class _AutocompleteRowState extends State<_AutocompleteRow> {
               SolarIcon(
                 widget.item.icon,
                 size: 16,
-                color: highlight ? p.accent : p.textSecondary,
+                color: highlight ? p.accent : p.iconSecondary,
               ),
               const SizedBox(width: 9),
               Text(

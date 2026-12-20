@@ -178,7 +178,7 @@ class _MenuHamburgerButtonState extends State<_MenuHamburgerButton> {
               child: SolarIcon(
                 'menu',
                 size: 22,
-                color: _hovered ? p.textPrimary : p.textSecondary,
+                color: _hovered ? p.iconPrimary : p.iconSecondary,
               ),
             ),
           ),
@@ -238,8 +238,48 @@ class _FolderItemButtonState extends State<_FolderItemButton> {
     return (count: 0, color: Colors.transparent);
   }
 
+  static const Set<String> _kFilterIcons = <String>{
+    'filter_airplane',
+    'filter_all',
+    'filter_book',
+    'filter_bots',
+    'filter_cat',
+    'filter_channels',
+    'filter_crown',
+    'filter_custom',
+    'filter_favorite',
+    'filter_flower',
+    'filter_game',
+    'filter_group',
+    'filter_home',
+    'filter_light',
+    'filter_like',
+    'filter_love',
+    'filter_mask',
+    'filter_money',
+    'filter_note',
+    'filter_palette',
+    'filter_party',
+    'filter_private',
+    'filter_sport',
+    'filter_study',
+    'filter_trade',
+    'filter_travel',
+    'filter_unmuted',
+    'filter_unread',
+    'filter_work',
+  };
+
   String _formatBadge(int count) {
-    return count > 99 ? '99+' : '$count';
+    if (!widget.config.disableNumberRounding && count >= 10000) {
+      if (count >= 1000000) {
+        final m = (count / 1000000.0).toStringAsFixed(1);
+        return '${m.endsWith('.0') ? m.substring(0, m.length - 2) : m}M';
+      }
+      final k = (count / 1000.0).toStringAsFixed(1);
+      return '${k.endsWith('.0') ? k.substring(0, k.length - 2) : k}K';
+    }
+    return '$count';
   }
 
   double _itemHeight(TabIconsMode mode) {
@@ -260,7 +300,11 @@ class _FolderItemButtonState extends State<_FolderItemButton> {
     if (widget.folder.kind == 1) {
       return 'archive';
     }
-    return 'folder';
+    final icon = widget.folder.icon;
+    if (icon.startsWith('filter_') && _kFilterIcons.contains(icon)) {
+      return icon;
+    }
+    return 'filter_custom';
   }
 
   Widget _buildBadgePill({
@@ -317,7 +361,7 @@ class _FolderItemButtonState extends State<_FolderItemButton> {
       standardMs: 130,
     );
 
-    final fg = active ? p.accent : (_hovered ? p.textPrimary : p.textSecondary);
+    final fg = active ? p.accent : (_hovered ? p.iconPrimary : p.iconSecondary);
     final bg = active
         ? p.railActiveBg
         : (_hovered ? p.hoverRow : Colors.transparent);
@@ -470,7 +514,7 @@ class _EditFoldersButtonState extends State<_EditFoldersButton> {
       springMs: 180,
       standardMs: 130,
     );
-    final fg = _hovered ? p.textPrimary : p.textSecondary;
+    final fg = _hovered ? p.iconPrimary : p.iconSecondary;
     final fontFamily = ExteraTypography.fontFamily(config.fontMode);
 
     final double height = switch (tabMode) {

@@ -288,6 +288,10 @@ void DispatchSendAlbum(
 	bool asPhoto,
 	int64_t replyToMsgId);
 
+void DispatchLoadPeerInfo(uint64_t peerIdRaw);
+void DispatchLoadCommonGroups(uint64_t peerIdRaw);
+void DispatchEncodeQr(std::string textUtf8);
+
 // Host window activity tracking (for online/idle handling under -new-ui).
 void SetHostWindowActive(bool active);
 bool IsHostWindowActive();

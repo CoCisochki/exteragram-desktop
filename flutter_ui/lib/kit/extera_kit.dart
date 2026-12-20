@@ -172,7 +172,7 @@ class ExteraIconBadge extends StatelessWidget {
         width: size,
         height: size,
         child: Center(
-          child: SolarIcon(icon, size: 20, color: palette.textSecondary),
+          child: SolarIcon(icon, size: 20, color: palette.iconSecondary),
         ),
       );
     }
@@ -270,7 +270,7 @@ class _ExteraSettingsRowState extends State<ExteraSettingsRow> {
           child: SolarIcon(
             widget.icon!,
             size: 20,
-            color: widget.iconColor ?? p.textSecondary,
+            color: widget.iconColor ?? p.iconSecondary,
           ),
         ),
       );
@@ -722,7 +722,7 @@ class ExteraTextField extends StatelessWidget {
           if (prefixIcon != null) ...<Widget>[
             Padding(
               padding: EdgeInsets.only(top: maxLines > 1 ? 4 : 0),
-              child: SolarIcon(prefixIcon!, size: 18, color: p.textSecondary),
+              child: SolarIcon(prefixIcon!, size: 18, color: p.iconSecondary),
             ),
             const SizedBox(width: 10),
           ],
@@ -821,7 +821,7 @@ class ExteraSearchBar extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 13),
       child: Row(
         children: <Widget>[
-          SolarIcon('search', size: 17, color: p.textSecondary),
+          SolarIcon('search', size: 17, color: p.iconSecondary),
           const SizedBox(width: 9),
           Expanded(
             child: TextField(
@@ -863,7 +863,7 @@ class ExteraSearchBar extends StatelessWidget {
                 },
                 child: Padding(
                   padding: const EdgeInsets.only(left: 6),
-                  child: SolarIcon('close', size: 15, color: p.textSecondary),
+                  child: SolarIcon('close', size: 15, color: p.iconSecondary),
                 ),
               );
             },
@@ -984,7 +984,7 @@ class ExteraGlassHeader extends StatelessWidget {
           width: 38,
           height: 38,
           child: Center(
-            child: SolarIcon(icon, size: 19, color: palette.textPrimary),
+            child: SolarIcon(icon, size: 19, color: palette.iconPrimary),
           ),
         ),
       ),

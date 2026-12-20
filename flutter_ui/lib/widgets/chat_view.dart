@@ -28,6 +28,7 @@ import 'media_viewer_dialog.dart';
 import 'message_bubble.dart';
 import 'message_context_menu.dart';
 import 'peer_avatar.dart';
+import 'profile_modal.dart';
 import 'progressive_blur_bar.dart';
 import 'scheduled_messages_modal.dart';
 import 'solar_icon.dart';
@@ -1412,12 +1413,12 @@ class _ChatViewState extends State<ChatView> {
         : (72.0 + pinnedExtra + searchExtra);
     final double streamTopPadding =
         baseTopOffset + (hasFilterPill ? 38.0 : 0.0);
-    final double streamBottomPadding = isComposerFloating
-        ? (hasComposerStrip ? 142.0 : 94.0)
-        : 12.0;
-    final double fabBottomOffset = isComposerFloating
-        ? (hasComposerStrip ? 136.0 : 84.0)
-        : 14.0;
+    final double streamBottomPadding = switch (config.composerStyle) {
+      ComposerStyle.floating => hasComposerStrip ? 110.0 : 66.0,
+      ComposerStyle.floatingOverBlur => hasComposerStrip ? 118.0 : 74.0,
+      ComposerStyle.classic => 8.0,
+    };
+    final double fabBottomOffset = streamBottomPadding + 8.0;
 
     final topChrome = SelectionContainer.disabled(
       child: _ChatHeaderChrome(
@@ -2461,7 +2462,7 @@ class _ChatHeaderChrome extends StatelessWidget {
                     SolarIcon(
                       'list_mute',
                       size: 13,
-                      color: p.textMuted,
+                      color: p.iconSecondary,
                     ),
                   ],
                   if (config.ayuGhostEnabled) _buildGhostBadge(),
@@ -2554,7 +2555,7 @@ class _ChatHeaderChrome extends StatelessWidget {
     );
   }
 
-  Widget _buildFloatingPillsHeader() {
+  Widget _buildFloatingPillsHeader(BuildContext context) {
     final p = palette;
     final info = peerInfo;
     final hasPin = pinnedMessage != null;
@@ -2597,7 +2598,11 @@ class _ChatHeaderChrome extends StatelessWidget {
                               cursor: SystemMouseCursors.click,
                               child: GestureDetector(
                                 behavior: HitTestBehavior.opaque,
-                                onTap: store.toggleInfoPanel,
+                                onTap: () => showPeerProfileModal(
+                                  context,
+                                  store,
+                                  peerId: info.peerId,
+                                ),
                                 child: GlassSurface(
                                   palette: p,
                                   baseColor: p.headerBg,
@@ -2678,7 +2683,7 @@ class _ChatHeaderChrome extends StatelessWidget {
     );
   }
 
-  Widget _buildM3MinimalHeader() {
+  Widget _buildM3MinimalHeader(BuildContext context) {
     final p = palette;
     final info = peerInfo;
     final hasPin = pinnedMessage != null;
@@ -2720,7 +2725,11 @@ class _ChatHeaderChrome extends StatelessWidget {
                               cursor: SystemMouseCursors.click,
                               child: GestureDetector(
                                 behavior: HitTestBehavior.opaque,
-                                onTap: store.toggleInfoPanel,
+                                onTap: () => showPeerProfileModal(
+                                  context,
+                                  store,
+                                  peerId: info.peerId,
+                                ),
                                 child: GlassSurface(
                                   palette: p,
                                   baseColor: p.headerBg,
@@ -2803,7 +2812,7 @@ class _ChatHeaderChrome extends StatelessWidget {
     );
   }
 
-  Widget _buildClassicBarHeader() {
+  Widget _buildClassicBarHeader(BuildContext context) {
     final p = palette;
     final info = peerInfo;
     final fontFamily = ExteraTypography.fontFamily(config.fontMode);
@@ -2821,7 +2830,11 @@ class _ChatHeaderChrome extends StatelessWidget {
                       cursor: SystemMouseCursors.click,
                       child: GestureDetector(
                         behavior: HitTestBehavior.opaque,
-                        onTap: store.toggleInfoPanel,
+                        onTap: () => showPeerProfileModal(
+                          context,
+                          store,
+                          peerId: info.peerId,
+                        ),
                         child: Row(
                           children: <Widget>[
                             if (config.showChatHeaderAvatar) ...<Widget>[
@@ -2887,7 +2900,7 @@ class _ChatHeaderChrome extends StatelessWidget {
                                         SolarIcon(
                                           'list_mute',
                                           size: 13,
-                                          color: p.textMuted,
+                                          color: p.iconSecondary,
                                         ),
                                       ],
                                       if (config.ayuGhostEnabled)
@@ -3012,11 +3025,11 @@ class _ChatHeaderChrome extends StatelessWidget {
   Widget build(BuildContext context) {
     switch (config.chatHeaderStyle) {
       case ChatHeaderStyle.floatingPills:
-        return _buildFloatingPillsHeader();
+        return _buildFloatingPillsHeader(context);
       case ChatHeaderStyle.m3Minimal:
-        return _buildM3MinimalHeader();
+        return _buildM3MinimalHeader(context);
       case ChatHeaderStyle.classicBar:
-        return _buildClassicBarHeader();
+        return _buildClassicBarHeader(context);
     }
   }
 }
@@ -4379,16 +4392,31 @@ class _AlbumBubble extends StatelessWidget {
             SelectionContainer.disabled(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(10, 7, 10, 5),
-                child: Text(
-                  first.fromName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: ExteraTokens.peerColor(first.fromColorIndex),
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
-                    fontFamily: fontFamily,
-                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                child: MouseRegion(
+                  cursor: first.fromId != 0
+                      ? SystemMouseCursors.click
+                      : MouseCursor.defer,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: first.fromId != 0
+                        ? () => showPeerProfileModal(
+                              context,
+                              store,
+                              peerId: first.fromId,
+                            )
+                        : null,
+                    child: Text(
+                      first.fromName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: ExteraTokens.peerColor(first.fromColorIndex),
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w500,
+                        fontFamily: fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -4486,14 +4514,29 @@ class _AlbumBubble extends StatelessWidget {
                       child: isLastInGroup
                           ? Align(
                               alignment: Alignment.bottomLeft,
-                              child: PeerAvatar(
-                                size: 32,
-                                colorIndex: first.fromColorIndex,
-                                initials: _initialsFor(first.fromName),
-                                store: store,
-                                peerId: first.fromId,
-                                hasAvatar: first.fromHasAvatar,
-                                avatarCorners: config.avatarCorners,
+                              child: MouseRegion(
+                                cursor: first.fromId != 0
+                                    ? SystemMouseCursors.click
+                                    : MouseCursor.defer,
+                                child: GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: first.fromId != 0
+                                      ? () => showPeerProfileModal(
+                                            context,
+                                            store,
+                                            peerId: first.fromId,
+                                          )
+                                      : null,
+                                  child: PeerAvatar(
+                                    size: 32,
+                                    colorIndex: first.fromColorIndex,
+                                    initials: _initialsFor(first.fromName),
+                                    store: store,
+                                    peerId: first.fromId,
+                                    hasAvatar: first.fromHasAvatar,
+                                    avatarCorners: config.avatarCorners,
+                                  ),
+                                ),
                               ),
                             )
                           : null,
@@ -4610,7 +4653,7 @@ class _AlbumPhotoTile extends StatelessWidget {
                       child: SolarIcon(
                         'photo',
                         size: 26,
-                        color: textColor.withValues(alpha: 0.35),
+                        color: textColor.withValues(alpha: 0.65),
                       ),
                     ),
                   );

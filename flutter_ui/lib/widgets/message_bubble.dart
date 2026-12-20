@@ -15,6 +15,7 @@ import '../utils/url_launcher.dart';
 import 'animated_custom_emoji.dart';
 import 'animated_media_frame.dart';
 import 'apple_emoji_atlas.dart';
+import 'bubbles/bubble_gift_card.dart';
 import 'bubbles/bubble_media.dart';
 import 'bubbles/bubble_meta.dart';
 import 'bubbles/bubble_rich_cards.dart';
@@ -26,6 +27,7 @@ import 'glass_surface.dart';
 import 'message_context_menu.dart';
 import 'mini_app_launcher.dart';
 import 'peer_avatar.dart';
+import 'profile_modal.dart';
 import 'solar_icon.dart';
 
 class MessageBubble extends StatefulWidget {
@@ -628,6 +630,25 @@ class _MessageBubbleState extends State<MessageBubble> {
     final p = widget.palette;
     final config = widget.store.config;
 
+    if (msg.mediaType == 'gift' && msg.gift != null) {
+      return _wrapDeletedOpacity(
+        msg,
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Center(
+            child: BubbleGiftCard(
+              message: msg,
+              gift: msg.gift!,
+              palette: p,
+              config: config,
+              store: widget.store,
+              forPreview: false,
+            ),
+          ),
+        ),
+      );
+    }
+
     if (msg.isService) {
       return _buildServicePill(msg, p, config);
     }
@@ -661,6 +682,12 @@ class _MessageBubbleState extends State<MessageBubble> {
     final Widget bubbleWithButtons;
     if (msg.inlineButtons.isNotEmpty) {
       final tailsEnabled = !config.removeMessageTail;
+      final isVideoNote =
+          msg.mediaType == 'video_note' || msg.mediaType == 'round';
+      final hasTailPad = tailsEnabled &&
+          !msg.isSticker &&
+          !(isVideoNote && msg.text.isEmpty) &&
+          msg.mediaType != 'dice';
       final isVisualMedia = msg.mediaType == 'photo' ||
           msg.mediaType == 'gif' ||
           msg.mediaType == 'video';
@@ -668,36 +695,41 @@ class _MessageBubbleState extends State<MessageBubble> {
           ? computeVisualMediaSize(msg.mediaWidth, msg.mediaHeight)
           : null;
       final photoPad = config.photoBorder ? 2.0 : 0.0;
-      final stripWidth = visualSize != null
+      final maxContainerWidth = visualSize != null
           ? math.min(340.0, visualSize.width + (photoPad * 2))
-          : math.min(320.0, ExteraTokens.maxBubbleWidth);
-      bubbleWithButtons = Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment:
-            alignRight ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-        children: <Widget>[
-          bubbleCore,
-          Padding(
-            padding: EdgeInsets.only(
-              top: 4,
-              left: tailsEnabled && !isOut ? 8.0 : 0.0,
-              right: tailsEnabled && isOut ? 8.0 : 0.0,
-            ),
-            child: InlineButtonsStrip(
-              rows: msg.inlineButtons,
-              store: widget.store,
-              chatPeerId: msg.peerId,
-              botPeerId: msg.viaBotId != 0
-                  ? msg.viaBotId
-                  : (msg.fromId != 0 ? msg.fromId : msg.peerId),
-              msgId: msg.msgId,
-              palette: p,
-              bubbleWidth: stripWidth,
-              fontFamily: ExteraTypography.fontFamily(config.fontMode),
-              onSwitchInline: widget.onSwitchInline,
-            ),
+          : (config.wideChat ? 760.0 : ExteraTokens.maxBubbleWidth);
+      bubbleWithButtons = ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: maxContainerWidth + (hasTailPad ? 8.0 : 0.0),
+        ),
+        child: IntrinsicWidth(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              bubbleCore,
+              Padding(
+                padding: EdgeInsets.only(
+                  top: 4,
+                  left: hasTailPad && !isOut ? 8.0 : 0.0,
+                  right: hasTailPad && isOut ? 8.0 : 0.0,
+                ),
+                child: InlineButtonsStrip(
+                  rows: msg.inlineButtons,
+                  store: widget.store,
+                  chatPeerId: msg.peerId,
+                  botPeerId: msg.viaBotId != 0
+                      ? msg.viaBotId
+                      : (msg.fromId != 0 ? msg.fromId : msg.peerId),
+                  msgId: msg.msgId,
+                  palette: p,
+                  fontFamily: ExteraTypography.fontFamily(config.fontMode),
+                  onSwitchInline: widget.onSwitchInline,
+                ),
+              ),
+            ],
           ),
-        ],
+        ),
       );
     } else {
       bubbleWithButtons = bubbleCore;
@@ -716,14 +748,29 @@ class _MessageBubbleState extends State<MessageBubble> {
                     child: widget.isLastInGroup
                         ? Align(
                             alignment: Alignment.bottomLeft,
-                            child: PeerAvatar(
-                              size: 32,
-                              colorIndex: msg.fromColorIndex,
-                              initials: _initialsFor(msg.fromName),
-                              store: widget.store,
-                              peerId: msg.fromId,
-                              hasAvatar: msg.fromHasAvatar,
-                              avatarCorners: config.avatarCorners,
+                            child: MouseRegion(
+                              cursor: msg.fromId != 0
+                                  ? SystemMouseCursors.click
+                                  : MouseCursor.defer,
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: msg.fromId != 0
+                                    ? () => showPeerProfileModal(
+                                          context,
+                                          widget.store,
+                                          peerId: msg.fromId,
+                                        )
+                                    : null,
+                                child: PeerAvatar(
+                                  size: 32,
+                                  colorIndex: msg.fromColorIndex,
+                                  initials: _initialsFor(msg.fromName),
+                                  store: widget.store,
+                                  peerId: msg.fromId,
+                                  hasAvatar: msg.fromHasAvatar,
+                                  avatarCorners: config.avatarCorners,
+                                ),
+                              ),
                             ),
                           )
                         : null,
@@ -796,6 +843,12 @@ class _MessageBubbleState extends State<MessageBubble> {
       return _wrapDeletedOpacity(
         msg,
         _buildVideoNoteBlock(msg, config, forPreview: forPreview),
+      );
+    }
+    if (msg.mediaType == 'dice') {
+      return _wrapDeletedOpacity(
+        msg,
+        _buildDiceBlock(msg, config, forPreview: forPreview),
       );
     }
 
@@ -911,6 +964,7 @@ class _MessageBubbleState extends State<MessageBubble> {
         !(isVisualOnly && !config.photoBorder && !hasHeaderAbove);
 
     final Widget bodyStack = Stack(
+      fit: StackFit.passthrough,
       children: <Widget>[
         IntrinsicWidth(
           child: Column(
@@ -940,19 +994,34 @@ class _MessageBubbleState extends State<MessageBubble> {
                           child: Padding(
                             padding:
                                 EdgeInsets.only(bottom: hasReply ? 4 : 0),
-                            child: Text(
-                              msg.fromName,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: ExteraTokens.peerColor(
-                                  msg.fromColorIndex,
+                            child: MouseRegion(
+                              cursor: !forPreview && msg.fromId != 0
+                                  ? SystemMouseCursors.click
+                                  : MouseCursor.defer,
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: !forPreview && msg.fromId != 0
+                                    ? () => showPeerProfileModal(
+                                          context,
+                                          widget.store,
+                                          peerId: msg.fromId,
+                                        )
+                                    : null,
+                                child: Text(
+                                  msg.fromName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: ExteraTokens.peerColor(
+                                      msg.fromColorIndex,
+                                    ),
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w500,
+                                    fontFamily: fontFamily,
+                                    fontFamilyFallback:
+                                        ExteraTypography.fallbackChain,
+                                  ),
                                 ),
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w600,
-                                fontFamily: fontFamily,
-                                fontFamilyFallback:
-                                    ExteraTypography.fallbackChain,
                               ),
                             ),
                           ),
@@ -1269,7 +1338,7 @@ class _MessageBubbleState extends State<MessageBubble> {
                                 ? Colors.white.withValues(alpha: 0.95)
                                 : p.accent,
                             fontSize: 12.8,
-                            fontWeight: FontWeight.w600,
+                            fontWeight: FontWeight.w500,
                             fontFamily: fontFamily,
                             fontFamilyFallback: ExteraTypography.fallbackChain,
                           ),
@@ -1330,6 +1399,7 @@ class _MessageBubbleState extends State<MessageBubble> {
     return _wrapDeletedOpacity(
       msg,
       Stack(
+        fit: StackFit.passthrough,
         clipBehavior: Clip.none,
         children: <Widget>[
           Padding(
@@ -1403,6 +1473,7 @@ class _MessageBubbleState extends State<MessageBubble> {
         return BubbleTextWithMeta(
           text: richText,
           meta: inlineMeta,
+          maxTextWidth: maxInnerWidth,
           lastLineIntrinsicWidth:
               _measureLastLineIntrinsicWidth(slice, textStyle),
         );
@@ -1661,16 +1732,31 @@ class _MessageBubbleState extends State<MessageBubble> {
             if (showSenderName)
               Padding(
                 padding: EdgeInsets.only(bottom: hasReply ? 4 : 0),
-                child: Text(
-                  msg.fromName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: ExteraTokens.peerColor(msg.fromColorIndex),
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
-                    fontFamily: fontFamily,
-                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                child: MouseRegion(
+                  cursor: !forPreview && msg.fromId != 0
+                      ? SystemMouseCursors.click
+                      : MouseCursor.defer,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: !forPreview && msg.fromId != 0
+                        ? () => showPeerProfileModal(
+                              context,
+                              widget.store,
+                              peerId: msg.fromId,
+                            )
+                        : null,
+                    child: Text(
+                      msg.fromName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: ExteraTokens.peerColor(msg.fromColorIndex),
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w500,
+                        fontFamily: fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -1990,6 +2076,76 @@ class _MessageBubbleState extends State<MessageBubble> {
               padding: const EdgeInsets.only(top: 4),
               child: Container(
                 constraints: const BoxConstraints(maxWidth: 248),
+                decoration: BoxDecoration(
+                  color: isOut ? p.outBubble : p.inBubble,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: BubbleReactionsRow(
+                  message: msg,
+                  palette: p,
+                  config: config,
+                  store: widget.store,
+                  textColor: isOut ? p.outText : p.textPrimary,
+                  isOut: isOut,
+                  isVisualOnly: true,
+                  metaReserveWidth: 0,
+                  forPreview: forPreview,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDiceBlock(
+    ChatMessage msg,
+    ExteraConfig config, {
+    required bool forPreview,
+  }) {
+    final p = widget.palette;
+    final isOut = msg.isOut;
+    final showSenderName = widget.isGroup &&
+        !isOut &&
+        widget.isFirstInGroup &&
+        msg.fromName.isNotEmpty;
+    final showTopicPill = widget.store.activeTopicRootId == 0 &&
+        msg.topicTitle.isNotEmpty &&
+        !isOut;
+    final hasForward = msg.fwdFromName.isNotEmpty;
+    final hasReply = msg.replyToMsgId > 0;
+    final hasHeaderAbove =
+        showSenderName || showTopicPill || hasForward || hasReply;
+    final hasReactions = msg.reactions.isNotEmpty;
+
+    return SelectionContainer.disabled(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment:
+            isOut ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+        children: <Widget>[
+          if (hasHeaderAbove)
+            _buildStandaloneHeader(
+              msg: msg,
+              p: p,
+              config: config,
+              maxWidth: 204,
+              forPreview: forPreview,
+            ),
+          BubbleDiceSticker(
+            message: msg,
+            palette: p,
+            config: config,
+            store: widget.store,
+            forPreview: forPreview,
+          ),
+          if (hasReactions)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Container(
+                constraints: const BoxConstraints(maxWidth: 220),
                 decoration: BoxDecoration(
                   color: isOut ? p.outBubble : p.inBubble,
                   borderRadius: BorderRadius.circular(14),
@@ -2452,16 +2608,31 @@ class _MessageBubbleState extends State<MessageBubble> {
           if (showSenderName)
             Padding(
               padding: const EdgeInsets.only(bottom: 4, left: 4, right: 4),
-              child: Text(
-                msg.fromName,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: ExteraTokens.peerColor(msg.fromColorIndex),
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                  fontFamily: ExteraTypography.fontFamily(config.fontMode),
-                  fontFamilyFallback: ExteraTypography.fallbackChain,
+              child: MouseRegion(
+                cursor: msg.fromId != 0
+                    ? SystemMouseCursors.click
+                    : MouseCursor.defer,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: msg.fromId != 0
+                      ? () => showPeerProfileModal(
+                            context,
+                            widget.store,
+                            peerId: msg.fromId,
+                          )
+                      : null,
+                  child: Text(
+                    msg.fromName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: ExteraTokens.peerColor(msg.fromColorIndex),
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w500,
+                      fontFamily: ExteraTypography.fontFamily(config.fontMode),
+                      fontFamilyFallback: ExteraTypography.fallbackChain,
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -2557,16 +2728,31 @@ class _MessageBubbleState extends State<MessageBubble> {
           if (showSenderName)
             Padding(
               padding: const EdgeInsets.only(bottom: 4, left: 4, right: 4),
-              child: Text(
-                msg.fromName,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: ExteraTokens.peerColor(msg.fromColorIndex),
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                  fontFamily: ExteraTypography.fontFamily(config.fontMode),
-                  fontFamilyFallback: ExteraTypography.fallbackChain,
+              child: MouseRegion(
+                cursor: msg.fromId != 0
+                    ? SystemMouseCursors.click
+                    : MouseCursor.defer,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: msg.fromId != 0
+                      ? () => showPeerProfileModal(
+                            context,
+                            widget.store,
+                            peerId: msg.fromId,
+                          )
+                      : null,
+                  child: Text(
+                    msg.fromName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: ExteraTokens.peerColor(msg.fromColorIndex),
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w500,
+                      fontFamily: ExteraTypography.fontFamily(config.fontMode),
+                      fontFamilyFallback: ExteraTypography.fallbackChain,
+                    ),
+                  ),
                 ),
               ),
             ),

@@ -508,11 +508,14 @@ void CoreBridgeController::LoadStickers() {
 }
 
 void CoreBridgeController::RequestDocThumb(int64_t docIdRaw) {
-	if (!_session || docIdRaw <= 0) {
+	if (!_session || docIdRaw == 0) {
 		return;
 	}
 	const auto docId = static_cast<DocumentId>(docIdRaw);
-	auto doc = _session->data().document(docId);
+	auto *doc = LookupDocById(docId);
+	if (!doc) {
+		return;
+	}
 	auto &entry = TouchPickerDocEntry(docId, doc);
 	if (EmitDocThumbForDoc(
 			"docid:" + std::to_string(static_cast<uint64>(docId)),
@@ -595,8 +598,8 @@ void CoreBridgeController::StartMediaStream(
 
 	DocumentData *doc = nullptr;
 	Data::FileOrigin origin;
-	if (docIdRaw > 0) {
-		doc = _session->data().document(static_cast<DocumentId>(docIdRaw));
+	if (docIdRaw != 0) {
+		doc = LookupDocById(static_cast<DocumentId>(docIdRaw));
 	} else if (peerIdRaw != 0 && msgId > 0) {
 		const auto fullId = FullMsgId(
 			PeerId(static_cast<uint64>(peerIdRaw)),
@@ -1810,8 +1813,8 @@ void CoreBridgeController::FlushPendingMedia() {
 			if (it == _pickerDocViews.end()) {
 				continue;
 			}
-			auto doc = _session->data().document(docId);
-			if (!EmitDocThumbForDoc(
+			auto *doc = LookupDocById(docId);
+			if (!doc || !EmitDocThumbForDoc(
 					"docid:" + std::to_string(static_cast<uint64>(docId)),
 					Data::FileOrigin(),
 					doc,
@@ -1835,9 +1838,8 @@ void CoreBridgeController::FlushPendingMedia() {
 				continue;
 			}
 			auto &entry = *stIt->second;
-			DocumentData *doc = (entry.docId > 0)
-				? _session->data().document(
-					static_cast<DocumentId>(entry.docId)).get()
+			DocumentData *doc = (entry.docId != 0)
+				? LookupDocById(static_cast<DocumentId>(entry.docId))
 				: nullptr;
 			if (!doc && entry.peerId != 0 && entry.msgId > 0) {
 				if (auto *item = _session->data().message(

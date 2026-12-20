@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -390,13 +391,13 @@ class _ExteraGramAppState extends State<ExteraGramApp> {
       headlineLarge: style(22, FontWeight.w700),
       headlineMedium: style(18, FontWeight.w600),
       headlineSmall: style(16, FontWeight.w600),
-      titleLarge: style(16, FontWeight.w600),
-      titleMedium: style(14.5, FontWeight.w600),
-      titleSmall: style(13, FontWeight.w600),
+      titleLarge: style(16, FontWeight.w500),
+      titleMedium: style(14.5, FontWeight.w500),
+      titleSmall: style(13, FontWeight.w500),
       bodyLarge: style(14),
       bodyMedium: style(13.5),
       bodySmall: style(12),
-      labelLarge: style(13.5, FontWeight.w600),
+      labelLarge: style(13.5, FontWeight.w500),
       labelMedium: style(12, FontWeight.w500),
       labelSmall: style(11, FontWeight.w500),
     );
@@ -430,6 +431,46 @@ class _ExteraGramAppState extends State<ExteraGramApp> {
     return _cachedThemeData!;
   }
 
+  void _handlePointerDown(PointerDownEvent event) {
+    if (!_store.session.authorized || _store.passcodeState.locked) {
+      return;
+    }
+    if ((event.buttons & kBackMouseButton) != 0) {
+      final modalBack = _store.activeModalBackHandler;
+      if (modalBack != null) {
+        modalBack();
+        return;
+      }
+      final nav = _navKey.currentState;
+      if (nav != null && nav.canPop()) {
+        nav.maybePop();
+        return;
+      }
+      if (_store.drawerOpen) {
+        _store.closeDrawer();
+      } else if (_store.inChatSearchOpen) {
+        _store.closeInChatSearch();
+      } else if (_store.emojiPickerOpenNotifier.value) {
+        _store.requestCloseEmojiPicker();
+      } else if (_store.editingMessage != null) {
+        _store.setEditingMessage(null);
+      } else if (_store.replyingTo != null) {
+        _store.setReplyingTo(null);
+      } else if (_store.infoPanelOpen) {
+        _store.toggleInfoPanel();
+      } else if (_store.activeForumPeerId != 0 &&
+          _store.activeTopicRootId == 0) {
+        _store.closeForumPane();
+      } else {
+        _store.navigateBack();
+      }
+      return;
+    }
+    if ((event.buttons & kForwardMouseButton) != 0) {
+      _store.navigateForward();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -458,11 +499,14 @@ class _ExteraGramAppState extends State<ExteraGramApp> {
           });
         }
 
-        return MaterialApp(
-          navigatorKey: _navKey,
-          debugShowCheckedModeBanner: false,
-          title: 'exteraGram',
-          theme: themeData,
+        return Listener(
+          behavior: HitTestBehavior.translucent,
+          onPointerDown: _handlePointerDown,
+          child: MaterialApp(
+            navigatorKey: _navKey,
+            debugShowCheckedModeBanner: false,
+            title: 'exteraGram',
+            theme: themeData,
           builder: (context, child) {
             return IconPackScope(
               pack: config.iconPack,
@@ -604,6 +648,7 @@ class _ExteraGramAppState extends State<ExteraGramApp> {
               ),
             ),
           ),
+        ),
         );
       },
     );

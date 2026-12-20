@@ -234,6 +234,10 @@ class DesktopShortcutController {
         store.requestClearDialogSearch();
         return KeyEventResult.handled;
       }
+      if (store.infoPanelOpen) {
+        store.toggleInfoPanel();
+        return KeyEventResult.handled;
+      }
       if (store.activeForumPeerId != 0) {
         store.closeForumPane();
         return KeyEventResult.handled;

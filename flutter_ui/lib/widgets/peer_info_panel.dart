@@ -19,6 +19,7 @@ import 'extera_m3_controls.dart';
 import 'media_viewer_dialog.dart';
 import 'mini_app_launcher.dart';
 import 'peer_avatar.dart';
+import 'qr_code_modal.dart';
 import 'scheduled_messages_modal.dart';
 import 'settings/premium_stars_pages.dart';
 import 'solar_icon.dart';
@@ -223,94 +224,21 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
     BuildContext context,
     PeerInfo info,
     String formattedUsername,
-  ) async {
-    final store = widget.store;
-    final config = store.config;
-    final p = store.palette;
-    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+  ) {
     final bareUsername = formattedUsername.startsWith('@')
         ? formattedUsername.substring(1)
         : formattedUsername;
     final shareUrl = 'https://t.me/$bareUsername';
-
-    await showDialog<void>(
-      context: context,
-      barrierColor: Colors.black.withValues(alpha: 0.52),
-      builder: (dialogCtx) {
-        return ExteraDialogShell(
-          palette: p,
-          config: config,
-          title: formattedUsername,
-          width: 340,
-          maxHeight: 420,
-          fontFamily: fontFamily,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(18, 10, 18, 18),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Container(
-                  width: 148,
-                  height: 148,
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: p.settingsCard,
-                    borderRadius: BorderRadius.circular(22),
-                  ),
-                  child: CustomPaint(
-                    painter: _QrCodeArtPainter(
-                      seed: bareUsername,
-                      color: p.accent,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                Text(
-                  shareUrl,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: p.textSecondary,
-                    fontSize: 13.0,
-                    fontFamily: fontFamily,
-                    fontFamilyFallback: ExteraTypography.fallbackChain,
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: ExteraPrimaryButton(
-                        palette: p,
-                        label: 'Copy Link',
-                        icon: 'copy',
-                        fontFamily: fontFamily,
-                        onTap: () {
-                          Clipboard.setData(ClipboardData(text: shareUrl));
-                          Navigator.of(dialogCtx).pop();
-                          store.showToast('Link copied');
-                        },
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    ExteraTonalButton(
-                      palette: p,
-                      label: 'Open',
-                      icon: 'external',
-                      fontFamily: fontFamily,
-                      expanded: false,
-                      onTap: () {
-                        Navigator.of(dialogCtx).pop();
-                        unawaited(openExternalUrl(shareUrl));
-                      },
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        );
-      },
+    final displayTitle =
+        info.title.trim().isNotEmpty ? info.title.trim() : formattedUsername;
+    return showProfileQrModal(
+      context,
+      widget.store,
+      title: displayTitle,
+      url: shareUrl,
+      subtitle: formattedUsername,
+      peerId: info.peerId,
+      colorIndex: info.colorIndex,
     );
   }
 
@@ -530,7 +458,7 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          SolarIcon('check', size: 12, color: p.accent),
+          SolarIcon('check', size: 13, color: p.accent),
           const SizedBox(width: 4),
           Text(
             'Copied',
@@ -711,7 +639,7 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
                             color: p.textSecondary,
                           ),
                         )
-                      : SolarIcon('copy', size: 15, color: p.textMuted),
+                      : SolarIcon('copy', size: 15, color: p.iconSecondary),
             ),
           ),
         );
@@ -761,7 +689,7 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
                             color: p.textSecondary,
                           ),
                         )
-                      : SolarIcon('copy', size: 15, color: p.textMuted),
+                      : SolarIcon('copy', size: 15, color: p.iconSecondary),
             ),
           ),
         );
@@ -1781,7 +1709,7 @@ class _SelectableBioRowState extends State<_SelectableBioRow> {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: <Widget>[
-                          SolarIcon('check', size: 12, color: p.accent),
+                          SolarIcon('check', size: 13, color: p.accent),
                           const SizedBox(width: 4),
                           Text(
                             'Copied',
@@ -1805,7 +1733,7 @@ class _SelectableBioRowState extends State<_SelectableBioRow> {
                       child: SolarIcon(
                         'copy',
                         size: 15,
-                        color: _hovered ? p.textSecondary : p.textMuted,
+                        color: _hovered ? p.iconPrimary : p.iconSecondary,
                       ),
                     ),
             ),
@@ -1883,88 +1811,6 @@ class _QrIconPainter extends CustomPainter {
       oldDelegate.color != color;
 }
 
-class _QrCodeArtPainter extends CustomPainter {
-  const _QrCodeArtPainter({
-    required this.seed,
-    required this.color,
-  });
-
-  final String seed;
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    const grid = 15;
-    final cell = size.width / grid;
-    final paint = Paint()
-      ..color = color
-      ..style = PaintingStyle.fill;
-
-    void drawFinder(int ox, int oy) {
-      for (var y = 0; y < 5; y++) {
-        for (var x = 0; x < 5; x++) {
-          final isBorder = x == 0 || x == 4 || y == 0 || y == 4;
-          final isCenter = x == 2 && y == 2;
-          if (isBorder || isCenter) {
-            canvas.drawRRect(
-              RRect.fromRectAndRadius(
-                Rect.fromLTWH(
-                  (ox + x) * cell + 0.5,
-                  (oy + y) * cell + 0.5,
-                  cell - 1.0,
-                  cell - 1.0,
-                ),
-                Radius.circular(cell * 0.24),
-              ),
-              paint,
-            );
-          }
-        }
-      }
-    }
-
-    drawFinder(0, 0);
-    drawFinder(grid - 5, 0);
-    drawFinder(0, grid - 5);
-
-    var h = 2166136261;
-    for (final unit in seed.codeUnits) {
-      h ^= unit;
-      h = (h * 16777619) & 0x7FFFFFFF;
-    }
-
-    for (var y = 0; y < grid; y++) {
-      for (var x = 0; x < grid; x++) {
-        final inTL = x < 6 && y < 6;
-        final inTR = x >= grid - 6 && y < 6;
-        final inBL = x < 6 && y >= grid - 6;
-        if (inTL || inTR || inBL) {
-          continue;
-        }
-        final bit = ((h ^ (x * 73856093) ^ (y * 19349663)) >> ((x + y) % 13)) & 1;
-        if (bit == 1) {
-          canvas.drawRRect(
-            RRect.fromRectAndRadius(
-              Rect.fromLTWH(
-                x * cell + 0.8,
-                y * cell + 0.8,
-                cell - 1.6,
-                cell - 1.6,
-              ),
-              Radius.circular(cell * 0.28),
-            ),
-            paint,
-          );
-        }
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _QrCodeArtPainter oldDelegate) =>
-      oldDelegate.seed != seed || oldDelegate.color != color;
-}
-
 class _HeaderCloseButton extends StatefulWidget {
   const _HeaderCloseButton({
     required this.palette,
@@ -2006,7 +1852,7 @@ class _HeaderCloseButtonState extends State<_HeaderCloseButton> {
             child: SolarIcon(
               'close',
               size: 18,
-              color: _hovered ? p.textPrimary : p.textSecondary,
+              color: _hovered ? p.iconPrimary : p.iconSecondary,
             ),
           ),
         ),
@@ -2355,7 +2201,7 @@ class _MediaGridTileState extends State<_MediaGridTile> {
                           child: SolarIcon(
                             widget.isVideo ? 'video' : 'photo',
                             size: 22,
-                            color: p.textMuted,
+                            color: p.iconSecondary,
                           ),
                         ),
                       );
@@ -2381,7 +2227,7 @@ class _MediaGridTileState extends State<_MediaGridTile> {
                       children: <Widget>[
                         const SolarIcon(
                           'play',
-                          size: 10,
+                          size: 13,
                           color: Colors.white,
                         ),
                         if (m.durationMs > 0) ...<Widget>[
@@ -2518,7 +2364,7 @@ class _SharedFileRowState extends State<_SharedFileRow> {
                 SolarIcon(
                   m.localFilePath.isNotEmpty ? 'save' : 'download',
                   size: 16,
-                  color: _hovered ? p.accent : p.textMuted,
+                  color: _hovered ? p.accent : p.iconSecondary,
                 ),
             ],
           ),
@@ -2654,7 +2500,7 @@ class _SharedLinkRowState extends State<_SharedLinkRow> {
               SolarIcon(
                 'external',
                 size: 14,
-                color: _hovered ? p.accent : p.textMuted,
+                color: _hovered ? p.accent : p.iconSecondary,
               ),
             ],
           ),

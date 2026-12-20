@@ -12,6 +12,7 @@ import '../../state/extera_config.dart';
 import '../../theme/extera_theme.dart';
 import '../extera_m3_controls.dart';
 import '../glass_surface.dart';
+import '../qr_code_modal.dart';
 import '../solar_icon.dart';
 import 'account_page.dart';
 import 'advanced_battery_pages.dart';
@@ -544,10 +545,12 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
         : <SettingsPageId>[SettingsPageId.root, widget.initialPage];
     _rootScrollCtrl.addListener(_onRootScroll);
     HardwareKeyboard.instance.addHandler(_handleKeyEvent);
+    widget.store.activeModalBackHandler = _handleModalBack;
 
-    // Populate live root badges (Devices count & active Language name) gently.
+    // Populate live root badges (Devices count, active Language, Premium/Stars) gently.
     widget.store.loadPrivacy();
     widget.store.loadLanguages();
+    widget.store.loadPremiumStars();
     if (widget.initialPage != SettingsPageId.root) {
       _triggerPageLoad(widget.initialPage);
     }
@@ -557,6 +560,9 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
   void dispose() {
     _avatarPickSub?.cancel();
     _avatarPickSub = null;
+    if (widget.store.activeModalBackHandler == _handleModalBack) {
+      widget.store.activeModalBackHandler = null;
+    }
     HardwareKeyboard.instance.removeHandler(_handleKeyEvent);
     _rootScrollCtrl.removeListener(_onRootScroll);
     _rootScrollCtrl.dispose();
@@ -643,6 +649,23 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
       case SettingsPageId.exteraChats:
       case SettingsPageId.exteraOther:
         break;
+    }
+  }
+
+  void _handleModalBack() {
+    if (!mounted) {
+      return;
+    }
+    final route = ModalRoute.of(context);
+    if (route == null || !route.isCurrent) {
+      return;
+    }
+    if (_searchActive) {
+      _closeSearch();
+    } else if (_stack.length > 1) {
+      _popPage();
+    } else {
+      Navigator.of(context).pop();
     }
   }
 
@@ -864,7 +887,7 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              SolarIcon('search', size: 34, color: p.textMuted),
+              SolarIcon('search', size: 34, color: p.iconSecondary),
               const SizedBox(height: 12),
               Text(
                 'No matching settings',
@@ -1238,8 +1261,31 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
                         palette: p,
                         config: config,
                         icon: 'qr',
-                        tooltip: 'Account',
-                        onTap: () => _pushPage(SettingsPageId.myAccount),
+                        tooltip: 'QR Code',
+                        onTap: () {
+                          final self = widget.store.session;
+                          final cleanUser = self.selfUsername
+                              .trim()
+                              .replaceFirst(RegExp(r'^@+'), '');
+                          final url = cleanUser.isNotEmpty
+                              ? 'https://t.me/$cleanUser'
+                              : 'tg://user?id=${self.selfId}';
+                          final displayTitle = self.selfName.trim().isNotEmpty
+                              ? self.selfName.trim()
+                              : (cleanUser.isNotEmpty
+                                  ? '@$cleanUser'
+                                  : 'My Profile');
+                          showProfileQrModal(
+                            context,
+                            widget.store,
+                            title: displayTitle,
+                            url: url,
+                            subtitle:
+                                cleanUser.isNotEmpty ? '@$cleanUser' : null,
+                            peerId: self.selfId,
+                            colorIndex: self.selfColorIndex,
+                          );
+                        },
                       ),
                       const SizedBox(width: 12),
                       Expanded(
@@ -1481,7 +1527,7 @@ class _CircularGlassButtonState extends State<_CircularGlassButton> {
             duration: const Duration(milliseconds: 110),
             color: _hovered ? p.hoverRow : Colors.transparent,
             child: Center(
-              child: SolarIcon(widget.icon, size: 18.5, color: p.textPrimary),
+              child: SolarIcon(widget.icon, size: 18.5, color: p.iconPrimary),
             ),
           ),
         ),
@@ -1529,7 +1575,7 @@ class _CapsuleIconSegmentState extends State<_CapsuleIconSegment> {
           height: 38,
           color: _hovered ? p.hoverRow : Colors.transparent,
           child: Center(
-            child: SolarIcon(widget.icon, size: 18, color: p.textPrimary),
+            child: SolarIcon(widget.icon, size: 18, color: p.iconPrimary),
           ),
         ),
       ),

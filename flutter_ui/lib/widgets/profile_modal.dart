@@ -1,0 +1,2450 @@
+import 'dart:async';
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../kit/extera_kit.dart';
+import '../models/chat_models.dart';
+import '../state/chat_store.dart';
+import '../state/extera_config.dart';
+import '../theme/extera_theme.dart';
+import '../utils/url_launcher.dart';
+import 'animated_media_frame.dart';
+import 'extera_m3_controls.dart';
+import 'extera_settings_modal.dart';
+import 'glass_surface.dart';
+import 'media_viewer_dialog.dart';
+import 'peer_avatar.dart';
+import 'qr_code_modal.dart';
+import 'solar_icon.dart';
+
+Future<void> showPeerProfileModal(
+  BuildContext context,
+  ChatStore store, {
+  required int peerId,
+}) {
+  final config = store.config;
+  final duration = Material3Tokens.durationFor(
+    config.transitionMode,
+    springMs: 230,
+    standardMs: 160,
+  );
+  final curve = Material3Tokens.curveFor(config.transitionMode);
+
+  return showGeneralDialog<void>(
+    context: context,
+    barrierDismissible: true,
+    barrierLabel: 'Close profile',
+    barrierColor: Colors.black.withValues(alpha: 0.54),
+    transitionDuration: duration,
+    pageBuilder: (dialogCtx, _, __) {
+      return _PeerProfileModal(
+        store: store,
+        peerId: peerId,
+      );
+    },
+    transitionBuilder: (_, animation, __, child) {
+      final curved = CurvedAnimation(parent: animation, curve: curve);
+      return FadeTransition(
+        opacity: curved,
+        child: ScaleTransition(
+          scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
+          child: child,
+        ),
+      );
+    },
+  );
+}
+
+enum _ProfileTab { media, files, links, voice, gifts, groups }
+
+enum _CopyField { username, phone, bio, peerId }
+
+class _PeerProfileModal extends StatefulWidget {
+  const _PeerProfileModal({
+    required this.store,
+    required this.peerId,
+  });
+
+  final ChatStore store;
+  final int peerId;
+
+  @override
+  State<_PeerProfileModal> createState() => _PeerProfileModalState();
+}
+
+class _PeerProfileModalState extends State<_PeerProfileModal> {
+  final ScrollController _scrollCtrl = ScrollController();
+  final Set<String> _requestedMedia = <String>{};
+
+  _ProfileTab _activeTab = _ProfileTab.media;
+  _CopyField? _copiedField;
+  Timer? _copyTimer;
+  bool _scrolled = false;
+  bool _revealPhone = false;
+  bool _revealId = false;
+  bool _commonGroupsLoaded = false;
+  VoidCallback? _previousBackHandler;
+
+  int get _targetPeerId =>
+      widget.peerId != 0 ? widget.peerId : widget.store.session.selfId;
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollCtrl.addListener(_onScroll);
+    HardwareKeyboard.instance.addHandler(_handleKeyEvent);
+    _previousBackHandler = widget.store.activeModalBackHandler;
+    widget.store.activeModalBackHandler = _handleBack;
+    _loadInitialData();
+  }
+
+  void _loadInitialData() {
+    final pid = _targetPeerId;
+    if (pid == 0) {
+      return;
+    }
+    widget.store.loadProfileInfo(pid);
+    widget.store.loadStarGifts(peerId: pid);
+    _requestedMedia.add('photos');
+    widget.store.loadSharedMedia(pid, 'photos');
+
+    final info = _resolveProfileData().info;
+    final isSelf = pid == widget.store.session.selfId || (info?.isSelf ?? false);
+    final kind = info?.peerKind ?? '';
+    if (!isSelf && kind != 'channel' && kind != 'group') {
+      _commonGroupsLoaded = true;
+      widget.store.loadCommonGroups(pid);
+    }
+  }
+
+  @override
+  void dispose() {
+    _copyTimer?.cancel();
+    if (widget.store.activeModalBackHandler == _handleBack) {
+      widget.store.activeModalBackHandler = _previousBackHandler;
+    }
+    HardwareKeyboard.instance.removeHandler(_handleKeyEvent);
+    _scrollCtrl.removeListener(_onScroll);
+    _scrollCtrl.dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    if (!_scrollCtrl.hasClients) {
+      return;
+    }
+    final next = _scrollCtrl.offset > 120.0;
+    if (next != _scrolled) {
+      setState(() => _scrolled = next);
+    }
+  }
+
+  void _handleBack() {
+    if (!mounted) {
+      return;
+    }
+    final route = ModalRoute.of(context);
+    if (route == null || !route.isCurrent) {
+      return;
+    }
+    Navigator.of(context).pop();
+  }
+
+  bool _handleKeyEvent(KeyEvent event) {
+    if (!mounted || event is! KeyDownEvent) {
+      return false;
+    }
+    if (event.logicalKey != LogicalKeyboardKey.escape) {
+      return false;
+    }
+    final route = ModalRoute.of(context);
+    if (route == null || !route.isCurrent) {
+      return false;
+    }
+    Navigator.of(context).pop();
+    return true;
+  }
+
+  ({
+    PeerInfo? info,
+    DialogItem? dialog,
+    String title,
+    String username,
+    String phone,
+    String about,
+    String subtitle,
+    String peerKind,
+    int colorIndex,
+    String initials,
+    bool hasAvatar,
+    bool isVerified,
+    bool isPremium,
+    bool isMuted,
+    bool isSelf,
+    int membersCount,
+    String birthday,
+    String displayId,
+  }) _resolveProfileData() {
+    final store = widget.store;
+    final pid = _targetPeerId;
+    final self = store.session;
+    final info = store.profileFor(pid) ??
+        (store.peerInfo?.peerId == pid ? store.peerInfo : null);
+    DialogItem? dialog;
+    for (final d in store.dialogs) {
+      if (d.peerId == pid) {
+        dialog = d;
+        break;
+      }
+    }
+    final isSelf = (info?.isSelf ?? false) || (pid != 0 && pid == self.selfId);
+    final title = (info != null && info.title.trim().isNotEmpty)
+        ? info.title.trim()
+        : (dialog != null && dialog.title.trim().isNotEmpty)
+            ? dialog.title.trim()
+            : (isSelf && self.selfName.trim().isNotEmpty)
+                ? self.selfName.trim()
+                : 'Profile';
+    final rawUsername = (info != null && info.username.trim().isNotEmpty)
+        ? info.username.trim()
+        : (isSelf ? self.selfUsername.trim() : '');
+    final username = rawUsername.replaceFirst(RegExp(r'^@+'), '');
+    final rawPhone = (info != null && info.phone.trim().isNotEmpty)
+        ? info.phone.trim()
+        : (isSelf ? self.selfPhone.trim() : '');
+    final phone = rawPhone.isEmpty
+        ? ''
+        : (rawPhone.startsWith('+') ? rawPhone : '+$rawPhone');
+    final about = info?.about.trim() ?? '';
+    final peerKind = info?.peerKind ?? dialog?.peerKind ?? 'user';
+    final colorIndex = info?.colorIndex ??
+        dialog?.colorIndex ??
+        (isSelf ? self.selfColorIndex : 0);
+    final initials = (info != null && info.initials.isNotEmpty)
+        ? info.initials
+        : (dialog != null && dialog.initials.isNotEmpty)
+            ? dialog.initials
+            : _initials(title);
+    final hasAvatar = info?.hasAvatar ?? dialog?.hasAvatar ?? (pid != 0);
+    final isVerified = info?.isVerified ?? dialog?.isVerified ?? false;
+    final isPremium =
+        info?.isPremium ?? (isSelf ? store.premiumStars.isPremium : false);
+    final isMuted = info?.isMuted ?? dialog?.isMuted ?? false;
+    final membersCount = info?.membersCount ?? 0;
+    final birthday = info?.birthday.trim() ?? '';
+    final displayId = (info != null && info.botApiId.isNotEmpty)
+        ? info.botApiId
+        : (info != null && info.bareId.isNotEmpty)
+            ? info.bareId
+            : (pid != 0 ? '$pid' : '');
+
+    return (
+      info: info,
+      dialog: dialog,
+      title: title,
+      username: username,
+      phone: phone,
+      about: about,
+      subtitle: info?.subtitle ?? '',
+      peerKind: peerKind,
+      colorIndex: colorIndex,
+      initials: initials,
+      hasAvatar: hasAvatar,
+      isVerified: isVerified,
+      isPremium: isPremium,
+      isMuted: isMuted,
+      isSelf: isSelf,
+      membersCount: membersCount,
+      birthday: birthday,
+      displayId: displayId,
+    );
+  }
+
+  static String _initials(String name) {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) {
+      return '?';
+    }
+    final parts = trimmed.split(RegExp(r'\s+'));
+    if (parts.length == 1) {
+      return parts.first.characters.first.toUpperCase();
+    }
+    return '${parts.first.characters.first}${parts.last.characters.first}'
+        .toUpperCase();
+  }
+
+  static String _formatCount(int count) {
+    final s = count.abs().toString();
+    final buf = StringBuffer();
+    for (var i = 0; i < s.length; i++) {
+      if (i > 0 && (s.length - i) % 3 == 0) {
+        buf.write(',');
+      }
+      buf.write(s[i]);
+    }
+    return buf.toString();
+  }
+
+  static String _tabKey(_ProfileTab tab) => switch (tab) {
+        _ProfileTab.media => 'photos',
+        _ProfileTab.files => 'files',
+        _ProfileTab.links => 'links',
+        _ProfileTab.voice => 'voice',
+        _ProfileTab.gifts => 'gifts',
+        _ProfileTab.groups => 'groups',
+      };
+
+  void _selectTab(_ProfileTab tab) {
+    setState(() => _activeTab = tab);
+    final pid = _targetPeerId;
+    if (pid == 0) {
+      return;
+    }
+    if (tab == _ProfileTab.gifts) {
+      widget.store.loadStarGifts(peerId: pid);
+      return;
+    }
+    if (tab == _ProfileTab.groups) {
+      widget.store.loadCommonGroups(pid);
+      return;
+    }
+    final key = _tabKey(tab);
+    if (_requestedMedia.add(key) ||
+        widget.store.sharedMediaFor(pid, key).isEmpty) {
+      widget.store.loadSharedMedia(pid, key);
+    }
+  }
+
+  Future<void> _copyValue(
+    String value,
+    _CopyField field,
+    String toast,
+  ) async {
+    await Clipboard.setData(ClipboardData(text: value));
+    if (!mounted) {
+      return;
+    }
+    widget.store.showToast(toast);
+    _copyTimer?.cancel();
+    setState(() => _copiedField = field);
+    _copyTimer = Timer(const Duration(milliseconds: 1400), () {
+      if (mounted) {
+        setState(() => _copiedField = null);
+      }
+    });
+  }
+
+  void _openQr(String title, String username, int colorIndex) {
+    final pid = _targetPeerId;
+    final url =
+        username.isNotEmpty ? 'https://t.me/$username' : 'tg://user?id=$pid';
+    showProfileQrModal(
+      context,
+      widget.store,
+      title: title,
+      url: url,
+      subtitle: username.isNotEmpty ? '@$username' : null,
+      peerId: pid,
+      colorIndex: colorIndex,
+    );
+  }
+
+  void _openEditSelf() {
+    final navContext = Navigator.of(context).context;
+    Navigator.of(context).pop();
+    showExteraSettingsModal(
+      navContext,
+      widget.store,
+      initialPage: 'myAccount',
+    );
+  }
+
+  Future<void> _openAvatarPreview(
+    String title,
+    int colorIndex,
+    String initials,
+    Uint8List? avatarBytes,
+    double avatarCorners,
+    String fontFamily,
+  ) async {
+    await showDialog<void>(
+      context: context,
+      barrierColor: const Color(0xDC000000),
+      builder: (ctx) => GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => Navigator.of(ctx).pop(),
+        child: Material(
+          type: MaterialType.transparency,
+          child: Stack(
+            fit: StackFit.expand,
+            children: <Widget>[
+              Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(
+                        avatarCorners >= 28 ? 160 : avatarCorners * 2.5,
+                      ),
+                      child: SizedBox(
+                        width: 300,
+                        height: 300,
+                        child: avatarBytes != null
+                            ? Image.memory(
+                                avatarBytes,
+                                fit: BoxFit.cover,
+                                filterQuality: FilterQuality.high,
+                              )
+                            : PeerAvatar(
+                                size: 300,
+                                colorIndex: colorIndex,
+                                initials: initials,
+                                avatarCorners: avatarCorners,
+                              ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      title,
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 17,
+                        fontWeight: FontWeight.w500,
+                        fontFamily: fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Positioned(
+                top: 20,
+                right: 20,
+                child: _TopBarIconButton(
+                  icon: 'close',
+                  tooltip: 'Close',
+                  iconColor: Colors.white,
+                  hoverColor: Colors.white.withValues(alpha: 0.14),
+                  onTap: () => Navigator.of(ctx).pop(),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openGiftDetail(
+    StarGiftItem gift,
+    ExteraPalette p,
+    ExteraConfig config,
+    String fontFamily,
+  ) async {
+    final title =
+        gift.number > 0 ? '${gift.title} #${gift.number}' : gift.title;
+    final sender = gift.anonymous ? 'Anonymous' : gift.fromName;
+    final dateText = _formatDate(gift.date);
+    final animateGift =
+        widget.store.coreSettings.isAnimationEnabled(PowerSavingBits.stickersPanel);
+
+    await showDialog<void>(
+      context: context,
+      barrierColor: Colors.black54,
+      builder: (ctx) => ExteraDialogShell(
+        palette: p,
+        config: config,
+        title: title,
+        width: 360,
+        maxHeight: 460,
+        fontFamily: fontFamily,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 10, 18, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Container(
+                width: 112,
+                height: 112,
+                decoration: _giftDecoration(gift, p, radius: 22),
+                alignment: Alignment.center,
+                child: _GiftStickerPreview(
+                  store: widget.store,
+                  gift: gift,
+                  size: 82,
+                  animate: animateGift,
+                  palette: p,
+                ),
+              ),
+              const SizedBox(height: 14),
+              ExteraSectionCard(
+                palette: p,
+                margin: EdgeInsets.zero,
+                radius: config.sectionRadius,
+                children: <Widget>[
+                  ExteraSettingsRow(
+                    palette: p,
+                    fontFamily: fontFamily,
+                    title: 'From',
+                    trailingText: sender,
+                    minHeight: 44,
+                  ),
+                  if (dateText.isNotEmpty)
+                    ExteraSettingsRow(
+                      palette: p,
+                      fontFamily: fontFamily,
+                      title: 'Date',
+                      trailingText: dateText,
+                      minHeight: 44,
+                    ),
+                  if (gift.stars > 0)
+                    ExteraSettingsRow(
+                      palette: p,
+                      fontFamily: fontFamily,
+                      title: 'Value',
+                      trailingText: '${_formatCount(gift.stars)} Stars',
+                      minHeight: 44,
+                    ),
+                  if (gift.message.trim().isNotEmpty)
+                    ExteraSettingsRow(
+                      palette: p,
+                      fontFamily: fontFamily,
+                      title: 'Message',
+                      subtitle: gift.message.trim(),
+                      minHeight: 44,
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  static String _formatDate(int unixSec) {
+    if (unixSec <= 0) {
+      return '';
+    }
+    final dt = DateTime.fromMillisecondsSinceEpoch(unixSec * 1000);
+    const months = <String>[
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
+    final m = months[(dt.month - 1).clamp(0, 11)];
+    return '$m ${dt.day}, ${dt.year}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: widget.store,
+      builder: (context, _) {
+        final store = widget.store;
+        final p = store.palette;
+        final config = store.config;
+        final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+        final data = _resolveProfileData();
+        final pid = _targetPeerId;
+        final info = data.info;
+
+        if (!_commonGroupsLoaded &&
+            info != null &&
+            !info.isSelf &&
+            info.peerKind == 'user') {
+          _commonGroupsLoaded = true;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) {
+              store.loadCommonGroups(pid);
+            }
+          });
+        }
+
+        final gifts = store.starGiftsFor(pid);
+        final commonGroups = store.commonGroupsFor(pid);
+        final showQrButton = data.username.isNotEmpty || data.isSelf;
+        final showGiftsTab = gifts.isNotEmpty ||
+            (info?.giftsCount ?? 0) > 0 ||
+            data.peerKind == 'user' ||
+            data.peerKind == 'channel';
+        final showGroupsTab = (!data.isSelf && data.peerKind == 'user') ||
+            commonGroups.isNotEmpty ||
+            (info?.commonChatsCount ?? 0) > 0;
+
+        if (_activeTab == _ProfileTab.groups && !showGroupsTab) {
+          _activeTab = _ProfileTab.media;
+        }
+
+        final isGroupOrChannel =
+            data.peerKind == 'group' || data.peerKind == 'channel';
+        final showCallButtons = data.peerKind == 'user' && !data.isSelf;
+        final showLineDivider = config.dividerStyle == DividerStyle.line;
+        final cardRadius = config.sectionRadius;
+        final useBlur = config.headerBlurStyle != HeaderBlurStyle.solid;
+
+        final infoRows = <Widget>[];
+        if (data.phone.isNotEmpty) {
+          final strictMask = config.hidePhoneNumber || config.ayuStreamerMode;
+          final masked = strictMask && !_revealPhone;
+          final isCopied = _copiedField == _CopyField.phone;
+          infoRows.add(
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: fontFamily,
+              title: masked ? '••••••••••' : data.phone,
+              subtitle: masked ? 'Phone · Tap to reveal' : 'Phone',
+              onTap: () {
+                if (masked) {
+                  setState(() => _revealPhone = true);
+                } else {
+                  _copyValue(data.phone, _CopyField.phone, 'Phone copied');
+                }
+              },
+              trailing: isCopied
+                  ? _CopiedBadge(palette: p, fontFamily: fontFamily)
+                  : strictMask
+                      ? _IconActionBtn(
+                          tooltip: _revealPhone ? 'Hide phone' : 'Reveal phone',
+                          palette: p,
+                          icon: _revealPhone ? 'eye_off' : 'eye',
+                          onTap: () =>
+                              setState(() => _revealPhone = !_revealPhone),
+                        )
+                      : SolarIcon('copy', size: 15, color: p.iconSecondary),
+            ),
+          );
+        }
+
+        if (data.username.isNotEmpty) {
+          final formattedUsername = '@${data.username}';
+          final isCopied = _copiedField == _CopyField.username;
+          infoRows.add(
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: fontFamily,
+              title: formattedUsername,
+              titleColor: p.accent,
+              subtitle: 'Username',
+              onTap: () => _copyValue(
+                formattedUsername,
+                _CopyField.username,
+                'Username copied',
+              ),
+              trailing: isCopied
+                  ? _CopiedBadge(palette: p, fontFamily: fontFamily)
+                  : _IconActionBtn(
+                      tooltip: 'QR Code',
+                      palette: p,
+                      icon: 'qr',
+                      iconColor: p.accent,
+                      onTap: () =>
+                          _openQr(data.title, data.username, data.colorIndex),
+                    ),
+            ),
+          );
+        }
+
+        if (data.about.isNotEmpty) {
+          final isCopied = _copiedField == _CopyField.bio;
+          infoRows.add(
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: fontFamily,
+              title: data.about,
+              subtitle: data.peerKind == 'user' ? 'Bio' : 'About',
+              onTap: () => _copyValue(data.about, _CopyField.bio, 'Bio copied'),
+              trailing: isCopied
+                  ? _CopiedBadge(palette: p, fontFamily: fontFamily)
+                  : SolarIcon('copy', size: 15, color: p.iconSecondary),
+            ),
+          );
+        }
+
+        if (data.birthday.isNotEmpty) {
+          infoRows.add(
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: fontFamily,
+              title: data.birthday,
+              subtitle: 'Birthday',
+            ),
+          );
+        }
+
+        if (data.displayId.isNotEmpty) {
+          final maskId = config.ayuStreamerMode && !_revealId;
+          final isCopied = _copiedField == _CopyField.peerId;
+          final idLabel = data.peerKind == 'user' ? 'User ID' : 'Peer ID';
+          infoRows.add(
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: fontFamily,
+              title: maskId ? '••••••••' : data.displayId,
+              subtitle: maskId ? '$idLabel · Tap to reveal' : idLabel,
+              onTap: () {
+                if (maskId) {
+                  setState(() => _revealId = true);
+                } else {
+                  _copyValue(
+                    data.displayId,
+                    _CopyField.peerId,
+                    '$idLabel copied',
+                  );
+                }
+              },
+              trailing: isCopied
+                  ? _CopiedBadge(palette: p, fontFamily: fontFamily)
+                  : config.ayuStreamerMode
+                      ? _IconActionBtn(
+                          tooltip: _revealId ? 'Hide ID' : 'Reveal ID',
+                          palette: p,
+                          icon: _revealId ? 'eye_off' : 'eye',
+                          onTap: () => setState(() => _revealId = !_revealId),
+                        )
+                      : SolarIcon('copy', size: 15, color: p.iconSecondary),
+            ),
+          );
+        }
+
+        final tabs = <({_ProfileTab tab, String label})>[
+          (tab: _ProfileTab.media, label: 'Media'),
+          (tab: _ProfileTab.files, label: 'Files'),
+          (tab: _ProfileTab.links, label: 'Links'),
+          (tab: _ProfileTab.voice, label: 'Voice'),
+          if (showGiftsTab) (tab: _ProfileTab.gifts, label: 'Gifts'),
+          if (showGroupsTab) (tab: _ProfileTab.groups, label: 'Groups'),
+        ];
+
+        final actions = <({
+          String icon,
+          String label,
+          bool active,
+          VoidCallback onTap,
+        })>[
+          (
+            icon: 'chat_bubble',
+            label: 'Message',
+            active: false,
+            onTap: () {
+              Navigator.of(context).pop();
+              store.openChat(pid);
+            },
+          ),
+          (
+            icon: data.isMuted ? 'unmute' : 'mute',
+            label: data.isMuted ? 'Unmute' : 'Mute',
+            active: data.isMuted,
+            onTap: () => store.setPeerMuted(pid, !data.isMuted),
+          ),
+          if (showCallButtons) ...<({
+            String icon,
+            String label,
+            bool active,
+            VoidCallback onTap,
+          })>[
+            (
+              icon: 'calls',
+              label: 'Call',
+              active: false,
+              onTap: () {
+                Navigator.of(context).pop();
+                store.startCall(pid, video: false);
+              },
+            ),
+            (
+              icon: 'video',
+              label: 'Video',
+              active: false,
+              onTap: () {
+                Navigator.of(context).pop();
+                store.startCall(pid, video: true);
+              },
+            ),
+          ],
+          (
+            icon: 'share',
+            label: 'Share',
+            active: false,
+            onTap: () {
+              if (data.username.isNotEmpty || data.isSelf) {
+                _openQr(data.title, data.username, data.colorIndex);
+              } else {
+                _copyValue(
+                  'tg://user?id=$pid',
+                  _CopyField.peerId,
+                  'Profile link copied',
+                );
+              }
+            },
+          ),
+        ];
+
+        return Dialog(
+          backgroundColor: Colors.transparent,
+          insetPadding: const EdgeInsets.all(20),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420, maxHeight: 660),
+            child: GlassSurface(
+              palette: p,
+              surfaceStyle: config.glassSurfaceStyle,
+              outlineStyle: config.glassOutlineStyle,
+              baseColor: p.settingsCanvas,
+              borderRadius: BorderRadius.circular(24),
+              child: Stack(
+                children: <Widget>[
+                  ListView(
+                    controller: _scrollCtrl,
+                    padding: const EdgeInsets.fromLTRB(0, 56, 0, 18),
+                    children: <Widget>[
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(18, 6, 18, 10),
+                        child: Column(
+                          children: <Widget>[
+                            ValueListenableBuilder<int>(
+                              valueListenable: store.avatarNotifier(pid),
+                              builder: (context, _, __) {
+                                final bytes = store.avatarFor(
+                                  pid,
+                                  hasAvatar: data.hasAvatar,
+                                );
+                                return MouseRegion(
+                                  cursor: SystemMouseCursors.click,
+                                  child: GestureDetector(
+                                    onTap: () => _openAvatarPreview(
+                                      data.title,
+                                      data.colorIndex,
+                                      data.initials,
+                                      bytes,
+                                      config.avatarCorners,
+                                      fontFamily,
+                                    ),
+                                    child: PeerAvatar(
+                                      size: 84,
+                                      colorIndex: data.colorIndex,
+                                      initials: data.initials,
+                                      imageBytes: bytes,
+                                      avatarCorners: config.avatarCorners,
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                            const SizedBox(height: 12),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: <Widget>[
+                                Flexible(
+                                  child: Text(
+                                    data.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      color: p.textPrimary,
+                                      fontSize: 19.0,
+                                      fontWeight: FontWeight.w500,
+                                      height: 1.2,
+                                      fontFamily: fontFamily,
+                                      fontFamilyFallback:
+                                          ExteraTypography.fallbackChain,
+                                    ),
+                                  ),
+                                ),
+                                if (data.isVerified) ...<Widget>[
+                                  const SizedBox(width: 5),
+                                  SolarIcon(
+                                    'verified',
+                                    size: 17,
+                                    color: p.accent,
+                                  ),
+                                ],
+                                if (data.isPremium) ...<Widget>[
+                                  const SizedBox(width: 5),
+                                  const SolarIcon(
+                                    'premium',
+                                    size: 17,
+                                    color: Color(0xFF8B5CF6),
+                                  ),
+                                ],
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            if (isGroupOrChannel)
+                              Text(
+                                data.membersCount > 0
+                                    ? '${_formatCount(data.membersCount)} ${data.peerKind == 'channel' ? 'subscribers' : 'members'}'
+                                    : (data.subtitle.isNotEmpty
+                                        ? data.subtitle
+                                        : (data.peerKind == 'channel'
+                                            ? 'Channel'
+                                            : 'Group')),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: p.textSecondary,
+                                  fontSize: 13.0,
+                                  fontFamily: fontFamily,
+                                  fontFamilyFallback:
+                                      ExteraTypography.fallbackChain,
+                                ),
+                              )
+                            else
+                              ValueListenableBuilder<
+                                  ({bool isOnline, String onlineText})>(
+                                valueListenable: store.onlineNotifier(pid),
+                                builder: (context, _, __) {
+                                  final isOnline = store.isPeerOnline(
+                                    pid,
+                                    fallback: info?.isOnline ?? false,
+                                  );
+                                  final status = store.onlineTextFor(
+                                    pid,
+                                    fallback: data.subtitle,
+                                  );
+                                  if (status.isEmpty) {
+                                    return const SizedBox.shrink();
+                                  }
+                                  final onlineVisual =
+                                      isOnline || status == 'online';
+                                  return Text(
+                                    status,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: onlineVisual
+                                          ? p.onlineDot
+                                          : p.textSecondary,
+                                      fontSize: 13.0,
+                                      fontWeight: onlineVisual
+                                          ? FontWeight.w500
+                                          : FontWeight.w400,
+                                      fontFamily: fontFamily,
+                                      fontFamilyFallback:
+                                          ExteraTypography.fallbackChain,
+                                    ),
+                                  );
+                                },
+                              ),
+                            const SizedBox(height: 16),
+                            Row(
+                              children: <Widget>[
+                                for (var i = 0;
+                                    i < actions.length;
+                                    i++) ...<Widget>[
+                                  if (i > 0) const SizedBox(width: 7),
+                                  Expanded(
+                                    child: _ProfileActionPill(
+                                      palette: p,
+                                      transitionMode: config.transitionMode,
+                                      icon: actions[i].icon,
+                                      label: actions[i].label,
+                                      active: actions[i].active,
+                                      fontFamily: fontFamily,
+                                      onTap: actions[i].onTap,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (infoRows.isNotEmpty)
+                        ExteraSectionCard(
+                          palette: p,
+                          margin: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 6,
+                          ),
+                          radius: cardRadius,
+                          showDividers: showLineDivider,
+                          dividerIndent: 16.0,
+                          children: infoRows,
+                        ),
+                      ExteraSectionCard(
+                        palette: p,
+                        margin: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 6,
+                        ),
+                        radius: cardRadius,
+                        showDividers: false,
+                        children: <Widget>[
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(10, 10, 10, 8),
+                            child: SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: Row(
+                                children: <Widget>[
+                                  for (final item in tabs) ...<Widget>[
+                                    _TabPill(
+                                      label: item.label,
+                                      selected: _activeTab == item.tab,
+                                      palette: p,
+                                      fontFamily: fontFamily,
+                                      onTap: () => _selectTab(item.tab),
+                                    ),
+                                    const SizedBox(width: 6),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ),
+                          _buildTabBody(
+                            context,
+                            store,
+                            pid,
+                            p,
+                            config,
+                            fontFamily,
+                            gifts,
+                            commonGroups,
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    height: 54,
+                    child: ClipRect(
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: <Widget>[
+                          if (useBlur)
+                            BackdropFilter(
+                              filter: ui.ImageFilter.blur(
+                                sigmaX: 16,
+                                sigmaY: 16,
+                                tileMode: TileMode.clamp,
+                              ),
+                              child: const SizedBox.expand(),
+                            ),
+                          DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: <Color>[
+                                  p.settingsCanvas.withValues(alpha: 0.92),
+                                  p.settingsCanvas.withValues(alpha: 0.72),
+                                ],
+                              ),
+                              border: Border(
+                                bottom: BorderSide(
+                                  color: _scrolled
+                                      ? p.divider.withValues(alpha: 0.35)
+                                      : Colors.transparent,
+                                  width: 0.75,
+                                ),
+                              ),
+                            ),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                            child: Row(
+                              children: <Widget>[
+                                Expanded(
+                                  child: AnimatedOpacity(
+                                    opacity: _scrolled ? 1.0 : 0.0,
+                                    duration: const Duration(milliseconds: 160),
+                                    child: Text(
+                                      data.title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: p.textPrimary,
+                                        fontSize: 16.0,
+                                        fontWeight: FontWeight.w500,
+                                        fontFamily: fontFamily,
+                                        fontFamilyFallback:
+                                            ExteraTypography.fallbackChain,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                if (showQrButton) ...<Widget>[
+                                  _TopBarIconButton(
+                                    icon: 'qr',
+                                    tooltip: 'QR Code',
+                                    iconColor: p.iconPrimary,
+                                    hoverColor: p.hoverRow,
+                                    onTap: () => _openQr(
+                                      data.title,
+                                      data.username,
+                                      data.colorIndex,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                ],
+                                if (data.isSelf) ...<Widget>[
+                                  _TopBarIconButton(
+                                    icon: 'edit',
+                                    tooltip: 'Edit Profile',
+                                    iconColor: p.iconPrimary,
+                                    hoverColor: p.hoverRow,
+                                    onTap: _openEditSelf,
+                                  ),
+                                  const SizedBox(width: 4),
+                                ],
+                                _TopBarIconButton(
+                                  icon: 'close',
+                                  tooltip: 'Close',
+                                  iconColor: p.iconPrimary,
+                                  hoverColor: p.hoverRow,
+                                  onTap: () => Navigator.of(context).pop(),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildTabBody(
+    BuildContext context,
+    ChatStore store,
+    int peerId,
+    ExteraPalette p,
+    ExteraConfig config,
+    String fontFamily,
+    List<StarGiftItem> gifts,
+    List<CommonGroupItem> commonGroups,
+  ) {
+    switch (_activeTab) {
+      case _ProfileTab.media:
+        final items = store.sharedMediaFor(peerId, 'photos');
+        if (items.isEmpty) {
+          return _EmptyTabState(
+            icon: 'photo',
+            title: 'No Shared Media',
+            subtitle: 'Photos and videos from this chat will appear here.',
+            palette: p,
+            fontFamily: fontFamily,
+          );
+        }
+        return GridView.builder(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(10, 4, 10, 12),
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 3,
+            crossAxisSpacing: 4,
+            mainAxisSpacing: 4,
+          ),
+          itemCount: items.length,
+          itemBuilder: (context, index) {
+            final msg = items[index];
+            final isVideo =
+                msg.mediaType == 'video' || msg.mediaType == 'round';
+            return _MediaThumbTile(
+              store: store,
+              palette: p,
+              message: msg,
+              isVideo: isVideo,
+              fontFamily: fontFamily,
+              onTap: () => showMediaViewerDialog(
+                context,
+                store,
+                initialMessage: msg,
+                galleryMessages: items,
+              ),
+            );
+          },
+        );
+      case _ProfileTab.files:
+        final items = store.sharedMediaFor(peerId, 'files');
+        if (items.isEmpty) {
+          return _EmptyTabState(
+            icon: 'file',
+            title: 'No Shared Files',
+            subtitle: 'Documents shared in this chat will appear here.',
+            palette: p,
+            fontFamily: fontFamily,
+          );
+        }
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            for (final msg in items)
+              _FileListRow(
+                palette: p,
+                message: msg,
+                newLoadingStyle: config.newLoadingStyle,
+                fontFamily: fontFamily,
+                onTap: () {
+                  if (msg.localFilePath.isNotEmpty) {
+                    store.saveMediaToDownloads(msg);
+                  } else if (!msg.isDownloading) {
+                    store.downloadMedia(msg);
+                  }
+                },
+              ),
+            const SizedBox(height: 6),
+          ],
+        );
+      case _ProfileTab.links:
+        final items = store.sharedMediaFor(peerId, 'links');
+        if (items.isEmpty) {
+          return _EmptyTabState(
+            icon: 'link',
+            title: 'No Shared Links',
+            subtitle: 'Links shared in this chat will appear here.',
+            palette: p,
+            fontFamily: fontFamily,
+          );
+        }
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            for (final msg in items)
+              _LinkListRow(
+                palette: p,
+                message: msg,
+                fontFamily: fontFamily,
+                onOpenUrl: (url) {
+                  if (url.isNotEmpty) {
+                    unawaited(
+                      openExternalUrl(url).then((ok) {
+                        if (!ok) {
+                          Clipboard.setData(ClipboardData(text: url));
+                          store.showToast('Link copied');
+                        }
+                      }),
+                    );
+                  }
+                },
+              ),
+            const SizedBox(height: 6),
+          ],
+        );
+      case _ProfileTab.voice:
+        final items = store.sharedMediaFor(peerId, 'voice');
+        if (items.isEmpty) {
+          return _EmptyTabState(
+            icon: 'voice',
+            title: 'No Voice Messages',
+            subtitle: 'Voice messages from this chat will appear here.',
+            palette: p,
+            fontFamily: fontFamily,
+          );
+        }
+        return ValueListenableBuilder<VoicePlaybackState?>(
+          valueListenable: store.voicePlaybackNotifier,
+          builder: (context, vp, _) => Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              for (final msg in items)
+                _VoiceListRow(
+                  palette: p,
+                  message: msg,
+                  voicePlayback: vp,
+                  fontFamily: fontFamily,
+                  onTap: () => store.toggleVoicePlayPause(msg),
+                ),
+              const SizedBox(height: 6),
+            ],
+          ),
+        );
+      case _ProfileTab.gifts:
+        final visibleGifts = gifts
+            .where((g) => !g.hidden && !g.refunded && !g.converted)
+            .toList(growable: false);
+        final list = visibleGifts.isNotEmpty ? visibleGifts : gifts;
+        if (list.isEmpty) {
+          return _EmptyTabState(
+            icon: 'gift',
+            title: 'No Star Gifts',
+            subtitle: 'Gifts displayed on this profile will appear here.',
+            palette: p,
+            fontFamily: fontFamily,
+          );
+        }
+        final animateGifts = store.coreSettings
+            .isAnimationEnabled(PowerSavingBits.stickersPanel);
+        return GridView.builder(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(10, 4, 10, 12),
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 3,
+            crossAxisSpacing: 8,
+            mainAxisSpacing: 8,
+            childAspectRatio: 0.92,
+          ),
+          itemCount: list.length,
+          itemBuilder: (context, index) {
+            final gift = list[index];
+            return _GiftGridTile(
+              store: store,
+              palette: p,
+              gift: gift,
+              animate: animateGifts,
+              fontFamily: fontFamily,
+              onTap: () => _openGiftDetail(gift, p, config, fontFamily),
+            );
+          },
+        );
+      case _ProfileTab.groups:
+        if (commonGroups.isEmpty) {
+          return _EmptyTabState(
+            icon: 'group',
+            title: 'No Groups in Common',
+            subtitle: 'Groups you share with this user will appear here.',
+            palette: p,
+            fontFamily: fontFamily,
+          );
+        }
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            for (final group in commonGroups)
+              _CommonGroupRow(
+                store: store,
+                palette: p,
+                group: group,
+                avatarCorners: config.avatarCorners,
+                fontFamily: fontFamily,
+                onTap: () {
+                  Navigator.of(context).pop();
+                  store.openChat(group.peerId);
+                },
+              ),
+            const SizedBox(height: 6),
+          ],
+        );
+    }
+  }
+}
+
+Color _resolveGiftColor(int raw) {
+  if ((raw & 0xFF000000) == 0) {
+    return Color(0xFF000000 | raw);
+  }
+  return Color(raw);
+}
+
+BoxDecoration _giftDecoration(
+  StarGiftItem gift,
+  ExteraPalette p, {
+  double radius = 14.0,
+}) {
+  if (gift.isUnique && (gift.backdropCenter != 0 || gift.backdropEdge != 0)) {
+    final center = _resolveGiftColor(
+      gift.backdropCenter != 0 ? gift.backdropCenter : gift.backdropEdge,
+    );
+    final edge = _resolveGiftColor(
+      gift.backdropEdge != 0 ? gift.backdropEdge : gift.backdropCenter,
+    );
+    return BoxDecoration(
+      borderRadius: BorderRadius.circular(radius),
+      gradient: RadialGradient(
+        center: Alignment.center,
+        radius: 0.9,
+        colors: <Color>[center, edge],
+      ),
+    );
+  }
+  return BoxDecoration(
+    borderRadius: BorderRadius.circular(radius),
+    color: p.isDark
+        ? Color.lerp(p.settingsCard, Colors.white, 0.06)
+        : Color.lerp(p.settingsCard, p.accent, 0.05),
+  );
+}
+
+class _GiftStickerPreview extends StatelessWidget {
+  const _GiftStickerPreview({
+    required this.store,
+    required this.gift,
+    required this.size,
+    required this.animate,
+    required this.palette,
+  });
+
+  final ChatStore store;
+  final StarGiftItem gift;
+  final double size;
+  final bool animate;
+  final ExteraPalette palette;
+
+  @override
+  Widget build(BuildContext context) {
+    if (gift.docId <= 0) {
+      return SolarIcon(
+        'gift',
+        size: size * 0.48,
+        color: gift.isUnique ? Colors.white : const Color(0xFFF5A623),
+      );
+    }
+    return ValueListenableBuilder<int>(
+      valueListenable: store.docThumbByIdNotifier(gift.docId),
+      builder: (context, _, __) {
+        final thumb = store.docThumbById(gift.docId);
+        final fallback = thumb != null
+            ? Image.memory(
+                thumb,
+                width: size,
+                height: size,
+                cacheWidth: (size * 2).round(),
+                cacheHeight: (size * 2).round(),
+                fit: BoxFit.contain,
+                gaplessPlayback: true,
+              )
+            : SolarIcon(
+                'gift',
+                size: size * 0.46,
+                color: gift.isUnique ? Colors.white : const Color(0xFFF5A623),
+              );
+        if (!animate) {
+          return fallback;
+        }
+        return AnimatedMediaFrame(
+          store: store,
+          streamKey: 'gift:${gift.docId}',
+          docId: gift.docId,
+          targetSize: (size * 2).round(),
+          width: size,
+          height: size,
+          fit: BoxFit.contain,
+          fallbackBytes: thumb,
+          placeholder: fallback,
+        );
+      },
+    );
+  }
+}
+
+class _GiftGridTile extends StatefulWidget {
+  const _GiftGridTile({
+    required this.store,
+    required this.palette,
+    required this.gift,
+    required this.animate,
+    required this.fontFamily,
+    required this.onTap,
+  });
+
+  final ChatStore store;
+  final ExteraPalette palette;
+  final StarGiftItem gift;
+  final bool animate;
+  final String fontFamily;
+  final VoidCallback onTap;
+
+  @override
+  State<_GiftGridTile> createState() => _GiftGridTileState();
+}
+
+class _GiftGridTileState extends State<_GiftGridTile> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final gift = widget.gift;
+    final badgeText = gift.isUnique && gift.number > 0
+        ? '#${gift.number}'
+        : (gift.stars > 0 ? '${gift.stars}' : '');
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: AnimatedScale(
+          scale: _hovered ? 1.02 : 1.0,
+          duration: const Duration(milliseconds: 120),
+          child: Container(
+            decoration: _giftDecoration(gift, p, radius: 14),
+            clipBehavior: Clip.antiAlias,
+            child: Stack(
+              children: <Widget>[
+                Center(
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 14),
+                    child: _GiftStickerPreview(
+                      store: widget.store,
+                      gift: gift,
+                      size: 62,
+                      animate: widget.animate,
+                      palette: p,
+                    ),
+                  ),
+                ),
+                if (badgeText.isNotEmpty)
+                  Positioned(
+                    right: 6,
+                    top: 6,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: gift.isUnique
+                            ? Colors.black.withValues(alpha: 0.34)
+                            : p.accentSoft,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        badgeText,
+                        style: TextStyle(
+                          color: gift.isUnique ? Colors.white : p.accent,
+                          fontSize: 10.0,
+                          fontWeight: FontWeight.w600,
+                          fontFamily: widget.fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                    ),
+                  ),
+                Positioned(
+                  left: 6,
+                  right: 6,
+                  bottom: 6,
+                  child: Text(
+                    gift.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: gift.isUnique ? Colors.white : p.textPrimary,
+                      fontSize: 11.0,
+                      fontWeight: FontWeight.w500,
+                      fontFamily: widget.fontFamily,
+                      fontFamilyFallback: ExteraTypography.fallbackChain,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CommonGroupRow extends StatefulWidget {
+  const _CommonGroupRow({
+    required this.store,
+    required this.palette,
+    required this.group,
+    required this.avatarCorners,
+    required this.fontFamily,
+    required this.onTap,
+  });
+
+  final ChatStore store;
+  final ExteraPalette palette;
+  final CommonGroupItem group;
+  final double avatarCorners;
+  final String fontFamily;
+  final VoidCallback onTap;
+
+  @override
+  State<_CommonGroupRow> createState() => _CommonGroupRowState();
+}
+
+class _CommonGroupRowState extends State<_CommonGroupRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final g = widget.group;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 110),
+          color: _hovered ? p.hoverRow : Colors.transparent,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            children: <Widget>[
+              PeerAvatar(
+                size: 40,
+                colorIndex: g.colorIndex,
+                initials: g.initials,
+                store: widget.store,
+                peerId: g.peerId,
+                hasAvatar: g.hasAvatar,
+                avatarCorners: widget.avatarCorners,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      g.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: p.textPrimary,
+                        fontSize: 13.8,
+                        fontWeight: FontWeight.w500,
+                        fontFamily: widget.fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                    if (g.membersCount > 0) ...<Widget>[
+                      const SizedBox(height: 1),
+                      Text(
+                        '${_PeerProfileModalState._formatCount(g.membersCount)} members',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: p.textSecondary,
+                          fontSize: 12.0,
+                          fontFamily: widget.fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              SolarIcon('chevron_right', size: 16, color: p.iconSecondary),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ProfileActionPill extends StatefulWidget {
+  const _ProfileActionPill({
+    required this.palette,
+    required this.transitionMode,
+    required this.icon,
+    required this.label,
+    required this.active,
+    required this.fontFamily,
+    required this.onTap,
+  });
+
+  final ExteraPalette palette;
+  final TransitionMode transitionMode;
+  final String icon;
+  final String label;
+  final bool active;
+  final String fontFamily;
+  final VoidCallback onTap;
+
+  @override
+  State<_ProfileActionPill> createState() => _ProfileActionPillState();
+}
+
+class _ProfileActionPillState extends State<_ProfileActionPill> {
+  bool _hovered = false;
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final curve = Material3Tokens.curveFor(widget.transitionMode);
+    final duration = Material3Tokens.durationFor(
+      widget.transitionMode,
+      springMs: 180,
+      standardMs: 120,
+    );
+    final bg = widget.active
+        ? p.accentSoft
+        : (_hovered
+            ? Color.lerp(p.settingsCard, p.accent, p.isDark ? 0.14 : 0.08)!
+            : p.settingsCard);
+    final fg = widget.active ? p.accent : p.iconPrimary;
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: (_) => setState(() => _pressed = true),
+        onTapUp: (_) => setState(() => _pressed = false),
+        onTapCancel: () => setState(() => _pressed = false),
+        onTap: widget.onTap,
+        child: AnimatedScale(
+          scale: _pressed ? 0.94 : 1.0,
+          duration: duration,
+          curve: curve,
+          child: AnimatedContainer(
+            duration: duration,
+            curve: curve,
+            height: 54,
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: <Widget>[
+                SolarIcon(widget.icon, size: 18, color: fg),
+                const SizedBox(height: 4),
+                Text(
+                  widget.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: widget.active ? p.accent : p.textPrimary,
+                    fontSize: 10.8,
+                    fontWeight: FontWeight.w500,
+                    fontFamily: widget.fontFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TabPill extends StatefulWidget {
+  const _TabPill({
+    required this.label,
+    required this.selected,
+    required this.palette,
+    required this.fontFamily,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final ExteraPalette palette;
+  final String fontFamily;
+  final VoidCallback onTap;
+
+  @override
+  State<_TabPill> createState() => _TabPillState();
+}
+
+class _TabPillState extends State<_TabPill> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          decoration: BoxDecoration(
+            color: widget.selected
+                ? p.accentSoft
+                : (_hovered ? p.hoverRow : Colors.transparent),
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Text(
+            widget.label,
+            style: TextStyle(
+              color: widget.selected ? p.accent : p.textSecondary,
+              fontSize: 12.5,
+              fontWeight: widget.selected ? FontWeight.w600 : FontWeight.w500,
+              fontFamily: widget.fontFamily,
+              fontFamilyFallback: ExteraTypography.fallbackChain,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TopBarIconButton extends StatefulWidget {
+  const _TopBarIconButton({
+    required this.icon,
+    required this.tooltip,
+    required this.iconColor,
+    required this.hoverColor,
+    required this.onTap,
+  });
+
+  final String icon;
+  final String tooltip;
+  final Color iconColor;
+  final Color hoverColor;
+  final VoidCallback onTap;
+
+  @override
+  State<_TopBarIconButton> createState() => _TopBarIconButtonState();
+}
+
+class _TopBarIconButtonState extends State<_TopBarIconButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: Tooltip(
+          message: widget.tooltip,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 110),
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(
+              color: _hovered ? widget.hoverColor : Colors.transparent,
+              shape: BoxShape.circle,
+            ),
+            alignment: Alignment.center,
+            child: SolarIcon(widget.icon, size: 18, color: widget.iconColor),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _IconActionBtn extends StatelessWidget {
+  const _IconActionBtn({
+    required this.tooltip,
+    required this.palette,
+    required this.icon,
+    required this.onTap,
+    this.iconColor,
+  });
+
+  final String tooltip;
+  final ExteraPalette palette;
+  final String icon;
+  final VoidCallback onTap;
+  final Color? iconColor;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(4),
+            child: SolarIcon(
+              icon,
+              size: 16,
+              color: iconColor ?? palette.iconSecondary,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CopiedBadge extends StatelessWidget {
+  const _CopiedBadge({
+    required this.palette,
+    required this.fontFamily,
+  });
+
+  final ExteraPalette palette;
+  final String fontFamily;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: palette.accentSoft,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          SolarIcon('check', size: 13, color: palette.accent),
+          const SizedBox(width: 4),
+          Text(
+            'Copied',
+            style: TextStyle(
+              color: palette.accent,
+              fontSize: 11.2,
+              fontWeight: FontWeight.w600,
+              fontFamily: fontFamily,
+              fontFamilyFallback: ExteraTypography.fallbackChain,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _EmptyTabState extends StatelessWidget {
+  const _EmptyTabState({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.palette,
+    required this.fontFamily,
+  });
+
+  final String icon;
+  final String title;
+  final String subtitle;
+  final ExteraPalette palette;
+  final String fontFamily;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 18, 16, 22),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              color: p.accentSoft,
+              borderRadius: BorderRadius.circular(13),
+            ),
+            alignment: Alignment.center,
+            child: SolarIcon(icon, size: 20, color: p.accent),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            title,
+            style: TextStyle(
+              color: p.textPrimary,
+              fontSize: 13.5,
+              fontWeight: FontWeight.w600,
+              fontFamily: fontFamily,
+              fontFamilyFallback: ExteraTypography.fallbackChain,
+            ),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            subtitle,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: p.textSecondary,
+              fontSize: 12.0,
+              fontFamily: fontFamily,
+              fontFamilyFallback: ExteraTypography.fallbackChain,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MediaThumbTile extends StatelessWidget {
+  const _MediaThumbTile({
+    required this.store,
+    required this.palette,
+    required this.message,
+    required this.isVideo,
+    required this.fontFamily,
+    required this.onTap,
+  });
+
+  final ChatStore store;
+  final ExteraPalette palette;
+  final ChatMessage message;
+  final bool isVideo;
+  final String fontFamily;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final m = message;
+    final p = palette;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: onTap,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(8),
+          child: Stack(
+            fit: StackFit.expand,
+            children: <Widget>[
+              ValueListenableBuilder<int>(
+                valueListenable: store.photoNotifier(m.peerId, m.msgId),
+                builder: (context, _, __) {
+                  return ValueListenableBuilder<int>(
+                    valueListenable: store.docThumbNotifier(m.peerId, m.msgId),
+                    builder: (context, _, __) {
+                      final bytes = store.photoFor(m.peerId, m.msgId) ??
+                          store.docThumbFor(m.peerId, m.msgId);
+                      if (bytes != null) {
+                        return Image.memory(
+                          bytes,
+                          cacheWidth: 192,
+                          fit: BoxFit.cover,
+                          filterQuality: FilterQuality.medium,
+                          gaplessPlayback: true,
+                        );
+                      }
+                      return ColoredBox(
+                        color: p.hoverRow,
+                        child: Center(
+                          child: SolarIcon(
+                            isVideo ? 'video' : 'photo',
+                            size: 22,
+                            color: p.iconSecondary,
+                          ),
+                        ),
+                      );
+                    },
+                  );
+                },
+              ),
+              if (isVideo)
+                Positioned(
+                  left: 5,
+                  bottom: 5,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 5,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0x99000000),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        const SolarIcon('play', size: 13, color: Colors.white),
+                        if (m.durationMs > 0) ...<Widget>[
+                          const SizedBox(width: 3),
+                          Text(
+                            _formatDuration(m.durationMs),
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w600,
+                              fontFamily: fontFamily,
+                              fontFamilyFallback: ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FileListRow extends StatefulWidget {
+  const _FileListRow({
+    required this.palette,
+    required this.message,
+    required this.newLoadingStyle,
+    required this.fontFamily,
+    required this.onTap,
+  });
+
+  final ExteraPalette palette;
+  final ChatMessage message;
+  final bool newLoadingStyle;
+  final String fontFamily;
+  final VoidCallback onTap;
+
+  @override
+  State<_FileListRow> createState() => _FileListRowState();
+}
+
+class _FileListRowState extends State<_FileListRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final m = widget.message;
+    final name = m.fileName.isNotEmpty
+        ? m.fileName
+        : (m.mediaLabel.isNotEmpty ? m.mediaLabel : 'File');
+    final sizeText = _formatFileSize(m.fileSize);
+    final subtitle = m.isDownloading
+        ? (sizeText.isNotEmpty
+            ? '$sizeText · ${(m.downloadProgress * 100).round()}%'
+            : '${(m.downloadProgress * 100).round()}%')
+        : (sizeText.isNotEmpty
+            ? sizeText
+            : (m.mimeType.isNotEmpty ? m.mimeType : 'Document'));
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 110),
+          color: _hovered ? p.hoverRow : Colors.transparent,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            children: <Widget>[
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: p.accentSoft,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                alignment: Alignment.center,
+                child: SolarIcon('file', size: 18, color: p.accent),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: p.textPrimary,
+                        fontSize: 13.0,
+                        fontWeight: FontWeight.w500,
+                        fontFamily: widget.fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: p.textSecondary,
+                        fontSize: 11.5,
+                        fontFamily: widget.fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              if (m.isDownloading)
+                ExteraM3Loader(
+                  color: p.accent,
+                  size: 18,
+                  enabled: widget.newLoadingStyle,
+                )
+              else
+                SolarIcon(
+                  m.localFilePath.isNotEmpty ? 'save' : 'download',
+                  size: 16,
+                  color: _hovered ? p.accent : p.iconSecondary,
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LinkListRow extends StatefulWidget {
+  const _LinkListRow({
+    required this.palette,
+    required this.message,
+    required this.fontFamily,
+    required this.onOpenUrl,
+  });
+
+  final ExteraPalette palette;
+  final ChatMessage message;
+  final String fontFamily;
+  final ValueChanged<String> onOpenUrl;
+
+  @override
+  State<_LinkListRow> createState() => _LinkListRowState();
+}
+
+class _LinkListRowState extends State<_LinkListRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final m = widget.message;
+    var url = m.webpageUrl.trim();
+    if (url.isEmpty) {
+      for (final e in m.entities) {
+        if (e.type == 'url' || e.type == 'text_url' || e.type == 'custom_url') {
+          if (e.data.isNotEmpty) {
+            url = e.data.trim();
+            break;
+          }
+          if (e.offset >= 0 && e.offset + e.length <= m.text.length) {
+            url = m.text.substring(e.offset, e.offset + e.length).trim();
+            break;
+          }
+        }
+      }
+    }
+    if (url.isEmpty) {
+      url = m.text.trim();
+    }
+    final title = m.webpageTitle.trim().isNotEmpty
+        ? m.webpageTitle.trim()
+        : (m.webpageSite.trim().isNotEmpty
+            ? m.webpageSite.trim()
+            : (url.isNotEmpty ? url : 'Link'));
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => widget.onOpenUrl(url),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 110),
+          color: _hovered ? p.hoverRow : Colors.transparent,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            children: <Widget>[
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: p.accentSoft,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                alignment: Alignment.center,
+                child: SolarIcon('link', size: 18, color: p.accent),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: p.textPrimary,
+                        fontSize: 13.0,
+                        fontWeight: FontWeight.w500,
+                        fontFamily: widget.fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                    if (url.isNotEmpty && url != title) ...<Widget>[
+                      const SizedBox(height: 1),
+                      Text(
+                        url,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: p.accent,
+                          fontSize: 11.5,
+                          fontFamily: widget.fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              SolarIcon(
+                'external',
+                size: 14,
+                color: _hovered ? p.accent : p.iconSecondary,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _VoiceListRow extends StatefulWidget {
+  const _VoiceListRow({
+    required this.palette,
+    required this.message,
+    required this.voicePlayback,
+    required this.fontFamily,
+    required this.onTap,
+  });
+
+  final ExteraPalette palette;
+  final ChatMessage message;
+  final VoicePlaybackState? voicePlayback;
+  final String fontFamily;
+  final VoidCallback onTap;
+
+  @override
+  State<_VoiceListRow> createState() => _VoiceListRowState();
+}
+
+class _VoiceListRowState extends State<_VoiceListRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final m = widget.message;
+    final vp = widget.voicePlayback;
+    final isCurrent = vp != null &&
+        !vp.stopped &&
+        vp.peerId == m.peerId &&
+        vp.msgId == m.msgId;
+    final isPlaying = isCurrent && vp.playing && !vp.paused;
+
+    final sender = m.fromName.isNotEmpty
+        ? m.fromName
+        : (m.isOut ? 'You' : 'Voice message');
+    final totalMs =
+        (isCurrent && vp.durationMs > 0) ? vp.durationMs : m.durationMs;
+    final durationLabel = isCurrent
+        ? '${_formatDuration(vp.positionMs)} / ${_formatDuration(totalMs)}'
+        : _formatDuration(totalMs);
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 110),
+          color: _hovered ? p.hoverRow : Colors.transparent,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            children: <Widget>[
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: isPlaying ? p.accent : p.accentSoft,
+                  shape: BoxShape.circle,
+                ),
+                alignment: Alignment.center,
+                child: SolarIcon(
+                  isPlaying ? 'pause' : 'play',
+                  size: 16,
+                  color: isPlaying ? Colors.white : p.accent,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      sender,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: p.textPrimary,
+                        fontSize: 13.0,
+                        fontWeight: FontWeight.w500,
+                        fontFamily: widget.fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      durationLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: isCurrent ? p.accent : p.textSecondary,
+                        fontSize: 11.5,
+                        fontWeight:
+                            isCurrent ? FontWeight.w600 : FontWeight.w400,
+                        fontFamily: widget.fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+String _formatDuration(int durationMs) {
+  final totalSec = (durationMs / 1000).floor();
+  final mins = totalSec ~/ 60;
+  final secs = totalSec % 60;
+  return '$mins:${secs.toString().padLeft(2, '0')}';
+}
+
+String _formatFileSize(int bytes) {
+  if (bytes <= 0) {
+    return '';
+  }
+  if (bytes < 1024) {
+    return '$bytes B';
+  }
+  if (bytes < 1024 * 1024) {
+    return '${(bytes / 1024).toStringAsFixed(1)} KB';
+  }
+  if (bytes < 1024 * 1024 * 1024) {
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+  return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+}

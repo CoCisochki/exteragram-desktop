@@ -8,6 +8,30 @@ extension ChatStoreEcosystem on ChatStore {
     bridge.loadStarGifts(target);
   }
 
+  void loadProfileInfo(int peerId) {
+    final target = peerId != 0 ? peerId : _session.selfId;
+    if (target != 0) {
+      bridge.loadPeerInfo(target);
+    }
+  }
+
+  void loadCommonGroups(int peerId) {
+    if (peerId != 0) {
+      bridge.loadCommonGroups(peerId);
+    }
+  }
+
+  void encodeQr(String text) {
+    if (text.isEmpty) {
+      return;
+    }
+    final cached = _qrCache[text];
+    if (cached != null && cached.size > 0 && cached.bits.isNotEmpty) {
+      return;
+    }
+    bridge.encodeQr(text);
+  }
+
   void loadBoosts(int peerId) {
     if (peerId != 0) {
       bridge.loadBoosts(peerId);

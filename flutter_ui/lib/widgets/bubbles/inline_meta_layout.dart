@@ -18,6 +18,7 @@ class BubbleTextWithMeta extends MultiChildRenderObjectWidget {
     this.metaGap = 8.0,
     this.metaBottomSpacing = 3.0,
     this.lastLineIntrinsicWidth,
+    this.maxTextWidth,
   }) : super(children: <Widget>[text, meta]);
 
   final double metaGap;
@@ -27,12 +28,17 @@ class BubbleTextWithMeta extends MultiChildRenderObjectWidget {
   /// final line so `IntrinsicWidth` does not widen the bubble unnecessarily.
   final double? lastLineIntrinsicWidth;
 
+  /// Upper width constraint used by `computeMaxIntrinsicWidth` so wrapped
+  /// multi-line text does not stretch `IntrinsicWidth` to the full max width.
+  final double? maxTextWidth;
+
   @override
   RenderBubbleTextWithMeta createRenderObject(BuildContext context) {
     return RenderBubbleTextWithMeta(
       metaGap: metaGap,
       metaBottomSpacing: metaBottomSpacing,
       lastLineIntrinsicWidth: lastLineIntrinsicWidth,
+      maxTextWidth: maxTextWidth,
     );
   }
 
@@ -44,7 +50,8 @@ class BubbleTextWithMeta extends MultiChildRenderObjectWidget {
     renderObject
       ..metaGap = metaGap
       ..metaBottomSpacing = metaBottomSpacing
-      ..lastLineIntrinsicWidth = lastLineIntrinsicWidth;
+      ..lastLineIntrinsicWidth = lastLineIntrinsicWidth
+      ..maxTextWidth = maxTextWidth;
   }
 }
 
@@ -58,9 +65,11 @@ class RenderBubbleTextWithMeta extends RenderBox
     required double metaGap,
     required double metaBottomSpacing,
     double? lastLineIntrinsicWidth,
+    double? maxTextWidth,
   })  : _metaGap = metaGap,
         _metaBottomSpacing = metaBottomSpacing,
-        _lastLineIntrinsicWidth = lastLineIntrinsicWidth;
+        _lastLineIntrinsicWidth = lastLineIntrinsicWidth,
+        _maxTextWidth = maxTextWidth;
 
   double _metaGap;
   double get metaGap => _metaGap;
@@ -86,6 +95,14 @@ class RenderBubbleTextWithMeta extends RenderBox
     markNeedsLayout();
   }
 
+  double? _maxTextWidth;
+  double? get maxTextWidth => _maxTextWidth;
+  set maxTextWidth(double? value) {
+    if (_maxTextWidth == value) return;
+    _maxTextWidth = value;
+    markNeedsLayout();
+  }
+
   @override
   void setupParentData(RenderBox child) {
     if (child.parentData is! _BubbleTextMetaParentData) {
@@ -104,51 +121,181 @@ class RenderBubbleTextWithMeta extends RenderBox
     return found;
   }
 
-  double _measureLastLineRight(RenderBox textChild, Size textSize) {
+  int _trimmedTextLength(String plain) {
+    var len = plain.length;
+    while (len > 0) {
+      final cu = plain.codeUnitAt(len - 1);
+      if (cu == 0x0A || cu == 0x0D || cu == 0x20 || cu == 0x09) {
+        len--;
+      } else {
+        break;
+      }
+    }
+    return len;
+  }
+
+  ({double maxLineRight, double lastLineRight}) _groupLineBoxes(
+    List<ui.TextBox> boxes,
+    double clampWidth,
+    bool endsWithNewline,
+  ) {
+    final lineTops = <double>[];
+    final lineRights = <double>[];
+    for (final box in boxes) {
+      final right = box.right.clamp(0.0, clampWidth);
+      var matchedIdx = -1;
+      for (var i = 0; i < lineTops.length; i++) {
+        if ((box.top - lineTops[i]).abs() <= 2.0) {
+          matchedIdx = i;
+          break;
+        }
+      }
+      if (matchedIdx < 0) {
+        lineTops.add(box.top);
+        lineRights.add(right);
+      } else if (right > lineRights[matchedIdx]) {
+        lineRights[matchedIdx] = right;
+      }
+    }
+
+    var maxLineRight = 0.0;
+    var bottomLineTop = -double.infinity;
+    var lastLineRight = 0.0;
+    for (var i = 0; i < lineTops.length; i++) {
+      if (lineRights[i] > maxLineRight) {
+        maxLineRight = lineRights[i];
+      }
+      if (lineTops[i] > bottomLineTop) {
+        bottomLineTop = lineTops[i];
+        lastLineRight = lineRights[i];
+      }
+    }
+    if (endsWithNewline) {
+      lastLineRight = 0.0;
+    }
+    return (
+      maxLineRight: maxLineRight.clamp(0.0, clampWidth),
+      lastLineRight: lastLineRight.clamp(0.0, clampWidth),
+    );
+  }
+
+  ({double maxLineRight, double lastLineRight}) _measureTextLines(
+    RenderBox textChild,
+    Size textSize,
+  ) {
     final paragraph = _findRenderParagraph(textChild);
     if (paragraph == null) {
-      return textSize.width;
+      return (maxLineRight: textSize.width, lastLineRight: textSize.width);
     }
     final plain = paragraph.text.toPlainText(
       includePlaceholders: true,
       includeSemanticsLabels: false,
     );
     if (plain.isEmpty) {
-      return 0.0;
+      return (maxLineRight: 0.0, lastLineRight: 0.0);
     }
-    if (plain.endsWith('\n')) {
-      return 0.0;
+    final endsWithNewline = plain.endsWith('\n');
+    final trimmedLen = _trimmedTextLength(plain);
+    if (trimmedLen == 0) {
+      return (maxLineRight: 0.0, lastLineRight: 0.0);
     }
-    final caretDx = paragraph
-        .getOffsetForCaret(
-          TextPosition(offset: plain.length, affinity: TextAffinity.upstream),
-          Rect.zero,
-        )
-        .dx;
-    if (caretDx > 0.0) {
-      return caretDx.clamp(0.0, textSize.width);
-    }
-    final tailStart = math.max(0, plain.length - 4);
     final boxes = paragraph.getBoxesForSelection(
-      TextSelection(baseOffset: tailStart, extentOffset: plain.length),
+      TextSelection(baseOffset: 0, extentOffset: trimmedLen),
     );
     if (boxes.isEmpty) {
-      return textSize.width;
+      return (
+        maxLineRight: textSize.width,
+        lastLineRight: endsWithNewline ? 0.0 : textSize.width,
+      );
     }
-    ui.TextBox bottomMost = boxes.first;
-    for (final box in boxes) {
-      if (box.bottom > bottomMost.bottom) {
-        bottomMost = box;
+    return _groupLineBoxes(boxes, textSize.width, endsWithNewline);
+  }
+
+  ({double maxLineRight, double lastLineRight, double height})?
+      _measureWrappedAt(RenderBox textChild, double wrapMaxW) {
+    if (!wrapMaxW.isFinite || wrapMaxW <= 0.0) {
+      return null;
+    }
+    final paragraph = _findRenderParagraph(textChild);
+    if (paragraph == null) {
+      return null;
+    }
+    final plain = paragraph.text.toPlainText(
+      includePlaceholders: true,
+      includeSemanticsLabels: false,
+    );
+    if (plain.isEmpty) {
+      return (maxLineRight: 0.0, lastLineRight: 0.0, height: 0.0);
+    }
+
+    var placeholderCount = 0;
+    paragraph.text.visitChildren((span) {
+      if (span is PlaceholderSpan) {
+        placeholderCount++;
+      }
+      return true;
+    });
+
+    final placeholderDims = <PlaceholderDimensions>[];
+    if (placeholderCount > 0) {
+      paragraph.visitChildren((child) {
+        if (child is RenderBox) {
+          final w = child.getMaxIntrinsicWidth(double.infinity);
+          final h = child.getMaxIntrinsicHeight(w);
+          placeholderDims.add(
+            PlaceholderDimensions(
+              size: Size(w, h),
+              alignment: PlaceholderAlignment.middle,
+            ),
+          );
+        }
+      });
+      if (placeholderDims.length != placeholderCount) {
+        return null;
       }
     }
-    final lastLineMidY = (bottomMost.top + bottomMost.bottom) * 0.5;
-    double right = 0.0;
-    for (final box in boxes) {
-      if (box.bottom > lastLineMidY && box.right > right) {
-        right = box.right;
+
+    final tp = TextPainter(
+      text: paragraph.text,
+      textDirection: paragraph.textDirection,
+      textAlign: paragraph.textAlign,
+      textScaler: paragraph.textScaler,
+      maxLines: paragraph.maxLines,
+      locale: paragraph.locale,
+      strutStyle: paragraph.strutStyle,
+      textWidthBasis: paragraph.textWidthBasis,
+      textHeightBehavior: paragraph.textHeightBehavior,
+    );
+    try {
+      if (placeholderDims.isNotEmpty) {
+        tp.setPlaceholderDimensions(placeholderDims);
       }
+      tp.layout(maxWidth: wrapMaxW);
+      final endsWithNewline = plain.endsWith('\n');
+      final trimmedLen = _trimmedTextLength(plain);
+      if (trimmedLen == 0) {
+        return (maxLineRight: 0.0, lastLineRight: 0.0, height: tp.height);
+      }
+      final boxes = tp.getBoxesForSelection(
+        TextSelection(baseOffset: 0, extentOffset: trimmedLen),
+      );
+      if (boxes.isEmpty) {
+        final w = tp.width.clamp(0.0, wrapMaxW);
+        return (
+          maxLineRight: w,
+          lastLineRight: endsWithNewline ? 0.0 : w,
+          height: tp.height,
+        );
+      }
+      final grouped = _groupLineBoxes(boxes, wrapMaxW, endsWithNewline);
+      return (
+        maxLineRight: grouped.maxLineRight,
+        lastLineRight: grouped.lastLineRight,
+        height: tp.height,
+      );
+    } finally {
+      tp.dispose();
     }
-    return right.clamp(0.0, textSize.width);
   }
 
   @override
@@ -170,6 +317,25 @@ class RenderBubbleTextWithMeta extends RenderBox
     if (metaChild == null || metaChild == textChild) return textMax;
     final metaMax = metaChild.getMaxIntrinsicWidth(height);
     final lastW = _lastLineIntrinsicWidth ?? textMax;
+    final maxW = _maxTextWidth;
+    if (maxW != null && maxW.isFinite && maxW > 0.0) {
+      if (textMax > maxW) {
+        final wrapped = _measureWrappedAt(textChild, maxW);
+        if (wrapped != null) {
+          final fitsInline =
+              wrapped.lastLineRight + _metaGap + metaMax <= maxW + 0.5;
+          final needed = fitsInline
+              ? math.max(
+                  wrapped.maxLineRight,
+                  wrapped.lastLineRight + _metaGap + metaMax,
+                )
+              : math.max(wrapped.maxLineRight, metaMax);
+          return math.min(maxW, needed + 1.5);
+        }
+      } else if (lastW + _metaGap + metaMax > maxW + 0.5) {
+        return math.min(maxW, math.max(textMax, metaMax) + 1.5);
+      }
+    }
     // +1.5px safety cushion prevents subpixel SkParagraph rounding from pushing
     // short single-line timestamps onto an orphan line inside IntrinsicWidth.
     return math.max(textMax, lastW + _metaGap + metaMax) + 1.5;
@@ -193,8 +359,18 @@ class RenderBubbleTextWithMeta extends RenderBox
     final textH = textChild.getMaxIntrinsicHeight(width);
     if (metaChild == null || metaChild == textChild) return textH;
     final metaH = metaChild.getMaxIntrinsicHeight(width);
-    final textMaxW = textChild.getMaxIntrinsicWidth(double.infinity);
     final metaMaxW = metaChild.getMaxIntrinsicWidth(double.infinity);
+    if (width.isFinite && width > 0.0) {
+      final wrapped = _measureWrappedAt(textChild, width);
+      if (wrapped != null) {
+        final fitsInline =
+            wrapped.lastLineRight + _metaGap + metaMaxW <= width + 0.5;
+        return fitsInline
+            ? math.max(wrapped.height, metaH)
+            : wrapped.height + _metaBottomSpacing + metaH;
+      }
+    }
+    final textMaxW = textChild.getMaxIntrinsicWidth(double.infinity);
     final lastW = _lastLineIntrinsicWidth ?? textMaxW;
     if (lastW + _metaGap + metaMaxW <= width + 0.5) {
       return math.max(textH, metaH);
@@ -216,13 +392,27 @@ class RenderBubbleTextWithMeta extends RenderBox
     final metaSize = metaChild.getDryLayout(
       BoxConstraints.loose(Size(constraints.maxWidth, constraints.maxHeight)),
     );
-    final lastW = _lastLineIntrinsicWidth ?? textSize.width;
-    final fitsInline = lastW + _metaGap + metaSize.width <= constraints.maxWidth + 0.5;
+    final wrapped = constraints.maxWidth.isFinite
+        ? _measureWrappedAt(textChild, constraints.maxWidth)
+        : null;
+    final maxLineRight = wrapped?.maxLineRight ?? textSize.width;
+    final lastLineRight =
+        wrapped?.lastLineRight ?? (_lastLineIntrinsicWidth ?? textSize.width);
+    final fitsInline =
+        lastLineRight + _metaGap + metaSize.width <= constraints.maxWidth + 0.5;
     final width = constraints.hasTightWidth
         ? constraints.maxWidth
-        : (fitsInline
-            ? math.max(textSize.width, lastW + _metaGap + metaSize.width)
-            : math.max(textSize.width, metaSize.width));
+        : constraints.constrainWidth(
+            math.max(
+              constraints.minWidth,
+              fitsInline
+                  ? math.max(
+                      maxLineRight,
+                      lastLineRight + _metaGap + metaSize.width,
+                    )
+                  : math.max(maxLineRight, metaSize.width),
+            ),
+          );
     final height = fitsInline
         ? math.max(textSize.height, metaSize.height)
         : textSize.height + _metaBottomSpacing + metaSize.height;
@@ -238,8 +428,11 @@ class RenderBubbleTextWithMeta extends RenderBox
       return;
     }
 
+    final maxW = constraints.maxWidth;
+    final minW = constraints.minWidth;
+
     textChild.layout(
-      BoxConstraints(minWidth: 0, maxWidth: constraints.maxWidth),
+      BoxConstraints(minWidth: 0, maxWidth: maxW),
       parentUsesSize: true,
     );
     final textSize = textChild.size;
@@ -251,32 +444,39 @@ class RenderBubbleTextWithMeta extends RenderBox
     }
 
     metaChild.layout(
-      BoxConstraints.loose(Size(constraints.maxWidth, constraints.maxHeight)),
+      BoxConstraints.loose(Size(maxW, constraints.maxHeight)),
       parentUsesSize: true,
     );
     final metaSize = metaChild.size;
-    final lastLineRight = _measureLastLineRight(textChild, textSize);
+    final measured = _measureTextLines(textChild, textSize);
+    final maxLineRight = measured.maxLineRight;
+    final lastLineRight = measured.lastLineRight;
+
+    final fitsInline =
+        lastLineRight + _metaGap + metaSize.width <= maxW + 0.5;
 
     final double resolvedWidth;
     if (constraints.hasTightWidth) {
-      resolvedWidth = constraints.maxWidth;
-    } else if (lastLineRight + _metaGap + metaSize.width <=
-        constraints.maxWidth + 0.5) {
+      resolvedWidth = maxW;
+    } else if (fitsInline) {
       resolvedWidth = constraints.constrainWidth(
-        math.max(textSize.width, lastLineRight + _metaGap + metaSize.width),
+        math.max(
+          minW,
+          math.max(maxLineRight, lastLineRight + _metaGap + metaSize.width),
+        ),
       );
     } else {
       resolvedWidth = constraints.constrainWidth(
-        math.max(textSize.width, metaSize.width),
+        math.max(minW, math.max(maxLineRight, metaSize.width)),
       );
     }
 
-    final fitsInline =
+    final placeInline = fitsInline &&
         lastLineRight + _metaGap + metaSize.width <= resolvedWidth + 0.5;
 
     final double resolvedHeight;
     final Offset metaOffset;
-    if (fitsInline) {
+    if (placeInline) {
       resolvedHeight = math.max(textSize.height, metaSize.height);
       metaOffset = Offset(
         math.max(0.0, resolvedWidth - metaSize.width),

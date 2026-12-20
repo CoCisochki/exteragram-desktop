@@ -1,5 +1,6 @@
 #include "flutter_bridge/bridge_controller.h"
 
+#include "chat_helpers/stickers_gift_box_pack.h"
 #include "ui/widgets/fields/input_field.h"
 #include "window/window_controller.h"
 
@@ -250,6 +251,11 @@ CoreBridgeController::CoreBridgeController()
 , _historyTimer([this] { EmitHistorySlice(); })
 , _connectionTimer([this] { EmitSessionState(); })
 , _flushMediaTimer([this] { FlushPendingMedia(); })
+, _stickerRefreshTimer([this] {
+	if (_activeHistory) {
+		ScheduleHistoryEmit();
+	}
+})
 , _authRefreshTimer([this] { AuthStartQr(); }) {
 }
 
@@ -439,6 +445,40 @@ void CoreBridgeController::LoadAccounts() {
 	EmitAccountsList();
 }
 
+void CoreBridgeController::RegisterDoc(not_null<DocumentData*> doc) {
+	_docById.insert_or_assign(doc->id, doc);
+}
+
+DocumentData *CoreBridgeController::LookupDocById(DocumentId docId) const {
+	if (docId == 0) {
+		return nullptr;
+	}
+	if (const auto it = _docById.find(docId); it != _docById.end()) {
+		return it->second.get();
+	}
+	return _session ? _session->data().document(docId).get() : nullptr;
+}
+
+void CoreBridgeController::EncodeQr(const QString &text) {
+	QJsonObject out;
+	out[u"text"_q] = text;
+	if (text.isEmpty()) {
+		out[u"size"_q] = 0;
+		out[u"bits"_q] = QString();
+		PostJsonEvent("qr_encoded", ToUtf8Json(out));
+		return;
+	}
+	const auto qr = Qr::Encode(text, Qr::Redundancy::Quartile);
+	QString bits;
+	bits.reserve(qr.size * qr.size);
+	for (int i = 0; i < qr.size * qr.size; ++i) {
+		bits.append(qr.values[i] ? QLatin1Char('1') : QLatin1Char('0'));
+	}
+	out[u"size"_q] = qr.size;
+	out[u"bits"_q] = bits;
+	PostJsonEvent("qr_encoded", ToUtf8Json(out));
+}
+
 void CoreBridgeController::SwitchAccount(int32_t index) {
 	for (const auto &entry : Core::App().domain().accounts()) {
 		if (entry.index == index && entry.account) {
@@ -557,7 +597,11 @@ void CoreBridgeController::OnSessionChanged(Main::Session *session) {
 	_dialogsTimer.cancel();
 	_connectionTimer.cancel();
 	_flushMediaTimer.cancel();
+	_stickerRefreshTimer.cancel();
 	_authRefreshTimer.cancel();
+	_profilePeerLifetime.destroy();
+	_profilePeerId = PeerId();
+	_docById.clear();
 	InvalidateDocLocalPath(0);
 	_emittedDialogPeers.clear();
 	_lastEmittedPeerStatus.clear();
@@ -890,12 +934,22 @@ void CoreBridgeController::OnSessionChanged(Main::Session *session) {
 		) | rpl::on_next([this](Data::StickersType type) {
 			if (type == Data::StickersType::Stickers) {
 				EmitStickerSets();
+				if (_activeHistory) {
+					_stickerRefreshTimer.callOnce(120);
+				}
 			} else if (type == Data::StickersType::Emoji) {
 				EmitCustomEmojiSets();
 			}
 			if (type == Data::StickersType::Stickers
 					|| type == Data::StickersType::Emoji) {
 				EmitStickerManager();
+			}
+		}, _sessionLifetime);
+
+		_session->giftBoxStickersPacks().updated(
+		) | rpl::on_next([this] {
+			if (_activeHistory) {
+				_stickerRefreshTimer.callOnce(120);
 			}
 		}, _sessionLifetime);
 
@@ -1103,6 +1157,14 @@ void DispatchSwitchAccount(int32_t index) {
 	DispatchOnQtMain([index] {
 		if (auto *c = TryController()) {
 			c->SwitchAccount(index);
+		}
+	});
+}
+
+void DispatchEncodeQr(std::string textUtf8) {
+	DispatchOnQtMain([textUtf8 = std::move(textUtf8)] {
+		if (auto *c = TryController()) {
+			c->EncodeQr(QString::fromStdString(textUtf8));
 		}
 	});
 }

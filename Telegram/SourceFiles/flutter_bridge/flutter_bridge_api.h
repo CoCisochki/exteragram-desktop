@@ -372,6 +372,10 @@ TG_BRIDGE_EXPORT void tg_bridge_send_album(
 	int32_t as_photo,
 	int64_t reply_to_msg_id);
 
+TG_BRIDGE_EXPORT void tg_bridge_load_peer_info(uint64_t peer_id_raw);
+TG_BRIDGE_EXPORT void tg_bridge_load_common_groups(uint64_t peer_id_raw);
+TG_BRIDGE_EXPORT void tg_bridge_encode_qr(const char *text);
+
 #ifdef __cplusplus
 } // extern "C"
 #endif

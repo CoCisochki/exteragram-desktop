@@ -221,7 +221,7 @@ class BubbleVisualMediaFrame extends StatelessWidget {
                                 child: SolarIcon(
                                   isGif ? 'gif' : 'video',
                                   size: 30,
-                                  color: textColor.withValues(alpha: 0.35),
+                                  color: textColor.withValues(alpha: 0.65),
                                 ),
                               ),
                             ),
@@ -255,7 +255,7 @@ class BubbleVisualMediaFrame extends StatelessWidget {
                             child: SolarIcon(
                               isPhoto ? 'photo' : (isGif ? 'gif' : 'video'),
                               size: 30,
-                              color: textColor.withValues(alpha: 0.35),
+                              color: textColor.withValues(alpha: 0.65),
                             ),
                           ),
                         );
@@ -452,7 +452,7 @@ class BubbleVideoNoteCircle extends StatelessWidget {
                                   child: SolarIcon(
                                     'video',
                                     size: 38,
-                                    color: p.textSecondary.withValues(alpha: 0.45),
+                                    color: p.iconSecondary.withValues(alpha: 0.78),
                                   ),
                                 ),
                               ),
@@ -465,7 +465,7 @@ class BubbleVideoNoteCircle extends StatelessWidget {
                               child: SolarIcon(
                                 'video',
                                 size: 38,
-                                color: p.textSecondary.withValues(alpha: 0.45),
+                                color: p.iconSecondary.withValues(alpha: 0.78),
                               ),
                             ),
                           );
@@ -912,6 +912,152 @@ class BubbleMediaChip extends StatelessWidget {
   }
 }
 
+class BubbleDiceSticker extends StatefulWidget {
+  const BubbleDiceSticker({
+    super.key,
+    required this.message,
+    required this.palette,
+    required this.config,
+    required this.store,
+    required this.forPreview,
+  });
+
+  final ChatMessage message;
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final ChatStore store;
+  final bool forPreview;
+
+  @override
+  State<BubbleDiceSticker> createState() => _BubbleDiceStickerState();
+}
+
+class _BubbleDiceStickerState extends State<BubbleDiceSticker> {
+  int _replayCount = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final msg = widget.message;
+    final p = widget.palette;
+    final config = widget.config;
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final emoji = msg.diceEmoji.isNotEmpty ? msg.diceEmoji : '🎲';
+
+    final multiDocIds = <int>[
+      for (final raw in msg.diceDocIds)
+        if ((int.tryParse(raw) ?? 0) > 0) int.parse(raw),
+    ];
+    final singleDocId = int.tryParse(msg.diceDocId) ?? 0;
+
+    final fallback = Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          AppleEmojiGlyph(emoji: emoji, size: 72),
+          if (msg.diceValue > 0) ...<Widget>[
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+              decoration: BoxDecoration(
+                color: p.elevatedBg.withValues(alpha: 0.84),
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(
+                  color: p.divider.withValues(alpha: 0.5),
+                  width: 0.75,
+                ),
+              ),
+              child: Text(
+                '${msg.diceValue}',
+                style: TextStyle(
+                  color: p.textPrimary,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w500,
+                  fontFamily: fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+
+    Widget stickerVisual;
+    if (widget.forPreview) {
+      stickerVisual = fallback;
+    } else if (multiDocIds.length > 1) {
+      stickerVisual = Stack(
+        alignment: Alignment.center,
+        children: <Widget>[
+          for (var i = 0; i < multiDocIds.length; i++)
+            Positioned.fill(
+              child: AnimatedMediaFrame(
+                store: widget.store,
+                streamKey:
+                    'dice:${msg.peerId}:${msg.msgId}:$i:${multiDocIds[i]}:$_replayCount',
+                docId: multiDocIds[i],
+                targetSize: 156,
+                loop: false,
+                enabled: true,
+                width: 156,
+                height: 156,
+                fit: BoxFit.contain,
+                placeholder: i == 0 ? fallback : const SizedBox.shrink(),
+              ),
+            ),
+        ],
+      );
+    } else if (singleDocId > 0) {
+      stickerVisual = AnimatedMediaFrame(
+        store: widget.store,
+        streamKey:
+            'dice:${msg.peerId}:${msg.msgId}:$singleDocId:$_replayCount',
+        docId: singleDocId,
+        targetSize: 156,
+        loop: false,
+        enabled: true,
+        width: 156,
+        height: 156,
+        fit: BoxFit.contain,
+        placeholder: fallback,
+      );
+    } else {
+      stickerVisual = fallback;
+    }
+
+    return SelectionContainer.disabled(
+      child: MouseRegion(
+        cursor: widget.forPreview ? MouseCursor.defer : SystemMouseCursors.click,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.forPreview
+              ? null
+              : () => setState(() => _replayCount++),
+          child: SizedBox(
+            width: 156,
+            height: 156,
+            child: Stack(
+              children: <Widget>[
+                Positioned.fill(child: stickerVisual),
+                Positioned(
+                  right: 4,
+                  bottom: 4,
+                  child: BubbleMediaTimePill(
+                    message: msg,
+                    config: config,
+                    store: widget.store,
+                    forPreview: widget.forPreview,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class BubbleReactionsRow extends StatelessWidget {
   const BubbleReactionsRow({
     super.key,
@@ -1047,3 +1193,4 @@ class BubbleReactionsRow extends StatelessWidget {
     );
   }
 }
+

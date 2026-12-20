@@ -98,8 +98,10 @@ class _CaptionButtonState extends State<_CaptionButton> {
             alignment: Alignment.center,
             child: SolarIcon(
               widget.icon,
-              size: 13.5,
-              color: widget.palette.textPrimary,
+              size: 14.0,
+              color: _hovered
+                  ? widget.palette.iconPrimary
+                  : widget.palette.iconSecondary,
             ),
           ),
         ),

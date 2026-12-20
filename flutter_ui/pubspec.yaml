@@ -49,8 +49,6 @@ flutter:
         - asset: assets/fonts/rmediumitalic.ttf
           weight: 700
           style: italic
-        - asset: assets/fonts/rextrabold.ttf
-          weight: 800
     - family: Inter
       fonts:
         - asset: assets/fonts/Inter-Regular.ttf

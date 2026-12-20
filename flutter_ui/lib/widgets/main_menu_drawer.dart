@@ -11,6 +11,7 @@ import 'csd_window_frame.dart';
 import 'extera_m3_controls.dart';
 import 'extera_settings_modal.dart';
 import 'peer_avatar.dart';
+import 'profile_modal.dart';
 import 'social_modals.dart';
 import 'solar_icon.dart';
 
@@ -55,7 +56,7 @@ class _MainMenuDrawerState extends State<MainMenuDrawer> {
   }
 
   String _formatArchiveCount(int count) {
-    return count > 99 ? '99+' : '$count';
+    return '$count';
   }
 
   void _toggleAccountsExpanded() {
@@ -128,10 +129,10 @@ class _MainMenuDrawerState extends State<MainMenuDrawer> {
           config: config,
           onTap: () {
             store.closeDrawer();
-            showExteraSettingsModal(
+            showPeerProfileModal(
               context,
               store,
-              initialPage: 'information',
+              peerId: store.session.selfId,
             );
           },
         );
@@ -422,10 +423,10 @@ class _MainMenuDrawerState extends State<MainMenuDrawer> {
                               child: GestureDetector(
                                 onTap: () {
                                   store.closeDrawer();
-                                  showExteraSettingsModal(
+                                  showPeerProfileModal(
                                     context,
                                     store,
-                                    initialPage: 'information',
+                                    peerId: self.selfId,
                                   );
                                 },
                                 child: PeerAvatar(
@@ -1120,7 +1121,7 @@ class _AddAccountRowState extends State<_AddAccountRow> {
                   child: SolarIcon(
                     'account_switch',
                     size: 16,
-                    color: _manageHovered ? p.textPrimary : p.textSecondary,
+                    color: _manageHovered ? p.iconPrimary : p.iconSecondary,
                   ),
                 ),
               ),
@@ -1171,7 +1172,7 @@ class _DrawerRowState extends State<_DrawerRow> {
     final fontFamily = ExteraTypography.fontFamily(widget.config.fontMode);
     final iconColor = widget.active
         ? p.accent
-        : (_hovered ? p.textPrimary : p.textSecondary);
+        : (_hovered ? p.iconPrimary : p.iconSecondary);
 
     return MouseRegion(
       cursor: SystemMouseCursors.click,

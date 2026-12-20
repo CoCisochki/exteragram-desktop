@@ -208,10 +208,10 @@ abstract final class ExteraTypography {
   static const String monoFamily = 'RobotoMono';
 
   static const List<String> fallbackChain = <String>[
-    'Inter',
     'Roboto',
-    'Adwaita Sans',
+    'Inter',
     'Noto Sans',
+    'Adwaita Sans',
     'Noto Color Emoji',
   ];
 
@@ -354,6 +354,10 @@ class ExteraPalette {
 
   Color get onAccent =>
       accent.computeLuminance() > 0.42 ? const Color(0xFF0E1621) : Colors.white;
+
+  Color get iconPrimary => textPrimary.withValues(alpha: 0.92);
+
+  Color get iconSecondary => Color.lerp(textPrimary, textSecondary, 0.30)!;
 
   // darkblue.attheme — official default dark theme in exteraGram-new.
   static const ExteraPalette darkBlue = ExteraPalette(

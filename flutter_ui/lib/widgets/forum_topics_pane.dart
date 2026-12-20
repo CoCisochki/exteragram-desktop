@@ -5,6 +5,7 @@ import '../models/chat_models.dart';
 import '../state/chat_store.dart';
 import '../state/extera_config.dart';
 import '../theme/extera_theme.dart';
+import 'animated_custom_emoji.dart';
 import 'glass_surface.dart';
 import 'peer_avatar.dart';
 import 'settings/settings_routes.dart';
@@ -54,14 +55,135 @@ class ForumTopicsPane extends StatelessWidget {
     if (unixSec <= 0) {
       return '';
     }
-    final dt = DateTime.fromMillisecondsSinceEpoch(unixSec * 1000);
+    final dt = DateTime.fromMillisecondsSinceEpoch(unixSec * 1000).toLocal();
     final now = DateTime.now();
     if (dt.year == now.year && dt.month == now.month && dt.day == now.day) {
       final hh = dt.hour.toString().padLeft(2, '0');
       final mm = dt.minute.toString().padLeft(2, '0');
       return '$hh:$mm';
     }
-    return '${dt.day.toString().padLeft(2, '0')}.${dt.month.toString().padLeft(2, '0')}';
+    final todayStart = DateTime(now.year, now.month, now.day);
+    final dateStart = DateTime(dt.year, dt.month, dt.day);
+    final daysAgo = todayStart.difference(dateStart).inDays;
+    if (daysAgo > 0 && daysAgo < 7) {
+      const weekdays = <String>[
+        'Mon',
+        'Tue',
+        'Wed',
+        'Thu',
+        'Fri',
+        'Sat',
+        'Sun',
+      ];
+      return weekdays[dt.weekday - 1];
+    }
+    final dd = dt.day.toString().padLeft(2, '0');
+    final mm = dt.month.toString().padLeft(2, '0');
+    final yy = (dt.year % 100).toString().padLeft(2, '0');
+    return '$dd.$mm.$yy';
+  }
+
+  Future<void> _showForumHeaderMenu(BuildContext anchorContext) async {
+    final p = store.palette;
+    final cfg = store.config;
+    final fontFamily = ExteraTypography.fontFamily(cfg.fontMode);
+
+    final box = anchorContext.findRenderObject() as RenderBox?;
+    final overlayBox =
+        Overlay.of(anchorContext).context.findRenderObject() as RenderBox?;
+    if (box == null || overlayBox == null) {
+      return;
+    }
+
+    final topRight = box.localToGlobal(
+      Offset(box.size.width, box.size.height + 4),
+      ancestor: overlayBox,
+    );
+    const menuWidth = 196.0;
+    final maxLeft =
+        (overlayBox.size.width - menuWidth - 10.0).clamp(10.0, double.infinity);
+    final left = (topRight.dx - menuWidth).clamp(10.0, maxLeft);
+    final top = topRight.dy.clamp(10.0, overlayBox.size.height - 100.0);
+
+    final action = await showGeneralDialog<String>(
+      context: anchorContext,
+      barrierDismissible: true,
+      barrierLabel: 'Dismiss forum menu',
+      barrierColor: Colors.transparent,
+      transitionDuration: const Duration(milliseconds: 130),
+      pageBuilder: (dialogCtx, _, __) {
+        return Stack(
+          children: <Widget>[
+            Positioned.fill(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => Navigator.of(dialogCtx).pop(),
+                onSecondaryTap: () => Navigator.of(dialogCtx).pop(),
+              ),
+            ),
+            Positioned(
+              left: left,
+              top: top,
+              width: menuWidth,
+              child: Material(
+                type: MaterialType.transparency,
+                child: GlassSurface(
+                  palette: p,
+                  surfaceStyle: cfg.glassSurfaceStyle,
+                  outlineStyle: cfg.glassOutlineStyle,
+                  baseColor: p.settingsCard,
+                  borderRadius: BorderRadius.circular(16),
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      _TopicMenuItem(
+                        palette: p,
+                        icon: 'all_chats',
+                        label: 'View as Messages',
+                        fontFamily: fontFamily,
+                        onTap: () => Navigator.of(dialogCtx).pop('messages'),
+                      ),
+                      _TopicMenuItem(
+                        palette: p,
+                        icon: 'add',
+                        label: 'New Topic',
+                        fontFamily: fontFamily,
+                        onTap: () => Navigator.of(dialogCtx).pop('new_topic'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+      transitionBuilder: (_, anim, __, child) {
+        final curved = CurvedAnimation(
+          parent: anim,
+          curve: Curves.easeOutCubic,
+        );
+        return FadeTransition(
+          opacity: curved,
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
+            alignment: Alignment.topRight,
+            child: child,
+          ),
+        );
+      },
+    );
+
+    if (action == null || !anchorContext.mounted) {
+      return;
+    }
+    if (action == 'messages') {
+      store.openForumAllMessages(forumPeerId);
+    } else if (action == 'new_topic') {
+      await _showCreateTopicDialog(anchorContext);
+    }
   }
 
   Future<void> _showCreateTopicDialog(BuildContext context) async {
@@ -252,6 +374,12 @@ class ForumTopicsPane extends StatelessWidget {
     final config = store.config;
     final fontFamily = ExteraTypography.fontFamily(config.fontMode);
     final topics = store.forumTopicsFor(forumPeerId);
+    final visibleTopics = topics.where((t) => !t.hidden).toList(growable: false);
+    final displayTopics = visibleTopics.isNotEmpty ? visibleTopics : topics;
+    final membersCount = store.activeForumMembersCount;
+    final subtitleText = membersCount > 0
+        ? '$membersCount ${membersCount == 1 ? 'member' : 'members'}'
+        : '${displayTopics.length} ${displayTopics.length == 1 ? 'topic' : 'topics'}';
     final dialog = store.dialogs
         .cast<DialogItem?>()
         .firstWhere((d) => d?.peerId == forumPeerId, orElse: () => null);
@@ -305,51 +433,37 @@ class ForumTopicsPane extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         color: p.textPrimary,
-                        fontSize: 14.0,
+                        fontSize: 14.5,
                         fontWeight: FontWeight.w500,
                         fontFamily: fontFamily,
                         fontFamilyFallback: ExteraTypography.fallbackChain,
                       ),
                     ),
                     Text(
-                      '${topics.length} topics',
+                      subtitleText,
                       style: TextStyle(
                         color: p.textSecondary,
                         fontSize: 11.5,
                         fontFamily: fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
                       ),
                     ),
                   ],
                 ),
               ),
-              _TopicHeaderButton(
-                icon: 'add',
-                palette: p,
-                tooltip: 'New Topic',
-                onTap: () => _showCreateTopicDialog(context),
+              Builder(
+                builder: (btnCtx) => _TopicHeaderButton(
+                  icon: 'more',
+                  palette: p,
+                  tooltip: 'Forum options',
+                  onTap: () => _showForumHeaderMenu(btnCtx),
+                ),
               ),
             ],
           ),
         ),
-        _TopicRow(
-          palette: p,
-          config: config,
-          fontFamily: fontFamily,
-          title: 'View as Messages',
-          preview: 'All topics combined',
-          timeText: '',
-          color: p.accent,
-          iconName: 'all_chats',
-          selected: store.activePeerId == forumPeerId &&
-              store.activeTopicRootId == 0,
-          isMuted: false,
-          isPinned: false,
-          closed: false,
-          unreadCount: 0,
-          onTap: () => store.openForumAllMessages(forumPeerId),
-        ),
         Expanded(
-          child: topics.isEmpty
+          child: displayTopics.isEmpty
               ? Center(
                   child: Text(
                     'Loading topics…',
@@ -361,25 +475,28 @@ class ForumTopicsPane extends StatelessWidget {
                   ),
                 )
               : ListView.builder(
-                  itemCount: topics.length,
+                  itemCount: displayTopics.length,
                   padding: const EdgeInsets.symmetric(vertical: 4),
                   itemBuilder: (context, idx) {
-                    final topic = topics[idx];
-                    final preview = topic.lastFromName.isNotEmpty
-                        ? '${topic.lastFromName}: ${topic.lastPreview}'
-                        : topic.lastPreview;
+                    final topic = displayTopics[idx];
+                    final senderPrefix = topic.lastMsgSenderIsSelf
+                        ? 'You: '
+                        : (topic.lastFromName.isNotEmpty
+                            ? '${topic.lastFromName}: '
+                            : '');
                     return _TopicRow(
                       key: ValueKey<int>(topic.rootId),
                       palette: p,
                       config: config,
                       fontFamily: fontFamily,
                       title: topic.title.isEmpty ? 'General' : topic.title,
-                      preview: preview,
+                      senderPrefix: senderPrefix,
+                      preview: topic.lastPreview,
                       timeText: _formatDate(topic.lastDate),
                       color: topic.isGeneral
                           ? p.textSecondary
                           : _topicColorFor(topic.colorId),
-                      iconName: topic.isGeneral ? 'chat_bubble' : 'topic_hash',
+                      isGeneral: topic.isGeneral,
                       iconDocId: topic.iconId,
                       store: store,
                       selected: store.activePeerId == forumPeerId &&
@@ -387,6 +504,9 @@ class ForumTopicsPane extends StatelessWidget {
                       isMuted: topic.isMuted,
                       isPinned: topic.isPinned,
                       closed: topic.closed,
+                      lastMsgOut: topic.lastMsgOut,
+                      lastMsgRead: topic.lastMsgRead,
+                      unreadMentions: topic.unreadMentions,
                       unreadCount: topic.unreadCount,
                       onTap: () => store.openForumTopic(forumPeerId, topic),
                       onContextMenu: (pos) =>
@@ -455,16 +575,20 @@ class _TopicRow extends StatefulWidget {
     required this.config,
     required this.fontFamily,
     required this.title,
+    required this.senderPrefix,
     required this.preview,
     required this.timeText,
     required this.color,
-    required this.iconName,
+    required this.isGeneral,
     this.iconDocId = 0,
-    this.store,
+    required this.store,
     required this.selected,
     required this.isMuted,
     required this.isPinned,
     required this.closed,
+    required this.lastMsgOut,
+    required this.lastMsgRead,
+    required this.unreadMentions,
     required this.unreadCount,
     required this.onTap,
     this.onContextMenu,
@@ -474,16 +598,20 @@ class _TopicRow extends StatefulWidget {
   final ExteraConfig config;
   final String? fontFamily;
   final String title;
+  final String senderPrefix;
   final String preview;
   final String timeText;
   final Color color;
-  final String iconName;
+  final bool isGeneral;
   final int iconDocId;
-  final ChatStore? store;
+  final ChatStore store;
   final bool selected;
   final bool isMuted;
   final bool isPinned;
   final bool closed;
+  final bool lastMsgOut;
+  final bool lastMsgRead;
+  final int unreadMentions;
   final int unreadCount;
   final VoidCallback onTap;
   final ValueChanged<Offset>? onContextMenu;
@@ -495,45 +623,73 @@ class _TopicRow extends StatefulWidget {
 class _TopicRowState extends State<_TopicRow> {
   bool _hovered = false;
 
-  Widget _buildTopicIcon(bool solidSelected) {
-    final fg = solidSelected ? Colors.white : widget.color;
-    if (widget.closed) {
-      return SolarIcon('privacy', size: 18, color: fg);
+  String _firstLetter(String title) {
+    final trimmed = title.trim();
+    if (trimmed.isEmpty) {
+      return '#';
     }
-    if (widget.iconDocId > 0 && widget.store != null) {
-      final png = widget.store!.customEmojiById(widget.iconDocId, sizePx: 22);
-      if (png != null) {
-        return Image.memory(
-          png,
-          width: 22,
-          height: 22,
-          fit: BoxFit.contain,
-          gaplessPlayback: true,
-          errorBuilder: (_, __, ___) => Text(
-            '#',
-            style: TextStyle(
-              color: fg,
-              fontSize: 18,
-              fontWeight: FontWeight.w600,
-              fontFamily: widget.fontFamily,
-            ),
-          ),
-        );
+    return trimmed.characters.first.toUpperCase();
+  }
+
+  String _formatUnread(int count, bool disableRounding) {
+    if (!disableRounding && count > 9999) {
+      if (count >= 1000000) {
+        final m = (count / 1000000.0).toStringAsFixed(1);
+        return '${m.endsWith('.0') ? m.substring(0, m.length - 2) : m}M';
       }
+      final k = (count / 1000.0).toStringAsFixed(1);
+      return '${k.endsWith('.0') ? k.substring(0, k.length - 2) : k}K';
     }
-    if (widget.iconName == 'topic_hash') {
+    return '$count';
+  }
+
+  Widget _buildTopicIcon(bool solidSelected) {
+    if (widget.isGeneral) {
       return Text(
         '#',
         style: TextStyle(
-          color: fg,
-          fontSize: 19,
+          color: solidSelected ? Colors.white : widget.palette.textSecondary,
+          fontSize: 20,
           fontWeight: FontWeight.w600,
           height: 1.0,
           fontFamily: widget.fontFamily,
+          fontFamilyFallback: ExteraTypography.fallbackChain,
         ),
       );
     }
-    return SolarIcon(widget.iconName, size: 18, color: fg);
+    if (widget.iconDocId > 0) {
+      return AnimatedCustomEmoji(
+        store: widget.store,
+        docId: widget.iconDocId,
+        fallbackEmoji: _firstLetter(widget.title),
+        size: 24,
+        animate: widget.store.coreSettings
+            .isAnimationEnabled(PowerSavingBits.emojiChat),
+      );
+    }
+    return SizedBox(
+      width: 26,
+      height: 26,
+      child: CustomPaint(
+        painter: _TopicSpeechBubblePainter(color: widget.color),
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 2),
+            child: Text(
+              _firstLetter(widget.title),
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                height: 1.0,
+                fontFamily: widget.fontFamily,
+                fontFamilyFallback: ExteraTypography.fallbackChain,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -548,6 +704,10 @@ class _TopicRowState extends State<_TopicRow> {
             : (_hovered ? p.hoverRow : Colors.transparent));
     final titleColor = solidSelected ? Colors.white : p.textPrimary;
     final subColor = solidSelected ? Colors.white70 : p.textSecondary;
+    final accentPrefixColor = solidSelected ? Colors.white : p.accent;
+    final checkColor = solidSelected
+        ? Colors.white
+        : (widget.lastMsgRead ? p.accent : p.iconSecondary);
 
     return MouseRegion(
       cursor: SystemMouseCursors.click,
@@ -569,15 +729,10 @@ class _TopicRowState extends State<_TopicRow> {
           ),
           child: Row(
             children: <Widget>[
-              Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  color: widget.color.withValues(alpha: 0.18),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                alignment: Alignment.center,
-                child: _buildTopicIcon(solidSelected),
+              SizedBox(
+                width: 28,
+                height: 28,
+                child: Center(child: _buildTopicIcon(solidSelected)),
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -588,27 +743,52 @@ class _TopicRowState extends State<_TopicRow> {
                     Row(
                       children: <Widget>[
                         Expanded(
-                          child: Text(
-                            widget.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: titleColor,
-                              fontSize: 13.8,
-                              fontWeight: FontWeight.w500,
-                              fontFamily: widget.fontFamily,
-                              fontFamilyFallback: ExteraTypography.fallbackChain,
-                            ),
+                          child: Row(
+                            children: <Widget>[
+                              Flexible(
+                                child: Text(
+                                  widget.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: titleColor,
+                                    fontSize: 13.8,
+                                    fontWeight: FontWeight.w500,
+                                    fontFamily: widget.fontFamily,
+                                    fontFamilyFallback:
+                                        ExteraTypography.fallbackChain,
+                                  ),
+                                ),
+                              ),
+                              if (widget.closed) ...<Widget>[
+                                const SizedBox(width: 4),
+                                SolarIcon(
+                                  'privacy',
+                                  size: 12.5,
+                                  color: subColor,
+                                ),
+                              ],
+                            ],
                           ),
                         ),
-                        if (widget.timeText.isNotEmpty) ...<Widget>[
+                        if (widget.lastMsgOut) ...<Widget>[
                           const SizedBox(width: 6),
+                          SolarIcon(
+                            widget.lastMsgRead ? 'check_double' : 'check_single',
+                            size: 13.5,
+                            color: checkColor,
+                          ),
+                        ],
+                        if (widget.timeText.isNotEmpty) ...<Widget>[
+                          const SizedBox(width: 4),
                           Text(
                             widget.timeText,
                             style: TextStyle(
                               color: subColor,
                               fontSize: 11.2,
                               fontFamily: widget.fontFamily,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
                             ),
                           ),
                         ],
@@ -618,16 +798,34 @@ class _TopicRowState extends State<_TopicRow> {
                     Row(
                       children: <Widget>[
                         Expanded(
-                          child: Text(
-                            widget.preview,
+                          child: Text.rich(
+                            TextSpan(
+                              children: <InlineSpan>[
+                                if (widget.senderPrefix.isNotEmpty)
+                                  TextSpan(
+                                    text: widget.senderPrefix,
+                                    style: TextStyle(
+                                      color: accentPrefixColor,
+                                      fontSize: 12.6,
+                                      fontFamily: widget.fontFamily,
+                                      fontFamilyFallback:
+                                          ExteraTypography.fallbackChain,
+                                    ),
+                                  ),
+                                TextSpan(
+                                  text: widget.preview,
+                                  style: TextStyle(
+                                    color: subColor,
+                                    fontSize: 12.6,
+                                    fontFamily: widget.fontFamily,
+                                    fontFamilyFallback:
+                                        ExteraTypography.fallbackChain,
+                                  ),
+                                ),
+                              ],
+                            ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: subColor,
-                              fontSize: 12.6,
-                              fontFamily: widget.fontFamily,
-                              fontFamilyFallback: ExteraTypography.fallbackChain,
-                            ),
                           ),
                         ),
                         if (widget.isPinned && widget.unreadCount <= 0)
@@ -637,6 +835,32 @@ class _TopicRowState extends State<_TopicRow> {
                               'list_pin',
                               size: 13,
                               color: subColor,
+                            ),
+                          ),
+                        if (widget.unreadMentions > 0)
+                          Container(
+                            margin: const EdgeInsets.only(left: 6),
+                            width: 19,
+                            height: 19,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: solidSelected ? Colors.white : p.accent,
+                              shape: BoxShape.circle,
+                            ),
+                            child: Text(
+                              '@',
+                              textHeightBehavior: const TextHeightBehavior(
+                                applyHeightToFirstAscent: false,
+                                applyHeightToLastDescent: false,
+                              ),
+                              style: TextStyle(
+                                color: solidSelected ? p.accent : Colors.white,
+                                fontSize: 11.0,
+                                fontWeight: FontWeight.w500,
+                                fontFamily: widget.fontFamily,
+                                fontFamilyFallback:
+                                    ExteraTypography.fallbackChain,
+                              ),
                             ),
                           ),
                         if (widget.unreadCount > 0)
@@ -655,10 +879,10 @@ class _TopicRowState extends State<_TopicRow> {
                               borderRadius: BorderRadius.circular(9.5),
                             ),
                             child: Text(
-                              widget.unreadCount > 9999 &&
-                                      !widget.config.disableNumberRounding
-                                  ? '${(widget.unreadCount / 1000).toStringAsFixed(1)}K'
-                                  : '${widget.unreadCount}',
+                              _formatUnread(
+                                widget.unreadCount,
+                                widget.config.disableNumberRounding,
+                              ),
                               style: TextStyle(
                                 color: solidSelected
                                     ? p.accent
@@ -666,6 +890,8 @@ class _TopicRowState extends State<_TopicRow> {
                                 fontSize: 11.0,
                                 fontWeight: FontWeight.w500,
                                 fontFamily: widget.fontFamily,
+                                fontFamilyFallback:
+                                    ExteraTypography.fallbackChain,
                               ),
                             ),
                           ),
@@ -689,6 +915,43 @@ class _TopicRowState extends State<_TopicRow> {
         ),
       ),
     );
+  }
+}
+
+class _TopicSpeechBubblePainter extends CustomPainter {
+  const _TopicSpeechBubblePainter({required this.color});
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final bodyRect = Rect.fromLTWH(1.0, 1.5, w - 2.0, h - 5.5);
+    final path = Path()
+      ..addRRect(
+        RRect.fromRectAndRadius(bodyRect, Radius.circular(w * 0.34)),
+      )
+      ..moveTo(w * 0.18, h - 5.0)
+      ..lineTo(w * 0.10, h - 0.8)
+      ..lineTo(w * 0.38, h - 4.0)
+      ..close();
+
+    final topColor = Color.lerp(color, Colors.white, 0.08) ?? color;
+    final bottomColor = Color.lerp(color, Colors.black, 0.12) ?? color;
+    final paint = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: <Color>[topColor, bottomColor],
+      ).createShader(Rect.fromLTWH(0, 0, w, h))
+      ..style = PaintingStyle.fill;
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _TopicSpeechBubblePainter oldDelegate) {
+    return oldDelegate.color != color;
   }
 }
 

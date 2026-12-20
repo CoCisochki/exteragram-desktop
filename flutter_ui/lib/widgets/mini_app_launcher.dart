@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -183,7 +182,6 @@ class InlineButtonsStrip extends StatelessWidget {
     required this.chatPeerId,
     required this.botPeerId,
     required this.palette,
-    required this.bubbleWidth,
     this.msgId = 0,
     this.fontFamily,
     this.onSwitchInline,
@@ -194,7 +192,6 @@ class InlineButtonsStrip extends StatelessWidget {
   final int chatPeerId;
   final int botPeerId;
   final ExteraPalette palette;
-  final double bubbleWidth;
   final int msgId;
   final String? fontFamily;
   final ValueChanged<String>? onSwitchInline;
@@ -248,44 +245,29 @@ class InlineButtonsStrip extends StatelessWidget {
       return const SizedBox.shrink();
     }
 
-    final desiredWidth = bubbleWidth.isFinite && bubbleWidth > 0
-        ? bubbleWidth.clamp(140.0, ExteraTokens.maxBubbleWidth)
-        : 260.0;
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final effectiveWidth = constraints.hasBoundedWidth
-            ? math.min(desiredWidth, constraints.maxWidth)
-            : desiredWidth;
-
-        return SizedBox(
-          width: effectiveWidth,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        for (int r = 0; r < visibleRows.length; r++) ...<Widget>[
+          if (r > 0) const SizedBox(height: 4),
+          Row(
             children: <Widget>[
-              for (int r = 0; r < visibleRows.length; r++) ...<Widget>[
-                if (r > 0) const SizedBox(height: 4),
-                Row(
-                  children: <Widget>[
-                    for (int c = 0; c < visibleRows[r].length; c++) ...<Widget>[
-                      if (c > 0) const SizedBox(width: 4),
-                      Expanded(
-                        child: _InlineButtonTile(
-                          button: visibleRows[r][c],
-                          palette: palette,
-                          fontFamily: fontFamily,
-                          onTap: () => _handleTap(visibleRows[r][c]),
-                        ),
-                      ),
-                    ],
-                  ],
+              for (int c = 0; c < visibleRows[r].length; c++) ...<Widget>[
+                if (c > 0) const SizedBox(width: 4),
+                Expanded(
+                  child: _InlineButtonTile(
+                    button: visibleRows[r][c],
+                    palette: palette,
+                    fontFamily: fontFamily,
+                    onTap: () => _handleTap(visibleRows[r][c]),
+                  ),
                 ),
               ],
             ],
           ),
-        );
-      },
+        ],
+      ],
     );
   }
 }
