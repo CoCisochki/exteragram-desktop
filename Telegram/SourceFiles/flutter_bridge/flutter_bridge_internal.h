@@ -292,6 +292,35 @@ void DispatchLoadPeerInfo(uint64_t peerIdRaw);
 void DispatchLoadCommonGroups(uint64_t peerIdRaw);
 void DispatchEncodeQr(std::string textUtf8);
 
+void DispatchLoadAvailableReactions(uint64_t peerIdRaw);
+void DispatchForwardMessagesBatch(
+	uint64_t fromPeerIdRaw,
+	std::string msgIdsCsvUtf8,
+	uint64_t toPeerIdRaw,
+	bool hideSender,
+	std::string commentUtf8);
+void DispatchLoadStarGiftCatalog();
+void DispatchSendStarGift(
+	uint64_t peerIdRaw,
+	uint64_t giftId,
+	std::string messageUtf8,
+	bool hideName,
+	bool includeUpgrade);
+void DispatchManageStarGift(
+	uint64_t peerIdRaw,
+	std::string savedIdUtf8,
+	std::string actionUtf8);
+void DispatchLoadWalletState();
+void DispatchWalletEstimateFee(
+	std::string destinationUtf8,
+	int64_t amountNano,
+	std::string commentUtf8);
+void DispatchWalletSend(
+	std::string destinationUtf8,
+	int64_t amountNano,
+	std::string commentUtf8);
+void DispatchOpenNativeWallet();
+
 // Host window activity tracking (for online/idle handling under -new-ui).
 void SetHostWindowActive(bool active);
 bool IsHostWindowActive();

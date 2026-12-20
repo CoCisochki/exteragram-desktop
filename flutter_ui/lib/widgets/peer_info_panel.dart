@@ -23,6 +23,7 @@ import 'qr_code_modal.dart';
 import 'scheduled_messages_modal.dart';
 import 'settings/premium_stars_pages.dart';
 import 'solar_icon.dart';
+import 'star_gift_shop_modal.dart';
 import 'window_caption_controls.dart';
 
 enum _CopyTarget {
@@ -39,6 +40,7 @@ enum _MoreMenuAction {
   voiceChat,
   boosts,
   openApp,
+  sendGift,
   starGifts,
   exportChat,
   scheduled,
@@ -305,6 +307,13 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
             selected: false,
             icon: 'external',
           ),
+        if (info.peerKind == 'user' || info.peerKind == 'channel')
+          const (
+            value: _MoreMenuAction.sendGift,
+            label: 'Send Gift',
+            selected: false,
+            icon: 'gift',
+          ),
         const (
           value: _MoreMenuAction.starGifts,
           label: 'Star Gifts',
@@ -373,6 +382,14 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
           );
         }
         break;
+      case _MoreMenuAction.sendGift:
+        showSendStarGiftModal(
+          context,
+          store,
+          peerId: info.peerId,
+          peerTitle: info.title,
+        );
+        break;
       case _MoreMenuAction.starGifts:
         showPeerStarGiftsModal(context, store, info.peerId, info.title);
         break;
@@ -428,6 +445,17 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
         active: isMuted,
         onTap: () => store.setPeerMuted(info.peerId, !isMuted),
       ),
+      if (info.peerKind == 'user' || info.peerKind == 'channel')
+        _ProfileActionSpec(
+          icon: 'gift',
+          label: 'Gift',
+          onTap: () => showSendStarGiftModal(
+            context,
+            store,
+            peerId: info.peerId,
+            peerTitle: info.title,
+          ),
+        ),
       _ProfileActionSpec(
         icon: 'search',
         label: 'Search',

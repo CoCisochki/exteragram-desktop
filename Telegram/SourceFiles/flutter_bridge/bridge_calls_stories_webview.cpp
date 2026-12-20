@@ -85,10 +85,10 @@ void CoreBridgeController::EmitCallState(
 	case Calls::Call::State::Requesting:
 		stateStr = u"calling"_q;
 		break;
-	case Calls::Call::State::Waiting:
 	case Calls::Call::State::WaitingIncoming:
 		stateStr = u"incoming"_q;
 		break;
+	case Calls::Call::State::Waiting:
 	case Calls::Call::State::Ringing:
 		stateStr = u"ringing"_q;
 		break;

@@ -8,7 +8,9 @@ import '../../theme/extera_theme.dart';
 import '../animated_media_frame.dart';
 import '../glass_surface.dart';
 import '../profile_modal.dart';
+import '../settings/settings_routes.dart';
 import '../solar_icon.dart';
+import '../star_gift_shop_modal.dart';
 
 Color _giftRgbColor(int rgb, Color fallback) {
   if (rgb == 0) {
@@ -145,7 +147,7 @@ class BubbleGiftCard extends StatelessWidget {
     final stickerWidget = SizedBox(
       width: 112,
       height: 112,
-      child: !forPreview && gift.stickerDocId > 0
+      child: !forPreview && gift.stickerDocId != 0
           ? AnimatedMediaFrame(
               store: store,
               streamKey:
@@ -396,7 +398,7 @@ class _GiftViewButtonState extends State<_GiftViewButton> {
   }
 }
 
-class _GiftDetailsDialog extends StatelessWidget {
+class _GiftDetailsDialog extends StatefulWidget {
   const _GiftDetailsDialog({
     required this.message,
     required this.gift,
@@ -411,10 +413,27 @@ class _GiftDetailsDialog extends StatelessWidget {
   final ExteraConfig config;
   final ChatStore store;
 
+  @override
+  State<_GiftDetailsDialog> createState() => _GiftDetailsDialogState();
+}
+
+class _GiftDetailsDialogState extends State<_GiftDetailsDialog> {
+  late bool _saved;
+  bool _pinned = false;
+  late bool _converted;
+
+  @override
+  void initState() {
+    super.initState();
+    _saved = widget.gift.saved;
+    _converted = widget.gift.converted;
+  }
+
   String _statusText() {
+    final gift = widget.gift;
     final statuses = <String>[
-      if (gift.saved) 'Saved to Profile',
-      if (gift.converted) 'Converted to Stars',
+      if (_saved) 'Saved to Profile',
+      if (_converted) 'Converted to Stars',
       if (gift.upgraded) 'Upgraded to Collectible',
       if (gift.refunded) 'Refunded',
     ];
@@ -423,7 +442,11 @@ class _GiftDetailsDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = palette;
+    final message = widget.message;
+    final gift = widget.gift;
+    final p = widget.palette;
+    final config = widget.config;
+    final store = widget.store;
     final ff = ExteraTypography.fontFamily(config.fontMode);
     final isUnique = gift.isUnique;
     final centerColor = _giftRgbColor(gift.backdropCenter, p.accent);
@@ -444,6 +467,19 @@ class _GiftDetailsDialog extends StatelessWidget {
                 ? '${gift.count} months subscription'
                 : 'Star Gift'));
     final status = _statusText();
+    final managePeerId =
+        message.peerId != 0 ? message.peerId : store.session.selfId;
+    final canManage =
+        gift.savedId.isNotEmpty && managePeerId != 0 && !_converted && !gift.refunded;
+    final convertStars =
+        gift.starsConverted > 0 ? gift.starsConverted : gift.stars;
+    final sendBackPeerId =
+        gift.fromPeerId != 0 ? gift.fromPeerId : message.peerId;
+    final sendBackTitle = gift.fromName.isNotEmpty
+        ? gift.fromName
+        : (store.peerInfo?.peerId == sendBackPeerId
+            ? store.peerInfo!.title
+            : null);
 
     return ExteraDialogShell(
       palette: p,
@@ -483,7 +519,7 @@ class _GiftDetailsDialog extends StatelessWidget {
                     SizedBox(
                       width: 120,
                       height: 120,
-                      child: gift.stickerDocId > 0
+                      child: gift.stickerDocId != 0
                           ? AnimatedMediaFrame(
                               store: store,
                               streamKey:
@@ -629,8 +665,95 @@ class _GiftDetailsDialog extends StatelessWidget {
                 ),
               ),
             ],
-            const SizedBox(height: 14),
-            ExteraPrimaryButton(
+            if (canManage && gift.canSave) ...<Widget>[
+              const SizedBox(height: 12),
+              ExteraTonalButton(
+                palette: p,
+                fontFamily: ff,
+                label: _saved ? 'Hide from Profile' : 'Display on Profile',
+                onTap: () {
+                  final next = !_saved;
+                  store.manageStarGift(
+                    managePeerId,
+                    gift.savedId,
+                    next ? 'save' : 'unsave',
+                  );
+                  setState(() => _saved = next);
+                  store.showToast(
+                    next
+                        ? 'Displayed gift on profile'
+                        : 'Hidden gift from profile',
+                  );
+                },
+              ),
+            ],
+            if (canManage && isUnique && _saved) ...<Widget>[
+              const SizedBox(height: 8),
+              ExteraTonalButton(
+                palette: p,
+                fontFamily: ff,
+                label: _pinned ? 'Unpin' : 'Pin',
+                onTap: () {
+                  final next = !_pinned;
+                  store.manageStarGift(
+                    managePeerId,
+                    gift.savedId,
+                    next ? 'pin' : 'unpin',
+                  );
+                  setState(() => _pinned = next);
+                  store.showToast(next ? 'Gift pinned' : 'Gift unpinned');
+                },
+              ),
+            ],
+            if (canManage && gift.canConvert && convertStars > 0) ...<Widget>[
+              const SizedBox(height: 8),
+              ExteraTonalButton(
+                palette: p,
+                fontFamily: ff,
+                label: 'Convert to $convertStars Stars',
+                onTap: () async {
+                  final confirmed = await showExteraConfirmDialog(
+                    context,
+                    palette: p,
+                    config: config,
+                    fontFamily: ff,
+                    title: 'Convert Gift',
+                    message:
+                        'Convert this gift into $convertStars Stars? This action cannot be undone.',
+                    confirmLabel: 'Convert',
+                    destructive: true,
+                  );
+                  if (!confirmed || !context.mounted) {
+                    return;
+                  }
+                  store.manageStarGift(managePeerId, gift.savedId, 'convert');
+                  setState(() => _converted = true);
+                  store.showToast('Converted to $convertStars Stars');
+                  Navigator.of(context).pop();
+                },
+              ),
+            ],
+            if (sendBackPeerId != 0 &&
+                sendBackPeerId != store.session.selfId) ...<Widget>[
+              const SizedBox(height: 8),
+              ExteraPrimaryButton(
+                palette: p,
+                fontFamily: ff,
+                label: 'Send Gift Back',
+                onTap: () {
+                  final nav = Navigator.of(context);
+                  nav.pop();
+                  showSendStarGiftModal(
+                    context,
+                    store,
+                    peerId: sendBackPeerId,
+                    peerTitle: sendBackTitle,
+                  );
+                },
+              ),
+            ],
+            const SizedBox(height: 10),
+            ExteraTonalButton(
               palette: p,
               fontFamily: ff,
               label: 'Close',

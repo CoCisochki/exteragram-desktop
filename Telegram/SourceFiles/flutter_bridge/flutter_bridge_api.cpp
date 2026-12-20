@@ -12,7 +12,7 @@ namespace {
 
 std::atomic<Dart_Port_DL> gSendPort{ILLEGAL_PORT};
 std::atomic<bool> gDartApiReady{false};
-std::atomic<bool> gHostWindowActive{false};
+std::atomic<bool> gHostWindowActive{true};
 
 void PostPong(const FlutterBridge::PingReply &reply) {
 	if (!gDartApiReady.load(std::memory_order_acquire)) {
@@ -1077,6 +1077,80 @@ void tg_bridge_load_common_groups(uint64_t peer_id_raw) {
 
 void tg_bridge_encode_qr(const char *text) {
 	FlutterBridge::DispatchEncodeQr(text ? text : "");
+}
+
+void tg_bridge_load_available_reactions(uint64_t peer_id_raw) {
+	FlutterBridge::DispatchLoadAvailableReactions(peer_id_raw);
+}
+
+void tg_bridge_forward_messages_batch(
+		uint64_t from_peer_id,
+		const char *msg_ids_csv,
+		uint64_t to_peer_id,
+		bool hide_sender,
+		const char *comment) {
+	FlutterBridge::DispatchForwardMessagesBatch(
+		from_peer_id,
+		std::string(msg_ids_csv ? msg_ids_csv : ""),
+		to_peer_id,
+		hide_sender,
+		std::string(comment ? comment : ""));
+}
+
+void tg_bridge_load_star_gift_catalog(void) {
+	FlutterBridge::DispatchLoadStarGiftCatalog();
+}
+
+void tg_bridge_send_star_gift(
+		uint64_t peer_id_raw,
+		uint64_t gift_id,
+		const char *message,
+		bool hide_name,
+		bool include_upgrade) {
+	FlutterBridge::DispatchSendStarGift(
+		peer_id_raw,
+		gift_id,
+		std::string(message ? message : ""),
+		hide_name,
+		include_upgrade);
+}
+
+void tg_bridge_manage_star_gift(
+		uint64_t peer_id_raw,
+		const char *saved_id,
+		const char *action) {
+	FlutterBridge::DispatchManageStarGift(
+		peer_id_raw,
+		std::string(saved_id ? saved_id : ""),
+		std::string(action ? action : ""));
+}
+
+void tg_bridge_load_wallet_state(void) {
+	FlutterBridge::DispatchLoadWalletState();
+}
+
+void tg_bridge_wallet_estimate_fee(
+		const char *destination,
+		int64_t amount_nano,
+		const char *comment) {
+	FlutterBridge::DispatchWalletEstimateFee(
+		std::string(destination ? destination : ""),
+		amount_nano,
+		std::string(comment ? comment : ""));
+}
+
+void tg_bridge_wallet_send(
+		const char *destination,
+		int64_t amount_nano,
+		const char *comment) {
+	FlutterBridge::DispatchWalletSend(
+		std::string(destination ? destination : ""),
+		amount_nano,
+		std::string(comment ? comment : ""));
+}
+
+void tg_bridge_open_native_wallet(void) {
+	FlutterBridge::DispatchOpenNativeWallet();
 }
 
 } // extern "C"

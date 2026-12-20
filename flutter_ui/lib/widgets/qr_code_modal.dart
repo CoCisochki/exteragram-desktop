@@ -184,6 +184,7 @@ class _ProfileQrDialogState extends State<_ProfileQrDialog> {
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
                 SizedBox(
+                  width: 248,
                   height: 266,
                   child: Stack(
                     alignment: Alignment.topCenter,

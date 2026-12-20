@@ -11,7 +11,8 @@ import '../../utils/url_launcher.dart';
 import '../extera_m3_controls.dart';
 import '../peer_avatar.dart';
 import '../solar_icon.dart';
-import 'premium_stars_pages.dart';
+import '../star_gift_shop_modal.dart';
+import '../wallet_modal.dart';
 import 'settings_routes.dart';
 
 class SettingsRootPage extends StatelessWidget {
@@ -415,6 +416,16 @@ class SettingsRootPage extends StatelessWidget {
               onTap: () => onNavigate(SettingsPageId.stars),
             ),
             _row(
+              icon: 'filter_money',
+              color: const Color(0xFF0098EA),
+              title: 'TON Wallet',
+              trailingText: (store.walletState.available &&
+                      store.walletState.balanceNano > 0)
+                  ? '${store.walletState.balanceTon.toStringAsFixed(2)} TON'
+                  : null,
+              onTap: () => showWalletModal(context, store),
+            ),
+            _row(
               icon: 'gift',
               color: const Color(0xFFFF4D6D),
               title: 'Send a Gift',
@@ -443,10 +454,15 @@ class SettingsRootPage extends StatelessWidget {
               color: const Color(0xFF34C759),
               title: 'Privacy Policy',
               onTap: () {
-                Clipboard.setData(
-                  const ClipboardData(text: 'https://telegram.org/privacy'),
+                const url = 'https://telegram.org/privacy';
+                unawaited(
+                  openExternalUrl(url).then((ok) {
+                    if (!ok) {
+                      Clipboard.setData(const ClipboardData(text: url));
+                      store.showToast('Privacy Policy link copied');
+                    }
+                  }),
                 );
-                store.showToast('Privacy Policy link copied');
               },
             ),
           ],
@@ -495,9 +511,87 @@ class _SendGiftRecipientDialogState extends State<_SendGiftRecipientDialog> {
   String _query = '';
 
   @override
+  void initState() {
+    super.initState();
+    widget.store.loadContacts();
+  }
+
+  @override
   void dispose() {
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  List<({int peerId, String title, int colorIndex, String initials, bool hasAvatar})>
+      _collectRecipients(String q) {
+    final seen = <int>{};
+    final out = <({
+      int peerId,
+      String title,
+      int colorIndex,
+      String initials,
+      bool hasAvatar,
+    })>[];
+    final selfId = widget.store.session.selfId;
+
+    void addPeer({
+      required int peerId,
+      required String title,
+      required int colorIndex,
+      required String initials,
+      required bool hasAvatar,
+    }) {
+      if (peerId == 0 || peerId == selfId || !seen.add(peerId)) {
+        return;
+      }
+      if (q.isNotEmpty && !title.toLowerCase().contains(q)) {
+        return;
+      }
+      out.add((
+        peerId: peerId,
+        title: title,
+        colorIndex: colorIndex,
+        initials: initials,
+        hasAvatar: hasAvatar,
+      ));
+    }
+
+    for (final d in widget.store.dialogs) {
+      if (d.peerKind != 'user') {
+        continue;
+      }
+      addPeer(
+        peerId: d.peerId,
+        title: d.title,
+        colorIndex: d.colorIndex,
+        initials: d.initials,
+        hasAvatar: d.hasAvatar,
+      );
+    }
+    for (final c in widget.store.contacts) {
+      addPeer(
+        peerId: c.peerId,
+        title: c.name,
+        colorIndex: c.colorIndex,
+        initials: c.initials,
+        hasAvatar: c.hasAvatar,
+      );
+    }
+    if (q.length >= 2) {
+      for (final g in widget.store.globalSearchResults) {
+        if (g.peerKind != 'user') {
+          continue;
+        }
+        addPeer(
+          peerId: g.peerId,
+          title: g.title,
+          colorIndex: g.colorIndex,
+          initials: g.initials,
+          hasAvatar: g.hasAvatar,
+        );
+      }
+    }
+    return out;
   }
 
   @override
@@ -506,137 +600,168 @@ class _SendGiftRecipientDialogState extends State<_SendGiftRecipientDialog> {
     final cfg = widget.config;
     final fontFamily = widget.fontFamily;
     final q = _query.trim().toLowerCase();
-    final users = widget.store.dialogs.where((d) {
-      if (d.peerKind != 'user' || d.peerId == widget.store.session.selfId) {
-        return false;
-      }
-      if (q.isEmpty) {
-        return true;
-      }
-      return d.title.toLowerCase().contains(q);
-    }).toList(growable: false);
+    final selfId = widget.store.session.selfId;
+    final selfName = widget.store.session.selfName.trim().isNotEmpty
+        ? widget.store.session.selfName.trim()
+        : 'Myself';
 
-    return ExteraDialogShell(
-      palette: p,
-      config: cfg,
-      title: 'Send a Gift',
-      width: 400,
-      maxHeight: 540,
-      fontFamily: fontFamily,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
-            child: ExteraSearchBar(
-              controller: _searchCtrl,
-              palette: p,
-              fontFamily: fontFamily,
-              hintText: 'Search contacts',
-              onChanged: (val) => setState(() => _query = val),
-              onClear: () => setState(() => _query = ''),
-            ),
-          ),
-          ExteraSectionCard(
-            palette: p,
-            radius: cfg.sectionRadius,
-            margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+    return ListenableBuilder(
+      listenable: widget.store,
+      builder: (context, _) {
+        final users = _collectRecipients(q);
+
+        return ExteraDialogShell(
+          palette: p,
+          config: cfg,
+          title: 'Send a Gift',
+          width: 400,
+          maxHeight: 560,
+          fontFamily: fontFamily,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              ExteraSettingsRow(
-                palette: p,
-                fontFamily: fontFamily,
-                leading: ExteraIconBadge(
-                  icon: 'settings_premium',
-                  color: const Color(0xFF8B5CF6),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
+                child: ExteraSearchBar(
+                  controller: _searchCtrl,
                   palette: p,
-                  style: cfg.settingsIconStyle,
+                  fontFamily: fontFamily,
+                  hintText: 'Search contacts',
+                  onChanged: (val) {
+                    setState(() => _query = val);
+                    widget.store.searchGlobalDebounced(val);
+                  },
+                  onClear: () {
+                    setState(() => _query = '');
+                    widget.store.searchGlobalDebounced('');
+                  },
                 ),
-                title: 'Gift Telegram Premium',
-                subtitle: 'Open @PremiumBot',
-                onTap: () {
-                  Navigator.of(context).pop();
-                  unawaited(openExternalUrl('https://t.me/PremiumBot'));
-                },
               ),
-              ExteraSettingsRow(
+              ExteraSectionCard(
                 palette: p,
-                fontFamily: fontFamily,
-                leading: ExteraIconBadge(
-                  icon: 'settings_stars',
-                  color: const Color(0xFFF59E0B),
-                  palette: p,
-                  style: cfg.settingsIconStyle,
-                ),
-                title: 'View My Stars & Gifts',
-                onTap: () {
-                  Navigator.of(context).pop();
-                  widget.onOpenStars();
-                },
+                radius: cfg.sectionRadius,
+                margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                children: <Widget>[
+                  if (selfId != 0)
+                    ExteraSettingsRow(
+                      palette: p,
+                      fontFamily: fontFamily,
+                      leading: ExteraIconBadge(
+                        icon: 'gift',
+                        color: const Color(0xFFFF4D6D),
+                        palette: p,
+                        style: cfg.settingsIconStyle,
+                      ),
+                      title: 'Gift to Myself',
+                      subtitle: 'Send a Star Gift to your own profile',
+                      onTap: () {
+                        final navCtx = Navigator.of(context).context;
+                        Navigator.of(context).pop();
+                        showSendStarGiftModal(
+                          navCtx,
+                          widget.store,
+                          peerId: selfId,
+                          peerTitle: selfName,
+                        );
+                      },
+                    ),
+                  ExteraSettingsRow(
+                    palette: p,
+                    fontFamily: fontFamily,
+                    leading: ExteraIconBadge(
+                      icon: 'settings_premium',
+                      color: const Color(0xFF8B5CF6),
+                      palette: p,
+                      style: cfg.settingsIconStyle,
+                    ),
+                    title: 'Gift Telegram Premium',
+                    subtitle: 'Open @PremiumBot',
+                    onTap: () {
+                      Navigator.of(context).pop();
+                      unawaited(openExternalUrl('https://t.me/PremiumBot'));
+                    },
+                  ),
+                  ExteraSettingsRow(
+                    palette: p,
+                    fontFamily: fontFamily,
+                    leading: ExteraIconBadge(
+                      icon: 'settings_stars',
+                      color: const Color(0xFFF59E0B),
+                      palette: p,
+                      style: cfg.settingsIconStyle,
+                    ),
+                    title: 'View My Stars & Gifts',
+                    onTap: () {
+                      Navigator.of(context).pop();
+                      widget.onOpenStars();
+                    },
+                  ),
+                ],
+              ),
+              Flexible(
+                child: users.isEmpty
+                    ? Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 22, 20, 26),
+                        child: Text(
+                          q.isEmpty
+                              ? 'Recent user chats will appear here.'
+                              : 'No matching users found.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: p.textSecondary,
+                            fontSize: 13.0,
+                            fontFamily: fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                      )
+                    : ListView.builder(
+                        shrinkWrap: true,
+                        padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
+                        itemCount: users.length,
+                        itemBuilder: (context, index) {
+                          final d = users[index];
+                          return ExteraSettingsRow(
+                            palette: p,
+                            fontFamily: fontFamily,
+                            leading: PeerAvatar(
+                              size: 36,
+                              colorIndex: d.colorIndex,
+                              initials: d.initials,
+                              store: widget.store,
+                              peerId: d.peerId,
+                              hasAvatar: d.hasAvatar,
+                              avatarCorners: cfg.avatarCorners,
+                            ),
+                            title: d.title,
+                            trailing: const SolarIcon(
+                              'gift',
+                              size: 17,
+                              color: Color(0xFFFF4D6D),
+                            ),
+                            minHeight: 50,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                            onTap: () {
+                              final navCtx = Navigator.of(context).context;
+                              Navigator.of(context).pop();
+                              showSendStarGiftModal(
+                                navCtx,
+                                widget.store,
+                                peerId: d.peerId,
+                                peerTitle: d.title,
+                              );
+                            },
+                          );
+                        },
+                      ),
               ),
             ],
           ),
-          Flexible(
-            child: users.isEmpty
-                ? Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 22, 20, 26),
-                    child: Text(
-                      q.isEmpty
-                          ? 'Recent user chats will appear here.'
-                          : 'No matching users found.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: p.textSecondary,
-                        fontSize: 13.0,
-                        fontFamily: fontFamily,
-                        fontFamilyFallback: ExteraTypography.fallbackChain,
-                      ),
-                    ),
-                  )
-                : ListView.builder(
-                    shrinkWrap: true,
-                    padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
-                    itemCount: users.length,
-                    itemBuilder: (context, index) {
-                      final d = users[index];
-                      return ExteraSettingsRow(
-                        palette: p,
-                        fontFamily: fontFamily,
-                        leading: PeerAvatar(
-                          size: 36,
-                          colorIndex: d.colorIndex,
-                          initials: d.initials,
-                          store: widget.store,
-                          peerId: d.peerId,
-                          hasAvatar: d.hasAvatar,
-                          avatarCorners: cfg.avatarCorners,
-                        ),
-                        title: d.title,
-                        trailing: SolarIcon(
-                          'gift',
-                          size: 17,
-                          color: const Color(0xFFFF4D6D),
-                        ),
-                        minHeight: 50,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 6,
-                        ),
-                        onTap: () {
-                          final navCtx = Navigator.of(context).context;
-                          Navigator.of(context).pop();
-                          showPeerStarGiftsModal(
-                            navCtx,
-                            widget.store,
-                            d.peerId,
-                            d.title,
-                          );
-                        },
-                      );
-                    },
-                  ),
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 }

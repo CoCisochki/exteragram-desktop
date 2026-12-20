@@ -20,7 +20,7 @@ extension ChatStoreMedia on ChatStore {
   }
 
   Uint8List? docThumbById(int docId) {
-    if (docId <= 0) {
+    if (docId == 0) {
       return null;
     }
     final cached = _docIdThumbs[docId];
@@ -33,36 +33,28 @@ extension ChatStoreMedia on ChatStore {
     return null;
   }
 
-  Uint8List? customEmojiById(int docId, {int sizePx = 28}) {
-    if (docId <= 0) {
-      return null;
-    }
-    final cached = _customEmojiPngs[docId];
-    if (cached != null) {
-      return cached;
-    }
-    if (_requestedCustomEmojis.add(docId)) {
-      bridge.requestCustomEmoji(docId, sizePx: sizePx);
-    }
-    return null;
-  }
-
   ui.Image? customEmojiFrameFor(int docId, {int sizePx = 28}) {
-    if (docId <= 0) {
+    if (docId == 0) {
       return null;
     }
     final cached = _customEmojiFrames[docId];
     if (cached != null) {
       return cached;
     }
-    if (_requestedCustomEmojis.add(docId)) {
-      bridge.requestCustomEmoji(docId, sizePx: sizePx);
+    if (!_decodingCustomEmojiFrames.contains(docId)) {
+      final lastRequested = _requestedCustomEmojiAt[docId];
+      final now = DateTime.now();
+      if (lastRequested == null ||
+          now.difference(lastRequested) > const Duration(seconds: 8)) {
+        _requestedCustomEmojiAt[docId] = now;
+        bridge.requestCustomEmoji(docId, sizePx: sizePx);
+      }
     }
     return null;
   }
 
   void sendSticker(int docId) {
-    if (_activePeerId == 0 || docId <= 0) {
+    if (_activePeerId == 0 || docId == 0) {
       return;
     }
     final replyId = _replyingTo?.msgId ?? 0;
@@ -74,7 +66,7 @@ extension ChatStoreMedia on ChatStore {
   }
 
   void sendGif(int docId) {
-    if (_activePeerId == 0 || docId <= 0) {
+    if (_activePeerId == 0 || docId == 0) {
       return;
     }
     final replyId = _replyingTo?.msgId ?? 0;

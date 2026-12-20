@@ -1,12 +1,18 @@
+import 'dart:io';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../kit/extera_kit.dart';
 import '../models/chat_models.dart';
 import '../state/chat_store.dart';
 import '../theme/extera_theme.dart';
-import 'extera_m3_controls.dart';
-import 'glass_surface.dart';
 import 'animated_media_frame.dart';
+import 'extera_m3_controls.dart';
+import 'forward_picker_dialog.dart';
+import 'glass_surface.dart';
 import 'peer_avatar.dart';
 import 'solar_icon.dart';
 
@@ -68,9 +74,11 @@ class _MediaViewerDialog extends StatefulWidget {
 class _MediaViewerDialogState extends State<_MediaViewerDialog> {
   final TransformationController _transformCtrl = TransformationController();
   final FocusNode _focusNode = FocusNode();
+  final GlobalKey _deleteBtnKey = GlobalKey();
 
   late List<ChatMessage> _items;
   late int _index;
+  int _quarterTurns = 0;
   Size _viewportSize = Size.zero;
 
   static const List<String> _months = <String>[
@@ -122,6 +130,7 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog> {
     return msg.mediaType == 'photo' ||
         msg.mediaType == 'video' ||
         msg.mediaType == 'video_note' ||
+        msg.mediaType == 'round' ||
         msg.mediaType == 'gif' ||
         msg.isSticker;
   }
@@ -129,7 +138,7 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog> {
   List<ChatMessage> _resolveGallery() {
     final provided = widget.galleryMessages;
     if (provided != null && provided.isNotEmpty) {
-      return List<ChatMessage>.unmodifiable(provided);
+      return List<ChatMessage>.of(provided);
     }
     final filtered = widget.store.messages
         .where(_isViewableMedia)
@@ -145,7 +154,7 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog> {
     if (filtered.isEmpty) {
       return <ChatMessage>[widget.initialMessage];
     }
-    return List<ChatMessage>.unmodifiable(filtered);
+    return filtered;
   }
 
   ChatMessage get _current => _items[_index];
@@ -165,9 +174,184 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog> {
     }
     setState(() {
       _index = (_index + delta + _items.length) % _items.length;
+      _quarterTurns = 0;
       _transformCtrl.value = Matrix4.identity();
     });
     _prefetchCurrent();
+  }
+
+  void _rotate90() {
+    setState(() => _quarterTurns = (_quarterTurns + 1) % 4);
+  }
+
+  Uint8List? _resolveCurrentImageBytes() {
+    final msg = _current;
+    if (msg.mediaType == 'photo') {
+      return widget.store.photoFor(msg.peerId, msg.msgId, fullSize: true) ??
+          widget.store.photoFor(msg.peerId, msg.msgId, fullSize: false);
+    }
+    return widget.store.docThumbFor(msg.peerId, msg.msgId);
+  }
+
+  Future<Uint8List?> _encodePng(Uint8List raw) async {
+    try {
+      final codec = await ui.instantiateImageCodec(raw);
+      final frame = await codec.getNextFrame();
+      final data =
+          await frame.image.toByteData(format: ui.ImageByteFormat.png);
+      frame.image.dispose();
+      codec.dispose();
+      return data?.buffer.asUint8List();
+    } on Object {
+      return null;
+    }
+  }
+
+  Future<bool> _pipeBytesToCommand(
+    String exe,
+    List<String> args,
+    Uint8List bytes,
+  ) async {
+    try {
+      final proc = await Process.start(exe, args);
+      proc.stdin.add(bytes);
+      await proc.stdin.close();
+      final code = await proc.exitCode;
+      return code == 0;
+    } on Object {
+      return false;
+    }
+  }
+
+  Future<void> _copyCurrentImage() async {
+    final raw = _resolveCurrentImageBytes();
+    if (raw == null || raw.isEmpty) {
+      widget.store.showToast('Image not loaded yet');
+      return;
+    }
+    final pngBytes = await _encodePng(raw);
+    if (!mounted) {
+      return;
+    }
+    final bytesToCopy = pngBytes ?? raw;
+    var ok = false;
+    if (Platform.isLinux) {
+      final isWayland =
+          (Platform.environment['WAYLAND_DISPLAY'] ?? '').isNotEmpty;
+      if (isWayland) {
+        ok = await _pipeBytesToCommand(
+          'wl-copy',
+          const <String>['--type', 'image/png'],
+          bytesToCopy,
+        );
+      }
+      if (!ok) {
+        ok = await _pipeBytesToCommand(
+          'xclip',
+          const <String>['-selection', 'clipboard', '-t', 'image/png', '-i'],
+          bytesToCopy,
+        );
+      }
+    } else if (Platform.isWindows || Platform.isMacOS) {
+      File? tmp;
+      try {
+        tmp = File(
+          '${Directory.systemTemp.path}${Platform.pathSeparator}'
+          'extera_clip_${DateTime.now().microsecondsSinceEpoch}.png',
+        );
+        await tmp.writeAsBytes(bytesToCopy, flush: true);
+        if (Platform.isWindows) {
+          final escaped = tmp.path.replaceAll("'", "''");
+          final res = await Process.run('powershell', <String>[
+            '-NoProfile',
+            '-Command',
+            "Add-Type -AssemblyName System.Windows.Forms; "
+                "[System.Windows.Forms.Clipboard]::SetImage("
+                "[System.Drawing.Image]::FromFile('$escaped'))",
+          ]);
+          ok = res.exitCode == 0;
+        } else {
+          final escaped = tmp.path.replaceAll('"', '\\"');
+          final res = await Process.run('osascript', <String>[
+            '-e',
+            'set the clipboard to (read (POSIX file "$escaped") as «class PNGf»)',
+          ]);
+          ok = res.exitCode == 0;
+        }
+      } on Object {
+        ok = false;
+      } finally {
+        try {
+          if (tmp != null && tmp.existsSync()) {
+            tmp.deleteSync();
+          }
+        } on Object {
+          // Best-effort temp cleanup.
+        }
+      }
+    }
+    if (!mounted) {
+      return;
+    }
+    widget.store.showToast(ok ? 'Image copied' : 'Unable to copy image');
+  }
+
+  Future<void> _confirmDeleteCurrent(BuildContext anchorCtx) async {
+    final store = widget.store;
+    final p = store.palette;
+    final config = store.config;
+    final msg = _current;
+    final box =
+        _deleteBtnKey.currentContext?.findRenderObject() as RenderBox? ??
+            anchorCtx.findRenderObject() as RenderBox?;
+    final anchor = box != null
+        ? box.localToGlobal(Offset(box.size.width, box.size.height + 6))
+        : const Offset(480, 72);
+
+    final choice = await showExteraGlassMenu<String>(
+      context: context,
+      anchorGlobal: anchor,
+      palette: p,
+      surfaceStyle: config.glassSurfaceStyle,
+      outlineStyle: config.glassOutlineStyle,
+      menuStyle: config.messageMenuStyle,
+      fontFamily: ExteraTypography.fontFamily(config.fontMode),
+      width: 220,
+      options: const <({String value, String label, bool selected, String? icon})>[
+        (
+          value: 'me',
+          label: 'Delete for me',
+          selected: false,
+          icon: 'delete',
+        ),
+        (
+          value: 'all',
+          label: 'Delete for everyone',
+          selected: false,
+          icon: 'delete',
+        ),
+      ],
+    );
+    if (!mounted || choice == null) {
+      return;
+    }
+    store.deleteMessage(msg, revoke: choice == 'all');
+    store.showToast('Message deleted');
+    setState(() {
+      _items.removeAt(_index);
+      if (_items.isNotEmpty) {
+        if (_index >= _items.length) {
+          _index = _items.length - 1;
+        }
+        _quarterTurns = 0;
+        _transformCtrl.value = Matrix4.identity();
+      }
+    });
+    if (_items.isEmpty) {
+      Navigator.of(context).pop();
+    } else {
+      _prefetchCurrent();
+    }
   }
 
   void _zoomBy(double factor) {
@@ -229,6 +413,18 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog> {
     }
     if (key == LogicalKeyboardKey.digit0 || key == LogicalKeyboardKey.numpad0) {
       _resetZoom();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.keyR && event is KeyDownEvent) {
+      _rotate90();
+      return KeyEventResult.handled;
+    }
+    final isPrimaryModifier = HardwareKeyboard.instance.isControlPressed ||
+        (Platform.isMacOS && HardwareKeyboard.instance.isMetaPressed);
+    if (isPrimaryModifier &&
+        key == LogicalKeyboardKey.keyC &&
+        event is KeyDownEvent) {
+      _copyCurrentImage();
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
@@ -319,28 +515,37 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog> {
                   fit: StackFit.expand,
                   children: <Widget>[
                     Positioned.fill(
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () => Navigator.of(context).pop(),
-                        child: const SizedBox.expand(),
-                      ),
-                    ),
-                    Positioned.fill(
                       child: InteractiveViewer(
                         transformationController: _transformCtrl,
                         minScale: 0.8,
                         maxScale: 5.0,
                         boundaryMargin: const EdgeInsets.all(240),
-                        child: Center(
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 76,
-                              vertical: 84,
-                            ),
-                            child: GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onDoubleTap: _resetZoom,
-                              child: ValueListenableBuilder<int>(
+                        child: SizedBox(
+                          width: constraints.maxWidth,
+                          height: constraints.maxHeight,
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: <Widget>[
+                              Positioned.fill(
+                                child: GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: () => Navigator.of(context).pop(),
+                                  child: const SizedBox.expand(),
+                                ),
+                              ),
+                              Center(
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 76,
+                                    vertical: 84,
+                                  ),
+                                  child: GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onTap: () {},
+                                    onDoubleTap: _resetZoom,
+                                    child: RotatedBox(
+                                      quarterTurns: _quarterTurns,
+                                      child: ValueListenableBuilder<int>(
                                 valueListenable: mediaKey,
                                 builder: (context, _, __) {
                                   final latestFull = msg.mediaType == 'photo'
@@ -453,8 +658,12 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog> {
                                     ],
                                   );
                                 },
+                                      ),
+                                    ),
+                                  ),
+                                ),
                               ),
-                            ),
+                            ],
                           ),
                         ),
                       ),
@@ -573,6 +782,38 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog> {
                                 const SizedBox(width: 4),
                                 _ViewerIconButton(
                                   palette: p,
+                                  customIcon: _RotateIcon(
+                                    size: 18,
+                                    color: p.textSecondary,
+                                  ),
+                                  hoverCustomIcon: _RotateIcon(
+                                    size: 18,
+                                    color: p.textPrimary,
+                                  ),
+                                  tooltip: 'Rotate 90° (R)',
+                                  onTap: _rotate90,
+                                ),
+                                const SizedBox(width: 4),
+                                _ViewerIconButton(
+                                  palette: p,
+                                  icon: 'copy',
+                                  tooltip: 'Copy image (Ctrl+C)',
+                                  onTap: _copyCurrentImage,
+                                ),
+                                const SizedBox(width: 4),
+                                _ViewerIconButton(
+                                  palette: p,
+                                  icon: 'forward',
+                                  tooltip: 'Forward',
+                                  onTap: () => showForwardPickerDialog(
+                                    context,
+                                    store,
+                                    msg,
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                _ViewerIconButton(
+                                  palette: p,
                                   icon: 'save',
                                   tooltip: 'Save to Downloads',
                                   onTap: () => store.saveMediaToDownloads(msg),
@@ -583,6 +824,16 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog> {
                                   icon: 'download',
                                   tooltip: 'Download media',
                                   onTap: () => store.downloadMedia(msg),
+                                ),
+                                const SizedBox(width: 4),
+                                Builder(
+                                  key: _deleteBtnKey,
+                                  builder: (btnCtx) => _ViewerIconButton(
+                                    palette: p,
+                                    icon: 'delete',
+                                    tooltip: 'Delete',
+                                    onTap: () => _confirmDeleteCurrent(btnCtx),
+                                  ),
                                 ),
                                 const SizedBox(width: 4),
                                 _ViewerIconButton(
@@ -680,13 +931,17 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog> {
 class _ViewerIconButton extends StatefulWidget {
   const _ViewerIconButton({
     required this.palette,
-    required this.icon,
+    this.icon,
+    this.customIcon,
+    this.hoverCustomIcon,
     required this.tooltip,
     required this.onTap,
   });
 
   final ExteraPalette palette;
-  final String icon;
+  final String? icon;
+  final Widget? customIcon;
+  final Widget? hoverCustomIcon;
   final String tooltip;
   final VoidCallback onTap;
 
@@ -700,6 +955,13 @@ class _ViewerIconButtonState extends State<_ViewerIconButton> {
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
+    final iconWidget = widget.customIcon != null
+        ? (_hovered ? (widget.hoverCustomIcon ?? widget.customIcon!) : widget.customIcon!)
+        : SolarIcon(
+            widget.icon ?? 'more',
+            size: 18,
+            color: _hovered ? p.textPrimary : p.textSecondary,
+          );
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
@@ -719,15 +981,66 @@ class _ViewerIconButtonState extends State<_ViewerIconButton> {
               borderRadius: BorderRadius.circular(10),
             ),
             alignment: Alignment.center,
-            child: SolarIcon(
-              widget.icon,
-              size: 18,
-              color: _hovered ? p.textPrimary : p.textSecondary,
-            ),
+            child: iconWidget,
           ),
         ),
       ),
     );
+  }
+}
+
+class _RotateIcon extends StatelessWidget {
+  const _RotateIcon({
+    required this.size,
+    required this.color,
+  });
+
+  final double size;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      size: Size.square(size),
+      painter: _RotateIconPainter(color),
+    );
+  }
+}
+
+class _RotateIconPainter extends CustomPainter {
+  const _RotateIconPainter(this.color);
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.7
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    final rect = Rect.fromLTWH(
+      size.width * 0.16,
+      size.height * 0.18,
+      size.width * 0.68,
+      size.height * 0.68,
+    );
+    canvas.drawArc(rect, -math.pi * 0.18, math.pi * 1.48, false, paint);
+
+    final tipX = size.width * 0.78;
+    final tipY = size.height * 0.34;
+    final arrow = Path()
+      ..moveTo(tipX - size.width * 0.16, tipY + size.height * 0.02)
+      ..lineTo(tipX, tipY)
+      ..lineTo(tipX + size.width * 0.02, tipY - size.height * 0.16);
+    canvas.drawPath(arrow, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _RotateIconPainter oldDelegate) {
+    return oldDelegate.color != color;
   }
 }
 

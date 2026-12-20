@@ -44,6 +44,56 @@ QString FilterIconKey(const Data::ChatFilter &f) {
 	return u"filter_custom"_q;
 }
 
+QString FilterEmojiFromIconInput(const QString &icon) {
+	using Icon = Ui::FilterIcon;
+	struct Mapping {
+		QStringView key;
+		Icon icon;
+	};
+	static const Mapping kMap[] = {
+		{ u"filter_all", Icon::All },
+		{ u"filter_private", Icon::Private },
+		{ u"filter_group", Icon::Groups },
+		{ u"filter_groups", Icon::Groups },
+		{ u"filter_channels", Icon::Channels },
+		{ u"filter_bots", Icon::Bots },
+		{ u"filter_unread", Icon::Unread },
+		{ u"filter_unmuted", Icon::Unmuted },
+		{ u"filter_custom", Icon::Custom },
+		{ u"filter_cat", Icon::Cat },
+		{ u"filter_book", Icon::Book },
+		{ u"filter_money", Icon::Money },
+		{ u"filter_game", Icon::Game },
+		{ u"filter_light", Icon::Light },
+		{ u"filter_like", Icon::Like },
+		{ u"filter_note", Icon::Note },
+		{ u"filter_palette", Icon::Palette },
+		{ u"filter_travel", Icon::Travel },
+		{ u"filter_sport", Icon::Sport },
+		{ u"filter_favorite", Icon::Favorite },
+		{ u"filter_study", Icon::Study },
+		{ u"filter_airplane", Icon::Airplane },
+		{ u"filter_crown", Icon::Crown },
+		{ u"filter_flower", Icon::Flower },
+		{ u"filter_home", Icon::Home },
+		{ u"filter_love", Icon::Love },
+		{ u"filter_mask", Icon::Mask },
+		{ u"filter_party", Icon::Party },
+		{ u"filter_trade", Icon::Trade },
+		{ u"filter_work", Icon::Work },
+		{ u"settings", Icon::Setup },
+	};
+	for (const auto &m : kMap) {
+		if (icon == m.key) {
+			return Ui::LookupFilterIcon(m.icon).emoji;
+		}
+	}
+	if (icon.startsWith(u"filter_"_q)) {
+		return QString();
+	}
+	return icon;
+}
+
 } // namespace
 
 void CoreBridgeController::SelectFolder(int32_t folderKind, int32_t filterId) {
@@ -206,7 +256,7 @@ void CoreBridgeController::SaveFolder(const std::string &jsonUtf8) {
 	if (titleStr.isEmpty()) {
 		return;
 	}
-	auto iconEmoji = o.value(u"icon"_q).toString();
+	auto iconEmoji = FilterEmojiFromIconInput(o.value(u"icon"_q).toString());
 	using Flag = Data::ChatFilter::Flag;
 	Data::ChatFilter::Flags flags;
 	if (o.value(u"contacts"_q).toBool()) flags |= Flag::Contacts;
@@ -422,6 +472,9 @@ void CoreBridgeController::CreateGroup(const std::string &jsonUtf8) {
 		EmitFoldersAndDialogs();
 		if (createdId) {
 			OpenChat(static_cast<int64_t>(createdId.value));
+			QJsonObject act;
+			act[u"peerId"_q] = QString::number(createdId.value);
+			PostJsonEvent("chat_activated", ToUtf8Json(act));
 		}
 	}).fail([this, alive](const MTP::Error &error) {
 		if (!*alive) {
@@ -489,6 +542,9 @@ void CoreBridgeController::CreateChannel(const std::string &jsonUtf8) {
 		EmitFoldersAndDialogs();
 		if (createdId) {
 			OpenChat(static_cast<int64_t>(createdId.value));
+			QJsonObject act;
+			act[u"peerId"_q] = QString::number(createdId.value);
+			PostJsonEvent("chat_activated", ToUtf8Json(act));
 		}
 	}).fail([this, alive](const MTP::Error &error) {
 		if (!*alive) {
@@ -745,7 +801,7 @@ QJsonObject CoreBridgeController::BuildPeerInfoObject(
 	obj[u"phone"_q] = user ? user->phone() : QString();
 	obj[u"isPremium"_q] = user ? user->isPremium() : false;
 	obj[u"commonChatsCount"_q] = user ? user->commonChatsCount() : 0;
-	obj[u"giftsCount"_q] = user ? user->peerGiftsCount() : 0;
+	obj[u"giftsCount"_q] = peer->peerGiftsCount();
 	obj[u"birthday"_q] = (user && user->birthday().valid())
 		? Data::BirthdayText(user->birthday(), true)
 		: QString();

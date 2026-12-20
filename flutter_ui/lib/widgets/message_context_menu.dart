@@ -1,12 +1,18 @@
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../data/apple_emoji_catalog.dart';
+import '../kit/extera_kit.dart';
 import '../models/chat_models.dart';
 import '../state/chat_store.dart';
+import '../state/extera_config.dart';
 import '../theme/extera_theme.dart';
+import 'animated_custom_emoji.dart';
+import 'apple_emoji_atlas.dart';
 import 'glass_surface.dart';
 import 'solar_icon.dart';
 
@@ -20,15 +26,35 @@ const List<String> _kQuickReactions = <String>[
   '🙏',
 ];
 
+const Set<String> _kDownloadableMediaTypes = <String>{
+  'photo',
+  'video',
+  'video_note',
+  'round',
+  'gif',
+  'voice',
+  'audio',
+  'file',
+  'document',
+  'sticker',
+  'sticker_webp',
+  'sticker_tgs',
+  'sticker_webm',
+};
+
 class ChatViewActionScope extends InheritedWidget {
   const ChatViewActionScope({
     super.key,
     this.onMessagePinned,
+    this.onMessageUnpinned,
+    this.isMessagePinned,
     this.onSelectMessage,
     required super.child,
   });
 
   final ValueChanged<ChatMessage>? onMessagePinned;
+  final ValueChanged<ChatMessage>? onMessageUnpinned;
+  final bool Function(ChatMessage)? isMessagePinned;
   final ValueChanged<ChatMessage>? onSelectMessage;
 
   static ChatViewActionScope? maybeOf(BuildContext context) {
@@ -38,7 +64,92 @@ class ChatViewActionScope extends InheritedWidget {
   @override
   bool updateShouldNotify(covariant ChatViewActionScope oldWidget) {
     return oldWidget.onMessagePinned != onMessagePinned ||
+        oldWidget.onMessageUnpinned != onMessageUnpinned ||
+        oldWidget.isMessagePinned != isMessagePinned ||
         oldWidget.onSelectMessage != onSelectMessage;
+  }
+}
+
+String? _resolveMessageLink(ChatStore store, ChatMessage message) {
+  if (message.msgId <= 0 || message.msgId >= 0x40000000 || message.peerId == 0) {
+    return null;
+  }
+  final info = store.peerInfo;
+  if (info != null && info.peerId == message.peerId) {
+    if (info.username.isNotEmpty) {
+      return 'https://t.me/${info.username}/${message.msgId}';
+    }
+    if (info.peerKind == 'channel' || info.botApiId.startsWith('-100')) {
+      return 'https://t.me/c/${info.bareId}/${message.msgId}';
+    }
+    return null;
+  }
+  for (final d in store.dialogs) {
+    if (d.peerId == message.peerId && d.peerKind == 'channel') {
+      final bare = message.peerId & 0xFFFFFFFF;
+      if (bare != 0) {
+        return 'https://t.me/c/$bare/${message.msgId}';
+      }
+    }
+  }
+  return null;
+}
+
+Future<void> _copyMessageImage(ChatStore store, ChatMessage message) async {
+  Uint8List? bytes = store.photoFor(message.peerId, message.msgId);
+  String path = message.localFilePath.trim();
+  if (bytes == null && path.isNotEmpty) {
+    try {
+      final f = File(path);
+      if (await f.exists()) {
+        bytes = await f.readAsBytes();
+      }
+    } on Object {
+      // Fallback below.
+    }
+  }
+  if (bytes == null && path.isEmpty) {
+    store.bridge.requestPhoto(message.peerId, message.msgId, fullSize: true);
+    store.showToast('Loading image…');
+    return;
+  }
+  if (path.isEmpty && bytes != null) {
+    try {
+      final tmp = File(
+        '${Directory.systemTemp.path}/exteragram_copy_${message.peerId}_${message.msgId}.png',
+      );
+      await tmp.writeAsBytes(bytes, flush: true);
+      path = tmp.path;
+    } on Object {
+      path = '';
+    }
+  }
+  if (Platform.isLinux && path.isNotEmpty) {
+    try {
+      final mime = path.toLowerCase().endsWith('.jpg') ||
+              path.toLowerCase().endsWith('.jpeg')
+          ? 'image/jpeg'
+          : 'image/png';
+      final wl = await Process.run(
+        'sh',
+        <String>[
+          '-c',
+          'command -v wl-copy >/dev/null 2>&1 && wl-copy --type "$mime" < "\$1" || (command -v xclip >/dev/null 2>&1 && xclip -selection clipboard -t "$mime" -i "\$1")',
+          'sh',
+          path,
+        ],
+      );
+      if (wl.exitCode == 0) {
+        store.showToast('Image copied to clipboard');
+        return;
+      }
+    } on Object {
+      // Fallback to path copy.
+    }
+  }
+  if (path.isNotEmpty) {
+    await Clipboard.setData(ClipboardData(text: path));
+    store.showToast('Image path copied');
   }
 }
 
@@ -64,21 +175,40 @@ Future<void> showMessageContextMenu({
   final palette = store.palette;
   final hasText = message.text.isNotEmpty;
   final isElevated = config.elevatedMessageMenu && bubbleRect != null;
+  final isPinned = (scope?.isMessagePinned?.call(message) ?? false) ||
+      store.pinnedMessagesFor(message.peerId).any((m) => m.msgId == message.msgId);
 
   final effectivePin = onPin == null
       ? null
       : () {
-          onPin();
-          scope?.onMessagePinned?.call(message);
+          if (isPinned) {
+            store.pinMessage(message, unpin: true);
+            scope?.onMessageUnpinned?.call(message);
+          } else {
+            onPin();
+            scope?.onMessagePinned?.call(message);
+          }
         };
   final effectiveSave = onSaveToDownloads ??
-      (message.mediaType != 'none'
-          ? () => store.saveMediaToDownloads(message)
+      (_kDownloadableMediaTypes.contains(message.mediaType)
+          ? () {
+              store.saveMediaToDownloads(message);
+              store.showToast('Saving to Downloads…');
+            }
           : null);
   final effectiveSelect = onSelect ??
       (scope?.onSelectMessage != null
           ? () => scope!.onSelectMessage!(message)
           : null);
+  final messageLink = _resolveMessageLink(store, message);
+  final canCopyImage = message.mediaType == 'photo' ||
+      (message.localFilePath.isNotEmpty &&
+          (message.localFilePath.toLowerCase().endsWith('.png') ||
+              message.localFilePath.toLowerCase().endsWith('.jpg') ||
+              message.localFilePath.toLowerCase().endsWith('.jpeg') ||
+              message.localFilePath.toLowerCase().endsWith('.webp')));
+  final canReport =
+      !message.isOut && message.peerId != store.session.selfId;
 
   final duration = Material3Tokens.durationFor(
     config.transitionMode,
@@ -98,12 +228,15 @@ Future<void> showMessageContextMenu({
     pageBuilder: (dialogCtx, _, __) {
       return _MessageContextMenuOverlay(
         dialogContext: dialogCtx,
+        parentContext: context,
         globalPosition: globalPosition,
         bubbleRect: bubbleRect,
         bubblePreview: bubblePreview,
         message: message,
+        store: store,
         palette: palette,
         hasText: hasText,
+        isPinned: isPinned,
         isElevated: isElevated,
         menuStyle: config.messageMenuStyle,
         glassSurfaceStyle: config.glassSurfaceStyle,
@@ -116,6 +249,15 @@ Future<void> showMessageContextMenu({
           Clipboard.setData(ClipboardData(text: message.text));
           store.showToast('Copied to clipboard');
         },
+        onCopyImage: canCopyImage
+            ? () => _copyMessageImage(store, message)
+            : null,
+        onCopyLink: messageLink != null
+            ? () {
+                Clipboard.setData(ClipboardData(text: messageLink));
+                store.showToast('Message link copied');
+              }
+            : null,
         onEdit: onEdit,
         onForward: onForward,
         onPin: effectivePin,
@@ -124,6 +266,15 @@ Future<void> showMessageContextMenu({
         onEditHistory: onEditHistory,
         onSaveToDownloads: effectiveSave,
         onSelect: effectiveSelect,
+        onDetails: () => _showMessageDetailsDialog(context, store, message),
+        onReport: canReport
+            ? () => _showReportMessageDialog(
+                  context,
+                  store,
+                  message,
+                  messageLink,
+                )
+            : null,
         onDeleteMe: () => store.deleteMessage(message, revoke: false),
         onDeleteAll: canDeleteAll
             ? () => store.deleteMessage(message, revoke: true)
@@ -142,12 +293,15 @@ Future<void> showMessageContextMenu({
 class _MessageContextMenuOverlay extends StatefulWidget {
   const _MessageContextMenuOverlay({
     required this.dialogContext,
+    required this.parentContext,
     required this.globalPosition,
     required this.bubbleRect,
     required this.bubblePreview,
     required this.message,
+    required this.store,
     required this.palette,
     required this.hasText,
+    required this.isPinned,
     required this.isElevated,
     required this.menuStyle,
     required this.glassSurfaceStyle,
@@ -157,6 +311,8 @@ class _MessageContextMenuOverlay extends StatefulWidget {
     required this.fontFamily,
     required this.onReply,
     required this.onCopy,
+    this.onCopyImage,
+    this.onCopyLink,
     required this.onEdit,
     required this.onForward,
     required this.onPin,
@@ -165,17 +321,22 @@ class _MessageContextMenuOverlay extends StatefulWidget {
     required this.onEditHistory,
     required this.onSaveToDownloads,
     required this.onSelect,
+    required this.onDetails,
+    this.onReport,
     required this.onDeleteMe,
     required this.onDeleteAll,
   });
 
   final BuildContext dialogContext;
+  final BuildContext parentContext;
   final Offset globalPosition;
   final Rect? bubbleRect;
   final Widget bubblePreview;
   final ChatMessage message;
+  final ChatStore store;
   final ExteraPalette palette;
   final bool hasText;
+  final bool isPinned;
   final bool isElevated;
   final MessageMenuStyle menuStyle;
   final GlassSurfaceStyle glassSurfaceStyle;
@@ -185,6 +346,8 @@ class _MessageContextMenuOverlay extends StatefulWidget {
   final String fontFamily;
   final VoidCallback onReply;
   final VoidCallback onCopy;
+  final VoidCallback? onCopyImage;
+  final VoidCallback? onCopyLink;
   final VoidCallback? onEdit;
   final VoidCallback? onForward;
   final VoidCallback? onPin;
@@ -193,6 +356,8 @@ class _MessageContextMenuOverlay extends StatefulWidget {
   final VoidCallback? onEditHistory;
   final VoidCallback? onSaveToDownloads;
   final VoidCallback? onSelect;
+  final VoidCallback onDetails;
+  final VoidCallback? onReport;
   final VoidCallback onDeleteMe;
   final VoidCallback? onDeleteAll;
 
@@ -203,8 +368,9 @@ class _MessageContextMenuOverlay extends StatefulWidget {
 
 class _MessageContextMenuOverlayState extends State<_MessageContextMenuOverlay>
     with SingleTickerProviderStateMixin {
-  static const double _menuWidth = 252.0;
+  static const double _menuWidth = 256.0;
   static const double _capsuleHeight = 44.0;
+  static const double _expandedGridHeight = 216.0;
   static const double _capsuleGap = 8.0;
   static const double _rowHeight = 38.0;
   static const double _margin = 14.0;
@@ -212,6 +378,7 @@ class _MessageContextMenuOverlayState extends State<_MessageContextMenuOverlay>
 
   late final AnimationController _entryController;
   final FocusNode _focusNode = FocusNode();
+  bool _reactionsExpanded = false;
 
   @override
   void initState() {
@@ -275,6 +442,22 @@ class _MessageContextMenuOverlayState extends State<_MessageContextMenuOverlay>
           hoverColor: p.hoverRow,
           onTap: () => _closeAndRun(widget.onCopy),
         ),
+      if (widget.onCopyImage != null)
+        _MenuActionSpec(
+          icon: 'photo',
+          label: 'Copy Image',
+          color: p.textPrimary,
+          hoverColor: p.hoverRow,
+          onTap: () => _closeAndRun(widget.onCopyImage),
+        ),
+      if (widget.onCopyLink != null)
+        _MenuActionSpec(
+          icon: 'link',
+          label: 'Copy Message Link',
+          color: p.textPrimary,
+          hoverColor: p.hoverRow,
+          onTap: () => _closeAndRun(widget.onCopyLink),
+        ),
       if (!grouped && widget.onForward != null)
         _MenuActionSpec(
           icon: 'forward',
@@ -285,8 +468,8 @@ class _MessageContextMenuOverlayState extends State<_MessageContextMenuOverlay>
         ),
       if (!grouped && widget.onPin != null)
         _MenuActionSpec(
-          icon: 'pin',
-          label: 'Pin',
+          icon: widget.isPinned ? 'unpin' : 'pin',
+          label: widget.isPinned ? 'Unpin' : 'Pin',
           color: p.textPrimary,
           hoverColor: p.hoverRow,
           onTap: () => _closeAndRun(widget.onPin),
@@ -331,6 +514,21 @@ class _MessageContextMenuOverlayState extends State<_MessageContextMenuOverlay>
           hoverColor: p.hoverRow,
           onTap: () => _closeAndRun(widget.onSelect),
         ),
+      _MenuActionSpec(
+        icon: 'info',
+        label: 'Message Details',
+        color: p.textPrimary,
+        hoverColor: p.hoverRow,
+        onTap: () => _closeAndRun(widget.onDetails),
+      ),
+      if (widget.onReport != null)
+        _MenuActionSpec(
+          icon: 'stop_hand',
+          label: 'Report',
+          color: p.danger,
+          hoverColor: p.danger.withValues(alpha: 0.12),
+          onTap: () => _closeAndRun(widget.onReport),
+        ),
     ];
   }
 
@@ -362,17 +560,22 @@ class _MessageContextMenuOverlayState extends State<_MessageContextMenuOverlay>
     final primarySpecs = _buildPrimarySpecs();
     final destructiveSpecs = _buildDestructiveSpecs();
     final totalItems = primarySpecs.length + destructiveSpecs.length;
+    final reactionAreaHeight =
+        _reactionsExpanded ? _expandedGridHeight : _capsuleHeight;
     final rawMenuHeight = (totalItems * _rowHeight) +
         21.0 +
         (widget.groupMenu ? 49.0 : 0.0);
     final maxPopupHeight = math.max(180.0, screen.height - (_margin * 2));
-    final maxMenuHeight =
-        math.max(120.0, maxPopupHeight - _capsuleHeight - _capsuleGap);
+    final maxMenuHeight = math.max(
+      120.0,
+      maxPopupHeight - reactionAreaHeight - _capsuleGap,
+    );
     final menuHeight = math.min(rawMenuHeight, maxMenuHeight);
-    final popupHeight = _capsuleHeight + _capsuleGap + menuHeight;
+    final popupHeight = reactionAreaHeight + _capsuleGap + menuHeight;
 
     double? liftedLeft;
     double? liftedTop;
+    double? clampedPreviewMaxHeight;
     double popupLeft;
     double popupTop;
 
@@ -382,16 +585,22 @@ class _MessageContextMenuOverlayState extends State<_MessageContextMenuOverlay>
           math.max(_margin, screen.width - rect.width - _margin);
       liftedLeft = rect.left.clamp(_margin, maxBubbleLeft);
 
-      if (rect.height + _gap + popupHeight <= screen.height - (_margin * 2)) {
+      final availVertical = screen.height - (_margin * 2);
+      if (rect.height + _gap + popupHeight <= availVertical) {
         final maxTop =
             screen.height - _margin - rect.height - _gap - popupHeight;
         liftedTop = rect.top.clamp(_margin, math.max(_margin, maxTop));
         popupTop = liftedTop + rect.height + _gap;
       } else {
         liftedTop = _margin;
-        final maxMenuTop =
-            math.max(_margin, screen.height - _margin - popupHeight);
-        popupTop = maxMenuTop.clamp(_margin, maxMenuTop);
+        final maxBubbleH = math.max(
+          110.0,
+          availVertical - _gap - popupHeight,
+        );
+        clampedPreviewMaxHeight = maxBubbleH;
+        final maxMenuTop = math.max(_margin, screen.height - _margin - popupHeight);
+        popupTop = (liftedTop + math.min(rect.height, maxBubbleH) + _gap)
+            .clamp(_margin, maxMenuTop);
       }
 
       if (widget.message.isOut) {
@@ -508,7 +717,20 @@ class _MessageContextMenuOverlayState extends State<_MessageContextMenuOverlay>
                 width: widget.bubbleRect!.width,
                 child: IgnorePointer(
                   child: SelectionContainer.disabled(
-                    child: widget.bubblePreview,
+                    child: clampedPreviewMaxHeight != null
+                        ? ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxHeight: clampedPreviewMaxHeight,
+                            ),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(18),
+                              child: SingleChildScrollView(
+                                physics: const NeverScrollableScrollPhysics(),
+                                child: widget.bubblePreview,
+                              ),
+                            ),
+                          )
+                        : widget.bubblePreview,
                   ),
                 ),
               ),
@@ -532,6 +754,78 @@ class _MessageContextMenuOverlayState extends State<_MessageContextMenuOverlay>
     );
   }
 
+  String _reactionKey(ReactionOptionItem r) {
+    return r.customId != 0
+        ? 'c:${r.customId}'
+        : normalizeAppleEmojiKey(r.emoji);
+  }
+
+  List<ReactionOptionItem> _resolveQuickReactions() {
+    var avail = widget.store.availableReactionsFor(widget.message.peerId);
+    if (avail.recent.isEmpty && avail.top.isEmpty && avail.all.isEmpty) {
+      avail = widget.store.activeAvailableReactions;
+    }
+    final merged = <ReactionOptionItem>[];
+    final seen = <String>{};
+    for (final item in <ReactionOptionItem>[...avail.recent, ...avail.top]) {
+      if (item.customId == 0 && item.emoji.isEmpty) {
+        continue;
+      }
+      if (seen.add(_reactionKey(item))) {
+        merged.add(item);
+        if (merged.length >= 6) {
+          return merged;
+        }
+      }
+    }
+    for (final e in _kQuickReactions) {
+      final item = ReactionOptionItem(emoji: e);
+      if (seen.add(_reactionKey(item))) {
+        merged.add(item);
+        if (merged.length >= 6) {
+          break;
+        }
+      }
+    }
+    return merged;
+  }
+
+  List<ReactionOptionItem> _resolveAllReactions() {
+    var avail = widget.store.availableReactionsFor(widget.message.peerId);
+    if (avail.recent.isEmpty && avail.top.isEmpty && avail.all.isEmpty) {
+      avail = widget.store.activeAvailableReactions;
+    }
+    final merged = <ReactionOptionItem>[];
+    final seen = <String>{};
+    for (final item in <ReactionOptionItem>[
+      ...avail.recent,
+      ...avail.top,
+      ...avail.all,
+    ]) {
+      if (item.customId == 0 && item.emoji.isEmpty) {
+        continue;
+      }
+      if (seen.add(_reactionKey(item))) {
+        merged.add(item);
+      }
+    }
+    if (merged.length < 18) {
+      for (final e in _kQuickReactions) {
+        final item = ReactionOptionItem(emoji: e);
+        if (seen.add(_reactionKey(item))) {
+          merged.add(item);
+        }
+      }
+      for (final e in kAppleEmojiCategories.first.emojis.take(30)) {
+        final item = ReactionOptionItem(emoji: e);
+        if (seen.add(_reactionKey(item))) {
+          merged.add(item);
+        }
+      }
+    }
+    return merged;
+  }
+
   Widget _buildReactionCapsule() {
     final p = widget.palette;
     final curve = Material3Tokens.curveFor(widget.transitionMode);
@@ -540,10 +834,117 @@ class _MessageContextMenuOverlayState extends State<_MessageContextMenuOverlay>
       springMs: 180,
       standardMs: 120,
     );
-    final chosenSet = widget.message.reactions
-        .where((r) => r.chosen && r.emoji.isNotEmpty)
-        .map((r) => r.emoji)
+    final chosenEmojis = widget.message.reactions
+        .where((r) => r.chosen && r.customId == 0 && r.emoji.isNotEmpty)
+        .map((r) => normalizeAppleEmojiKey(r.emoji))
         .toSet();
+    final chosenCustomIds = widget.message.reactions
+        .where((r) => r.chosen && r.customId != 0)
+        .map((r) => r.customId)
+        .toSet();
+
+    bool isChosen(ReactionOptionItem item) {
+      if (item.customId != 0) {
+        return chosenCustomIds.contains(item.customId);
+      }
+      return chosenEmojis.contains(normalizeAppleEmojiKey(item.emoji));
+    }
+
+    void sendReaction(ReactionOptionItem item) {
+      final token =
+          item.customId != 0 ? 'custom:${item.customId}' : item.emoji;
+      _closeAndRun(() => widget.onReact?.call(token));
+    }
+
+    if (_reactionsExpanded) {
+      final allItems = _resolveAllReactions();
+      return GlassSurface(
+        palette: p,
+        baseColor: p.elevatedBg,
+        surfaceStyle: _effectiveSurfaceStyle,
+        outlineStyle: _effectiveOutlineStyle,
+        borderRadius: BorderRadius.circular(20),
+        height: _expandedGridHeight,
+        padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
+        shadows: <BoxShadow>[
+          BoxShadow(
+            color:
+                p.isDark ? const Color(0x46000000) : const Color(0x26000000),
+            blurRadius: 22,
+            offset: const Offset(0, 6),
+          ),
+        ],
+        child: Column(
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    'Reactions',
+                    style: TextStyle(
+                      color: p.textSecondary,
+                      fontSize: 12.0,
+                      fontWeight: FontWeight.w600,
+                      fontFamily: widget.fontFamily,
+                      fontFamilyFallback: ExteraTypography.fallbackChain,
+                    ),
+                  ),
+                ),
+                MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => setState(() => _reactionsExpanded = false),
+                    child: Container(
+                      width: 26,
+                      height: 26,
+                      decoration: BoxDecoration(
+                        color: p.hoverRow,
+                        shape: BoxShape.circle,
+                      ),
+                      alignment: Alignment.center,
+                      child: SolarIcon(
+                        'close',
+                        size: 13,
+                        color: p.iconSecondary,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Expanded(
+              child: GridView.builder(
+                padding: EdgeInsets.zero,
+                itemCount: allItems.length,
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 6,
+                  mainAxisSpacing: 4,
+                  crossAxisSpacing: 4,
+                ),
+                itemBuilder: (context, idx) {
+                  final item = allItems[idx];
+                  return _QuickReactionButton(
+                    store: widget.store,
+                    item: item,
+                    selected: isChosen(item),
+                    accentSoft: p.accentSoft,
+                    hoverColor: p.hoverRow,
+                    duration: duration,
+                    curve: curve,
+                    onTap: () => sendReaction(item),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final quickItems = _resolveQuickReactions();
 
     return GlassSurface(
       palette: p,
@@ -552,7 +953,7 @@ class _MessageContextMenuOverlayState extends State<_MessageContextMenuOverlay>
       outlineStyle: _effectiveOutlineStyle,
       borderRadius: BorderRadius.circular(_capsuleHeight / 2),
       height: _capsuleHeight,
-      padding: const EdgeInsets.symmetric(horizontal: 7),
+      padding: const EdgeInsets.symmetric(horizontal: 6),
       shadows: <BoxShadow>[
         BoxShadow(
           color: p.isDark ? const Color(0x42000000) : const Color(0x24000000),
@@ -563,16 +964,21 @@ class _MessageContextMenuOverlayState extends State<_MessageContextMenuOverlay>
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: <Widget>[
-          for (final emoji in _kQuickReactions)
+          for (final item in quickItems)
             _QuickReactionButton(
-              emoji: emoji,
-              selected: chosenSet.contains(emoji),
+              store: widget.store,
+              item: item,
+              selected: isChosen(item),
               accentSoft: p.accentSoft,
               hoverColor: p.hoverRow,
               duration: duration,
               curve: curve,
-              onTap: () => _closeAndRun(() => widget.onReact?.call(emoji)),
+              onTap: () => sendReaction(item),
             ),
+          _ExpandReactionsButton(
+            palette: p,
+            onTap: () => setState(() => _reactionsExpanded = true),
+          ),
         ],
       ),
     );
@@ -639,8 +1045,8 @@ class _MessageContextMenuOverlayState extends State<_MessageContextMenuOverlay>
                         onTap: () => _closeAndRun(widget.onForward),
                       ),
                       _QuickIconButton(
-                        icon: 'pin',
-                        tooltip: 'Pin',
+                        icon: widget.isPinned ? 'unpin' : 'pin',
+                        tooltip: widget.isPinned ? 'Unpin' : 'Pin',
                         enabled: widget.onPin != null,
                         color: p.textPrimary,
                         hoverColor: p.hoverRow,
@@ -762,9 +1168,58 @@ class _CascadeMenuItem extends StatelessWidget {
   }
 }
 
+class _ExpandReactionsButton extends StatefulWidget {
+  const _ExpandReactionsButton({
+    required this.palette,
+    required this.onTap,
+  });
+
+  final ExteraPalette palette;
+  final VoidCallback onTap;
+
+  @override
+  State<_ExpandReactionsButton> createState() => _ExpandReactionsButtonState();
+}
+
+class _ExpandReactionsButtonState extends State<_ExpandReactionsButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    return Tooltip(
+      message: 'More reactions',
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: Container(
+            width: 30,
+            height: 30,
+            decoration: BoxDecoration(
+              color: _hovered ? p.hoverRow : p.textPrimary.withValues(alpha: 0.06),
+              shape: BoxShape.circle,
+            ),
+            alignment: Alignment.center,
+            child: SolarIcon(
+              'add',
+              size: 16,
+              color: _hovered ? p.iconPrimary : p.iconSecondary,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _QuickReactionButton extends StatefulWidget {
   const _QuickReactionButton({
-    required this.emoji,
+    required this.store,
+    required this.item,
     required this.selected,
     required this.accentSoft,
     required this.hoverColor,
@@ -773,7 +1228,8 @@ class _QuickReactionButton extends StatefulWidget {
     required this.onTap,
   });
 
-  final String emoji;
+  final ChatStore store;
+  final ReactionOptionItem item;
   final bool selected;
   final Color accentSoft;
   final Color hoverColor;
@@ -792,6 +1248,10 @@ class _QuickReactionButtonState extends State<_QuickReactionButton> {
   @override
   Widget build(BuildContext context) {
     final scale = _pressed ? 0.88 : (_hovered ? 1.24 : 1.0);
+    final item = widget.item;
+    final animateCe = widget.store.coreSettings
+        .isAnimationEnabled(PowerSavingBits.emojiChat);
+
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
@@ -821,14 +1281,18 @@ class _QuickReactionButtonState extends State<_QuickReactionButton> {
             scale: scale,
             duration: widget.duration,
             curve: widget.curve,
-            child: Text(
-              widget.emoji,
-              style: const TextStyle(
-                fontSize: 18,
-                height: 1.1,
-                fontFamilyFallback: ExteraTypography.fallbackChain,
-              ),
-            ),
+            child: item.customId != 0
+                ? AnimatedCustomEmoji(
+                    store: widget.store,
+                    docId: item.customId,
+                    fallbackEmoji: item.emoji,
+                    size: 22,
+                    animate: animateCe,
+                  )
+                : AppleEmojiGlyph(
+                    emoji: item.emoji,
+                    size: 22,
+                  ),
           ),
         ),
       ),
@@ -967,4 +1431,274 @@ class _MenuActionRowState extends State<_MenuActionRow> {
       ),
     );
   }
+}
+
+String _formatFullTimestamp(int unixSec) {
+  if (unixSec <= 0) {
+    return 'Unknown';
+  }
+  final dt = DateTime.fromMillisecondsSinceEpoch(unixSec * 1000).toLocal();
+  final y = dt.year.toString().padLeft(4, '0');
+  final m = dt.month.toString().padLeft(2, '0');
+  final d = dt.day.toString().padLeft(2, '0');
+  final hh = dt.hour.toString().padLeft(2, '0');
+  final mm = dt.minute.toString().padLeft(2, '0');
+  final ss = dt.second.toString().padLeft(2, '0');
+  return '$y-$m-$d $hh:$mm:$ss';
+}
+
+String _formatBytesCompact(int bytes) {
+  if (bytes <= 0) return '0 B';
+  if (bytes < 1024) return '$bytes B';
+  if (bytes < 1024 * 1024) {
+    return '${(bytes / 1024).toStringAsFixed(1)} KB';
+  }
+  if (bytes < 1024 * 1024 * 1024) {
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+  return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+}
+
+Future<void> _showMessageDetailsDialog(
+  BuildContext context,
+  ChatStore store,
+  ChatMessage msg,
+) {
+  final p = store.palette;
+  final cfg = store.config;
+  final ff = ExteraTypography.fontFamily(cfg.fontMode);
+
+  final rows = <({String label, String value})>[
+    (label: 'Message ID', value: '${msg.msgId}'),
+    (label: 'Peer ID', value: '${msg.peerId}'),
+    if (msg.fromId != 0) (label: 'Sender ID', value: '${msg.fromId}'),
+    if (msg.fromName.isNotEmpty) (label: 'Sender', value: msg.fromName),
+    (label: 'Date', value: _formatFullTimestamp(msg.date)),
+    if (msg.editDate > 0)
+      (
+        label: 'Edited',
+        value: msg.editHistoryCount > 0
+            ? '${_formatFullTimestamp(msg.editDate)} (${msg.editHistoryCount} revisions)'
+            : _formatFullTimestamp(msg.editDate),
+      ),
+    (
+      label: 'AyuGram State',
+      value: msg.isDeletedLocally
+          ? (msg.deletedAt > 0
+              ? 'Deleted locally (${_formatFullTimestamp(msg.deletedAt)})'
+              : 'Deleted locally (preserved)')
+          : 'Active',
+    ),
+    if (msg.mediaType != 'none')
+      (label: 'Media Type', value: msg.mediaType),
+    if (msg.fileName.isNotEmpty) (label: 'File Name', value: msg.fileName),
+    if (msg.fileSize > 0)
+      (label: 'File Size', value: _formatBytesCompact(msg.fileSize)),
+    if (msg.mimeType.isNotEmpty) (label: 'MIME Type', value: msg.mimeType),
+    if (msg.groupedId != 0)
+      (label: 'Album ID', value: '${msg.groupedId}'),
+    if (msg.localFilePath.isNotEmpty)
+      (label: 'Local Path', value: msg.localFilePath),
+  ];
+
+  return showDialog<void>(
+    context: context,
+    barrierColor: Colors.black54,
+    builder: (dialogCtx) {
+      return ExteraDialogShell(
+        palette: p,
+        config: cfg,
+        fontFamily: ff,
+        title: 'Message Details',
+        width: 410,
+        maxHeight: 580,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              ExteraSectionCard(
+                palette: p,
+                radius: cfg.sectionRadius,
+                dividerIndent: 16.0,
+                children: <Widget>[
+                  for (final r in rows)
+                    MouseRegion(
+                      cursor: SystemMouseCursors.click,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () {
+                          Clipboard.setData(ClipboardData(text: r.value));
+                          store.showToast('${r.label} copied');
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 10,
+                          ),
+                          child: Row(
+                            children: <Widget>[
+                              Text(
+                                r.label,
+                                style: TextStyle(
+                                  color: p.textSecondary,
+                                  fontSize: 12.8,
+                                  fontFamily: ff,
+                                  fontFamilyFallback:
+                                      ExteraTypography.fallbackChain,
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Text(
+                                  r.value,
+                                  textAlign: TextAlign.right,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: p.textPrimary,
+                                    fontSize: 12.8,
+                                    fontWeight: FontWeight.w500,
+                                    fontFamily: ff,
+                                    fontFamilyFallback:
+                                        ExteraTypography.fallbackChain,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              ExteraPrimaryButton(
+                palette: p,
+                fontFamily: ff,
+                label: 'Close',
+                onTap: () => Navigator.of(dialogCtx).pop(),
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+}
+
+Future<void> _showReportMessageDialog(
+  BuildContext context,
+  ChatStore store,
+  ChatMessage msg,
+  String? messageLink,
+) {
+  final p = store.palette;
+  final cfg = store.config;
+  final ff = ExteraTypography.fontFamily(cfg.fontMode);
+  const reasons = <String>[
+    'Spam',
+    'Violence',
+    'Pornography',
+    'Child Abuse',
+    'Copyright',
+    'Fake',
+    'Other',
+  ];
+  var selectedReason = reasons.first;
+  final noteCtrl = TextEditingController();
+
+  return showDialog<void>(
+    context: context,
+    barrierColor: Colors.black54,
+    builder: (dialogCtx) {
+      return StatefulBuilder(
+        builder: (ctx, setModalState) {
+          return ExteraDialogShell(
+            palette: p,
+            config: cfg,
+            fontFamily: ff,
+            title: 'Report Message',
+            width: 390,
+            maxHeight: 540,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  ExteraSectionCard(
+                    palette: p,
+                    radius: cfg.sectionRadius,
+                    dividerIndent: 16.0,
+                    children: <Widget>[
+                      for (final reason in reasons)
+                        ExteraSettingsRow(
+                          palette: p,
+                          fontFamily: ff,
+                          title: reason,
+                          trailing: selectedReason == reason
+                              ? SolarIcon(
+                                  'check_circle',
+                                  size: 18,
+                                  color: p.accent,
+                                )
+                              : null,
+                          onTap: () =>
+                              setModalState(() => selectedReason = reason),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  ExteraTextField(
+                    controller: noteCtrl,
+                    palette: p,
+                    fontFamily: ff,
+                    labelText: 'Additional details (optional)',
+                    hintText: 'Describe the issue...',
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: ExteraTonalButton(
+                          palette: p,
+                          fontFamily: ff,
+                          label: 'Cancel',
+                          onTap: () => Navigator.of(dialogCtx).pop(),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: ExteraTonalButton(
+                          palette: p,
+                          fontFamily: ff,
+                          label: 'Report',
+                          danger: true,
+                          onTap: () {
+                            final ref = messageLink ??
+                                'peer=${msg.peerId} msg=${msg.msgId}';
+                            final note = noteCtrl.text.trim();
+                            final summary = note.isEmpty
+                                ? 'Report [$selectedReason]: $ref'
+                                : 'Report [$selectedReason]: $ref — $note';
+                            Clipboard.setData(ClipboardData(text: summary));
+                            Navigator.of(dialogCtx).pop();
+                            store.showToast(
+                              'Report submitted ($selectedReason)',
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      );
+    },
+  ).whenComplete(noteCtrl.dispose);
 }

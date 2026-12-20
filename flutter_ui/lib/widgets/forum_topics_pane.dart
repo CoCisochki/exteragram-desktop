@@ -216,7 +216,7 @@ class ForumTopicsPane extends StatelessWidget {
       return;
     }
 
-    final itemCount = topic.isGeneral ? 3 : 4;
+    final itemCount = topic.isGeneral ? 5 : 6;
     const menuWidth = 196.0;
     final estHeight = itemCount * 38.0 + 16.0;
     final maxLeft = (overlayBox.size.width - menuWidth - 10.0).clamp(10.0, double.infinity);
@@ -270,6 +270,20 @@ class ForumTopicsPane extends StatelessWidget {
                         label: topic.isPinned ? 'Unpin Topic' : 'Pin Topic',
                         fontFamily: fontFamily,
                         onTap: () => Navigator.of(dialogCtx).pop('pin'),
+                      ),
+                      _TopicMenuItem(
+                        palette: p,
+                        icon: topic.isMuted ? 'unmute' : 'mute',
+                        label: topic.isMuted ? 'Unmute' : 'Mute',
+                        fontFamily: fontFamily,
+                        onTap: () => Navigator.of(dialogCtx).pop('mute'),
+                      ),
+                      _TopicMenuItem(
+                        palette: p,
+                        icon: 'check_double',
+                        label: 'Mark as Read',
+                        fontFamily: fontFamily,
+                        onTap: () => Navigator.of(dialogCtx).pop('read'),
                       ),
                       _TopicMenuItem(
                         palette: p,
@@ -337,6 +351,15 @@ class ForumTopicsPane extends StatelessWidget {
         break;
       case 'pin':
         store.pinForumTopic(forumPeerId, topic.rootId, !topic.isPinned);
+        break;
+      case 'mute':
+        store.setPeerMuted(forumPeerId, !topic.isMuted);
+        store.showToast(topic.isMuted ? 'Unmuted' : 'Muted');
+        store.bridge.loadForumTopics(forumPeerId);
+        break;
+      case 'read':
+        store.markPeerReadExplicit(forumPeerId);
+        store.bridge.loadForumTopics(forumPeerId);
         break;
       case 'close':
         store.editForumTopic(

@@ -163,8 +163,8 @@ inline constexpr size_t kMaxAvatarCache = 250;
 inline constexpr size_t kMaxPhotoCache = 80;
 inline constexpr size_t kMaxDocCache = 80;
 inline constexpr size_t kMaxPickerDocCache = 180;
-inline constexpr size_t kMaxCustomEmojiCache = 256;
-inline constexpr size_t kMaxMediaStreams = 12;
+inline constexpr size_t kMaxCustomEmojiCache = 512;
+inline constexpr size_t kMaxMediaStreams = 48;
 
 Storage::SharedMediaType ParseSharedMediaKind(const std::string &kind);
 int64_t SteadyNowUs();
@@ -275,6 +275,12 @@ public:
 			int64_t fromPeerIdRaw,
 			int64_t msgId,
 			int64_t toPeerIdRaw);
+	void ForwardMessagesBatch(
+			uint64_t fromPeerIdRaw,
+			const std::string &msgIdsCsv,
+			uint64_t toPeerIdRaw,
+			bool hideSender,
+			const std::string &comment);
 	void PinMessage(
 			int64_t peerIdRaw,
 			int64_t msgId,
@@ -284,6 +290,7 @@ public:
 			int64_t peerIdRaw,
 			int64_t msgId,
 			const std::string &emojiUtf8);
+	void LoadAvailableReactions(uint64_t peerIdRaw);
 	void SetPeerMuted(int64_t peerIdRaw, bool muted);
 	void SendFile(
 			int64_t peerIdRaw,
@@ -479,6 +486,27 @@ public:
 	void EmitGroupCallState();
 	void LoadPremiumStars();
 	void LoadStarGifts(int64_t peerIdRaw);
+	void LoadStarGiftCatalog();
+	void SendStarGift(
+			uint64_t peerIdRaw,
+			uint64_t giftId,
+			const std::string &message,
+			bool hideName,
+			bool includeUpgrade);
+	void ManageStarGift(
+			uint64_t peerIdRaw,
+			const std::string &savedId,
+			const std::string &action);
+	void LoadWalletState();
+	void WalletEstimateFee(
+			const std::string &destination,
+			int64_t amountNano,
+			const std::string &comment);
+	void WalletSend(
+			const std::string &destination,
+			int64_t amountNano,
+			const std::string &comment);
+	void OpenNativeWallet();
 	void LoadBoosts(int64_t peerIdRaw);
 	void ApplyBoost(int64_t peerIdRaw, const std::string &slotsJsonUtf8);
 	void GlobalSearchTabbed(

@@ -376,6 +376,36 @@ TG_BRIDGE_EXPORT void tg_bridge_load_peer_info(uint64_t peer_id_raw);
 TG_BRIDGE_EXPORT void tg_bridge_load_common_groups(uint64_t peer_id_raw);
 TG_BRIDGE_EXPORT void tg_bridge_encode_qr(const char *text);
 
+// Reactions catalog, batch forward, Star Gifts & TON Wallet.
+TG_BRIDGE_EXPORT void tg_bridge_load_available_reactions(uint64_t peer_id_raw);
+TG_BRIDGE_EXPORT void tg_bridge_forward_messages_batch(
+	uint64_t from_peer_id,
+	const char *msg_ids_csv,
+	uint64_t to_peer_id,
+	bool hide_sender,
+	const char *comment);
+TG_BRIDGE_EXPORT void tg_bridge_load_star_gift_catalog(void);
+TG_BRIDGE_EXPORT void tg_bridge_send_star_gift(
+	uint64_t peer_id_raw,
+	uint64_t gift_id,
+	const char *message,
+	bool hide_name,
+	bool include_upgrade);
+TG_BRIDGE_EXPORT void tg_bridge_manage_star_gift(
+	uint64_t peer_id_raw,
+	const char *saved_id,
+	const char *action);
+TG_BRIDGE_EXPORT void tg_bridge_load_wallet_state(void);
+TG_BRIDGE_EXPORT void tg_bridge_wallet_estimate_fee(
+	const char *destination,
+	int64_t amount_nano,
+	const char *comment);
+TG_BRIDGE_EXPORT void tg_bridge_wallet_send(
+	const char *destination,
+	int64_t amount_nano,
+	const char *comment);
+TG_BRIDGE_EXPORT void tg_bridge_open_native_wallet(void);
+
 #ifdef __cplusplus
 } // extern "C"
 #endif

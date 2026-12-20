@@ -142,4 +142,60 @@ extension ChatStoreEcosystem on ChatStore {
   }) {
     bridge.openMainWebApp(botPeerId, chatPeerId, startParam, themeParamsJson);
   }
+
+  void loadStarGiftCatalog() => bridge.loadStarGiftCatalog();
+
+  void sendStarGift(
+    int peerId,
+    int giftId, {
+    String message = '',
+    bool hideName = false,
+    bool includeUpgrade = false,
+  }) {
+    if (peerId == 0 || giftId == 0) {
+      return;
+    }
+    bridge.sendStarGift(
+      peerId,
+      giftId,
+      message: message,
+      hideName: hideName,
+      includeUpgrade: includeUpgrade,
+    );
+  }
+
+  void manageStarGift(int peerId, String savedId, String action) {
+    if (peerId == 0 || savedId.isEmpty || action.isEmpty) {
+      return;
+    }
+    bridge.manageStarGift(peerId, savedId, action);
+  }
+
+  void loadWalletState() => bridge.loadWalletState();
+
+  void walletEstimateFee(
+    String destination,
+    int amountNano, {
+    String comment = '',
+  }) {
+    final dest = destination.trim();
+    if (dest.isEmpty) {
+      return;
+    }
+    bridge.walletEstimateFee(dest, amountNano, comment);
+  }
+
+  void walletSend(
+    String destination,
+    int amountNano, {
+    String comment = '',
+  }) {
+    final dest = destination.trim();
+    if (dest.isEmpty || amountNano <= 0) {
+      return;
+    }
+    bridge.walletSend(dest, amountNano, comment);
+  }
+
+  void openNativeWallet() => bridge.openNativeWallet();
 }

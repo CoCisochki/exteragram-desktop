@@ -1,9 +1,13 @@
-int _parseIntId(dynamic value) {
-  if (value is int) return value;
-  if (value is num) return value.toInt();
-  if (value is String) return int.tryParse(value) ?? 0;
+int parseUint64Id(dynamic raw) {
+  if (raw is int) return raw;
+  if (raw is String) {
+    return BigInt.tryParse(raw.trim())?.toSigned(64).toInt() ?? 0;
+  }
+  if (raw is num) return raw.toInt();
   return 0;
 }
+
+String formatUint64Id(int id) => BigInt.from(id).toUnsigned(64).toString();
 
 class SessionState {
   const SessionState({
@@ -40,7 +44,7 @@ class SessionState {
     return SessionState(
       authorized: json['authorized'] as bool? ?? false,
       connectionState: json['connectionState'] as String? ?? 'unauthorized',
-      selfId: int.tryParse(json['selfId'] as String? ?? '0') ?? 0,
+      selfId: parseUint64Id(json['selfId']),
       selfName: json['selfName'] as String? ?? '',
       selfFirstName: json['selfFirstName'] as String? ?? '',
       selfLastName: json['selfLastName'] as String? ?? '',
@@ -128,7 +132,7 @@ class DialogItem {
 
   factory DialogItem.fromJson(Map<String, dynamic> json) {
     return DialogItem(
-      peerId: int.tryParse(json['peerId'] as String? ?? '0') ?? 0,
+      peerId: parseUint64Id(json['peerId']),
       title: json['title'] as String? ?? '',
       peerKind: json['peerKind'] as String? ?? 'user',
       isVerified: json['isVerified'] as bool? ?? false,
@@ -143,7 +147,7 @@ class DialogItem {
       lastOut: json['lastOut'] as bool? ?? false,
       lastRead: json['lastRead'] as bool? ?? true,
       lastPreview: json['lastPreview'] as String? ?? '',
-      lastSenderId: int.tryParse(json['lastSenderId'] as String? ?? '0') ?? 0,
+      lastSenderId: parseUint64Id(json['lastSenderId']),
       lastSenderName: json['lastSenderName'] as String? ?? '',
       lastSenderColorIndex: json['lastSenderColorIndex'] as int? ?? 0,
       lastSenderHasAvatar: json['lastSenderHasAvatar'] as bool? ?? false,
@@ -151,7 +155,7 @@ class DialogItem {
       typingText: json['typingText'] as String? ?? '',
       isForum: json['isForum'] as bool? ?? false,
       emojiStatusDocId:
-          int.tryParse(json['emojiStatusDocId'] as String? ?? '0') ?? 0,
+          parseUint64Id(json['emojiStatusDocId']),
     );
   }
 
@@ -214,7 +218,7 @@ class MessageReaction {
   factory MessageReaction.fromJson(Map<String, dynamic> json) {
     return MessageReaction(
       emoji: json['emoji'] as String? ?? '',
-      customId: int.tryParse(json['customId'] as String? ?? '0') ?? 0,
+      customId: parseUint64Id(json['customId']),
       count: json['count'] as int? ?? 0,
       chosen: json['chosen'] as bool? ?? false,
     );
@@ -311,11 +315,11 @@ class ChatMessage {
         .where((row) => row.isNotEmpty)
         .toList(growable: false);
     return ChatMessage(
-      msgId: int.tryParse(json['msgId'] as String? ?? '0') ?? 0,
-      peerId: int.tryParse(json['peerId'] as String? ?? '0') ?? 0,
-      groupedId: int.tryParse(json['groupedId'] as String? ?? '0') ?? 0,
-      fromId: int.tryParse(json['fromId'] as String? ?? '0') ?? 0,
-      viaBotId: int.tryParse(json['viaBotId'] as String? ?? '0') ?? 0,
+      msgId: parseUint64Id(json['msgId']),
+      peerId: parseUint64Id(json['peerId']),
+      groupedId: parseUint64Id(json['groupedId']),
+      fromId: parseUint64Id(json['fromId']),
+      viaBotId: parseUint64Id(json['viaBotId']),
       fromName: json['fromName'] as String? ?? '',
       fromColorIndex: json['fromColorIndex'] as int? ?? 0,
       fromHasAvatar: json['fromHasAvatar'] as bool? ?? false,
@@ -328,7 +332,7 @@ class ChatMessage {
       entities: rawEntities
           .map((e) => MessageEntity.fromJson(e as Map<String, dynamic>))
           .toList(growable: false),
-      replyToMsgId: int.tryParse(json['replyToMsgId'] as String? ?? '0') ?? 0,
+      replyToMsgId: parseUint64Id(json['replyToMsgId']),
       replyToAuthor: json['replyToAuthor'] as String? ?? '',
       replyToPreview: json['replyToPreview'] as String? ?? '',
       replyHasPhoto: json['replyHasPhoto'] as bool? ?? false,
@@ -356,14 +360,14 @@ class ChatMessage {
       isDeletedLocally: json['isDeletedLocally'] as bool? ?? false,
       deletedAt: (json['deletedAt'] as num?)?.toInt() ?? 0,
       editHistoryCount: (json['editHistoryCount'] as num?)?.toInt() ?? 0,
-      topicRootId: int.tryParse(json['topicRootId'] as String? ?? '0') ?? 0,
+      topicRootId: parseUint64Id(json['topicRootId']),
       topicTitle: json['topicTitle'] as String? ?? '',
       topicColorId: json['topicColorId'] as int? ?? 0,
       poll: rawPoll != null ? PollInfo.fromJson(rawPoll) : null,
       inlineButtons: inlineButtons,
       fwdFromName: json['fwdFromName'] as String? ?? '',
       fwdFromPeerId:
-          int.tryParse(json['fwdFromPeerId'] as String? ?? '0') ?? 0,
+          parseUint64Id(json['fwdFromPeerId']),
       fwdFromDate: (json['fwdFromDate'] as num?)?.toInt() ?? 0,
       viewsCount: (json['viewsCount'] as num?)?.toInt() ?? 0,
       forwardsCount: (json['forwardsCount'] as num?)?.toInt() ?? 0,
@@ -505,7 +509,7 @@ class PeerInfo {
         .where((c) => c.command.isNotEmpty)
         .toList(growable: false);
     return PeerInfo(
-      peerId: int.tryParse(peerIdStr) ?? 0,
+      peerId: parseUint64Id(json['peerId']),
       bareId: json['bareId'] as String? ?? peerIdStr,
       botApiId: json['botApiId'] as String? ?? peerIdStr,
       title: json['title'] as String? ?? '',
@@ -524,7 +528,7 @@ class PeerInfo {
       botMenuButtonText: json['botMenuButtonText'] as String? ?? '',
       botMenuButtonUrl: json['botMenuButtonUrl'] as String? ?? '',
       emojiStatusDocId:
-          int.tryParse(json['emojiStatusDocId'] as String? ?? '0') ?? 0,
+          parseUint64Id(json['emojiStatusDocId']),
       canJoin: json['canJoin'] as bool? ?? false,
       isArchived: json['isArchived'] as bool? ?? false,
       botCommands: botCommands,
@@ -583,7 +587,7 @@ class GlobalSearchPeer {
 
   factory GlobalSearchPeer.fromJson(Map<String, dynamic> json) {
     return GlobalSearchPeer(
-      peerId: int.tryParse(json['peerId'] as String? ?? '0') ?? 0,
+      peerId: parseUint64Id(json['peerId']),
       title: json['title'] as String? ?? '',
       username: json['username'] as String? ?? '',
       peerKind: json['peerKind'] as String? ?? 'user',
@@ -617,8 +621,8 @@ class VoicePlaybackState {
 
   factory VoicePlaybackState.fromJson(Map<String, dynamic> json) {
     return VoicePlaybackState(
-      peerId: int.tryParse(json['peerId'] as String? ?? '0') ?? 0,
-      msgId: int.tryParse(json['msgId'] as String? ?? '0') ?? 0,
+      peerId: parseUint64Id(json['peerId']),
+      msgId: parseUint64Id(json['msgId']),
       playing: json['playing'] as bool? ?? false,
       paused: json['paused'] as bool? ?? false,
       stopped: json['stopped'] as bool? ?? true,
@@ -817,7 +821,7 @@ class StickerEntry {
 
   factory StickerEntry.fromJson(Map<String, dynamic> json) {
     return StickerEntry(
-      docId: int.tryParse(json['docId'] as String? ?? '0') ?? 0,
+      docId: parseUint64Id(json['docId']),
       emoji: json['emoji'] as String? ?? '',
       width: json['w'] as int? ?? 512,
       height: json['h'] as int? ?? 512,
@@ -846,10 +850,10 @@ class StickerSetItem {
   factory StickerSetItem.fromJson(Map<String, dynamic> json) {
     final raw = json['stickers'] as List<dynamic>? ?? const [];
     return StickerSetItem(
-      id: int.tryParse(json['id'] as String? ?? '0') ?? 0,
+      id: parseUint64Id(json['id']),
       title: json['title'] as String? ?? '',
       shortName: json['shortName'] as String? ?? '',
-      thumbDocId: int.tryParse(json['thumbDocId'] as String? ?? '0') ?? 0,
+      thumbDocId: parseUint64Id(json['thumbDocId']),
       stickers: raw
           .whereType<Map<String, dynamic>>()
           .map(StickerEntry.fromJson)
@@ -874,7 +878,7 @@ class SavedGifItem {
 
   factory SavedGifItem.fromJson(Map<String, dynamic> json) {
     return SavedGifItem(
-      docId: int.tryParse(json['docId'] as String? ?? '0') ?? 0,
+      docId: parseUint64Id(json['docId']),
       width: json['w'] as int? ?? 320,
       height: json['h'] as int? ?? 240,
       mimeType: json['mimeType'] as String? ?? 'video/mp4',
@@ -895,7 +899,7 @@ class CustomEmojiEntryItem {
 
   factory CustomEmojiEntryItem.fromJson(Map<String, dynamic> json) {
     return CustomEmojiEntryItem(
-      docId: int.tryParse(json['docId'] as String? ?? '0') ?? 0,
+      docId: parseUint64Id(json['docId']),
       emoji: json['emoji'] as String? ?? '',
     );
   }
@@ -916,10 +920,10 @@ class CustomEmojiSetItem {
   factory CustomEmojiSetItem.fromJson(Map<String, dynamic> json) {
     final raw = json['items'] as List<dynamic>? ?? const [];
     return CustomEmojiSetItem(
-      id: int.tryParse(json['id'] as String? ?? '0') ?? 0,
+      id: parseUint64Id(json['id']),
       title: json['title'] as String? ?? '',
       shortName: json['shortName'] as String? ?? '',
-      thumbDocId: int.tryParse(json['thumbDocId'] as String? ?? '0') ?? 0,
+      thumbDocId: parseUint64Id(json['thumbDocId']),
       items: raw
           .whereType<Map<String, dynamic>>()
           .map(CustomEmojiEntryItem.fromJson)
@@ -948,7 +952,7 @@ class InlineGifResultItem {
     return InlineGifResultItem(
       id: json['id'] as String? ?? '',
       queryId: json['queryId'] as String? ?? '',
-      docId: int.tryParse(json['docId'] as String? ?? '0') ?? 0,
+      docId: parseUint64Id(json['docId']),
       width: json['w'] as int? ?? 320,
       height: json['h'] as int? ?? 240,
       mimeType: json['mimeType'] as String? ?? 'video/mp4',
@@ -997,6 +1001,7 @@ class ChatFolderDetail {
     required this.id,
     required this.title,
     required this.icon,
+    this.iconEmoji = '',
     required this.contacts,
     required this.nonContacts,
     required this.groups,
@@ -1018,6 +1023,7 @@ class ChatFolderDetail {
       id: json['id'] as int? ?? 0,
       title: json['title'] as String? ?? '',
       icon: json['icon'] as String? ?? '',
+      iconEmoji: json['iconEmoji'] as String? ?? '',
       contacts: json['contacts'] as bool? ?? false,
       nonContacts: json['nonContacts'] as bool? ?? false,
       groups: json['groups'] as bool? ?? false,
@@ -1029,11 +1035,11 @@ class ChatFolderDetail {
       includeCount: json['includeCount'] as int? ?? 0,
       excludeCount: json['excludeCount'] as int? ?? 0,
       includePeerIds: incRaw
-          .map((e) => int.tryParse('$e') ?? 0)
+          .map(parseUint64Id)
           .where((id) => id != 0)
           .toList(growable: false),
       excludePeerIds: excRaw
-          .map((e) => int.tryParse('$e') ?? 0)
+          .map(parseUint64Id)
           .where((id) => id != 0)
           .toList(growable: false),
     );
@@ -1042,6 +1048,7 @@ class ChatFolderDetail {
   final int id;
   final String title;
   final String icon;
+  final String iconEmoji;
   final bool contacts;
   final bool nonContacts;
   final bool groups;
@@ -1070,7 +1077,7 @@ class ContactPeerItem {
 
   factory ContactPeerItem.fromJson(Map<String, dynamic> json) {
     return ContactPeerItem(
-      peerId: int.tryParse(json['peerId'] as String? ?? '0') ?? 0,
+      peerId: parseUint64Id(json['peerId']),
       name: json['name'] as String? ?? '',
       username: json['username'] as String? ?? '',
       isOnline: json['isOnline'] as bool? ?? false,
@@ -1144,7 +1151,7 @@ class BlockedPeerItem {
 
   factory BlockedPeerItem.fromJson(Map<String, dynamic> json) {
     return BlockedPeerItem(
-      peerId: int.tryParse(json['peerId'] as String? ?? '0') ?? 0,
+      peerId: parseUint64Id(json['peerId']),
       title: json['title'] as String? ?? '',
       username: json['username'] as String? ?? '',
       colorIndex: json['colorIndex'] as int? ?? 0,
@@ -1251,7 +1258,7 @@ class AccountEntryItem {
     return AccountEntryItem(
       index: json['index'] as int? ?? 0,
       isActive: json['isActive'] as bool? ?? false,
-      userId: int.tryParse(json['userId'] as String? ?? '0') ?? 0,
+      userId: parseUint64Id(json['userId']),
       name: json['name'] as String? ?? '',
       username: json['username'] as String? ?? '',
       phone: json['phone'] as String? ?? '',
@@ -1307,7 +1314,7 @@ class CallStateInfo {
   factory CallStateInfo.fromJson(Map<String, dynamic> json) {
     return CallStateInfo(
       active: json['active'] as bool? ?? false,
-      peerId: int.tryParse(json['peerId'] as String? ?? '0') ?? 0,
+      peerId: parseUint64Id(json['peerId']),
       peerName: json['peerName'] as String? ?? '',
       colorIndex: json['colorIndex'] as int? ?? 0,
       initials: json['initials'] as String? ?? '?',
@@ -1413,10 +1420,10 @@ class ForumTopicItem {
 
   factory ForumTopicItem.fromJson(Map<String, dynamic> json) {
     return ForumTopicItem(
-      rootId: int.tryParse(json['rootId'] as String? ?? '0') ?? 0,
+      rootId: parseUint64Id(json['rootId']),
       title: json['title'] as String? ?? '',
       colorId: json['colorId'] as int? ?? 0,
-      iconId: int.tryParse(json['iconId'] as String? ?? '0') ?? 0,
+      iconId: parseUint64Id(json['iconId']),
       isGeneral: json['isGeneral'] as bool? ?? false,
       closed: json['closed'] as bool? ?? false,
       isPinned: json['isPinned'] as bool? ?? false,
@@ -1463,7 +1470,7 @@ class NotifyExceptionItem {
 
   factory NotifyExceptionItem.fromJson(Map<String, dynamic> json) {
     return NotifyExceptionItem(
-      peerId: int.tryParse(json['peerId'] as String? ?? '0') ?? 0,
+      peerId: parseUint64Id(json['peerId']),
       title: json['title'] as String? ?? '',
       muted: json['muted'] as bool? ?? false,
     );
@@ -1613,7 +1620,7 @@ class PrivacyRuleState {
     final alwaysPeerIds = <int>[];
     final alwaysNames = <String>[];
     for (var i = 0; i < alwaysIdsRaw.length; i++) {
-      final id = int.tryParse('${alwaysIdsRaw[i]}') ?? 0;
+      final id = parseUint64Id(alwaysIdsRaw[i]);
       if (id == 0) continue;
       alwaysPeerIds.add(id);
       alwaysNames.add(i < alwaysNamesRaw.length ? '${alwaysNamesRaw[i]}' : '$id');
@@ -1622,7 +1629,7 @@ class PrivacyRuleState {
     final neverPeerIds = <int>[];
     final neverNames = <String>[];
     for (var i = 0; i < neverIdsRaw.length; i++) {
-      final id = int.tryParse('${neverIdsRaw[i]}') ?? 0;
+      final id = parseUint64Id(neverIdsRaw[i]);
       if (id == 0) continue;
       neverPeerIds.add(id);
       neverNames.add(i < neverNamesRaw.length ? '${neverNamesRaw[i]}' : '$id');
@@ -1879,7 +1886,7 @@ class ManagedStickerSet {
       isEmoji: json['isEmoji'] as bool? ?? false,
       isArchived: json['isArchived'] as bool? ?? false,
       isInstalled: json['isInstalled'] as bool? ?? false,
-      thumbDocId: int.tryParse(json['thumbDocId'] as String? ?? '0') ?? 0,
+      thumbDocId: parseUint64Id(json['thumbDocId']),
     );
   }
 
@@ -2015,7 +2022,7 @@ class ChatParticipantItem {
 
   factory ChatParticipantItem.fromJson(Map<String, dynamic> json) {
     return ChatParticipantItem(
-      peerId: int.tryParse(json['peerId'] as String? ?? '0') ?? 0,
+      peerId: parseUint64Id(json['peerId']),
       name: json['name'] as String? ?? '',
       username: json['username'] as String? ?? '',
       role: json['role'] as String? ?? 'member',
@@ -2100,7 +2107,7 @@ class ChatAdminState {
   factory ChatAdminState.fromJson(Map<String, dynamic> json) {
     final rawLinks = json['inviteLinks'] as List<dynamic>? ?? const [];
     return ChatAdminState(
-      peerId: int.tryParse(json['peerId'] as String? ?? '0') ?? 0,
+      peerId: parseUint64Id(json['peerId']),
       title: json['title'] as String? ?? '',
       about: json['about'] as String? ?? '',
       isChannel: json['isChannel'] as bool? ?? false,
@@ -2147,8 +2154,8 @@ class ScheduledMessageItem {
 
   factory ScheduledMessageItem.fromJson(Map<String, dynamic> json) {
     return ScheduledMessageItem(
-      localMsgId: int.tryParse(json['localMsgId'] as String? ?? '0') ?? 0,
-      remoteMsgId: int.tryParse(json['remoteMsgId'] as String? ?? '0') ?? 0,
+      localMsgId: parseUint64Id(json['localMsgId']),
+      remoteMsgId: parseUint64Id(json['remoteMsgId']),
       date: (json['date'] as num?)?.toInt() ?? 0,
       text: json['text'] as String? ?? '',
       hasMedia: json['hasMedia'] as bool? ?? false,
@@ -2176,7 +2183,7 @@ class StorySourceItem {
 
   factory StorySourceItem.fromJson(Map<String, dynamic> json) {
     return StorySourceItem(
-      peerId: int.tryParse(json['peerId'] as String? ?? '0') ?? 0,
+      peerId: parseUint64Id(json['peerId']),
       name: json['name'] as String? ?? '',
       colorIndex: (json['colorIndex'] as num?)?.toInt() ?? 0,
       initials: json['initials'] as String? ?? '?',
@@ -2250,7 +2257,7 @@ class GroupCallParticipantItem {
 
   factory GroupCallParticipantItem.fromJson(Map<String, dynamic> json) {
     return GroupCallParticipantItem(
-      peerId: int.tryParse(json['peerId'] as String? ?? '0') ?? 0,
+      peerId: parseUint64Id(json['peerId']),
       name: json['name'] as String? ?? '',
       colorIndex: (json['colorIndex'] as num?)?.toInt() ?? 0,
       initials: json['initials'] as String? ?? '?',
@@ -2293,7 +2300,7 @@ class GroupCallStateInfo {
     final raw = json['participants'] as List<dynamic>? ?? const [];
     return GroupCallStateInfo(
       active: json['active'] as bool? ?? false,
-      peerId: int.tryParse(json['peerId'] as String? ?? '0') ?? 0,
+      peerId: parseUint64Id(json['peerId']),
       peerName: json['peerName'] as String? ?? '',
       title: json['title'] as String? ?? '',
       state: json['state'] as String? ?? 'ended',
@@ -2559,12 +2566,16 @@ class StarGiftItem {
     this.refunded = false,
     this.converted = false,
     this.saved = true,
+    this.savedId = '',
+    this.canConvert = false,
+    this.canSave = false,
+    this.canUpgrade = false,
   });
 
   factory StarGiftItem.fromJson(Map<String, dynamic> json) {
     return StarGiftItem(
-      id: int.tryParse(json['id'] as String? ?? '0') ?? 0,
-      docId: int.tryParse(json['docId'] as String? ?? '0') ?? 0,
+      id: parseUint64Id(json['id']),
+      docId: parseUint64Id(json['docId']),
       stars: (json['stars'] as num?)?.toInt() ?? 0,
       message: json['message'] as String? ?? '',
       date: (json['date'] as num?)?.toInt() ?? 0,
@@ -2586,6 +2597,10 @@ class StarGiftItem {
       refunded: json['refunded'] as bool? ?? false,
       converted: json['converted'] as bool? ?? false,
       saved: json['saved'] as bool? ?? true,
+      savedId: json['savedId']?.toString() ?? '',
+      canConvert: json['canConvert'] as bool? ?? false,
+      canSave: json['canSave'] as bool? ?? false,
+      canUpgrade: json['canUpgrade'] as bool? ?? false,
     );
   }
 
@@ -2612,6 +2627,10 @@ class StarGiftItem {
   final bool refunded;
   final bool converted;
   final bool saved;
+  final String savedId;
+  final bool canConvert;
+  final bool canSave;
+  final bool canUpgrade;
 }
 
 class BoostSlotItem {
@@ -2628,7 +2647,7 @@ class BoostSlotItem {
   factory BoostSlotItem.fromJson(Map<String, dynamic> json) {
     return BoostSlotItem(
       slot: (json['slot'] as num?)?.toInt() ?? 0,
-      peerId: int.tryParse(json['peerId'] as String? ?? '0') ?? 0,
+      peerId: parseUint64Id(json['peerId']),
       peerName: json['peerName'] as String? ?? '',
       isHere: json['isHere'] as bool? ?? false,
       isFree: json['isFree'] as bool? ?? false,
@@ -2663,7 +2682,7 @@ class BoostsState {
   factory BoostsState.fromJson(Map<String, dynamic> json) {
     final rawSlots = json['slots'] as List<dynamic>? ?? const [];
     return BoostsState(
-      peerId: int.tryParse(json['peerId'] as String? ?? '0') ?? 0,
+      peerId: parseUint64Id(json['peerId']),
       peerTitle: json['peerTitle'] as String? ?? '',
       level: (json['level'] as num?)?.toInt() ?? 0,
       boosts: (json['boosts'] as num?)?.toInt() ?? 0,
@@ -2707,13 +2726,13 @@ class GlobalSearchMessageItem {
 
   factory GlobalSearchMessageItem.fromJson(Map<String, dynamic> json) {
     return GlobalSearchMessageItem(
-      peerId: int.tryParse(json['peerId'] as String? ?? '0') ?? 0,
+      peerId: parseUint64Id(json['peerId']),
       peerTitle: json['peerTitle'] as String? ?? '',
       senderName: json['senderName'] as String? ?? '',
       colorIndex: (json['colorIndex'] as num?)?.toInt() ?? 0,
       initials: json['initials'] as String? ?? '?',
       hasAvatar: json['hasAvatar'] as bool? ?? false,
-      msgId: int.tryParse(json['msgId'] as String? ?? '0') ?? 0,
+      msgId: parseUint64Id(json['msgId']),
       date: (json['date'] as num?)?.toInt() ?? 0,
       text: json['text'] as String? ?? '',
       mediaType: json['mediaType'] as String? ?? '',
@@ -2746,7 +2765,7 @@ class ChatExportProgress {
 
   factory ChatExportProgress.fromJson(Map<String, dynamic> json) {
     return ChatExportProgress(
-      peerId: int.tryParse(json['peerId'] as String? ?? '0') ?? 0,
+      peerId: parseUint64Id(json['peerId']),
       state: json['state'] as String? ?? 'idle',
       fetched: (json['fetched'] as num?)?.toInt() ?? 0,
       total: (json['total'] as num?)?.toInt() ?? 0,
@@ -2802,6 +2821,10 @@ class MessageGiftData {
     this.patternName = '',
     this.backdropName = '',
     this.ownerName = '',
+    this.savedId = '',
+    this.canConvert = false,
+    this.canSave = false,
+    this.canUpgrade = false,
   });
 
   factory MessageGiftData.fromJson(Map<String, dynamic> json) {
@@ -2812,7 +2835,7 @@ class MessageGiftData {
       stars: (json['stars'] as num?)?.toInt() ?? 0,
       starsConverted: (json['starsConverted'] as num?)?.toInt() ?? 0,
       starsToUpgrade: (json['starsToUpgrade'] as num?)?.toInt() ?? 0,
-      giftId: _parseIntId(json['giftId']),
+      giftId: parseUint64Id(json['giftId']),
       title: json['title'] as String? ?? '',
       slug: json['slug'] as String? ?? '',
       number: (json['number'] as num?)?.toInt() ?? 0,
@@ -2827,8 +2850,8 @@ class MessageGiftData {
       message: json['message'] as String? ?? '',
       summaryText: json['summaryText'] as String? ?? '',
       fromName: json['fromName'] as String? ?? '',
-      fromPeerId: _parseIntId(json['fromPeerId']),
-      stickerDocId: _parseIntId(json['stickerDocId']),
+      fromPeerId: parseUint64Id(json['fromPeerId']),
+      stickerDocId: parseUint64Id(json['stickerDocId']),
       backdropCenter: (json['backdropCenter'] as num?)?.toInt() ?? 0,
       backdropEdge: (json['backdropEdge'] as num?)?.toInt() ?? 0,
       backdropPattern: (json['backdropPattern'] as num?)?.toInt() ?? 0,
@@ -2837,6 +2860,10 @@ class MessageGiftData {
       patternName: json['patternName'] as String? ?? '',
       backdropName: json['backdropName'] as String? ?? '',
       ownerName: json['ownerName'] as String? ?? '',
+      savedId: json['savedId']?.toString() ?? '',
+      canConvert: json['canConvert'] as bool? ?? false,
+      canSave: json['canSave'] as bool? ?? false,
+      canUpgrade: json['canUpgrade'] as bool? ?? false,
     );
   }
 
@@ -2871,6 +2898,10 @@ class MessageGiftData {
   final String patternName;
   final String backdropName;
   final String ownerName;
+  final String savedId;
+  final bool canConvert;
+  final bool canSave;
+  final bool canUpgrade;
 }
 
 class CommonGroupItem {
@@ -2885,7 +2916,7 @@ class CommonGroupItem {
 
   factory CommonGroupItem.fromJson(Map<String, dynamic> json) {
     return CommonGroupItem(
-      peerId: _parseIntId(json['peerId']),
+      peerId: parseUint64Id(json['peerId']),
       title: json['title'] as String? ?? '',
       membersCount: (json['membersCount'] as num?)?.toInt() ?? 0,
       colorIndex: (json['colorIndex'] as num?)?.toInt() ?? 0,
@@ -2920,4 +2951,277 @@ class EncodedQrData {
   final String text;
   final int size;
   final String bits;
+}
+
+class ReactionOptionItem {
+  const ReactionOptionItem({
+    this.emoji = '',
+    this.customId = 0,
+    this.title = '',
+    this.isPremium = false,
+  });
+
+  factory ReactionOptionItem.fromJson(Map<String, dynamic> json) {
+    return ReactionOptionItem(
+      emoji: json['emoji'] as String? ?? '',
+      customId: parseUint64Id(json['customId']),
+      title: json['title'] as String? ?? '',
+      isPremium: json['isPremium'] as bool? ?? false,
+    );
+  }
+
+  final String emoji;
+  final int customId;
+  final String title;
+  final bool isPremium;
+}
+
+class AvailableReactionsState {
+  const AvailableReactionsState({
+    this.peerId = 0,
+    this.defaultReaction = '',
+    this.recent = const <ReactionOptionItem>[],
+    this.top = const <ReactionOptionItem>[],
+    this.all = const <ReactionOptionItem>[],
+  });
+
+  const AvailableReactionsState.empty() : this();
+
+  factory AvailableReactionsState.fromJson(Map<String, dynamic> json) {
+    List<ReactionOptionItem> parseList(String key) {
+      final raw = json[key] as List<dynamic>? ?? const [];
+      return raw
+          .whereType<Map<String, dynamic>>()
+          .map(ReactionOptionItem.fromJson)
+          .toList(growable: false);
+    }
+
+    return AvailableReactionsState(
+      peerId: parseUint64Id(json['peerId']),
+      defaultReaction: json['defaultReaction'] as String? ?? '',
+      recent: parseList('recent'),
+      top: parseList('top'),
+      all: parseList('all'),
+    );
+  }
+
+  final int peerId;
+  final String defaultReaction;
+  final List<ReactionOptionItem> recent;
+  final List<ReactionOptionItem> top;
+  final List<ReactionOptionItem> all;
+}
+
+class StarGiftCatalogItem {
+  const StarGiftCatalogItem({
+    required this.id,
+    required this.docId,
+    required this.stars,
+    this.convertStars = 0,
+    this.upgradeStars = 0,
+    this.limited = false,
+    this.soldOut = false,
+    this.birthday = false,
+    this.requirePremium = false,
+    this.availabilityRemains = 0,
+    this.availabilityTotal = 0,
+    this.title = '',
+  });
+
+  factory StarGiftCatalogItem.fromJson(Map<String, dynamic> json) {
+    return StarGiftCatalogItem(
+      id: parseUint64Id(json['id']),
+      docId: parseUint64Id(json['docId']),
+      stars: (json['stars'] as num?)?.toInt() ?? 0,
+      convertStars: (json['convertStars'] as num?)?.toInt() ?? 0,
+      upgradeStars: (json['upgradeStars'] as num?)?.toInt() ?? 0,
+      limited: json['limited'] as bool? ?? false,
+      soldOut: json['soldOut'] as bool? ?? false,
+      birthday: json['birthday'] as bool? ?? false,
+      requirePremium: json['requirePremium'] as bool? ?? false,
+      availabilityRemains: (json['availabilityRemains'] as num?)?.toInt() ?? 0,
+      availabilityTotal: (json['availabilityTotal'] as num?)?.toInt() ?? 0,
+      title: json['title'] as String? ?? '',
+    );
+  }
+
+  final int id;
+  final int docId;
+  final int stars;
+  final int convertStars;
+  final int upgradeStars;
+  final bool limited;
+  final bool soldOut;
+  final bool birthday;
+  final bool requirePremium;
+  final int availabilityRemains;
+  final int availabilityTotal;
+  final String title;
+}
+
+class WalletTransferItem {
+  const WalletTransferItem({
+    this.id = '',
+    this.hash = '',
+    this.incoming = false,
+    this.amountNano = 0,
+    this.feeNano = 0,
+    this.counterparty = '',
+    this.counterpartyName = '',
+    this.comment = '',
+    this.date = 0,
+    this.pending = false,
+    this.failed = false,
+  });
+
+  factory WalletTransferItem.fromJson(Map<String, dynamic> json) {
+    return WalletTransferItem(
+      id: json['id']?.toString() ?? '',
+      hash: json['hash'] as String? ?? '',
+      incoming: json['incoming'] as bool? ?? false,
+      amountNano: parseUint64Id(json['amountNano']),
+      feeNano: parseUint64Id(json['feeNano']),
+      counterparty: json['counterparty'] as String? ?? '',
+      counterpartyName: json['counterpartyName'] as String? ?? '',
+      comment: json['comment'] as String? ?? '',
+      date: (json['date'] as num?)?.toInt() ?? 0,
+      pending: json['pending'] as bool? ?? false,
+      failed: json['failed'] as bool? ?? false,
+    );
+  }
+
+  final String id;
+  final String hash;
+  final bool incoming;
+  final int amountNano;
+  final int feeNano;
+  final String counterparty;
+  final String counterpartyName;
+  final String comment;
+  final int date;
+  final bool pending;
+  final bool failed;
+}
+
+class WalletCollectibleItem {
+  const WalletCollectibleItem({
+    this.address = '',
+    this.title = '',
+    this.collectionTitle = '',
+    this.description = '',
+    this.imageUrl = '',
+    this.slug = '',
+    this.docId = 0,
+    this.onSale = false,
+  });
+
+  factory WalletCollectibleItem.fromJson(Map<String, dynamic> json) {
+    return WalletCollectibleItem(
+      address: json['address'] as String? ?? '',
+      title: json['title'] as String? ?? '',
+      collectionTitle: json['collectionTitle'] as String? ?? '',
+      description: json['description'] as String? ?? '',
+      imageUrl: json['imageUrl'] as String? ?? '',
+      slug: json['slug'] as String? ?? '',
+      docId: parseUint64Id(json['docId']),
+      onSale: json['onSale'] as bool? ?? false,
+    );
+  }
+
+  final String address;
+  final String title;
+  final String collectionTitle;
+  final String description;
+  final String imageUrl;
+  final String slug;
+  final int docId;
+  final bool onSale;
+}
+
+class TonConnectSessionItem {
+  const TonConnectSessionItem({
+    this.id = '',
+    this.appName = '',
+    this.appUrl = '',
+    this.iconUrl = '',
+    this.connectedAt = 0,
+  });
+
+  factory TonConnectSessionItem.fromJson(Map<String, dynamic> json) {
+    return TonConnectSessionItem(
+      id: json['id']?.toString() ?? '',
+      appName: json['appName'] as String? ?? '',
+      appUrl: json['appUrl'] as String? ?? '',
+      iconUrl: json['iconUrl'] as String? ?? '',
+      connectedAt: (json['connectedAt'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  final String id;
+  final String appName;
+  final String appUrl;
+  final String iconUrl;
+  final int connectedAt;
+}
+
+class WalletState {
+  const WalletState({
+    this.available = false,
+    this.ready = false,
+    this.locked = false,
+    this.status = '',
+    this.address = '',
+    this.balanceNano = 0,
+    this.tonUsdRate = 0.0,
+    this.transfers = const <WalletTransferItem>[],
+    this.collectibles = const <WalletCollectibleItem>[],
+    this.tonConnectSessions = const <TonConnectSessionItem>[],
+    this.error = '',
+  });
+
+  const WalletState.empty() : this();
+
+  factory WalletState.fromJson(Map<String, dynamic> json) {
+    final rawTransfers = json['transfers'] as List<dynamic>? ?? const [];
+    final rawCollectibles =
+        json['collectibles'] as List<dynamic>? ?? const [];
+    final rawSessions =
+        json['tonConnectSessions'] as List<dynamic>? ?? const [];
+    return WalletState(
+      available: json['available'] as bool? ?? false,
+      ready: json['ready'] as bool? ?? false,
+      locked: json['locked'] as bool? ?? false,
+      status: json['status'] as String? ?? '',
+      address: json['address'] as String? ?? '',
+      balanceNano: parseUint64Id(json['balanceNano']),
+      tonUsdRate: (json['tonUsdRate'] as num?)?.toDouble() ?? 0.0,
+      transfers: rawTransfers
+          .whereType<Map<String, dynamic>>()
+          .map(WalletTransferItem.fromJson)
+          .toList(growable: false),
+      collectibles: rawCollectibles
+          .whereType<Map<String, dynamic>>()
+          .map(WalletCollectibleItem.fromJson)
+          .toList(growable: false),
+      tonConnectSessions: rawSessions
+          .whereType<Map<String, dynamic>>()
+          .map(TonConnectSessionItem.fromJson)
+          .toList(growable: false),
+      error: json['error'] as String? ?? '',
+    );
+  }
+
+  final bool available;
+  final bool ready;
+  final bool locked;
+  final String status;
+  final String address;
+  final int balanceNano;
+  final double tonUsdRate;
+  final List<WalletTransferItem> transfers;
+  final List<WalletCollectibleItem> collectibles;
+  final List<TonConnectSessionItem> tonConnectSessions;
+  final String error;
+
+  double get balanceTon => balanceNano / 1000000000.0;
 }

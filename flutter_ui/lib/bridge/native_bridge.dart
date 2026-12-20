@@ -193,6 +193,26 @@ typedef _SendInlineGifNative = Void Function(
 typedef _SendInlineGifDart = void Function(
     int, Pointer<Utf8>, Pointer<Utf8>, int);
 
+typedef _ForwardMessagesBatchNative = Void Function(
+    Uint64, Pointer<Utf8>, Uint64, Bool, Pointer<Utf8>);
+typedef _ForwardMessagesBatchDart = void Function(
+    int, Pointer<Utf8>, int, bool, Pointer<Utf8>);
+
+typedef _SendStarGiftNative = Void Function(
+    Uint64, Uint64, Pointer<Utf8>, Bool, Bool);
+typedef _SendStarGiftDart = void Function(
+    int, int, Pointer<Utf8>, bool, bool);
+
+typedef _ManageStarGiftNative = Void Function(
+    Uint64, Pointer<Utf8>, Pointer<Utf8>);
+typedef _ManageStarGiftDart = void Function(
+    int, Pointer<Utf8>, Pointer<Utf8>);
+
+typedef _WalletTxNative = Void Function(
+    Pointer<Utf8>, Int64, Pointer<Utf8>);
+typedef _WalletTxDart = void Function(
+    Pointer<Utf8>, int, Pointer<Utf8>);
+
 class NativeBridge {
   NativeBridge() {
     _bind();
@@ -380,6 +400,15 @@ class NativeBridge {
   _Uint64CallDart? _loadPeerInfo;
   _Uint64CallDart? _loadCommonGroups;
   _SetSearchDart? _encodeQr;
+  _Uint64CallDart? _loadAvailableReactions;
+  _ForwardMessagesBatchDart? _forwardMessagesBatch;
+  _VoidCall2Dart? _loadStarGiftCatalog;
+  _SendStarGiftDart? _sendStarGift;
+  _ManageStarGiftDart? _manageStarGift;
+  _VoidCall2Dart? _loadWalletState;
+  _WalletTxDart? _walletEstimateFee;
+  _WalletTxDart? _walletSend;
+  _VoidCall2Dart? _openNativeWallet;
 
   void _bind() {
     try {
@@ -927,6 +956,7 @@ class NativeBridge {
       } on Object {
         // Optional until native bridge binary is rebuilt with these symbols.
       }
+      _bindOptionalSymbols(lib);
 
       final initResult = initApi(NativeApi.initializeApiDLData);
       if (initResult != 0) {
@@ -1301,19 +1331,19 @@ class NativeBridge {
   }
 
   void requestDocThumb(int docId) {
-    if (_connected && docId > 0) {
+    if (_connected && docId != 0) {
       _requestDocThumb?.call(docId);
     }
   }
 
   void sendSticker(int peerId, int docId, {int replyToMsgId = 0}) {
-    if (_connected && peerId != 0 && docId > 0) {
+    if (_connected && peerId != 0 && docId != 0) {
       _sendSticker?.call(peerId, docId, replyToMsgId);
     }
   }
 
   void sendGif(int peerId, int docId, {int replyToMsgId = 0}) {
-    if (_connected && peerId != 0 && docId > 0) {
+    if (_connected && peerId != 0 && docId != 0) {
       _sendGif?.call(peerId, docId, replyToMsgId);
     }
   }
@@ -1365,7 +1395,7 @@ class NativeBridge {
   }
 
   void requestCustomEmoji(int docId, {int sizePx = 28}) {
-    if (_connected && docId > 0) {
+    if (_connected && docId != 0) {
       _requestCustomEmoji?.call(docId, sizePx);
     }
   }
@@ -2032,6 +2062,181 @@ class NativeBridge {
       fn(ptr);
     } finally {
       calloc.free(ptr);
+    }
+  }
+
+  void _bindOptionalSymbols(DynamicLibrary lib) {
+    T? tryLookup<T extends Function>(
+      T Function(String) lookup,
+      String name,
+    ) {
+      try {
+        return lookup(name);
+      } on Object {
+        return null;
+      }
+    }
+
+    _loadAvailableReactions = tryLookup(
+      (n) => lib.lookupFunction<_Uint64CallNative, _Uint64CallDart>(n),
+      'tg_bridge_load_available_reactions',
+    );
+    _forwardMessagesBatch = tryLookup(
+      (n) => lib.lookupFunction<_ForwardMessagesBatchNative,
+          _ForwardMessagesBatchDart>(n),
+      'tg_bridge_forward_messages_batch',
+    );
+    _loadStarGiftCatalog = tryLookup(
+      (n) => lib.lookupFunction<_VoidCall2Native, _VoidCall2Dart>(n),
+      'tg_bridge_load_star_gift_catalog',
+    );
+    _sendStarGift = tryLookup(
+      (n) => lib.lookupFunction<_SendStarGiftNative, _SendStarGiftDart>(n),
+      'tg_bridge_send_star_gift',
+    );
+    _manageStarGift = tryLookup(
+      (n) => lib.lookupFunction<_ManageStarGiftNative, _ManageStarGiftDart>(n),
+      'tg_bridge_manage_star_gift',
+    );
+    _loadWalletState = tryLookup(
+      (n) => lib.lookupFunction<_VoidCall2Native, _VoidCall2Dart>(n),
+      'tg_bridge_load_wallet_state',
+    );
+    _walletEstimateFee = tryLookup(
+      (n) => lib.lookupFunction<_WalletTxNative, _WalletTxDart>(n),
+      'tg_bridge_wallet_estimate_fee',
+    );
+    _walletSend = tryLookup(
+      (n) => lib.lookupFunction<_WalletTxNative, _WalletTxDart>(n),
+      'tg_bridge_wallet_send',
+    );
+    _openNativeWallet = tryLookup(
+      (n) => lib.lookupFunction<_VoidCall2Native, _VoidCall2Dart>(n),
+      'tg_bridge_open_native_wallet',
+    );
+  }
+
+  void loadAvailableReactions(int peerId) {
+    if (_connected && peerId != 0) {
+      _loadAvailableReactions?.call(peerId);
+    }
+  }
+
+  void forwardMessagesBatch(
+    int fromPeerId,
+    List<int> msgIds,
+    int toPeerId, {
+    bool hideSender = false,
+    String comment = '',
+  }) {
+    final fn = _forwardMessagesBatch;
+    if (!_connected ||
+        fn == null ||
+        fromPeerId == 0 ||
+        toPeerId == 0 ||
+        msgIds.isEmpty) {
+      return;
+    }
+    final csv = msgIds.where((id) => id != 0).join(',');
+    if (csv.isEmpty) {
+      return;
+    }
+    final csvPtr = csv.toNativeUtf8();
+    final commentPtr = comment.toNativeUtf8();
+    try {
+      fn(fromPeerId, csvPtr, toPeerId, hideSender, commentPtr);
+    } finally {
+      calloc.free(csvPtr);
+      calloc.free(commentPtr);
+    }
+  }
+
+  void loadStarGiftCatalog() {
+    if (_connected) {
+      _loadStarGiftCatalog?.call();
+    }
+  }
+
+  void sendStarGift(
+    int peerId,
+    int giftId, {
+    String message = '',
+    bool hideName = false,
+    bool includeUpgrade = false,
+  }) {
+    final fn = _sendStarGift;
+    if (!_connected || fn == null || peerId == 0 || giftId == 0) {
+      return;
+    }
+    final msgPtr = message.toNativeUtf8();
+    try {
+      fn(peerId, giftId, msgPtr, hideName, includeUpgrade);
+    } finally {
+      calloc.free(msgPtr);
+    }
+  }
+
+  void manageStarGift(int peerId, String savedId, String action) {
+    final fn = _manageStarGift;
+    if (!_connected ||
+        fn == null ||
+        peerId == 0 ||
+        savedId.isEmpty ||
+        action.isEmpty) {
+      return;
+    }
+    final savedPtr = savedId.toNativeUtf8();
+    final actionPtr = action.toNativeUtf8();
+    try {
+      fn(peerId, savedPtr, actionPtr);
+    } finally {
+      calloc.free(savedPtr);
+      calloc.free(actionPtr);
+    }
+  }
+
+  void loadWalletState() {
+    if (_connected) {
+      _loadWalletState?.call();
+    }
+  }
+
+  void walletEstimateFee(String destination, int amountNano, String comment) {
+    final fn = _walletEstimateFee;
+    if (!_connected || fn == null || destination.trim().isEmpty) {
+      return;
+    }
+    final destPtr = destination.trim().toNativeUtf8();
+    final commentPtr = comment.toNativeUtf8();
+    try {
+      fn(destPtr, amountNano, commentPtr);
+    } finally {
+      calloc.free(destPtr);
+      calloc.free(commentPtr);
+    }
+  }
+
+  void walletSend(String destination, int amountNano, String comment) {
+    final fn = _walletSend;
+    if (!_connected ||
+        fn == null ||
+        destination.trim().isEmpty ||
+        amountNano <= 0) {
+      return;
+    }
+    final destPtr = destination.trim().toNativeUtf8();
+    final commentPtr = comment.toNativeUtf8();
+    try {
+      fn(destPtr, amountNano, commentPtr);
+    } finally {
+      calloc.free(destPtr);
+      calloc.free(commentPtr);
+    }
+  }
+
+  void openNativeWallet() {
+    if (_connected) {
+      _openNativeWallet?.call();
     }
   }
 

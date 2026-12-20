@@ -14,6 +14,7 @@ import 'peer_avatar.dart';
 import 'profile_modal.dart';
 import 'social_modals.dart';
 import 'solar_icon.dart';
+import 'wallet_modal.dart';
 
 class MainMenuDrawer extends StatefulWidget {
   const MainMenuDrawer({
@@ -641,6 +642,16 @@ class _MainMenuDrawerState extends State<MainMenuDrawer> {
                               },
                             ),
                           ...menuWidgets,
+                          _DrawerRow(
+                            icon: 'filter_money',
+                            label: 'Wallet',
+                            palette: p,
+                            config: config,
+                            onTap: () {
+                              store.closeDrawer();
+                              showWalletModal(context, store);
+                            },
+                          ),
                           _buildDivider(p),
                           _DrawerRow(
                             icon: 'moon',

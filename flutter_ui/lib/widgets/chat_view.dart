@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -19,6 +20,7 @@ import 'composer_bar.dart';
 import 'create_poll_modal.dart';
 import 'csd_window_frame.dart';
 import 'date_separator.dart';
+import 'edit_history_modal.dart';
 import 'emoji_sticker_picker.dart';
 import 'extera_m3_controls.dart';
 import 'extera_settings_modal.dart';
@@ -803,6 +805,66 @@ class _ChatViewState extends State<ChatView> {
     store.showToast('Sent without sound');
   }
 
+  void _unregisterPinnedMessage(ChatMessage msg) {
+    final peerId = msg.peerId;
+    if (peerId == 0 || msg.msgId <= 0) {
+      return;
+    }
+    setState(() {
+      _unpinnedMsgIdsByPeer
+          .putIfAbsent(peerId, () => <int>{})
+          .add(msg.msgId);
+      _pinnedByPeer[peerId]?.removeWhere((m) => m.msgId == msg.msgId);
+      _activePinIndex = 0;
+      _pinCacheVersion++;
+    });
+  }
+
+  bool _isMessagePinned(ChatMessage msg) {
+    final peerId = msg.peerId;
+    if (peerId == 0 || msg.msgId <= 0) {
+      return false;
+    }
+    if ((_unpinnedMsgIdsByPeer[peerId]?.contains(msg.msgId) ?? false)) {
+      return false;
+    }
+    if (_pinnedByPeer[peerId]?.any((m) => m.msgId == msg.msgId) ?? false) {
+      return true;
+    }
+    return widget.store
+        .pinnedMessagesFor(peerId)
+        .any((m) => m.msgId == msg.msgId);
+  }
+
+  void _executeDoubleTapAction(ChatMessage msg) {
+    if (_selectionMode) {
+      return;
+    }
+    if (msg.isService && msg.mediaType != 'gift') {
+      return;
+    }
+    final config = widget.store.config;
+    switch (config.doubleTapAction) {
+      case DoubleTapAction.reply:
+        widget.store.setReplyingTo(msg);
+        _composerFocus.requestFocus();
+        break;
+      case DoubleTapAction.copy:
+        if (msg.text.isNotEmpty) {
+          Clipboard.setData(ClipboardData(text: msg.text));
+          widget.store.showToast('Copied to clipboard');
+        }
+        break;
+      case DoubleTapAction.delete:
+        widget.store.deleteMessage(msg, revoke: false);
+        break;
+      case DoubleTapAction.reactions:
+        final def = widget.store.activeAvailableReactions.defaultReaction;
+        widget.store.toggleReaction(msg, def.isNotEmpty ? def : '👍');
+        break;
+    }
+  }
+
   void _registerPinnedMessage(ChatMessage msg) {
     final peerId = msg.peerId;
     if (peerId == 0 || msg.msgId <= 0) {
@@ -984,26 +1046,16 @@ class _ChatViewState extends State<ChatView> {
     if (selected.isEmpty) {
       return;
     }
-    if (selected.length == 1) {
-      await showForwardPickerDialog(context, widget.store, selected.first);
-      if (mounted) {
-        _exitSelectionMode();
-      }
-      return;
-    }
-    final targetPeerId = await _showMultiForwardPicker(
+    await showForwardPickerDialog(
       context,
       widget.store,
-      selected.length,
+      selected.first,
+      extraMessages: selected.length > 1 ? selected : null,
+      onForwarded: _exitSelectionMode,
     );
-    if (!mounted || targetPeerId == null) {
-      return;
+    if (mounted && _selectionMode) {
+      _exitSelectionMode();
     }
-    for (final m in selected) {
-      widget.store.forwardMessage(m, targetPeerId);
-    }
-    widget.store.showToast('Forwarded ${selected.length} messages');
-    _exitSelectionMode();
   }
 
   Future<void> _deleteSelectedMessages(
@@ -1014,6 +1066,15 @@ class _ChatViewState extends State<ChatView> {
     if (selected.isEmpty) {
       return;
     }
+    final peerInfo = widget.store.peerInfo;
+    final isPrivateUserChat = peerInfo != null &&
+        peerInfo.peerId == widget.store.activePeerId &&
+        peerInfo.peerKind == 'user';
+    final isSavedMessages =
+        widget.store.activePeerId == widget.store.session.selfId;
+    final canDeleteAll = !isSavedMessages &&
+        selected.every((m) => m.isOut || isPrivateUserChat);
+
     final renderObj = buttonContext.findRenderObject();
     final anchor = renderObj is RenderBox
         ? renderObj.localToGlobal(Offset(renderObj.size.width, -96))
@@ -1029,19 +1090,20 @@ class _ChatViewState extends State<ChatView> {
       menuStyle: config.messageMenuStyle,
       fontFamily: ExteraTypography.fontFamily(config.fontMode),
       width: 224.0,
-      options: const <({String value, String label, bool selected, String? icon})>[
-        (
+      options: <({String value, String label, bool selected, String? icon})>[
+        const (
           value: 'me',
           label: 'Delete for me',
           selected: false,
           icon: 'delete',
         ),
-        (
-          value: 'all',
-          label: 'Delete for everyone',
-          selected: false,
-          icon: 'delete',
-        ),
+        if (canDeleteAll)
+          const (
+            value: 'all',
+            label: 'Delete for everyone',
+            selected: false,
+            icon: 'delete',
+          ),
       ],
     );
     if (!mounted || choice == null) {
@@ -1134,19 +1196,23 @@ class _ChatViewState extends State<ChatView> {
     return result;
   }
 
+  bool _isAlbumItem(ChatMessage m) =>
+      !m.isService &&
+      m.groupedId != 0 &&
+      (m.mediaType == 'photo' || m.mediaType == 'video');
+
   List<_TimelineEntry> _buildTimelineEntries(List<ChatMessage> messages) {
     final entries = <_TimelineEntry>[];
     var i = 0;
     while (i < messages.length) {
       final m = messages[i];
-      if (!m.isService && m.groupedId != 0 && m.mediaType == 'photo') {
+      if (_isAlbumItem(m)) {
         final album = <ChatMessage>[m];
         var j = i + 1;
         while (j < messages.length && album.length < 10) {
           final next = messages[j];
-          if (!next.isService &&
+          if (_isAlbumItem(next) &&
               next.groupedId == m.groupedId &&
-              next.mediaType == 'photo' &&
               next.isOut == m.isOut) {
             album.add(next);
             j++;
@@ -1597,10 +1663,7 @@ class _ChatViewState extends State<ChatView> {
       final entries = _memoTimelineEntries;
       final showTopLoader = store.hasMoreOlder;
       viewportContent = RepaintBoundary(
-        child: SelectionArea(
-          contextMenuBuilder: (context, selectableRegionState) =>
-              const SizedBox.shrink(),
-          child: ListView.builder(
+        child: ListView.builder(
           controller: _scrollController,
           reverse: true,
           clipBehavior: Clip.hardEdge,
@@ -1708,7 +1771,15 @@ class _ChatViewState extends State<ChatView> {
                     onTap: () => _toggleEntrySelection(entry.msgIds),
                     child: bubbleWidget,
                   )
-                : bubbleWidget;
+                : (!_selectionMode &&
+                        (!entry.first.isService ||
+                            entry.first.mediaType == 'gift'))
+                    ? _DoubleClickRowWrapper(
+                        onDoubleTap: () =>
+                            _executeDoubleTapAction(entry.first),
+                        child: bubbleWidget,
+                      )
+                    : bubbleWidget;
 
             final isHighlighted = _highlightedMsgId != null &&
                 entry.msgIds.contains(_highlightedMsgId);
@@ -1748,7 +1819,6 @@ class _ChatViewState extends State<ChatView> {
             );
           },
         ),
-        ),
       );
     }
 
@@ -1780,6 +1850,8 @@ class _ChatViewState extends State<ChatView> {
 
     return ChatViewActionScope(
       onMessagePinned: _registerPinnedMessage,
+      onMessageUnpinned: _unregisterPinnedMessage,
+      isMessagePinned: _isMessagePinned,
       onSelectMessage: _enterSelectionWith,
       child: Focus(
         onKeyEvent: (_, event) {
@@ -2447,7 +2519,7 @@ class _ChatHeaderChrome extends StatelessWidget {
                       color: p.accent,
                     ),
                   ],
-                  if (info.emojiStatusDocId > 0) ...<Widget>[
+                  if (info.emojiStatusDocId != 0) ...<Widget>[
                     const SizedBox(width: 4),
                     AnimatedCustomEmoji(
                       store: store,
@@ -2884,7 +2956,7 @@ class _ChatHeaderChrome extends StatelessWidget {
                                           color: p.accent,
                                         ),
                                       ],
-                                      if (info.emojiStatusDocId > 0) ...<Widget>[
+                                      if (info.emojiStatusDocId != 0) ...<Widget>[
                                         const SizedBox(width: 4),
                                         AnimatedCustomEmoji(
                                           store: store,
@@ -4437,7 +4509,11 @@ class _AlbumBubble extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
-                  _buildCaptionSpan(caption, p, config, textColor),
+                  SelectionArea(
+                    contextMenuBuilder: (context, selectableRegionState) =>
+                        const SizedBox.shrink(),
+                    child: _buildCaptionSpan(caption, p, config, textColor),
+                  ),
                   const SizedBox(height: 2),
                   Align(
                     alignment: Alignment.centerRight,
@@ -4582,13 +4658,23 @@ class _AlbumPhotoTile extends StatelessWidget {
   final VoidCallback onTap;
   final VoidCallback onReply;
 
+  String _formatDurationMs(int ms) {
+    final totalSec = (ms / 1000).round().clamp(0, 359999);
+    final mins = totalSec ~/ 60;
+    final secs = totalSec % 60;
+    return '$mins:${secs.toString().padLeft(2, '0')}';
+  }
+
   void _openMenu(BuildContext context, TapDownDetails details) {
     final renderObj = context.findRenderObject();
     Rect? rect;
     if (renderObj is RenderBox && renderObj.hasSize) {
       rect = renderObj.localToGlobal(Offset.zero) & renderObj.size;
     }
-    final previewBytes = store.photoFor(message.peerId, message.msgId);
+    final isPhoto = message.mediaType == 'photo';
+    final previewBytes = isPhoto
+        ? store.photoFor(message.peerId, message.msgId)
+        : store.docThumbFor(message.peerId, message.msgId);
     final preview = previewBytes != null && rect != null
         ? ClipRRect(
             borderRadius: BorderRadius.circular(12),
@@ -4601,6 +4687,9 @@ class _AlbumPhotoTile extends StatelessWidget {
             ),
           )
         : const SizedBox.shrink();
+    final isPinned = store
+        .pinnedMessagesFor(message.peerId)
+        .any((m) => m.msgId == message.msgId);
     showMessageContextMenu(
       context: context,
       globalPosition: details.globalPosition,
@@ -4611,16 +4700,21 @@ class _AlbumPhotoTile extends StatelessWidget {
       onReply: onReply,
       onEdit: message.isOut ? () => store.setEditingMessage(message) : null,
       onForward: () => showForwardPickerDialog(context, store, message),
-      onPin: () => store.pinMessage(message),
+      onPin: () => store.pinMessage(message, unpin: isPinned),
       onReact: (emoji) => store.toggleReaction(message, emoji),
       onTranslate: message.text.isNotEmpty
           ? () => store.translateMessage(message)
+          : null,
+      onEditHistory: message.editHistoryCount > 0
+          ? () => showEditHistoryModal(context, store, message)
           : null,
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final isPhoto = message.mediaType == 'photo';
+    final isVideo = message.mediaType == 'video';
     final cacheW = math.max(
       128,
       (280.0 * MediaQuery.devicePixelRatioOf(context)).round(),
@@ -4636,9 +4730,13 @@ class _AlbumPhotoTile extends StatelessWidget {
             fit: StackFit.expand,
             children: <Widget>[
               ValueListenableBuilder<int>(
-                valueListenable: store.photoNotifier(message.peerId, message.msgId),
+                valueListenable: isPhoto
+                    ? store.photoNotifier(message.peerId, message.msgId)
+                    : store.docThumbNotifier(message.peerId, message.msgId),
                 builder: (context, _, __) {
-                  final bytes = store.photoFor(message.peerId, message.msgId);
+                  final bytes = isPhoto
+                      ? store.photoFor(message.peerId, message.msgId)
+                      : store.docThumbFor(message.peerId, message.msgId);
                   if (bytes != null) {
                     return Image.memory(
                       bytes,
@@ -4651,7 +4749,7 @@ class _AlbumPhotoTile extends StatelessWidget {
                     color: textColor.withValues(alpha: 0.1),
                     child: Center(
                       child: SolarIcon(
-                        'photo',
+                        isVideo ? 'video' : 'photo',
                         size: 26,
                         color: textColor.withValues(alpha: 0.65),
                       ),
@@ -4659,6 +4757,49 @@ class _AlbumPhotoTile extends StatelessWidget {
                   );
                 },
               ),
+              if (isVideo) ...<Widget>[
+                Center(
+                  child: Container(
+                    width: 34,
+                    height: 34,
+                    decoration: const BoxDecoration(
+                      color: Color(0x88000000),
+                      shape: BoxShape.circle,
+                    ),
+                    alignment: Alignment.center,
+                    child: const SolarIcon(
+                      'play',
+                      size: 16,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+                Positioned(
+                  left: 6,
+                  top: 6,
+                  child: Container(
+                    height: 20,
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    decoration: BoxDecoration(
+                      color: const Color(0x88000000),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    alignment: Alignment.center,
+                    child: Text(
+                      message.durationMs > 0
+                          ? _formatDurationMs(message.durationMs)
+                          : 'Video',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 10.8,
+                        fontWeight: FontWeight.w500,
+                        fontFamily: fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
               if (showOverlayTime)
                 Positioned(
                   right: 6,
@@ -5030,242 +5171,50 @@ class _SelectionBarButtonState extends State<_SelectionBarButton> {
   }
 }
 
-Future<int?> _showMultiForwardPicker(
-  BuildContext context,
-  ChatStore store,
-  int count,
-) {
-  final config = store.config;
-  final duration = Material3Tokens.durationFor(
-    config.transitionMode,
-    springMs: 220,
-    standardMs: 150,
-  );
-  final curve = Material3Tokens.curveFor(config.transitionMode);
-
-  return showGeneralDialog<int>(
-    context: context,
-    barrierDismissible: true,
-    barrierLabel: 'Close forward picker',
-    barrierColor: Colors.black54,
-    transitionDuration: duration,
-    pageBuilder: (dialogCtx, _, __) {
-      return _MultiForwardDialog(store: store, count: count);
-    },
-    transitionBuilder: (_, animation, __, child) {
-      final curved = CurvedAnimation(parent: animation, curve: curve);
-      return FadeTransition(
-        opacity: curved,
-        child: ScaleTransition(
-          scale: Tween<double>(begin: 0.95, end: 1.0).animate(curved),
-          child: child,
-        ),
-      );
-    },
-  );
-}
-
-class _MultiForwardDialog extends StatefulWidget {
-  const _MultiForwardDialog({
-    required this.store,
-    required this.count,
+class _DoubleClickRowWrapper extends StatefulWidget {
+  const _DoubleClickRowWrapper({
+    required this.onDoubleTap,
+    required this.child,
   });
 
-  final ChatStore store;
-  final int count;
+  final VoidCallback onDoubleTap;
+  final Widget child;
 
   @override
-  State<_MultiForwardDialog> createState() => _MultiForwardDialogState();
+  State<_DoubleClickRowWrapper> createState() => _DoubleClickRowWrapperState();
 }
 
-class _MultiForwardDialogState extends State<_MultiForwardDialog> {
-  final TextEditingController _search = TextEditingController();
-  String _query = '';
+class _DoubleClickRowWrapperState extends State<_DoubleClickRowWrapper> {
+  DateTime? _lastTapAt;
+  Offset? _lastTapPos;
 
-  @override
-  void dispose() {
-    _search.dispose();
-    super.dispose();
+  void _onPointerDown(PointerDownEvent event) {
+    final isMouse = event.kind == PointerDeviceKind.mouse;
+    if (isMouse && (event.buttons & kPrimaryMouseButton) == 0) {
+      return;
+    }
+    final now = DateTime.now();
+    final prevAt = _lastTapAt;
+    final prevPos = _lastTapPos;
+    if (prevAt != null &&
+        prevPos != null &&
+        now.difference(prevAt) <= const Duration(milliseconds: 340) &&
+        (event.position - prevPos).distance <= 18.0) {
+      _lastTapAt = null;
+      _lastTapPos = null;
+      widget.onDoubleTap();
+      return;
+    }
+    _lastTapAt = now;
+    _lastTapPos = event.position;
   }
 
   @override
   Widget build(BuildContext context) {
-    final p = widget.store.palette;
-    final config = widget.store.config;
-    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
-    final q = _query.trim().toLowerCase();
-    final peers = q.isEmpty
-        ? widget.store.dialogs
-        : widget.store.dialogs
-            .where((d) => d.title.toLowerCase().contains(q))
-            .toList(growable: false);
-
-    return Center(
-      child: Material(
-        type: MaterialType.transparency,
-        child: Focus(
-          autofocus: true,
-          onKeyEvent: (_, event) {
-            if (event is KeyDownEvent &&
-                event.logicalKey == LogicalKeyboardKey.escape) {
-              Navigator.of(context).pop();
-              return KeyEventResult.handled;
-            }
-            return KeyEventResult.ignored;
-          },
-          child: GlassSurface(
-            palette: p,
-            baseColor: p.elevatedBg,
-            surfaceStyle: config.glassSurfaceStyle == GlassSurfaceStyle.solid
-                ? GlassSurfaceStyle.frosted
-                : config.glassSurfaceStyle,
-            outlineStyle: GlassOutlineStyle.glare,
-            borderRadius: BorderRadius.circular(22),
-            width: 360,
-            height: 430,
-            padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: Text(
-                        'Forward ${widget.count} messages',
-                        style: TextStyle(
-                          color: p.textPrimary,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                          fontFamily: fontFamily,
-                          fontFamilyFallback: ExteraTypography.fallbackChain,
-                        ),
-                      ),
-                    ),
-                    _HeaderIconButton(
-                      tooltip: 'Close',
-                      icon: 'close',
-                      active: false,
-                      round: true,
-                      palette: p,
-                      onTap: () => Navigator.of(context).pop(),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Container(
-                  height: 36,
-                  padding: const EdgeInsets.symmetric(horizontal: 11),
-                  decoration: BoxDecoration(
-                    color: p.searchBg.withValues(alpha: 0.8),
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-                  child: Row(
-                    children: <Widget>[
-                      SolarIcon('search', size: 15, color: p.textSecondary),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: TextField(
-                          controller: _search,
-                          onChanged: (v) => setState(() => _query = v),
-                          style: TextStyle(
-                            color: p.textPrimary,
-                            fontSize: 13,
-                            fontFamily: fontFamily,
-                            fontFamilyFallback: ExteraTypography.fallbackChain,
-                          ),
-                          cursorColor: p.accent,
-                          decoration: InputDecoration(
-                            isCollapsed: true,
-                            border: InputBorder.none,
-                            hintText: 'Search chats',
-                            hintStyle: TextStyle(
-                              color: p.textSecondary,
-                              fontSize: 13,
-                              fontFamily: fontFamily,
-                              fontFamilyFallback:
-                                  ExteraTypography.fallbackChain,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Expanded(
-                  child: peers.isEmpty
-                      ? Center(
-                          child: Text(
-                            'No matching chats',
-                            style: TextStyle(
-                              color: p.textSecondary,
-                              fontSize: 13,
-                              fontFamily: fontFamily,
-                              fontFamilyFallback:
-                                  ExteraTypography.fallbackChain,
-                            ),
-                          ),
-                        )
-                      : ListView.builder(
-                          itemCount: peers.length,
-                          itemBuilder: (ctx, idx) {
-                            final d = peers[idx];
-                            return MouseRegion(
-                              cursor: SystemMouseCursors.click,
-                              child: GestureDetector(
-                                behavior: HitTestBehavior.opaque,
-                                onTap: () =>
-                                    Navigator.of(context).pop(d.peerId),
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 6,
-                                  ),
-                                  child: Row(
-                                    children: <Widget>[
-                                      PeerAvatar(
-                                        size: 36,
-                                        colorIndex: d.colorIndex,
-                                        initials: d.initials,
-                                        avatarCorners: config.avatarCorners,
-                                        store: widget.store,
-                                        peerId: d.peerId,
-                                        hasAvatar: d.hasAvatar,
-                                      ),
-                                      const SizedBox(width: 10),
-                                      Expanded(
-                                        child: Text(
-                                          d.title,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            color: p.textPrimary,
-                                            fontSize: 13.5,
-                                            fontWeight: FontWeight.w500,
-                                            fontFamily: fontFamily,
-                                            fontFamilyFallback:
-                                                ExteraTypography.fallbackChain,
-                                          ),
-                                        ),
-                                      ),
-                                      SolarIcon(
-                                        'forward',
-                                        size: 16,
-                                        color: p.textSecondary,
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: _onPointerDown,
+      child: widget.child,
     );
   }
 }

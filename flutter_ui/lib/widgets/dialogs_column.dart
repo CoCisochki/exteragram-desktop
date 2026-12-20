@@ -12,9 +12,11 @@ import '../theme/extera_theme.dart';
 import 'animated_custom_emoji.dart';
 import 'csd_window_frame.dart';
 import 'extera_m3_controls.dart';
+import 'extera_settings_modal.dart';
 import 'forum_topics_pane.dart';
 import 'glass_surface.dart';
 import 'peer_avatar.dart';
+import 'profile_modal.dart';
 import 'settings/settings_routes.dart';
 import 'solar_icon.dart';
 import 'stories_rail.dart';
@@ -1637,6 +1639,20 @@ class _DialogRowState extends State<_DialogRow> {
           onTap: () => store.openChat(d.peerId),
         ),
         _DialogMenuAction(
+          icon: 'profile',
+          label: 'View Profile',
+          onTap: () => showPeerProfileModal(
+            context,
+            store,
+            peerId: d.peerId,
+          ),
+        ),
+        _DialogMenuAction(
+          icon: 'folder',
+          label: 'Add to Folder',
+          onTap: () => _showAddToFolderDialog(context, store, d),
+        ),
+        _DialogMenuAction(
           icon: d.isPinned ? 'unpin' : 'pin',
           label: d.isPinned ? 'Unpin' : 'Pin',
           onTap: () => store.pinDialog(d.peerId, !d.isPinned),
@@ -2044,7 +2060,7 @@ class _DialogRowState extends State<_DialogRow> {
                                       selectedSolid ? Colors.white : p.accent,
                                 ),
                               ],
-                              if (d.emojiStatusDocId > 0) ...<Widget>[
+                              if (d.emojiStatusDocId != 0) ...<Widget>[
                                 const SizedBox(width: 4),
                                 AnimatedCustomEmoji(
                                   store: widget.store,
@@ -2835,4 +2851,175 @@ class _LoadMoreSearchRow extends StatelessWidget {
       ),
     );
   }
+}
+
+Future<void> _showAddToFolderDialog(
+  BuildContext context,
+  ChatStore store,
+  DialogItem dialog,
+) {
+  store.loadFoldersDetail();
+  final p = store.palette;
+  final cfg = store.config;
+  final ff = ExteraTypography.fontFamily(cfg.fontMode);
+
+  return showDialog<void>(
+    context: context,
+    barrierColor: Colors.black54,
+    builder: (dialogCtx) {
+      return ListenableBuilder(
+        listenable: store,
+        builder: (context, _) {
+          final folders = store.foldersDetail;
+          return ExteraDialogShell(
+            palette: p,
+            config: cfg,
+            fontFamily: ff,
+            title: 'Add to Folder',
+            width: 360,
+            maxHeight: 460,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 6, 14, 14),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Text(
+                    dialog.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: p.textSecondary,
+                      fontSize: 12.5,
+                      fontFamily: ff,
+                      fontFamilyFallback: ExteraTypography.fallbackChain,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  if (folders.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 20),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          SolarIcon('folder', size: 32, color: p.iconSecondary),
+                          const SizedBox(height: 8),
+                          Text(
+                            'No custom folders yet',
+                            style: TextStyle(
+                              color: p.textSecondary,
+                              fontSize: 13.0,
+                              fontFamily: ff,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          ExteraTonalButton(
+                            palette: p,
+                            fontFamily: ff,
+                            label: 'Manage Folders',
+                            onTap: () {
+                              Navigator.of(dialogCtx).pop();
+                              showExteraSettingsModal(
+                                context,
+                                store,
+                                initialPage: 'folders',
+                              );
+                            },
+                          ),
+                        ],
+                      ),
+                    )
+                  else
+                    Flexible(
+                      child: SingleChildScrollView(
+                        child: ExteraSectionCard(
+                          palette: p,
+                          radius: cfg.sectionRadius,
+                          dividerIndent: 48.0,
+                          children: <Widget>[
+                            for (final f in folders)
+                              Builder(
+                                builder: (_) {
+                                  final included =
+                                      f.includePeerIds.contains(dialog.peerId);
+                                  return ExteraSettingsRow(
+                                    palette: p,
+                                    fontFamily: ff,
+                                    icon: f.icon.startsWith('filter_')
+                                        ? f.icon
+                                        : 'folder',
+                                    iconColor:
+                                        included ? p.accent : p.iconSecondary,
+                                    title: f.title,
+                                    trailing: SolarIcon(
+                                      included ? 'check_circle' : 'add',
+                                      size: 18,
+                                      color:
+                                          included ? p.accent : p.iconSecondary,
+                                    ),
+                                    onTap: () {
+                                      final nextInc =
+                                          List<int>.from(f.includePeerIds);
+                                      final nextExc =
+                                          List<int>.from(f.excludePeerIds);
+                                      if (included) {
+                                        nextInc.remove(dialog.peerId);
+                                      } else {
+                                        if (!nextInc.contains(dialog.peerId)) {
+                                          nextInc.add(dialog.peerId);
+                                        }
+                                        nextExc.remove(dialog.peerId);
+                                      }
+                                      store.bridge.saveFolder(<String, dynamic>{
+                                        'id': f.id,
+                                        'title': f.title,
+                                        'icon': f.iconEmoji.isNotEmpty
+                                            ? f.iconEmoji
+                                            : f.icon,
+                                        'contacts': f.contacts,
+                                        'nonContacts': f.nonContacts,
+                                        'groups': f.groups,
+                                        'channels': f.channels,
+                                        'bots': f.bots,
+                                        'excludeMuted': f.excludeMuted,
+                                        'excludeRead': f.excludeRead,
+                                        'excludeArchived': f.excludeArchived,
+                                        'includePeerIds': nextInc
+                                            .map((id) => '$id')
+                                            .toList(growable: false),
+                                        'excludePeerIds': nextExc
+                                            .map((id) => '$id')
+                                            .toList(growable: false),
+                                      });
+                                      store.loadFoldersDetail();
+                                      store.showToast(
+                                        included
+                                            ? 'Removed from "${f.title}"'
+                                            : 'Added to "${f.title}"',
+                                      );
+                                    },
+                                  );
+                                },
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: 12),
+                  ExteraPrimaryButton(
+                    palette: p,
+                    fontFamily: ff,
+                    label: 'Done',
+                    onTap: () => Navigator.of(dialogCtx).pop(),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      );
+    },
+  );
 }

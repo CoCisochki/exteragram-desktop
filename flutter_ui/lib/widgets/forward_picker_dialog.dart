@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../kit/extera_kit.dart';
 import '../models/chat_models.dart';
 import '../state/chat_store.dart';
 import '../state/extera_config.dart';
 import '../theme/extera_theme.dart';
+import 'extera_m3_controls.dart';
 import 'glass_surface.dart';
 import 'peer_avatar.dart';
 import 'solar_icon.dart';
@@ -12,8 +14,10 @@ import 'solar_icon.dart';
 Future<void> showForwardPickerDialog(
   BuildContext context,
   ChatStore store,
-  ChatMessage message,
-) {
+  ChatMessage message, {
+  List<ChatMessage>? extraMessages,
+  VoidCallback? onForwarded,
+}) {
   final config = store.config;
   final duration = Material3Tokens.durationFor(
     config.transitionMode,
@@ -32,6 +36,8 @@ Future<void> showForwardPickerDialog(
       return _ForwardPickerDialog(
         store: store,
         message: message,
+        extraMessages: extraMessages,
+        onForwarded: onForwarded,
       );
     },
     transitionBuilder: (_, animation, __, child) {
@@ -47,14 +53,42 @@ Future<void> showForwardPickerDialog(
   );
 }
 
+class _ForwardCandidate {
+  const _ForwardCandidate({
+    required this.peerId,
+    required this.title,
+    required this.subtitle,
+    required this.colorIndex,
+    required this.initials,
+    required this.hasAvatar,
+    required this.isVerified,
+    this.unreadCount = 0,
+    this.isMuted = false,
+  });
+
+  final int peerId;
+  final String title;
+  final String subtitle;
+  final int colorIndex;
+  final String initials;
+  final bool hasAvatar;
+  final bool isVerified;
+  final int unreadCount;
+  final bool isMuted;
+}
+
 class _ForwardPickerDialog extends StatefulWidget {
   const _ForwardPickerDialog({
     required this.store,
     required this.message,
+    this.extraMessages,
+    this.onForwarded,
   });
 
   final ChatStore store;
   final ChatMessage message;
+  final List<ChatMessage>? extraMessages;
+  final VoidCallback? onForwarded;
 
   @override
   State<_ForwardPickerDialog> createState() => _ForwardPickerDialogState();
@@ -62,14 +96,18 @@ class _ForwardPickerDialog extends StatefulWidget {
 
 class _ForwardPickerDialogState extends State<_ForwardPickerDialog> {
   final TextEditingController _searchController = TextEditingController();
+  final TextEditingController _commentController = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
   final FocusNode _dialogFocus = FocusNode();
 
+  final Set<int> _selectedPeerIds = <int>{};
   String _query = '';
+  bool _hideSender = false;
 
   @override
   void initState() {
     super.initState();
+    widget.store.loadContacts();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         _searchFocus.requestFocus();
@@ -80,17 +118,76 @@ class _ForwardPickerDialogState extends State<_ForwardPickerDialog> {
   @override
   void dispose() {
     _searchController.dispose();
+    _commentController.dispose();
     _searchFocus.dispose();
     _dialogFocus.dispose();
     super.dispose();
   }
 
-  void _forwardTo(int targetPeerId) {
-    widget.store.forwardMessage(widget.message, targetPeerId);
+  List<ChatMessage> _resolvedMessages() {
+    final extra = widget.extraMessages;
+    if (extra == null || extra.isEmpty) {
+      return <ChatMessage>[widget.message];
+    }
+    final seen = <String>{};
+    final out = <ChatMessage>[];
+    void addMsg(ChatMessage m) {
+      final key = '${m.peerId}:${m.msgId}';
+      if (seen.add(key)) {
+        out.add(m);
+      }
+    }
+
+    for (final m in extra) {
+      addMsg(m);
+    }
+    addMsg(widget.message);
+    return out;
+  }
+
+  void _toggleRecipient(int peerId) {
+    if (peerId == 0) {
+      return;
+    }
+    setState(() {
+      if (!_selectedPeerIds.add(peerId)) {
+        _selectedPeerIds.remove(peerId);
+      }
+    });
+  }
+
+  void _sendSelected() {
+    if (_selectedPeerIds.isEmpty) {
+      return;
+    }
+    final msgs = _resolvedMessages();
+    final comment = _commentController.text.trim();
+    final grouped = <int, List<int>>{};
+    for (final m in msgs) {
+      if (m.peerId != 0 && m.msgId != 0) {
+        grouped.putIfAbsent(m.peerId, () => <int>[]).add(m.msgId);
+      }
+    }
+    for (final toPeerId in _selectedPeerIds) {
+      for (final entry in grouped.entries) {
+        widget.store.forwardMessagesBatch(
+          entry.key,
+          entry.value,
+          toPeerId,
+          hideSender: _hideSender,
+          comment: comment,
+        );
+      }
+    }
+    widget.onForwarded?.call();
     Navigator.of(context).pop();
   }
 
-  String _previewText(ChatMessage msg) {
+  String _previewText(List<ChatMessage> msgs) {
+    if (msgs.length > 1) {
+      return 'Forwarding ${msgs.length} messages';
+    }
+    final msg = msgs.first;
     if (msg.text.trim().isNotEmpty) {
       return msg.text.replaceAll('\n', ' ').trim();
     }
@@ -103,8 +200,110 @@ class _ForwardPickerDialogState extends State<_ForwardPickerDialog> {
     return 'Message';
   }
 
+  static String _subtitleForKind(String peerKind) {
+    switch (peerKind) {
+      case 'channel':
+        return 'Channel';
+      case 'group':
+        return 'Group';
+      case 'bot':
+        return 'Bot';
+      default:
+        return 'Private chat';
+    }
+  }
+
+  List<_ForwardCandidate> _collectCandidates(
+    ChatStore store,
+    int selfId,
+    bool skipSelfFromList,
+    String normalized,
+  ) {
+    final seen = <int>{};
+    final out = <_ForwardCandidate>[];
+
+    void addCandidate(_ForwardCandidate c) {
+      if (c.peerId == 0) {
+        return;
+      }
+      if (skipSelfFromList && c.peerId == selfId) {
+        return;
+      }
+      if (!seen.add(c.peerId)) {
+        return;
+      }
+      out.add(c);
+    }
+
+    for (final d in store.dialogs) {
+      if (normalized.isNotEmpty &&
+          !d.title.toLowerCase().contains(normalized)) {
+        continue;
+      }
+      addCandidate(
+        _ForwardCandidate(
+          peerId: d.peerId,
+          title: d.title,
+          subtitle: d.lastPreview.isNotEmpty
+              ? d.lastPreview.replaceAll('\n', ' ')
+              : _subtitleForKind(d.peerKind),
+          colorIndex: d.colorIndex,
+          initials: d.initials,
+          hasAvatar: d.hasAvatar,
+          isVerified: d.isVerified,
+          unreadCount: d.unreadCount,
+          isMuted: d.isMuted,
+        ),
+      );
+    }
+
+    for (final c in store.contacts) {
+      if (normalized.isNotEmpty) {
+        final matchName = c.name.toLowerCase().contains(normalized);
+        final matchUser = c.username.toLowerCase().contains(normalized);
+        if (!matchName && !matchUser) {
+          continue;
+        }
+      }
+      addCandidate(
+        _ForwardCandidate(
+          peerId: c.peerId,
+          title: c.name,
+          subtitle: c.username.isNotEmpty
+              ? '@${c.username.replaceFirst(RegExp(r'^@+'), '')}'
+              : (c.onlineText.isNotEmpty ? c.onlineText : 'Contact'),
+          colorIndex: c.colorIndex,
+          initials: c.initials,
+          hasAvatar: c.hasAvatar,
+          isVerified: false,
+        ),
+      );
+    }
+
+    if (normalized.length >= 2) {
+      for (final g in store.globalSearchResults) {
+        addCandidate(
+          _ForwardCandidate(
+            peerId: g.peerId,
+            title: g.title,
+            subtitle: g.username.isNotEmpty
+                ? '@${g.username.replaceFirst(RegExp(r'^@+'), '')}'
+                : _subtitleForKind(g.peerKind),
+            colorIndex: g.colorIndex,
+            initials: g.initials,
+            hasAvatar: g.hasAvatar,
+            isVerified: g.isVerified,
+          ),
+        );
+      }
+    }
+
+    return out;
+  }
+
   @override
   Widget build(BuildContext context) {
+    final msgs = _resolvedMessages();
     return Center(
       child: Material(
         type: MaterialType.transparency,
@@ -140,18 +339,14 @@ class _ForwardPickerDialogState extends State<_ForwardPickerDialog> {
                   (normalized.isEmpty ||
                       'saved messages'.contains(normalized));
 
-              final filteredDialogs = store.dialogs.where((d) {
-                if (showSavedShortcut && d.peerId == selfId) {
-                  return false;
-                }
-                if (normalized.isEmpty) {
-                  return true;
-                }
-                return d.title.toLowerCase().contains(normalized);
-              }).toList(growable: false);
-
+              final candidates = _collectCandidates(
+                store,
+                selfId,
+                showSavedShortcut,
+                normalized,
+              );
               final totalCount =
-                  filteredDialogs.length + (showSavedShortcut ? 1 : 0);
+                  candidates.length + (showSavedShortcut ? 1 : 0);
 
               return SelectionContainer.disabled(
                 child: GlassSurface(
@@ -160,9 +355,9 @@ class _ForwardPickerDialogState extends State<_ForwardPickerDialog> {
                   surfaceStyle: surfaceStyle,
                   outlineStyle: outlineStyle,
                   borderRadius: BorderRadius.circular(24),
-                  width: 400,
-                  height: 520,
-                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+                  width: 420,
+                  height: 600,
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
@@ -172,7 +367,9 @@ class _ForwardPickerDialogState extends State<_ForwardPickerDialog> {
                           const SizedBox(width: 9),
                           Expanded(
                             child: Text(
-                              'Forward Message',
+                              msgs.length > 1
+                                  ? 'Forward ${msgs.length} Messages'
+                                  : 'Forward Message',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
@@ -185,6 +382,30 @@ class _ForwardPickerDialogState extends State<_ForwardPickerDialog> {
                               ),
                             ),
                           ),
+                          if (_selectedPeerIds.isNotEmpty) ...<Widget>[
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 9,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: p.accentSoft,
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                '${_selectedPeerIds.length} selected',
+                                style: TextStyle(
+                                  color: p.accent,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                  fontFamily: fontFamily,
+                                  fontFamilyFallback:
+                                      ExteraTypography.fallbackChain,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                          ],
                           _CloseDialogButton(
                             palette: p,
                             onTap: () => Navigator.of(context).pop(),
@@ -202,7 +423,7 @@ class _ForwardPickerDialogState extends State<_ForwardPickerDialog> {
                           borderRadius: BorderRadius.circular(10),
                         ),
                         child: Text(
-                          _previewText(widget.message),
+                          _previewText(msgs),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
@@ -233,8 +454,10 @@ class _ForwardPickerDialogState extends State<_ForwardPickerDialog> {
                               child: TextField(
                                 controller: _searchController,
                                 focusNode: _searchFocus,
-                                onChanged: (val) =>
-                                    setState(() => _query = val),
+                                onChanged: (val) {
+                                  setState(() => _query = val);
+                                  store.searchGlobalDebounced(val);
+                                },
                                 style: TextStyle(
                                   color: p.textPrimary,
                                   fontSize: 13.5,
@@ -246,7 +469,7 @@ class _ForwardPickerDialogState extends State<_ForwardPickerDialog> {
                                 decoration: InputDecoration(
                                   isCollapsed: true,
                                   border: InputBorder.none,
-                                  hintText: 'Search chats',
+                                  hintText: 'Search all chats & contacts',
                                   hintStyle: TextStyle(
                                     color: p.textSecondary,
                                     fontSize: 13.5,
@@ -265,6 +488,7 @@ class _ForwardPickerDialogState extends State<_ForwardPickerDialog> {
                                   onTap: () {
                                     _searchController.clear();
                                     setState(() => _query = '');
+                                    store.searchGlobalDebounced('');
                                   },
                                   child: SolarIcon(
                                     'close',
@@ -276,7 +500,7 @@ class _ForwardPickerDialogState extends State<_ForwardPickerDialog> {
                           ],
                         ),
                       ),
-                      const SizedBox(height: 10),
+                      const SizedBox(height: 8),
                       Expanded(
                         child: totalCount == 0
                             ? Center(
@@ -303,23 +527,97 @@ class _ForwardPickerDialogState extends State<_ForwardPickerDialog> {
                                       palette: p,
                                       config: config,
                                       fontFamily: fontFamily,
-                                      onTap: () => _forwardTo(selfId),
+                                      selected:
+                                          _selectedPeerIds.contains(selfId),
+                                      onTap: () => _toggleRecipient(selfId),
                                     );
                                   }
-                                  final dialogIndex =
+                                  final candidateIndex =
                                       showSavedShortcut ? index - 1 : index;
-                                  final dialog = filteredDialogs[dialogIndex];
+                                  final candidate = candidates[candidateIndex];
                                   return _ForwardDialogRow(
-                                    key: ValueKey<int>(dialog.peerId),
+                                    key: ValueKey<int>(candidate.peerId),
                                     store: store,
-                                    dialog: dialog,
+                                    candidate: candidate,
                                     palette: p,
                                     config: config,
                                     fontFamily: fontFamily,
-                                    onTap: () => _forwardTo(dialog.peerId),
+                                    selected: _selectedPeerIds
+                                        .contains(candidate.peerId),
+                                    onTap: () =>
+                                        _toggleRecipient(candidate.peerId),
                                   );
                                 },
                               ),
+                      ),
+                      const SizedBox(height: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: p.isDark
+                              ? Colors.white.withValues(alpha: 0.04)
+                              : Colors.black.withValues(alpha: 0.035),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Row(
+                          children: <Widget>[
+                            SolarIcon(
+                              'eye_off',
+                              size: 16,
+                              color: p.iconSecondary,
+                            ),
+                            const SizedBox(width: 9),
+                            Expanded(
+                              child: Text(
+                                'Hide sender name',
+                                style: TextStyle(
+                                  color: p.textPrimary,
+                                  fontSize: 13.0,
+                                  fontWeight: FontWeight.w500,
+                                  fontFamily: fontFamily,
+                                  fontFamilyFallback:
+                                      ExteraTypography.fallbackChain,
+                                ),
+                              ),
+                            ),
+                            ExteraM3Switch(
+                              palette: p,
+                              value: _hideSender,
+                              md3: config.md3Controls,
+                              transitionMode: config.transitionMode,
+                              onChanged: (v) => setState(() => _hideSender = v),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      ExteraTextField(
+                        controller: _commentController,
+                        palette: p,
+                        fontFamily: fontFamily,
+                        hintText: 'Add a comment (optional)',
+                        prefixIcon: 'mini_quote',
+                        onSubmitted: (_) {
+                          if (_selectedPeerIds.isNotEmpty) {
+                            _sendSelected();
+                          }
+                        },
+                      ),
+                      const SizedBox(height: 10),
+                      ExteraPrimaryButton(
+                        palette: p,
+                        fontFamily: fontFamily,
+                        icon: 'forward',
+                        label: _selectedPeerIds.isEmpty
+                            ? 'Select recipients'
+                            : (_selectedPeerIds.length == 1
+                                ? 'Forward'
+                                : 'Forward to ${_selectedPeerIds.length}'),
+                        onTap:
+                            _selectedPeerIds.isEmpty ? null : _sendSelected,
                       ),
                     ],
                   ),
@@ -329,6 +627,38 @@ class _ForwardPickerDialogState extends State<_ForwardPickerDialog> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _SelectionCircle extends StatelessWidget {
+  const _SelectionCircle({
+    required this.palette,
+    required this.selected,
+  });
+
+  final ExteraPalette palette;
+  final bool selected;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 140),
+      width: 22,
+      height: 22,
+      decoration: BoxDecoration(
+        color: selected ? p.accent : Colors.transparent,
+        shape: BoxShape.circle,
+        border: Border.all(
+          color: selected ? p.accent : p.textMuted.withValues(alpha: 0.65),
+          width: 1.6,
+        ),
+      ),
+      alignment: Alignment.center,
+      child: selected
+          ? const SolarIcon('check', size: 13, color: Colors.white)
+          : null,
     );
   }
 }
@@ -387,12 +717,14 @@ class _SavedMessagesRow extends StatefulWidget {
     required this.palette,
     required this.config,
     required this.fontFamily,
+    required this.selected,
     required this.onTap,
   });
 
   final ExteraPalette palette;
   final ExteraConfig config;
   final String fontFamily;
+  final bool selected;
   final VoidCallback onTap;
 
   @override
@@ -406,7 +738,8 @@ class _SavedMessagesRowState extends State<_SavedMessagesRow> {
   Widget build(BuildContext context) {
     final p = widget.palette;
     final corners = widget.config.avatarCorners;
-    final radius = corners >= 28.0 ? 20.0 : (corners.clamp(0.0, 28.0) * 40.0 / 56.0);
+    final radius =
+        corners >= 28.0 ? 20.0 : (corners.clamp(0.0, 28.0) * 40.0 / 56.0);
 
     return MouseRegion(
       cursor: SystemMouseCursors.click,
@@ -420,7 +753,9 @@ class _SavedMessagesRowState extends State<_SavedMessagesRow> {
           height: 54,
           padding: const EdgeInsets.symmetric(horizontal: 10),
           decoration: BoxDecoration(
-            color: _hovered ? p.hoverRow : Colors.transparent,
+            color: widget.selected
+                ? p.accentSoft
+                : (_hovered ? p.hoverRow : Colors.transparent),
             borderRadius: BorderRadius.circular(14),
           ),
           child: Row(
@@ -472,11 +807,8 @@ class _SavedMessagesRowState extends State<_SavedMessagesRow> {
                   ],
                 ),
               ),
-              SolarIcon(
-                'forward',
-                size: 16,
-                color: _hovered ? p.accent : p.textMuted,
-              ),
+              const SizedBox(width: 8),
+              _SelectionCircle(palette: p, selected: widget.selected),
             ],
           ),
         ),
@@ -489,18 +821,20 @@ class _ForwardDialogRow extends StatefulWidget {
   const _ForwardDialogRow({
     super.key,
     required this.store,
-    required this.dialog,
+    required this.candidate,
     required this.palette,
     required this.config,
     required this.fontFamily,
+    required this.selected,
     required this.onTap,
   });
 
   final ChatStore store;
-  final DialogItem dialog;
+  final _ForwardCandidate candidate;
   final ExteraPalette palette;
   final ExteraConfig config;
   final String fontFamily;
+  final bool selected;
   final VoidCallback onTap;
 
   @override
@@ -510,27 +844,10 @@ class _ForwardDialogRow extends StatefulWidget {
 class _ForwardDialogRowState extends State<_ForwardDialogRow> {
   bool _hovered = false;
 
-  String _subtitleFor(DialogItem d) {
-    if (d.lastPreview.isNotEmpty) {
-      return d.lastPreview.replaceAll('\n', ' ');
-    }
-    switch (d.peerKind) {
-      case 'channel':
-        return 'Channel';
-      case 'group':
-        return 'Group';
-      case 'bot':
-        return 'Bot';
-      default:
-        return 'Private chat';
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
-    final d = widget.dialog;
+    final c = widget.candidate;
     final p = widget.palette;
-    final badgeBg = d.isMuted ? p.mutedBadge : p.unreadBadge;
 
     return MouseRegion(
       cursor: SystemMouseCursors.click,
@@ -544,18 +861,20 @@ class _ForwardDialogRowState extends State<_ForwardDialogRow> {
           height: 54,
           padding: const EdgeInsets.symmetric(horizontal: 10),
           decoration: BoxDecoration(
-            color: _hovered ? p.hoverRow : Colors.transparent,
+            color: widget.selected
+                ? p.accentSoft
+                : (_hovered ? p.hoverRow : Colors.transparent),
             borderRadius: BorderRadius.circular(14),
           ),
           child: Row(
             children: <Widget>[
               PeerAvatar(
                 size: 40,
-                colorIndex: d.colorIndex,
-                initials: d.initials,
+                colorIndex: c.colorIndex,
+                initials: c.initials,
                 store: widget.store,
-                peerId: d.peerId,
-                hasAvatar: d.hasAvatar,
+                peerId: c.peerId,
+                hasAvatar: c.hasAvatar,
                 avatarCorners: widget.config.avatarCorners,
               ),
               const SizedBox(width: 11),
@@ -568,7 +887,7 @@ class _ForwardDialogRowState extends State<_ForwardDialogRow> {
                       children: <Widget>[
                         Flexible(
                           child: Text(
-                            d.title,
+                            c.title,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
@@ -581,7 +900,7 @@ class _ForwardDialogRowState extends State<_ForwardDialogRow> {
                             ),
                           ),
                         ),
-                        if (d.isVerified) ...<Widget>[
+                        if (c.isVerified) ...<Widget>[
                           const SizedBox(width: 4),
                           SolarIcon('verified', size: 14, color: p.accent),
                         ],
@@ -589,7 +908,7 @@ class _ForwardDialogRowState extends State<_ForwardDialogRow> {
                     ),
                     const SizedBox(height: 1),
                     Text(
-                      _subtitleFor(d),
+                      c.subtitle,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -602,50 +921,12 @@ class _ForwardDialogRowState extends State<_ForwardDialogRow> {
                   ],
                 ),
               ),
-              if (d.unreadCount > 0) ...<Widget>[
-                const SizedBox(width: 8),
-                Container(
-                  constraints: const BoxConstraints(minWidth: 22),
-                  height: 20,
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                  decoration: BoxDecoration(
-                    color: badgeBg,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  alignment: Alignment.center,
-                  child: Text(
-                    '${d.unreadCount}',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      fontFamilyFallback: ExteraTypography.fallbackChain,
-                    ),
-                  ),
-                ),
-              ] else if (d.isMuted) ...<Widget>[
-                const SizedBox(width: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 7,
-                    vertical: 3,
-                  ),
-                  decoration: BoxDecoration(
-                    color: p.mutedBadge.withValues(alpha: 0.35),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    'Muted',
-                    style: TextStyle(
-                      color: p.textSecondary,
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w600,
-                      fontFamily: widget.fontFamily,
-                      fontFamilyFallback: ExteraTypography.fallbackChain,
-                    ),
-                  ),
-                ),
+              if (c.isMuted) ...<Widget>[
+                const SizedBox(width: 6),
+                SolarIcon('mute', size: 13, color: p.textMuted),
               ],
+              const SizedBox(width: 8),
+              _SelectionCircle(palette: p, selected: widget.selected),
             ],
           ),
         ),

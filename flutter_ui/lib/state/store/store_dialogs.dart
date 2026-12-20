@@ -69,6 +69,7 @@ extension ChatStoreDialogs on ChatStore {
     _chatSearchResults = const <ChatMessage>[];
     bridge.openChat(peerId);
     bridge.loadPinnedMessages(peerId);
+    bridge.loadAvailableReactions(peerId);
     if (!suppressRead) {
       bridge.markChatRead(peerId);
     }
@@ -127,6 +128,7 @@ extension ChatStoreDialogs on ChatStore {
     _chatSearchResults = const <ChatMessage>[];
     bridge.openForumTopic(peerId, topic.rootId);
     bridge.loadPinnedMessages(peerId);
+    bridge.loadAvailableReactions(peerId);
     if (_infoPanelOpen) {
       loadSharedMedia(peerId, 'photos');
     }
@@ -398,6 +400,12 @@ extension ChatStoreDialogs on ChatStore {
     final cleaned = username.trim();
     if (cleaned.isEmpty) return;
     bridge.resolveUsername(cleaned);
+  }
+
+  void loadAvailableReactions(int peerId) {
+    if (peerId != 0) {
+      bridge.loadAvailableReactions(peerId);
+    }
   }
 
   void openSearchWithQuery(String query) {

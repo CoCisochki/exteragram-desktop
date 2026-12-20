@@ -71,6 +71,15 @@ class ChatStore extends ChangeNotifier {
           (peerId: 0, msgId: 0, seq: 0));
   final ValueNotifier<({String query, int seq})> openSearchQueryNotifier =
       ValueNotifier<({String query, int seq})>((query: '', seq: 0));
+  final ValueNotifier<
+      ({int peerId, int msgId, String message, String url, int seq})>
+      botCallbackAlertNotifier = ValueNotifier<
+          ({int peerId, int msgId, String message, String url, int seq})>(
+          (peerId: 0, msgId: 0, message: '', url: '', seq: 0));
+  final ValueNotifier<
+      ({bool ok, int peerId, int giftId, String error, int seq})?>
+      starGiftSendResultNotifier = ValueNotifier<
+          ({bool ok, int peerId, int giftId, String error, int seq})?>(null);
 
   final Map<int, ValueNotifier<int>> _avatarNotifiers =
       <int, ValueNotifier<int>>{};
@@ -304,12 +313,10 @@ class ChatStore extends ChangeNotifier {
       LinkedHashMap<int, Uint8List>();
   final Set<int> _requestedDocIds = <int>{};
 
-  final LinkedHashMap<int, Uint8List> _customEmojiPngs =
-      LinkedHashMap<int, Uint8List>();
   final LinkedHashMap<int, ui.Image> _customEmojiFrames =
       LinkedHashMap<int, ui.Image>();
   final Set<int> _decodingCustomEmojiFrames = <int>{};
-  final Set<int> _requestedCustomEmojis = <int>{};
+  final Map<int, DateTime> _requestedCustomEmojiAt = <int, DateTime>{};
   bool _disposed = false;
 
   final Map<String, ui.Image> _streamFrames = <String, ui.Image>{};
@@ -495,6 +502,33 @@ class ChatStore extends ChangeNotifier {
   final Map<int, List<StarGiftItem>> _starGifts = <int, List<StarGiftItem>>{};
   List<StarGiftItem> starGiftsFor(int peerId) =>
       _starGifts[peerId] ?? const <StarGiftItem>[];
+
+  List<StarGiftCatalogItem> _starGiftCatalog = const <StarGiftCatalogItem>[];
+  List<StarGiftCatalogItem> get starGiftCatalog => _starGiftCatalog;
+
+  ({bool ok, int peerId, int giftId, String error, int seq})?
+      _lastGiftSendResult;
+  ({bool ok, int peerId, int giftId, String error, int seq})?
+      get lastGiftSendResult => _lastGiftSendResult;
+
+  final Map<int, AvailableReactionsState> _availableReactionsByPeer =
+      <int, AvailableReactionsState>{};
+  AvailableReactionsState availableReactionsFor(int peerId) =>
+      _availableReactionsByPeer[peerId] ??
+      const AvailableReactionsState.empty();
+  AvailableReactionsState get activeAvailableReactions =>
+      availableReactionsFor(_activePeerId);
+
+  WalletState _walletState = const WalletState.empty();
+  WalletState get walletState => _walletState;
+
+  ({bool ok, int feeNano, String error, int seq})? _walletFeeEstimate;
+  ({bool ok, int feeNano, String error, int seq})? get walletFeeEstimate =>
+      _walletFeeEstimate;
+
+  ({bool ok, String hash, String error, int seq})? _walletSendResult;
+  ({bool ok, String hash, String error, int seq})? get walletSendResult =>
+      _walletSendResult;
 
   final Map<int, BoostsState> _boostsByPeer = <int, BoostsState>{};
   BoostsState? boostsFor(int peerId) => _boostsByPeer[peerId];
@@ -690,10 +724,10 @@ class ChatStore extends ChangeNotifier {
           for (final img in staleCustomImgs) {
             _deferImageDispose(img);
           }
-          _customEmojiPngs.clear();
-          _requestedCustomEmojis.clear();
+          _requestedCustomEmojiAt.clear();
           _decodingCustomEmojiFrames.clear();
           _customEmojiSets = const <CustomEmojiSetItem>[];
+          _availableReactionsByPeer.clear();
           _gifSearchQuery = '';
           _gifSearchQueryId = '';
           _gifSearchNextOffset = '';
@@ -702,6 +736,12 @@ class ChatStore extends ChangeNotifier {
           _gifSearchResults = const <InlineGifResultItem>[];
           _premiumStars = const PremiumStarsState.empty();
           _starGifts.clear();
+          _starGiftCatalog = const <StarGiftCatalogItem>[];
+          _lastGiftSendResult = null;
+          starGiftSendResultNotifier.value = null;
+          _walletState = const WalletState.empty();
+          _walletFeeEstimate = null;
+          _walletSendResult = null;
           _boostsByPeer.clear();
           _globalSearchTab = 'all';
           _globalSearchQuery = '';
@@ -747,9 +787,9 @@ class ChatStore extends ChangeNotifier {
         break;
       case 'chat_activated':
         final nextPeerId =
-            int.tryParse(event.payload['peerId'] as String? ?? '0') ?? 0;
+            parseUint64Id(event.payload['peerId']);
         final nextTopicId =
-            int.tryParse(event.payload['topicRootId'] as String? ?? '0') ?? 0;
+            parseUint64Id(event.payload['topicRootId']);
         if (nextPeerId != 0) {
           _mruPeers.remove(nextPeerId);
           _mruPeers.insert(0, nextPeerId);
@@ -780,17 +820,17 @@ class ChatStore extends ChangeNotifier {
         break;
       case 'history_slice':
         final peerId =
-            int.tryParse(event.payload['peerId'] as String? ?? '0') ?? 0;
+            parseUint64Id(event.payload['peerId']);
         if (peerId != _activePeerId) {
           return;
         }
         _activeTopicRootId =
-            int.tryParse(event.payload['topicRootId'] as String? ?? '0') ?? 0;
+            parseUint64Id(event.payload['topicRootId']);
         _activeTopicTitle = event.payload['topicTitle'] as String? ?? '';
         _activeTopicColorId = event.payload['topicColorId'] as int? ?? 0;
         _activeDraftText = event.payload['draftText'] as String? ?? '';
         _activeDraftReplyId =
-            int.tryParse(event.payload['draftReplyId'] as String? ?? '0') ?? 0;
+            parseUint64Id(event.payload['draftReplyId']);
         _draftPendingForActiveThread = false;
         _draftSyncSeq++;
         _hasMoreOlder = event.payload['hasMoreOlder'] as bool? ?? false;
@@ -814,7 +854,7 @@ class ChatStore extends ChangeNotifier {
         break;
       case 'pinned_messages':
         final peerId =
-            int.tryParse(event.payload['peerId'] as String? ?? '0') ?? 0;
+            parseUint64Id(event.payload['peerId']);
         if (peerId != 0) {
           final raw = event.payload['messages'] as List<dynamic>? ?? const [];
           _pinnedMessagesByPeer[peerId] = raw
@@ -826,9 +866,9 @@ class ChatStore extends ChangeNotifier {
         break;
       case 'jump_ready':
         final peerId =
-            int.tryParse(event.payload['peerId'] as String? ?? '0') ?? 0;
+            parseUint64Id(event.payload['peerId']);
         final msgId =
-            int.tryParse(event.payload['msgId'] as String? ?? '0') ?? 0;
+            parseUint64Id(event.payload['msgId']);
         if (peerId != 0 && msgId > 0) {
           final prev = jumpReadyNotifier.value;
           jumpReadyNotifier.value =
@@ -836,18 +876,37 @@ class ChatStore extends ChangeNotifier {
         }
         break;
       case 'bot_callback_answer':
+        final peerId = parseUint64Id(event.payload['peerId']);
+        final msgId = parseUint64Id(event.payload['msgId']);
         final msg = event.payload['message'] as String? ?? '';
         final url = event.payload['url'] as String? ?? '';
+        final alert = event.payload['alert'] as bool? ?? false;
         if (url.isNotEmpty) {
           openExternalUrl(url);
         }
-        if (msg.isNotEmpty) {
+        if (alert && msg.isNotEmpty) {
+          final prev = botCallbackAlertNotifier.value;
+          botCallbackAlertNotifier.value = (
+            peerId: peerId,
+            msgId: msgId,
+            message: msg,
+            url: url,
+            seq: prev.seq + 1,
+          );
+        } else if (msg.isNotEmpty) {
           showToast(msg);
+        }
+        break;
+      case 'available_reactions':
+        final parsed = AvailableReactionsState.fromJson(event.payload);
+        if (parsed.peerId != 0) {
+          _availableReactionsByPeer[parsed.peerId] = parsed;
+          _notifyMessages();
         }
         break;
       case 'forum_topics':
         final peerId =
-            int.tryParse(event.payload['peerId'] as String? ?? '0') ?? 0;
+            parseUint64Id(event.payload['peerId']);
         if (peerId != 0) {
           if (peerId == _activeForumPeerId || _activeForumPeerId == 0) {
             _activeForumMembersCount =
@@ -863,9 +922,7 @@ class ChatStore extends ChangeNotifier {
         break;
       case 'peer_info':
         final rawPid = event.payload['peerId'];
-        final peerId = rawPid is num
-            ? rawPid.toInt()
-            : int.tryParse(rawPid?.toString() ?? '0') ?? 0;
+        final peerId = parseUint64Id(rawPid);
         if (peerId == 0) {
           _peerInfo = null;
         } else {
@@ -922,7 +979,7 @@ class ChatStore extends ChangeNotifier {
             onlineText: _peerOnlineText[peerId] ?? parsed.subtitle,
           );
           if (peerId == _activePeerId) {
-            _peerInfo = parsed;
+            _peerInfo = merged;
           }
         }
         messagesTick.value++;
@@ -945,9 +1002,7 @@ class ChatStore extends ChangeNotifier {
         break;
       case 'common_groups':
         final rawPid = event.payload['peerId'];
-        final peerId = rawPid is num
-            ? rawPid.toInt()
-            : int.tryParse(rawPid?.toString() ?? '0') ?? 0;
+        final peerId = parseUint64Id(rawPid);
         if (peerId != 0) {
           final raw = event.payload['groups'] as List<dynamic>? ??
               event.payload['items'] as List<dynamic>? ??
@@ -968,7 +1023,7 @@ class ChatStore extends ChangeNotifier {
         break;
       case 'peer_status':
         final peerId =
-            int.tryParse(event.payload['peerId'] as String? ?? '0') ?? 0;
+            parseUint64Id(event.payload['peerId']);
         if (peerId != 0) {
           final isOnline = event.payload['isOnline'] as bool? ?? false;
           final onlineText = event.payload['onlineText'] as String? ?? '';
@@ -985,7 +1040,7 @@ class ChatStore extends ChangeNotifier {
         break;
       case 'typing_update':
         final peerId =
-            int.tryParse(event.payload['peerId'] as String? ?? '0') ?? 0;
+            parseUint64Id(event.payload['peerId']);
         if (peerId != 0) {
           final typingText = event.payload['typingText'] as String? ?? '';
           if (_peerTyping[peerId] != typingText) {
@@ -1043,7 +1098,7 @@ class ChatStore extends ChangeNotifier {
         break;
       case 'chat_search_results':
         final peerId =
-            int.tryParse(event.payload['peerId'] as String? ?? '0') ?? 0;
+            parseUint64Id(event.payload['peerId']);
         if (peerId == _activePeerId) {
           final raw = event.payload['messages'] as List<dynamic>? ?? const [];
           _chatSearchResults = raw
@@ -1054,7 +1109,7 @@ class ChatStore extends ChangeNotifier {
         break;
       case 'shared_media':
         final peerId =
-            int.tryParse(event.payload['peerId'] as String? ?? '0') ?? 0;
+            parseUint64Id(event.payload['peerId']);
         final kind = event.payload['kind'] as String? ?? 'photos';
         if (peerId != 0) {
           final raw = event.payload['messages'] as List<dynamic>? ?? const [];
@@ -1072,9 +1127,9 @@ class ChatStore extends ChangeNotifier {
         break;
       case 'edit_history':
         final peerId =
-            int.tryParse(event.payload['peerId'] as String? ?? '0') ?? 0;
+            parseUint64Id(event.payload['peerId']);
         final msgId =
-            int.tryParse(event.payload['msgId'] as String? ?? '0') ?? 0;
+            parseUint64Id(event.payload['msgId']);
         if (peerId != 0 && msgId > 0) {
           final raw = event.payload['entries'] as List<dynamic>? ?? const [];
           _editHistory['$peerId:$msgId'] = raw
@@ -1134,7 +1189,7 @@ class ChatStore extends ChangeNotifier {
           final parsed = raw
               .whereType<Map<String, dynamic>>()
               .map(InlineGifResultItem.fromJson)
-              .where((g) => g.docId > 0)
+              .where((g) => g.docId != 0)
               .toList(growable: false);
           if (wasAppending &&
               parsed.isNotEmpty &&
@@ -1189,6 +1244,10 @@ class ChatStore extends ChangeNotifier {
           final err = event.payload['error'] as String? ?? 'Failed to create';
           showToast(err);
         } else {
+          final peerId = parseUint64Id(event.payload['peerId']);
+          if (peerId != 0) {
+            openChat(peerId);
+          }
           showToast('Chat created');
         }
         break;
@@ -1220,9 +1279,9 @@ class ChatStore extends ChangeNotifier {
         break;
       case 'message_translated':
         final peerId =
-            int.tryParse(event.payload['peerId'] as String? ?? '0') ?? 0;
+            parseUint64Id(event.payload['peerId']);
         final msgId =
-            int.tryParse(event.payload['msgId'] as String? ?? '0') ?? 0;
+            parseUint64Id(event.payload['msgId']);
         final err = event.payload['error'] as String? ?? '';
         if (err.isNotEmpty) {
           showToast('Translation failed: $err');
@@ -1366,7 +1425,7 @@ class ChatStore extends ChangeNotifier {
         break;
       case 'chat_participants':
         final pid =
-            int.tryParse(event.payload['peerId'] as String? ?? '0') ?? 0;
+            parseUint64Id(event.payload['peerId']);
         final filter = event.payload['filter'] as String? ?? 'recent';
         final raw = event.payload['participants'] as List<dynamic>? ?? const [];
         _chatParticipants['$pid:$filter'] = raw
@@ -1377,7 +1436,7 @@ class ChatStore extends ChangeNotifier {
         break;
       case 'scheduled_messages':
         final pid =
-            int.tryParse(event.payload['peerId'] as String? ?? '0') ?? 0;
+            parseUint64Id(event.payload['peerId']);
         final raw = event.payload['messages'] as List<dynamic>? ?? const [];
         _scheduledMessages[pid] = raw
             .whereType<Map<String, dynamic>>()
@@ -1395,7 +1454,7 @@ class ChatStore extends ChangeNotifier {
         break;
       case 'peer_stories':
         final pid =
-            int.tryParse(event.payload['peerId'] as String? ?? '0') ?? 0;
+            parseUint64Id(event.payload['peerId']);
         final raw = event.payload['stories'] as List<dynamic>? ?? const [];
         _peerStories[pid] = raw
             .whereType<Map<String, dynamic>>()
@@ -1424,7 +1483,7 @@ class ChatStore extends ChangeNotifier {
         break;
       case 'star_gifts':
         final pid =
-            int.tryParse(event.payload['peerId'] as String? ?? '0') ?? 0;
+            parseUint64Id(event.payload['peerId']);
         final raw = event.payload['gifts'] as List<dynamic>? ?? const [];
         _starGifts[pid] = raw
             .whereType<Map<String, dynamic>>()
@@ -1456,10 +1515,9 @@ class ChatStore extends ChangeNotifier {
         _globalSearchNextRate =
             (event.payload['nextRate'] as num?)?.toInt() ?? 0;
         _globalSearchNextPeerId =
-            int.tryParse(event.payload['nextOffsetPeerId'] as String? ?? '0') ??
-                0;
+            parseUint64Id(event.payload['nextOffsetPeerId']);
         _globalSearchNextMsgId =
-            int.tryParse(event.payload['nextOffsetId'] as String? ?? '0') ?? 0;
+            parseUint64Id(event.payload['nextOffsetId']);
         _globalSearchError = event.payload['error'] as String? ?? '';
         if (append) {
           _globalSearchTabbedItems = <GlobalSearchMessageItem>[
@@ -1485,12 +1543,98 @@ class ChatStore extends ChangeNotifier {
           showToast(err);
         }
         break;
+      case 'star_gift_catalog':
+        final raw = event.payload['gifts'] as List<dynamic>? ??
+            event.payload['items'] as List<dynamic>? ??
+            const [];
+        _starGiftCatalog = raw
+            .whereType<Map<String, dynamic>>()
+            .map(StarGiftCatalogItem.fromJson)
+            .toList(growable: false);
+        notifyListeners();
+        break;
+      case 'star_gift_sent':
+      case 'star_gift_send_result':
+        final ok = event.payload['ok'] as bool? ?? false;
+        final peerId = parseUint64Id(event.payload['peerId']);
+        final giftId = parseUint64Id(event.payload['giftId']);
+        final err = event.payload['error'] as String? ?? '';
+        final res = (
+          ok: ok,
+          peerId: peerId,
+          giftId: giftId,
+          error: err,
+          seq: (_lastGiftSendResult?.seq ?? 0) + 1,
+        );
+        _lastGiftSendResult = res;
+        starGiftSendResultNotifier.value = res;
+        if (ok) {
+          showToast('Gift sent');
+          if (peerId != 0) {
+            bridge.loadStarGifts(peerId);
+          }
+          bridge.loadPremiumStars();
+        } else if (err.isNotEmpty) {
+          showToast(err);
+        }
+        notifyListeners();
+        break;
+      case 'star_gift_managed':
+      case 'star_gift_manage_result':
+        final ok = event.payload['ok'] as bool? ?? false;
+        final peerId = parseUint64Id(event.payload['peerId']);
+        final err = event.payload['error'] as String? ?? '';
+        if (ok) {
+          if (peerId != 0) {
+            bridge.loadStarGifts(peerId);
+          }
+          bridge.loadPremiumStars();
+        } else if (err.isNotEmpty) {
+          showToast(err);
+        }
+        notifyListeners();
+        break;
+      case 'wallet_state':
+        _walletState = WalletState.fromJson(event.payload);
+        notifyListeners();
+        break;
+      case 'wallet_fee_estimate':
+        final ok = event.payload['ok'] as bool? ??
+            (event.payload['error'] as String? ?? '').isEmpty;
+        final feeNano = parseUint64Id(event.payload['feeNano']);
+        final err = event.payload['error'] as String? ?? '';
+        _walletFeeEstimate = (
+          ok: ok,
+          feeNano: feeNano,
+          error: err,
+          seq: (_walletFeeEstimate?.seq ?? 0) + 1,
+        );
+        notifyListeners();
+        break;
+      case 'wallet_send_result':
+        final ok = event.payload['ok'] as bool? ?? false;
+        final hash = event.payload['hash'] as String? ?? '';
+        final err = event.payload['error'] as String? ?? '';
+        _walletSendResult = (
+          ok: ok,
+          hash: hash,
+          error: err,
+          seq: (_walletSendResult?.seq ?? 0) + 1,
+        );
+        if (ok) {
+          showToast('TON sent');
+          bridge.loadWalletState();
+        } else if (err.isNotEmpty) {
+          showToast(err);
+        }
+        notifyListeners();
+        break;
     }
   }
 
   void _onMediaEvent(BridgeMediaEvent event) {
     if (event.key.startsWith('avatar:')) {
-      final peerId = int.tryParse(event.key.substring(7)) ?? 0;
+      final peerId = parseUint64Id(event.key.substring(7));
       if (peerId == 0) {
         return;
       }
@@ -1524,8 +1668,8 @@ class ChatStore extends ChangeNotifier {
       _docThumbBytes[key] = event.bytes;
       _docThumbNotifiers[key]?.value++;
     } else if (event.key.startsWith('docid:')) {
-      final docId = int.tryParse(event.key.substring(6)) ?? 0;
-      if (docId <= 0) {
+      final docId = parseUint64Id(event.key.substring(6));
+      if (docId == 0) {
         return;
       }
       _docIdThumbs.remove(docId);
@@ -1536,22 +1680,9 @@ class ChatStore extends ChangeNotifier {
       }
       _docIdThumbs[docId] = event.bytes;
       _docThumbByIdNotifiers[docId]?.value++;
-    } else if (event.key.startsWith('cemoji:')) {
-      final docId = int.tryParse(event.key.substring(7)) ?? 0;
-      if (docId <= 0) {
-        return;
-      }
-      _customEmojiPngs.remove(docId);
-      while (_customEmojiPngs.length >= 256) {
-        final evicted = _customEmojiPngs.keys.first;
-        _customEmojiPngs.remove(evicted);
-        _requestedCustomEmojis.remove(evicted);
-      }
-      _customEmojiPngs[docId] = event.bytes;
-      _customEmojiImageNotifiers[docId]?.value++;
     } else if (event.key.startsWith('cemoji_frame:')) {
-      final docId = int.tryParse(event.key.substring(13)) ?? 0;
-      if (docId <= 0 ||
+      final docId = parseUint64Id(event.key.substring(13));
+      if (docId == 0 ||
           _decodingCustomEmojiFrames.contains(docId) ||
           event.bytes.lengthInBytes <= 8) {
         return;
@@ -1579,11 +1710,12 @@ class ChatStore extends ChangeNotifier {
             img.dispose();
             return;
           }
+          _requestedCustomEmojiAt.remove(docId);
           final prev = _customEmojiFrames.remove(docId);
           while (_customEmojiFrames.length >= 256) {
             final evictedId = _customEmojiFrames.keys.first;
             final evictedImg = _customEmojiFrames.remove(evictedId);
-            _requestedCustomEmojis.remove(evictedId);
+            _requestedCustomEmojiAt.remove(evictedId);
             _customEmojiImageNotifiers[evictedId]?.value++;
             _deferImageDispose(evictedImg);
           }
@@ -1710,9 +1842,35 @@ class ChatStore extends ChangeNotifier {
     emojiPickerOpenNotifier.dispose();
     jumpReadyNotifier.dispose();
     openSearchQueryNotifier.dispose();
+    botCallbackAlertNotifier.dispose();
+    starGiftSendResultNotifier.dispose();
     _config.saveSync();
     _jsonSub?.cancel();
     _mediaSub?.cancel();
     super.dispose();
+  }
+
+  void forwardMessagesBatch(
+    int fromPeerId,
+    List<int> msgIds,
+    int toPeerId, {
+    bool hideSender = false,
+    String comment = '',
+  }) {
+    if (fromPeerId == 0 || toPeerId == 0 || msgIds.isEmpty) {
+      return;
+    }
+    bridge.forwardMessagesBatch(
+      fromPeerId,
+      msgIds,
+      toPeerId,
+      hideSender: hideSender,
+      comment: comment,
+    );
+    showToast(
+      msgIds.length == 1
+          ? 'Forwarded message'
+          : 'Forwarded ${msgIds.length} messages',
+    );
   }
 }

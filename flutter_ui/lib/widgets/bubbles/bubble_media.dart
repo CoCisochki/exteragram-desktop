@@ -1115,7 +1115,7 @@ class BubbleReactionsRow extends StatelessWidget {
                       ? null
                       : () => store.toggleReaction(
                             message,
-                            r.customId > 0 ? 'custom:${r.customId}' : r.emoji,
+                            r.customId != 0 ? 'custom:${r.customId}' : r.emoji,
                           ),
                   child: Container(
                     height: 26,
@@ -1131,7 +1131,7 @@ class BubbleReactionsRow extends StatelessWidget {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: <Widget>[
-                        if (r.customId > 0) ...<Widget>[
+                        if (r.customId != 0) ...<Widget>[
                           AnimatedCustomEmoji(
                             store: store,
                             docId: r.customId,

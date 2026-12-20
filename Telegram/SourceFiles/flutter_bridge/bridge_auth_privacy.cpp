@@ -1000,6 +1000,7 @@ void CoreBridgeController::EmitStickerManager() {
 	const auto &stickers = _session->data().stickers();
 	const auto &sets = stickers.sets();
 
+	bool requestedAny = false;
 	QJsonArray installedStickers;
 	for (const auto id : stickers.setsOrder()) {
 		const auto it = sets.find(id);
@@ -1009,6 +1010,7 @@ void CoreBridgeController::EmitStickerManager() {
 				_session->api().scheduleStickerSetRequest(
 					set->id,
 					set->accessHash);
+				requestedAny = true;
 			}
 			installedStickers.append(
 				SerializeLocalStickerSet(set, false));
@@ -1023,10 +1025,14 @@ void CoreBridgeController::EmitStickerManager() {
 				_session->api().scheduleStickerSetRequest(
 					set->id,
 					set->accessHash);
+				requestedAny = true;
 			}
 			installedEmoji.append(
 				SerializeLocalStickerSet(set, true));
 		}
+	}
+	if (requestedAny) {
+		_session->api().requestStickerSets();
 	}
 	QJsonObject out;
 	out[u"installedStickers"_q] = installedStickers;

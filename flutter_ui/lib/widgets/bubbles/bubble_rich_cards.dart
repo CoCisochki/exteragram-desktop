@@ -9,6 +9,8 @@ import '../../state/chat_store.dart';
 import '../../state/extera_config.dart';
 import '../../theme/extera_theme.dart';
 import '../../utils/url_launcher.dart';
+import '../extera_m3_controls.dart';
+import '../profile_modal.dart';
 import '../solar_icon.dart';
 import 'inline_meta_layout.dart';
 
@@ -859,17 +861,94 @@ class BubbleContactCard extends StatelessWidget {
         ? Colors.white.withValues(alpha: 0.18)
         : palette.accent.withValues(alpha: 0.14);
     final iconColor = isOut ? Colors.white : palette.accent;
-    final canCopy = !forPreview && phone.isNotEmpty;
+    final canInteract = !forPreview && (phone.isNotEmpty || name.isNotEmpty);
+
+    int resolveContactPeerId() {
+      final lower = name.trim().toLowerCase();
+      if (lower.isEmpty) {
+        return 0;
+      }
+      for (final c in store.contacts) {
+        if (c.peerId != 0 && c.name.trim().toLowerCase() == lower) {
+          return c.peerId;
+        }
+      }
+      for (final d in store.dialogs) {
+        if (d.peerId != 0 &&
+            d.peerKind == 'user' &&
+            d.title.trim().toLowerCase() == lower) {
+          return d.peerId;
+        }
+      }
+      return 0;
+    }
 
     return SelectionContainer.disabled(
       child: MouseRegion(
-        cursor: canCopy ? SystemMouseCursors.click : MouseCursor.defer,
+        cursor: canInteract ? SystemMouseCursors.click : MouseCursor.defer,
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTap: canCopy
-              ? () {
-                  Clipboard.setData(ClipboardData(text: phone));
-                  store.showToast('Phone number copied');
+          onTapDown: canInteract
+              ? (details) async {
+                  final peerId = resolveContactPeerId();
+                  if (peerId != 0) {
+                    await showPeerProfileModal(
+                      context,
+                      store,
+                      peerId: peerId,
+                    );
+                    return;
+                  }
+                  if (phone.isEmpty) {
+                    return;
+                  }
+                  final choice = await showExteraGlassMenu<String>(
+                    context: context,
+                    anchorGlobal: Offset(
+                      details.globalPosition.dx + 100,
+                      details.globalPosition.dy,
+                    ),
+                    palette: palette,
+                    surfaceStyle: config.glassSurfaceStyle,
+                    outlineStyle: config.glassOutlineStyle,
+                    menuStyle: config.messageMenuStyle,
+                    fontFamily: fontFamily,
+                    width: 210.0,
+                    options: const <({
+                      String value,
+                      String label,
+                      bool selected,
+                      String? icon
+                    })>[
+                      (
+                        value: 'copy',
+                        label: 'Copy Phone Number',
+                        selected: false,
+                        icon: 'copy',
+                      ),
+                      (
+                        value: 'add',
+                        label: 'Add to Contacts',
+                        selected: false,
+                        icon: 'contacts',
+                      ),
+                    ],
+                  );
+                  if (choice == 'copy') {
+                    await Clipboard.setData(ClipboardData(text: phone));
+                    store.showToast('Phone number copied');
+                  } else if (choice == 'add') {
+                    final parts = name.trim().split(RegExp(r'\s+'));
+                    final first = parts.isNotEmpty ? parts.first : phone;
+                    final last =
+                        parts.length > 1 ? parts.sublist(1).join(' ') : '';
+                    store.addContact(
+                      phone: phone,
+                      firstName: first,
+                      lastName: last,
+                    );
+                    store.showToast('Added $first to contacts');
+                  }
                 }
               : null,
           child: Row(
@@ -963,6 +1042,9 @@ class BubbleLocationCard extends StatelessWidget {
         : palette.accent.withValues(alpha: 0.14);
     final iconColor = isOut ? Colors.white : palette.accent;
     final target = address.isNotEmpty ? address : title;
+    final coordMatch = RegExp(
+      r'(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)',
+    ).firstMatch('$address\n$title');
 
     return SelectionContainer.disabled(
       child: MouseRegion(
@@ -974,9 +1056,18 @@ class BubbleLocationCard extends StatelessWidget {
                   if (target.startsWith('http://') ||
                       target.startsWith('https://')) {
                     unawaited(openExternalUrl(target));
-                  } else {
-                    Clipboard.setData(ClipboardData(text: target));
-                    store.showToast('Location copied');
+                  } else if (coordMatch != null) {
+                    final lat = coordMatch.group(1)!;
+                    final lng = coordMatch.group(2)!;
+                    unawaited(
+                      openExternalUrl('https://maps.google.com/?q=$lat,$lng'),
+                    );
+                  } else if (target.isNotEmpty) {
+                    unawaited(
+                      openExternalUrl(
+                        'https://maps.google.com/?q=${Uri.encodeComponent(target)}',
+                      ),
+                    );
                   }
                 }
               : null,

@@ -41,7 +41,13 @@ class AnimatedMediaFrame extends StatefulWidget {
 }
 
 class _AnimatedMediaFrameState extends State<AnimatedMediaFrame> {
+  ChatStore? _acquiredStore;
   String? _acquiredKey;
+  int _acquiredPeerId = 0;
+  int _acquiredMsgId = 0;
+  int _acquiredDocId = 0;
+  int _acquiredTargetSize = 0;
+  bool _acquiredLoop = true;
 
   @override
   void initState() {
@@ -52,24 +58,56 @@ class _AnimatedMediaFrameState extends State<AnimatedMediaFrame> {
   @override
   void didUpdateWidget(covariant AnimatedMediaFrame oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.streamKey != widget.streamKey ||
+    if (oldWidget.store != widget.store ||
+        oldWidget.streamKey != widget.streamKey ||
         oldWidget.enabled != widget.enabled ||
+        oldWidget.peerId != widget.peerId ||
+        oldWidget.msgId != widget.msgId ||
+        oldWidget.docId != widget.docId ||
         oldWidget.loop != widget.loop ||
         oldWidget.targetSize != widget.targetSize) {
       _syncStream();
     }
   }
 
-  void _syncStream() {
-    if (_acquiredKey != null &&
-        (!widget.enabled || _acquiredKey != widget.streamKey)) {
-      widget.store.releaseMediaStream(_acquiredKey!);
-      _acquiredKey = null;
+  void _releaseAcquired() {
+    if (_acquiredKey != null && _acquiredStore != null) {
+      _acquiredStore!.releaseMediaStream(_acquiredKey!);
     }
-    if (widget.enabled &&
+    _acquiredStore = null;
+    _acquiredKey = null;
+    _acquiredPeerId = 0;
+    _acquiredMsgId = 0;
+    _acquiredDocId = 0;
+    _acquiredTargetSize = 0;
+    _acquiredLoop = true;
+  }
+
+  void _syncStream() {
+    final needsRelease = _acquiredKey != null &&
+        (!widget.enabled ||
+            _acquiredStore != widget.store ||
+            _acquiredKey != widget.streamKey ||
+            _acquiredPeerId != widget.peerId ||
+            _acquiredMsgId != widget.msgId ||
+            _acquiredDocId != widget.docId ||
+            _acquiredLoop != widget.loop ||
+            _acquiredTargetSize != widget.targetSize);
+    if (needsRelease) {
+      _releaseAcquired();
+    }
+    final canAcquire = widget.enabled &&
         _acquiredKey == null &&
-        widget.streamKey.isNotEmpty) {
+        widget.streamKey.isNotEmpty &&
+        (widget.docId != 0 || (widget.peerId != 0 && widget.msgId != 0));
+    if (canAcquire) {
+      _acquiredStore = widget.store;
       _acquiredKey = widget.streamKey;
+      _acquiredPeerId = widget.peerId;
+      _acquiredMsgId = widget.msgId;
+      _acquiredDocId = widget.docId;
+      _acquiredTargetSize = widget.targetSize;
+      _acquiredLoop = widget.loop;
       widget.store.acquireMediaStream(
         widget.streamKey,
         peerId: widget.peerId,
@@ -83,10 +121,7 @@ class _AnimatedMediaFrameState extends State<AnimatedMediaFrame> {
 
   @override
   void dispose() {
-    if (_acquiredKey != null) {
-      widget.store.releaseMediaStream(_acquiredKey!);
-      _acquiredKey = null;
-    }
+    _releaseAcquired();
     super.dispose();
   }
 

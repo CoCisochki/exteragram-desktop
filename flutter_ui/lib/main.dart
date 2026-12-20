@@ -58,6 +58,7 @@ class _ExteraGramAppState extends State<ExteraGramApp> {
   late final DesktopShortcutController _shortcuts;
   Timer? _devCmdTimer;
   String? _devCmdPath;
+  int _lastBotAlertSeq = 0;
 
   ExteraThemeMode? _cachedThemeMode;
   int _cachedMonetSeed = -1;
@@ -69,6 +70,7 @@ class _ExteraGramAppState extends State<ExteraGramApp> {
     super.initState();
     _bridge = NativeBridge();
     _store = ChatStore(_bridge);
+    _store.botCallbackAlertNotifier.addListener(_onBotCallbackAlert);
     _shortcuts = DesktopShortcutController(store: _store, navKey: _navKey);
     HardwareKeyboard.instance.addHandler(_shortcuts.handleHardwareKey);
     final cmdPath = Platform.environment['EXTERAGRAM_DEV_CMD_FILE'] ??
@@ -357,8 +359,123 @@ class _ExteraGramAppState extends State<ExteraGramApp> {
     }
   }
 
+  void _onBotCallbackAlert() {
+    final alert = _store.botCallbackAlertNotifier.value;
+    if (alert.seq == _lastBotAlertSeq || alert.message.isEmpty) {
+      return;
+    }
+    _lastBotAlertSeq = alert.seq;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = _navKey.currentContext;
+      if (!mounted || ctx == null) {
+        return;
+      }
+      final p = _store.palette;
+      final config = _store.config;
+      final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+      final surfaceStyle =
+          config.glassSurfaceStyle == GlassSurfaceStyle.solid
+              ? GlassSurfaceStyle.frosted
+              : config.glassSurfaceStyle;
+      showDialog<void>(
+        context: ctx,
+        barrierColor: Colors.black54,
+        builder: (dialogCtx) => Dialog(
+          backgroundColor: Colors.transparent,
+          elevation: 0,
+          insetPadding: const EdgeInsets.all(24),
+          child: GlassSurface(
+            palette: p,
+            baseColor: p.settingsCanvas,
+            surfaceStyle: surfaceStyle,
+            outlineStyle: config.glassOutlineStyle,
+            borderRadius: BorderRadius.circular(22),
+            width: 380,
+            padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    Container(
+                      width: 32,
+                      height: 32,
+                      decoration: BoxDecoration(
+                        color: p.accentSoft,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      alignment: Alignment.center,
+                      child: SolarIcon(
+                        'info',
+                        size: 18,
+                        color: p.accent,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Bot Alert',
+                        style: TextStyle(
+                          color: p.textPrimary,
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w700,
+                          fontFamily: fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                SelectableText(
+                  alert.message,
+                  style: TextStyle(
+                    color: p.textPrimary,
+                    fontSize: 13.5,
+                    height: 1.4,
+                    fontFamily: fontFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                    onPressed: () => Navigator.of(dialogCtx).pop(),
+                    style: TextButton.styleFrom(
+                      backgroundColor: p.accent,
+                      foregroundColor: p.onAccent,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 9,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    child: Text(
+                      'OK',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        fontFamily: fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    });
+  }
+
   @override
   void dispose() {
+    _store.botCallbackAlertNotifier.removeListener(_onBotCallbackAlert);
     HardwareKeyboard.instance.removeHandler(_shortcuts.handleHardwareKey);
     _devCmdTimer?.cancel();
     _shortcuts.dispose();

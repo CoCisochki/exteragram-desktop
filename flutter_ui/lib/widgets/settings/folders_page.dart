@@ -43,7 +43,58 @@ const List<String> _kFolderFilterIcons = <String>[
   'filter_all',
 ];
 
-String _resolveFolderIconName(String raw) {
+const Map<String, String> _kFolderFilterIconToEmoji = <String, String>{
+  'filter_custom': '📁',
+  'filter_private': '👤',
+  'filter_group': '👥',
+  'filter_channels': '📢',
+  'filter_bots': '🤖',
+  'filter_unread': '✅',
+  'filter_unmuted': '🔔',
+  'filter_favorite': '⭐',
+  'filter_love': '❤',
+  'filter_like': '👌',
+  'filter_work': '💼',
+  'filter_study': '🎓',
+  'filter_home': '🏠',
+  'filter_game': '🎮',
+  'filter_travel': '✈️',
+  'filter_money': '💰',
+  'filter_note': '🎵',
+  'filter_book': '📕',
+  'filter_cat': '🐱',
+  'filter_crown': '👑',
+  'filter_flower': '🌹',
+  'filter_light': '💡',
+  'filter_mask': '🎭',
+  'filter_palette': '🎨',
+  'filter_party': '🍸',
+  'filter_sport': '⚽️',
+  'filter_trade': '📈',
+  'filter_airplane': '🛫',
+  'filter_all': '💬',
+};
+
+final Map<String, String> _kEmojiToFolderFilterIcon = <String, String>{
+  for (final e in _kFolderFilterIconToEmoji.entries)
+    e.value.replaceAll('\uFE0F', ''): e.key,
+};
+
+String _resolveFolderIconName(String raw, {String iconEmoji = ''}) {
+  final cleanEmoji = iconEmoji.trim().replaceAll('\uFE0F', '');
+  if (cleanEmoji.isNotEmpty) {
+    final mapped = _kEmojiToFolderFilterIcon[cleanEmoji];
+    if (mapped != null) {
+      return mapped;
+    }
+  }
+  final cleanRaw = raw.trim().replaceAll('\uFE0F', '');
+  if (cleanRaw.isNotEmpty && !cleanRaw.startsWith('filter_')) {
+    final mapped = _kEmojiToFolderFilterIcon[cleanRaw];
+    if (mapped != null) {
+      return mapped;
+    }
+  }
   if (raw.startsWith('filter_') && _kFolderFilterIcons.contains(raw)) {
     return raw;
   }
@@ -108,6 +159,7 @@ class _FoldersPageState extends State<FoldersPage> {
   void _addRecommendedUnread() {
     widget.store.saveFolder(
       title: 'Unread',
+      icon: _kFolderFilterIconToEmoji['filter_unread'] ?? '✅',
       contacts: true,
       nonContacts: true,
       groups: true,
@@ -122,6 +174,7 @@ class _FoldersPageState extends State<FoldersPage> {
   void _addRecommendedPersonal() {
     widget.store.saveFolder(
       title: 'Personal',
+      icon: _kFolderFilterIconToEmoji['filter_private'] ?? '👤',
       contacts: true,
       nonContacts: true,
       excludeArchived: true,
@@ -286,7 +339,7 @@ class _FoldersPageState extends State<FoldersPage> {
               ExteraSettingsRow(
                 palette: p,
                 fontFamily: ff,
-                icon: _resolveFolderIconName(f.icon),
+                icon: _resolveFolderIconName(f.icon, iconEmoji: f.iconEmoji),
                 iconColor: p.accent,
                 title: f.title,
                 subtitle: _folderSummary(f),
@@ -491,7 +544,10 @@ class _FolderEditorDialogState extends State<_FolderEditorDialog> {
     _titleCtrl = TextEditingController(text: f?.title ?? '');
     _includeSearchCtrl = TextEditingController();
     _excludeSearchCtrl = TextEditingController();
-    _selectedIcon = _resolveFolderIconName(f?.icon ?? '');
+    _selectedIcon = _resolveFolderIconName(
+      f?.icon ?? '',
+      iconEmoji: f?.iconEmoji ?? '',
+    );
     _contacts = f?.contacts ?? true;
     _nonContacts = f?.nonContacts ?? true;
     _groups = f?.groups ?? true;
@@ -667,7 +723,7 @@ class _FolderEditorDialogState extends State<_FolderEditorDialog> {
     final payload = <String, dynamic>{
       'id': widget.existing?.id ?? 0,
       'title': name,
-      'icon': _selectedIcon,
+      'icon': _kFolderFilterIconToEmoji[_selectedIcon] ?? '📁',
       'contacts': _contacts,
       'nonContacts': _nonContacts,
       'groups': _groups,

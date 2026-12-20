@@ -454,9 +454,17 @@ DocumentData *CoreBridgeController::LookupDocById(DocumentId docId) const {
 		return nullptr;
 	}
 	if (const auto it = _docById.find(docId); it != _docById.end()) {
-		return it->second.get();
+		if (!it->second->isNull()) {
+			return it->second.get();
+		}
 	}
-	return _session ? _session->data().document(docId).get() : nullptr;
+	if (_session) {
+		if (auto *doc = _session->data().document(docId).get();
+				doc && !doc->isNull()) {
+			return doc;
+		}
+	}
+	return nullptr;
 }
 
 void CoreBridgeController::EncodeQr(const QString &text) {
@@ -497,6 +505,7 @@ void CoreBridgeController::Shutdown() {
 	_historyTimer.cancel();
 	_connectionTimer.cancel();
 	_flushMediaTimer.cancel();
+	_stickerRefreshTimer.cancel();
 	_authRefreshTimer.cancel();
 	InvalidateDocLocalPath(0);
 	_emittedDialogPeers.clear();
@@ -1165,6 +1174,85 @@ void DispatchEncodeQr(std::string textUtf8) {
 	DispatchOnQtMain([textUtf8 = std::move(textUtf8)] {
 		if (auto *c = TryController()) {
 			c->EncodeQr(QString::fromStdString(textUtf8));
+		}
+	});
+}
+
+void DispatchLoadStarGiftCatalog() {
+	DispatchOnQtMain([] {
+		if (auto *c = TryController()) {
+			c->LoadStarGiftCatalog();
+		}
+	});
+}
+
+void DispatchSendStarGift(
+		uint64_t peerIdRaw,
+		uint64_t giftId,
+		std::string messageUtf8,
+		bool hideName,
+		bool includeUpgrade) {
+	DispatchOnQtMain([peerIdRaw, giftId, messageUtf8 = std::move(messageUtf8),
+			hideName, includeUpgrade] {
+		if (auto *c = TryController()) {
+			c->SendStarGift(
+				peerIdRaw,
+				giftId,
+				messageUtf8,
+				hideName,
+				includeUpgrade);
+		}
+	});
+}
+
+void DispatchManageStarGift(
+		uint64_t peerIdRaw,
+		std::string savedIdUtf8,
+		std::string actionUtf8) {
+	DispatchOnQtMain([peerIdRaw, savedIdUtf8 = std::move(savedIdUtf8),
+			actionUtf8 = std::move(actionUtf8)] {
+		if (auto *c = TryController()) {
+			c->ManageStarGift(peerIdRaw, savedIdUtf8, actionUtf8);
+		}
+	});
+}
+
+void DispatchLoadWalletState() {
+	DispatchOnQtMain([] {
+		if (auto *c = TryController()) {
+			c->LoadWalletState();
+		}
+	});
+}
+
+void DispatchWalletEstimateFee(
+		std::string destinationUtf8,
+		int64_t amountNano,
+		std::string commentUtf8) {
+	DispatchOnQtMain([destinationUtf8 = std::move(destinationUtf8),
+			amountNano, commentUtf8 = std::move(commentUtf8)] {
+		if (auto *c = TryController()) {
+			c->WalletEstimateFee(destinationUtf8, amountNano, commentUtf8);
+		}
+	});
+}
+
+void DispatchWalletSend(
+		std::string destinationUtf8,
+		int64_t amountNano,
+		std::string commentUtf8) {
+	DispatchOnQtMain([destinationUtf8 = std::move(destinationUtf8),
+			amountNano, commentUtf8 = std::move(commentUtf8)] {
+		if (auto *c = TryController()) {
+			c->WalletSend(destinationUtf8, amountNano, commentUtf8);
+		}
+	});
+}
+
+void DispatchOpenNativeWallet() {
+	DispatchOnQtMain([] {
+		if (auto *c = TryController()) {
+			c->OpenNativeWallet();
 		}
 	});
 }

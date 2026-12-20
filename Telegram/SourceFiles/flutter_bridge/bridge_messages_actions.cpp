@@ -2,6 +2,7 @@
 
 #include "chat_helpers/stickers_dice_pack.h"
 #include "chat_helpers/stickers_gift_box_pack.h"
+#include "data/data_message_reactions.h"
 
 namespace FlutterBridge::detail {
 
@@ -77,6 +78,9 @@ void CoreBridgeController::JumpToMessage(int64_t peerIdRaw, int64_t msgId) {
 		_isCommentThread = false;
 		_activeHistory = _session->data().history(peerId);
 		EmitPeerInfo();
+		QJsonObject act;
+		act[u"peerId"_q] = QString::number(peerId.value);
+		PostJsonEvent("chat_activated", ToUtf8Json(act));
 	}
 	if (msgId <= 0) {
 		_historyAroundId = 0;
@@ -483,6 +487,65 @@ void CoreBridgeController::ForwardMessage(
 		Api::SendAction(targetHistory));
 }
 
+void CoreBridgeController::ForwardMessagesBatch(
+		uint64_t fromPeerIdRaw,
+		const std::string &msgIdsCsv,
+		uint64_t toPeerIdRaw,
+		bool hideSender,
+		const std::string &comment) {
+	if (!_session || fromPeerIdRaw == 0 || toPeerIdRaw == 0) {
+		return;
+	}
+	const auto fromPeerId = PeerId(fromPeerIdRaw);
+	const auto toPeerId = PeerId(toPeerIdRaw);
+	const auto targetHistory = _session->data().history(toPeerId);
+
+	HistoryItemsList items;
+	const auto parts = QString::fromStdString(msgIdsCsv).split(
+		QLatin1Char(','),
+		Qt::SkipEmptyParts);
+	for (const auto &part : parts) {
+		bool ok = false;
+		const auto idVal = part.trimmed().toLongLong(&ok);
+		if (!ok || idVal <= 0) {
+			continue;
+		}
+		if (auto *item = _session->data().message(
+				FullMsgId(fromPeerId, MsgId(idVal)))) {
+			items.push_back(item);
+		}
+	}
+	if (items.empty()) {
+		return;
+	}
+	std::sort(
+		items.begin(),
+		items.end(),
+		[](not_null<HistoryItem*> a, not_null<HistoryItem*> b) {
+			return a->id < b->id;
+		});
+
+	const auto commentText = QString::fromStdString(comment).trimmed();
+	if (!commentText.isEmpty()) {
+		Api::SendAction commentAction(targetHistory);
+		commentAction.options.silent = Core::App().settings().sendSilentByDefault();
+		Api::MessageToSend msg(commentAction);
+		msg.textWithTags = { commentText, {} };
+		_session->api().sendMessage(std::move(msg));
+	}
+
+	Api::SendAction fwdAction(targetHistory);
+	fwdAction.options.silent = Core::App().settings().sendSilentByDefault();
+	_session->api().forwardMessages(
+		Data::ResolvedForwardDraft{
+			.items = std::move(items),
+			.options = hideSender
+				? Data::ForwardOptions::NoSenderNames
+				: Data::ForwardOptions::PreserveInfo,
+		},
+		fwdAction);
+}
+
 void CoreBridgeController::PinMessage(
 		int64_t peerIdRaw,
 		int64_t msgId,
@@ -548,6 +611,146 @@ void CoreBridgeController::ToggleReaction(
 			HistoryReactionSource::Selector);
 	}
 	ScheduleHistoryEmit();
+}
+
+void CoreBridgeController::LoadAvailableReactions(uint64_t peerIdRaw) {
+	if (!_session) {
+		return;
+	}
+	auto &reactions = _session->data().reactions();
+	if (reactions.list(Data::Reactions::Type::Top).empty()) {
+		reactions.refreshTop();
+	}
+	if (reactions.list(Data::Reactions::Type::Recent).empty()) {
+		reactions.refreshRecent();
+	}
+
+	std::optional<Data::AllowedReactions> allowed;
+	if (peerIdRaw != 0) {
+		if (auto *peer = _session->data().peerLoaded(PeerId(peerIdRaw))) {
+			if (const auto *channel = peer->asChannel()) {
+				allowed = channel->allowedReactions();
+			} else if (const auto *chat = peer->asChat()) {
+				allowed = chat->allowedReactions();
+			}
+		}
+	}
+
+	const auto isAllowed = [&](const Data::ReactionId &id) -> bool {
+		if (id.empty() || id.paid()) {
+			return false;
+		}
+		if (!allowed || allowed->type == Data::AllowedReactionsType::All) {
+			return true;
+		}
+		if (allowed->type == Data::AllowedReactionsType::Default) {
+			return !id.custom();
+		}
+		for (const auto &entry : allowed->some) {
+			if (entry == id) {
+				return true;
+			}
+		}
+		return false;
+	};
+
+	const auto serialize = [&](const Data::Reaction &r) {
+		if (const auto cid = r.id.custom()) {
+			if (auto *doc = _session->data().document(cid).get();
+					doc && !doc->isNull()) {
+				RegisterDoc(doc);
+			}
+		}
+		QJsonObject o;
+		o[u"emoji"_q] = r.id.emoji();
+		o[u"customId"_q] = QString::number(
+			static_cast<qulonglong>(r.id.custom()));
+		o[u"title"_q] = r.title;
+		o[u"isPremium"_q] = r.premium || (r.id.custom() != 0);
+		return o;
+	};
+
+	const auto appendFiltered = [&](
+			const std::vector<Data::Reaction> &src,
+			std::set<Data::ReactionId> *seen) {
+		QJsonArray arr;
+		for (const auto &r : src) {
+			if (!isAllowed(r.id)) {
+				continue;
+			}
+			if (seen && !seen->insert(r.id).second) {
+				continue;
+			}
+			arr.append(serialize(r));
+		}
+		return arr;
+	};
+
+	const QJsonArray recentArr = appendFiltered(
+		reactions.list(Data::Reactions::Type::Recent),
+		nullptr);
+	const QJsonArray topArr = appendFiltered(
+		reactions.list(Data::Reactions::Type::Top),
+		nullptr);
+
+	std::set<Data::ReactionId> seenAll;
+	QJsonArray allArr = appendFiltered(
+		reactions.list(Data::Reactions::Type::Active),
+		&seenAll);
+	if (allowed && allowed->type == Data::AllowedReactionsType::Some) {
+		const auto &fullList = reactions.list(Data::Reactions::Type::All);
+		for (const auto &rid : allowed->some) {
+			if (rid.empty() || rid.paid() || !seenAll.insert(rid).second) {
+				continue;
+			}
+			const auto it = std::find_if(
+				fullList.begin(),
+				fullList.end(),
+				[&](const Data::Reaction &r) { return r.id == rid; });
+			if (it != fullList.end()) {
+				allArr.append(serialize(*it));
+			} else {
+				if (const auto cid = rid.custom()) {
+					if (auto *doc = _session->data().document(cid).get();
+							doc && !doc->isNull()) {
+						RegisterDoc(doc);
+					}
+				}
+				QJsonObject o;
+				o[u"emoji"_q] = rid.emoji();
+				o[u"customId"_q] = QString::number(
+					static_cast<qulonglong>(rid.custom()));
+				o[u"title"_q] = rid.custom() ? u"Custom"_q : QString();
+				o[u"isPremium"_q] = (rid.custom() != 0);
+				allArr.append(o);
+			}
+		}
+	}
+
+	QJsonValue defaultVal = QJsonValue::Null;
+	if (const auto *fav = reactions.favorite();
+			fav && !fav->id.empty() && !fav->id.paid()) {
+		defaultVal = serialize(*fav);
+	} else {
+		const auto favId = reactions.favoriteId();
+		if (!favId.empty() && !favId.paid()) {
+			QJsonObject o;
+			o[u"emoji"_q] = favId.emoji();
+			o[u"customId"_q] = QString::number(
+				static_cast<qulonglong>(favId.custom()));
+			o[u"title"_q] = QString();
+			o[u"isPremium"_q] = (favId.custom() != 0);
+			defaultVal = o;
+		}
+	}
+
+	QJsonObject out;
+	out[u"peerId"_q] = QString::number(static_cast<qulonglong>(peerIdRaw));
+	out[u"defaultReaction"_q] = defaultVal;
+	out[u"recent"_q] = recentArr;
+	out[u"top"_q] = topArr;
+	out[u"all"_q] = allArr;
+	PostJsonEvent("available_reactions", ToUtf8Json(out));
 }
 
 void CoreBridgeController::SearchChatMessages(
@@ -778,9 +981,8 @@ QJsonObject CoreBridgeController::SerializeMessage(
 	QJsonObject mObj;
 	mObj[u"msgId"_q] = QString::number(item->id.bare);
 	mObj[u"peerId"_q] = QString::number(contextPeerId.value);
-	mObj[u"groupedId"_q] = (item->groupId().value != 0)
-		? QString::number(item->groupId().value)
-		: u"0"_q;
+	mObj[u"groupedId"_q] = QString::number(
+		static_cast<uint64_t>(item->groupId().value));
 	const auto sender = item->from();
 	mObj[u"fromId"_q] = QString::number(sender->id.value);
 	mObj[u"viaBotId"_q] = item->viaBot()
@@ -1104,8 +1306,12 @@ QJsonObject CoreBridgeController::SerializeMessage(
 				for (const int idx : indices) {
 					if (auto *doc = packs.lookup(emoji, idx)) {
 						RegisterDoc(doc);
+						TouchPickerDocEntry(doc->id, doc);
+						const auto docOrigin = doc->stickerOrGifOrigin()
+							? doc->stickerOrGifOrigin()
+							: origin;
 						if (ResolveDocLocalPath(doc).isEmpty() && !doc->loading()) {
-							doc->save(origin, QString(), LoadFromCloudOrLocal, true);
+							doc->save(docOrigin, QString(), LoadFromCloudOrLocal, true);
 						}
 						slotDocIds.append(
 							QString::number(static_cast<qulonglong>(doc->id)));
@@ -1124,8 +1330,12 @@ QJsonObject CoreBridgeController::SerializeMessage(
 			} else {
 				if (auto *doc = packs.lookup(emoji, value)) {
 					RegisterDoc(doc);
+					TouchPickerDocEntry(doc->id, doc);
+					const auto docOrigin = doc->stickerOrGifOrigin()
+						? doc->stickerOrGifOrigin()
+						: origin;
 					if (ResolveDocLocalPath(doc).isEmpty() && !doc->loading()) {
-						doc->save(origin, QString(), LoadFromCloudOrLocal, true);
+						doc->save(docOrigin, QString(), LoadFromCloudOrLocal, true);
 					}
 					mObj[u"diceDocId"_q] = QString::number(
 						static_cast<qulonglong>(doc->id));
@@ -1217,6 +1427,10 @@ QJsonObject CoreBridgeController::SerializeMessage(
 			}
 			if (giftDoc) {
 				RegisterDoc(giftDoc);
+				TouchPickerDocEntry(giftDoc->id, giftDoc);
+				if (!giftOrigin) {
+					giftOrigin = giftDoc->stickerOrGifOrigin();
+				}
 				if (ResolveDocLocalPath(giftDoc).isEmpty() && !giftDoc->loading()) {
 					giftDoc->save(giftOrigin, QString(), LoadFromCloudOrLocal, true);
 				}
@@ -1467,7 +1681,8 @@ void CoreBridgeController::EmitHistorySlice() {
 			QJsonObject dObj;
 			dObj[u"msgId"_q] = QString::number(del.msgId);
 			dObj[u"peerId"_q] = QString::number(del.peerId);
-			dObj[u"groupedId"_q] = QString::number(del.groupedId);
+			dObj[u"groupedId"_q] = QString::number(
+				static_cast<uint64_t>(del.groupedId));
 			dObj[u"fromId"_q] = QString::number(del.fromId);
 			dObj[u"fromName"_q] = QString::fromStdString(del.fromName);
 			dObj[u"fromColorIndex"_q] = del.fromColorIndex;
@@ -1522,7 +1737,9 @@ void CoreBridgeController::EmitHistorySlice() {
 
 	payload[u"messages"_q] = messagesArray;
 	PostJsonEvent("history_slice", ToUtf8Json(payload));
-	if (_pendingJumpNotifyId > 0 && _activePeerId) {
+	if (_pendingJumpNotifyId > 0
+			&& _activePeerId
+			&& liveIds.contains(static_cast<int64_t>(_pendingJumpNotifyId.bare))) {
 		const auto notifyId = _pendingJumpNotifyId;
 		_pendingJumpNotifyId = 0;
 		QJsonObject jObj;
@@ -1720,6 +1937,36 @@ void DispatchOpenDiscussion(int64_t channelPeerIdRaw, int64_t postMsgId) {
 	DispatchOnQtMain([channelPeerIdRaw, postMsgId] {
 		if (auto *c = TryController()) {
 			c->OpenDiscussion(channelPeerIdRaw, postMsgId);
+		}
+	});
+}
+
+void DispatchLoadAvailableReactions(uint64_t peerIdRaw) {
+	DispatchOnQtMain([peerIdRaw] {
+		if (auto *c = TryController()) {
+			c->LoadAvailableReactions(peerIdRaw);
+		}
+	});
+}
+
+void DispatchForwardMessagesBatch(
+		uint64_t fromPeerIdRaw,
+		std::string msgIdsCsvUtf8,
+		uint64_t toPeerIdRaw,
+		bool hideSender,
+		std::string commentUtf8) {
+	DispatchOnQtMain([fromPeerIdRaw,
+			msgIdsCsvUtf8 = std::move(msgIdsCsvUtf8),
+			toPeerIdRaw,
+			hideSender,
+			commentUtf8 = std::move(commentUtf8)] {
+		if (auto *c = TryController()) {
+			c->ForwardMessagesBatch(
+				fromPeerIdRaw,
+				msgIdsCsvUtf8,
+				toPeerIdRaw,
+				hideSender,
+				commentUtf8);
 		}
 	});
 }

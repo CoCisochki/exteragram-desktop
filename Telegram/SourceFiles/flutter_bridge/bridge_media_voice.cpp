@@ -598,9 +598,7 @@ void CoreBridgeController::StartMediaStream(
 
 	DocumentData *doc = nullptr;
 	Data::FileOrigin origin;
-	if (docIdRaw != 0) {
-		doc = LookupDocById(static_cast<DocumentId>(docIdRaw));
-	} else if (peerIdRaw != 0 && msgId > 0) {
+	if (peerIdRaw != 0 && msgId != 0) {
 		const auto fullId = FullMsgId(
 			PeerId(static_cast<uint64>(peerIdRaw)),
 			MsgId(msgId));
@@ -610,6 +608,14 @@ void CoreBridgeController::StartMediaStream(
 				doc = item->media()->document();
 			}
 		}
+	}
+	if (docIdRaw != 0) {
+		if (auto *byId = LookupDocById(static_cast<DocumentId>(docIdRaw))) {
+			doc = byId;
+		}
+	}
+	if (doc && (peerIdRaw == 0 || !origin)) {
+		origin = doc->stickerOrGifOrigin();
 	}
 
 	if (doc) {
@@ -691,7 +697,7 @@ void CoreBridgeController::StopMediaStream(const std::string &streamKey) {
 }
 
 void CoreBridgeController::RequestCustomEmoji(int64_t docIdRaw, int32_t sizePx) {
-	if (!_session || docIdRaw <= 0) {
+	if (!_session || docIdRaw == 0) {
 		return;
 	}
 	const auto docId = static_cast<DocumentId>(docIdRaw);
@@ -914,7 +920,7 @@ void CoreBridgeController::SendExistingDoc(
 		int64_t peerIdRaw,
 		int64_t docIdRaw,
 		int64_t replyToMsgId) {
-	if (!_session || peerIdRaw == 0 || docIdRaw <= 0) {
+	if (!_session || peerIdRaw == 0 || docIdRaw == 0) {
 		return;
 	}
 	auto doc = _session->data().document(static_cast<DocumentId>(docIdRaw));
@@ -1132,14 +1138,21 @@ void CoreBridgeController::PaintCustomEmoji(DocumentId docId) {
 		return;
 	}
 	auto &entry = *it->second;
+	const int dpr = std::max(1, style::DevicePixelRatio());
 	const int sz = std::clamp(entry.sizePx, 16, 128);
-	QImage img(sz, sz, QImage::Format_RGBA8888_Premultiplied);
+	const int bufPx = sz * dpr;
+	QImage img(bufPx, bufPx, QImage::Format_RGBA8888_Premultiplied);
+	img.setDevicePixelRatio(dpr);
 	img.fill(Qt::transparent);
 	{
 		QPainter p(&img);
+		p.setRenderHint(QPainter::Antialiasing);
+		p.setRenderHint(QPainter::SmoothPixmapTransform);
 		Ui::Text::CustomEmoji::Context ctx{
 			.textColor = QColor(255, 255, 255),
+			.size = QSize(sz, sz),
 			.now = crl::now(),
+			.scale = 1.0,
 			.position = QPoint(0, 0),
 			.paused = !FlutterBridge::IsHostWindowActive(),
 		};
@@ -1261,13 +1274,34 @@ void CoreBridgeController::EmitCustomEmojiSets() {
 		return;
 	}
 	const auto &stickers = _session->data().stickers();
-	const auto &order = stickers.emojiSetsOrder();
 	const auto &sets = stickers.sets();
+	std::vector<uint64> candidateIds;
+	std::unordered_set<uint64> seenIds;
+	const auto appendOrder = [&](const Data::StickersSetsOrder &order) {
+		for (const auto setId : order) {
+			if (seenIds.insert(setId).second) {
+				candidateIds.push_back(setId);
+			}
+		}
+	};
+	appendOrder(stickers.emojiSetsOrder());
+	appendOrder(stickers.featuredEmojiSetsOrder());
+	for (const auto &[setId, setPtr] : sets) {
+		if (setPtr && (setPtr->flags & Data::StickersSetFlag::Emoji)) {
+			if (seenIds.insert(setId).second) {
+				candidateIds.push_back(setId);
+			}
+		}
+	}
+	if (stickers.featuredEmojiSetsOrder().empty()) {
+		_session->api().updateCustomEmoji();
+	}
+
 	QJsonArray setsArr;
 	int emittedSets = 0;
 	bool requestedAny = false;
-	for (const auto setId : order) {
-		if (emittedSets >= 40) {
+	for (const auto setId : candidateIds) {
+		if (emittedSets >= 80) {
 			break;
 		}
 		const auto it = sets.find(setId);
@@ -1708,13 +1742,24 @@ void CoreBridgeController::FlushPendingMedia() {
 			if (!item || !item->media() || !item->media()->document()) {
 				continue;
 			}
+			auto *doc = item->media()->document();
+			if (doc->isNull()
+					|| (!doc->sticker()
+						&& !doc->hasThumbnail()
+						&& !doc->isGifv()
+						&& !doc->isVideoFile()
+						&& !doc->isVideoMessage())
+					|| ((doc->thumbnailFailed() || doc->cancelled())
+						&& !doc->loading())) {
+				continue;
+			}
 			auto it = _docViews.find(fullId);
 			if (it == _docViews.end()) {
 				continue;
 			}
 			if (EmitDocThumbnail(
 					fullId,
-					item->media()->document(),
+					doc,
 					it->second,
 					false)) {
 				anyMadeProgress = true;
@@ -1814,7 +1859,18 @@ void CoreBridgeController::FlushPendingMedia() {
 				continue;
 			}
 			auto *doc = LookupDocById(docId);
-			if (!doc || !EmitDocThumbForDoc(
+			if (!doc
+					|| doc->isNull()
+					|| (!doc->sticker()
+						&& !doc->hasThumbnail()
+						&& !doc->isGifv()
+						&& !doc->isVideoFile()
+						&& !doc->isVideoMessage())
+					|| ((doc->thumbnailFailed() || doc->cancelled())
+						&& !doc->loading())) {
+				continue;
+			}
+			if (!EmitDocThumbForDoc(
 					"docid:" + std::to_string(static_cast<uint64>(docId)),
 					Data::FileOrigin(),
 					doc,

@@ -41,7 +41,7 @@ class _AnimatedCustomEmojiState extends State<AnimatedCustomEmoji> {
   @override
   void initState() {
     super.initState();
-    if (widget.docId > 0) {
+    if (widget.docId != 0) {
       widget.store.customEmojiNotifier(widget.docId).addListener(_onFrameTick);
     }
   }
@@ -50,13 +50,13 @@ class _AnimatedCustomEmojiState extends State<AnimatedCustomEmoji> {
   void didUpdateWidget(covariant AnimatedCustomEmoji oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.docId != widget.docId || oldWidget.store != widget.store) {
-      if (oldWidget.docId > 0) {
+      if (oldWidget.docId != 0) {
         oldWidget.store
             .customEmojiNotifier(oldWidget.docId)
             .removeListener(_onFrameTick);
       }
       _capturedStatic = false;
-      if (widget.docId > 0) {
+      if (widget.docId != 0) {
         widget.store.customEmojiNotifier(widget.docId).addListener(_onFrameTick);
       }
     }
@@ -64,7 +64,7 @@ class _AnimatedCustomEmojiState extends State<AnimatedCustomEmoji> {
 
   @override
   void dispose() {
-    if (widget.docId > 0) {
+    if (widget.docId != 0) {
       widget.store.customEmojiNotifier(widget.docId).removeListener(_onFrameTick);
     }
     super.dispose();
@@ -72,7 +72,7 @@ class _AnimatedCustomEmojiState extends State<AnimatedCustomEmoji> {
 
   @override
   Widget build(BuildContext context) {
-    if (widget.docId <= 0) {
+    if (widget.docId == 0) {
       if (widget.fallbackEmoji.isEmpty) {
         return SizedBox(width: widget.size, height: widget.size);
       }
@@ -98,22 +98,6 @@ class _AnimatedCustomEmojiState extends State<AnimatedCustomEmoji> {
           width: widget.size,
           height: widget.size,
           fit: BoxFit.contain,
-          filterQuality: FilterQuality.medium,
-        ),
-      );
-    }
-    final png = widget.store.customEmojiById(widget.docId, sizePx: targetPx);
-    if (png != null) {
-      _capturedStatic = true;
-      return SizedBox(
-        width: widget.size,
-        height: widget.size,
-        child: Image.memory(
-          png,
-          width: widget.size,
-          height: widget.size,
-          fit: BoxFit.contain,
-          gaplessPlayback: true,
           filterQuality: FilterQuality.medium,
         ),
       );

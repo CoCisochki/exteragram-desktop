@@ -5,7 +5,9 @@ import '../state/chat_store.dart';
 import '../state/extera_config.dart';
 import '../theme/extera_theme.dart';
 import 'csd_window_frame.dart';
+import 'extera_m3_controls.dart';
 import 'extera_settings_modal.dart';
+import 'settings/settings_routes.dart';
 import 'solar_icon.dart';
 
 class FoldersRail extends StatelessWidget {
@@ -101,6 +103,7 @@ class FoldersRail extends StatelessWidget {
                       folder.filterId == store.activeFilterId;
                   return _FolderItemButton(
                     key: ValueKey<String>('${folder.kind}:${folder.filterId}'),
+                    store: store,
                     palette: p,
                     config: config,
                     folder: folder,
@@ -191,6 +194,7 @@ class _MenuHamburgerButtonState extends State<_MenuHamburgerButton> {
 class _FolderItemButton extends StatefulWidget {
   const _FolderItemButton({
     super.key,
+    required this.store,
     required this.palette,
     required this.config,
     required this.folder,
@@ -198,6 +202,7 @@ class _FolderItemButton extends StatefulWidget {
     required this.onTap,
   });
 
+  final ChatStore store;
   final ExteraPalette palette;
   final ExteraConfig config;
   final FolderItem folder;
@@ -211,6 +216,98 @@ class _FolderItemButton extends StatefulWidget {
 class _FolderItemButtonState extends State<_FolderItemButton> {
   bool _hovered = false;
   bool _pressed = false;
+
+  Future<void> _openContextMenu(BuildContext context, Offset globalPos) async {
+    final p = widget.palette;
+    final cfg = widget.config;
+    final ff = ExteraTypography.fontFamily(cfg.fontMode);
+    final f = widget.folder;
+    final isCustom = f.kind != 0 && f.kind != 1 && f.filterId > 0;
+    const menuWidth = 200.0;
+
+    final options = <({String value, String label, bool selected, String? icon})>[
+      (
+        value: 'edit',
+        label: isCustom ? 'Edit Folder' : 'Edit Folders',
+        selected: false,
+        icon: 'edit',
+      ),
+      const (
+        value: 'mark_read',
+        label: 'Mark All Read',
+        selected: false,
+        icon: 'check_double',
+      ),
+      if (isCustom)
+        const (
+          value: 'delete',
+          label: 'Delete Folder',
+          selected: false,
+          icon: 'delete',
+        ),
+    ];
+
+    final choice = await showExteraGlassMenu<String>(
+      context: context,
+      anchorGlobal: Offset(globalPos.dx + menuWidth, globalPos.dy),
+      palette: p,
+      surfaceStyle: cfg.glassSurfaceStyle,
+      outlineStyle: cfg.glassOutlineStyle,
+      menuStyle: cfg.messageMenuStyle,
+      fontFamily: ff,
+      width: menuWidth,
+      options: options,
+    );
+    if (!context.mounted || choice == null) {
+      return;
+    }
+    switch (choice) {
+      case 'edit':
+        await showExteraSettingsModal(
+          context,
+          widget.store,
+          initialPage: 'folders',
+        );
+        break;
+      case 'mark_read':
+        if (!widget.active) {
+          widget.store.selectFolder(f.kind, f.filterId);
+          await Future<void>.delayed(const Duration(milliseconds: 260));
+          if (!context.mounted) {
+            return;
+          }
+        }
+        final unread = widget.store.dialogs
+            .where((d) => d.unreadCount > 0)
+            .toList(growable: false);
+        for (final d in unread) {
+          widget.store.bridge.markPeerReadExplicit(d.peerId);
+        }
+        widget.store.showToast(
+          unread.isEmpty
+              ? 'No unread chats'
+              : 'Marked ${unread.length} ${unread.length == 1 ? 'chat' : 'chats'} as read',
+        );
+        break;
+      case 'delete':
+        final confirmed = await showExteraConfirmDialog(
+          context,
+          palette: p,
+          config: cfg,
+          fontFamily: ff,
+          title: 'Delete Folder',
+          message:
+              'Delete "${f.title}"? Chats inside this folder will not be deleted.',
+          confirmLabel: 'Delete',
+          destructive: true,
+        );
+        if (confirmed) {
+          widget.store.deleteFolder(f.filterId);
+          widget.store.showToast('Folder deleted');
+        }
+        break;
+    }
+  }
 
   ({int count, Color color}) _resolveBadge(ExteraPalette p) {
     final mode = widget.config.tabCounterMode;
@@ -434,6 +531,8 @@ class _FolderItemButtonState extends State<_FolderItemButton> {
         onTapUp: (_) => setState(() => _pressed = false),
         onTapCancel: () => setState(() => _pressed = false),
         onTap: widget.onTap,
+        onSecondaryTapDown: (details) =>
+            _openContextMenu(context, details.globalPosition),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
           child: AnimatedScale(

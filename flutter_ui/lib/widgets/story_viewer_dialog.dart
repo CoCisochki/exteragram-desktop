@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import '../models/chat_models.dart';
 import '../state/chat_store.dart';
 import '../theme/extera_theme.dart';
+import 'apple_emoji_atlas.dart';
 import 'extera_m3_controls.dart';
 import 'glass_surface.dart';
 import 'peer_avatar.dart';
@@ -68,7 +69,7 @@ class _StoryViewerDialogState extends State<_StoryViewerDialog>
     with SingleTickerProviderStateMixin {
   static const Duration _storyDuration = Duration(seconds: 5);
   static const List<String> _quickReactions = <String>[
-    '❤',
+    '❤️',
     '🔥',
     '👍',
     '😍',
@@ -1303,13 +1304,9 @@ class _ReactionPillButtonState extends State<_ReactionPillButton> {
                   : null,
             ),
             alignment: Alignment.center,
-            child: Text(
-              widget.emoji,
-              style: const TextStyle(
-                fontSize: 15.5,
-                height: 1.0,
-                fontFamilyFallback: ExteraTypography.fallbackChain,
-              ),
+            child: AppleEmojiGlyph(
+              emoji: widget.emoji,
+              size: 17,
             ),
           ),
         ),

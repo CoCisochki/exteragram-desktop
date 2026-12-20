@@ -18,6 +18,7 @@ import 'media_viewer_dialog.dart';
 import 'peer_avatar.dart';
 import 'qr_code_modal.dart';
 import 'solar_icon.dart';
+import 'star_gift_shop_modal.dart';
 
 Future<void> showPeerProfileModal(
   BuildContext context,
@@ -77,6 +78,7 @@ class _PeerProfileModal extends StatefulWidget {
 class _PeerProfileModalState extends State<_PeerProfileModal> {
   final ScrollController _scrollCtrl = ScrollController();
   final Set<String> _requestedMedia = <String>{};
+  final Map<int, bool> _blockedOverrides = <int, bool>{};
 
   _ProfileTab _activeTab = _ProfileTab.media;
   _CopyField? _copiedField;
@@ -336,10 +338,44 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
     });
   }
 
-  void _openQr(String title, String username, int colorIndex) {
+  String? _shareUrlFor({
+    required int peerId,
+    required String username,
+    required String peerKind,
+    required String bareId,
+  }) {
+    if (username.isNotEmpty) {
+      return 'https://t.me/$username';
+    }
+    final resolvedBare = bareId.isNotEmpty ? bareId : '$peerId';
+    if (peerKind == 'user') {
+      return 'tg://user?id=$resolvedBare';
+    }
+    if (peerKind == 'channel' && bareId.isNotEmpty) {
+      return 'https://t.me/c/$bareId';
+    }
+    return null;
+  }
+
+  void _openQr(
+    String title,
+    String username,
+    int colorIndex, {
+    required String peerKind,
+    required String bareId,
+  }) {
     final pid = _targetPeerId;
-    final url =
-        username.isNotEmpty ? 'https://t.me/$username' : 'tg://user?id=$pid';
+    final url = _shareUrlFor(
+      peerId: pid,
+      username: username,
+      peerKind: peerKind,
+      bareId: bareId,
+    );
+    if (url == null) {
+      final fallbackId = bareId.isNotEmpty ? bareId : '$pid';
+      _copyValue(fallbackId, _CopyField.peerId, 'Chat ID copied');
+      return;
+    }
     showProfileQrModal(
       context,
       widget.store,
@@ -351,13 +387,28 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
     );
   }
 
+  bool _isPeerBlocked(int peerId) {
+    final override = _blockedOverrides[peerId];
+    if (override != null) {
+      return override;
+    }
+    return widget.store.blockedPeers.any((b) => b.peerId == peerId);
+  }
+
+  void _togglePeerBlocked(int peerId) {
+    final nextBlocked = !_isPeerBlocked(peerId);
+    setState(() => _blockedOverrides[peerId] = nextBlocked);
+    widget.store.setPeerBlocked(peerId, nextBlocked);
+    widget.store.showToast(nextBlocked ? 'User blocked' : 'User unblocked');
+  }
+
   void _openEditSelf() {
     final navContext = Navigator.of(context).context;
     Navigator.of(context).pop();
     showExteraSettingsModal(
       navContext,
       widget.store,
-      initialPage: 'myAccount',
+      initialPage: 'account',
     );
   }
 
@@ -441,83 +492,184 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
     StarGiftItem gift,
     ExteraPalette p,
     ExteraConfig config,
-    String fontFamily,
-  ) async {
+    String fontFamily, {
+    required bool isSelf,
+  }) async {
     final title =
         gift.number > 0 ? '${gift.title} #${gift.number}' : gift.title;
     final sender = gift.anonymous ? 'Anonymous' : gift.fromName;
     final dateText = _formatDate(gift.date);
     final animateGift =
         widget.store.coreSettings.isAnimationEnabled(PowerSavingBits.stickersPanel);
+    final pid = _targetPeerId;
+    final canManage = isSelf && gift.savedId.isNotEmpty;
+    var confirmingConvert = false;
 
     await showDialog<void>(
       context: context,
       barrierColor: Colors.black54,
-      builder: (ctx) => ExteraDialogShell(
-        palette: p,
-        config: config,
-        title: title,
-        width: 360,
-        maxHeight: 460,
-        fontFamily: fontFamily,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(18, 10, 18, 18),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Container(
-                width: 112,
-                height: 112,
-                decoration: _giftDecoration(gift, p, radius: 22),
-                alignment: Alignment.center,
-                child: _GiftStickerPreview(
-                  store: widget.store,
-                  gift: gift,
-                  size: 82,
-                  animate: animateGift,
-                  palette: p,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => ExteraDialogShell(
+          palette: p,
+          config: config,
+          title: title,
+          width: 372,
+          maxHeight: 560,
+          fontFamily: fontFamily,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(18, 10, 18, 18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Container(
+                  width: 112,
+                  height: 112,
+                  decoration: _giftDecoration(gift, p, radius: 22),
+                  alignment: Alignment.center,
+                  child: _GiftStickerPreview(
+                    store: widget.store,
+                    gift: gift,
+                    size: 82,
+                    animate: animateGift,
+                    palette: p,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 14),
-              ExteraSectionCard(
-                palette: p,
-                margin: EdgeInsets.zero,
-                radius: config.sectionRadius,
-                children: <Widget>[
-                  ExteraSettingsRow(
+                const SizedBox(height: 14),
+                ExteraSectionCard(
+                  palette: p,
+                  margin: EdgeInsets.zero,
+                  radius: config.sectionRadius,
+                  children: <Widget>[
+                    ExteraSettingsRow(
+                      palette: p,
+                      fontFamily: fontFamily,
+                      title: 'From',
+                      trailingText: sender,
+                      minHeight: 44,
+                    ),
+                    if (dateText.isNotEmpty)
+                      ExteraSettingsRow(
+                        palette: p,
+                        fontFamily: fontFamily,
+                        title: 'Date',
+                        trailingText: dateText,
+                        minHeight: 44,
+                      ),
+                    if (gift.stars > 0)
+                      ExteraSettingsRow(
+                        palette: p,
+                        fontFamily: fontFamily,
+                        title: 'Value',
+                        trailingText: '${_formatCount(gift.stars)} Stars',
+                        minHeight: 44,
+                      ),
+                    if (gift.pinned || gift.hidden)
+                      ExteraSettingsRow(
+                        palette: p,
+                        fontFamily: fontFamily,
+                        title: 'Visibility',
+                        trailingText: gift.hidden
+                            ? 'Hidden from Profile'
+                            : 'Pinned on Profile',
+                        minHeight: 44,
+                      ),
+                    if (gift.message.trim().isNotEmpty)
+                      ExteraSettingsRow(
+                        palette: p,
+                        fontFamily: fontFamily,
+                        title: 'Message',
+                        subtitle: gift.message.trim(),
+                        minHeight: 44,
+                      ),
+                  ],
+                ),
+                if (gift.slug.isNotEmpty) ...<Widget>[
+                  const SizedBox(height: 10),
+                  ExteraTonalButton(
                     palette: p,
                     fontFamily: fontFamily,
-                    title: 'From',
-                    trailingText: sender,
-                    minHeight: 44,
+                    icon: 'external',
+                    label: 'View Collectible',
+                    onTap: () => unawaited(
+                      openExternalUrl('https://t.me/nft/${gift.slug}'),
+                    ),
                   ),
-                  if (dateText.isNotEmpty)
-                    ExteraSettingsRow(
-                      palette: p,
-                      fontFamily: fontFamily,
-                      title: 'Date',
-                      trailingText: dateText,
-                      minHeight: 44,
-                    ),
-                  if (gift.stars > 0)
-                    ExteraSettingsRow(
-                      palette: p,
-                      fontFamily: fontFamily,
-                      title: 'Value',
-                      trailingText: '${_formatCount(gift.stars)} Stars',
-                      minHeight: 44,
-                    ),
-                  if (gift.message.trim().isNotEmpty)
-                    ExteraSettingsRow(
-                      palette: p,
-                      fontFamily: fontFamily,
-                      title: 'Message',
-                      subtitle: gift.message.trim(),
-                      minHeight: 44,
-                    ),
                 ],
-              ),
-            ],
+                if (canManage) ...<Widget>[
+                  const SizedBox(height: 10),
+                  if (!gift.hidden)
+                    ExteraTonalButton(
+                      palette: p,
+                      fontFamily: fontFamily,
+                      icon: gift.pinned ? 'unpin' : 'pin',
+                      label: gift.pinned ? 'Unpin Gift' : 'Pin on Profile',
+                      onTap: () {
+                        widget.store.manageStarGift(
+                          pid,
+                          gift.savedId,
+                          gift.pinned ? 'unpin' : 'pin',
+                        );
+                        widget.store.showToast(
+                          gift.pinned ? 'Gift unpinned' : 'Gift pinned',
+                        );
+                        Navigator.of(ctx).pop();
+                      },
+                    ),
+                  if (!gift.hidden) const SizedBox(height: 8),
+                  ExteraTonalButton(
+                    palette: p,
+                    fontFamily: fontFamily,
+                    icon: (gift.hidden || gift.canSave || !gift.saved)
+                        ? 'eye'
+                        : 'eye_off',
+                    label: (gift.hidden || gift.canSave || !gift.saved)
+                        ? 'Display on Profile'
+                        : 'Hide from Profile',
+                    onTap: () {
+                      final showOnProfile =
+                          gift.hidden || gift.canSave || !gift.saved;
+                      widget.store.manageStarGift(
+                        pid,
+                        gift.savedId,
+                        showOnProfile ? 'save' : 'unsave',
+                      );
+                      widget.store.showToast(
+                        showOnProfile
+                            ? 'Gift displayed on profile'
+                            : 'Gift hidden from profile',
+                      );
+                      Navigator.of(ctx).pop();
+                    },
+                  ),
+                  if (gift.canConvert && !gift.isUnique) ...<Widget>[
+                    const SizedBox(height: 8),
+                    ExteraDangerButton(
+                      palette: p,
+                      fontFamily: fontFamily,
+                      icon: 'star',
+                      label: confirmingConvert
+                          ? 'Confirm Convert to Stars'
+                          : (gift.stars > 0
+                              ? 'Convert to ${_formatCount(gift.stars)} Stars'
+                              : 'Convert to Stars'),
+                      onTap: () {
+                        if (!confirmingConvert) {
+                          setDialogState(() => confirmingConvert = true);
+                          return;
+                        }
+                        widget.store.manageStarGift(
+                          pid,
+                          gift.savedId,
+                          'convert',
+                        );
+                        widget.store.showToast('Converting gift to Stars...');
+                        Navigator.of(ctx).pop();
+                      },
+                    ),
+                  ],
+                ],
+              ],
+            ),
           ),
         ),
       ),
@@ -574,7 +726,14 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
 
         final gifts = store.starGiftsFor(pid);
         final commonGroups = store.commonGroupsFor(pid);
-        final showQrButton = data.username.isNotEmpty || data.isSelf;
+        final bareId = info?.bareId ?? '';
+        final showQrButton = _shareUrlFor(
+              peerId: pid,
+              username: data.username,
+              peerKind: data.peerKind,
+              bareId: bareId,
+            ) !=
+            null;
         final showGiftsTab = gifts.isNotEmpty ||
             (info?.giftsCount ?? 0) > 0 ||
             data.peerKind == 'user' ||
@@ -582,6 +741,8 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
         final showGroupsTab = (!data.isSelf && data.peerKind == 'user') ||
             commonGroups.isNotEmpty ||
             (info?.commonChatsCount ?? 0) > 0;
+        final canBlockPeer = data.peerKind == 'user' && !data.isSelf;
+        final isBlocked = canBlockPeer && _isPeerBlocked(pid);
 
         if (_activeTab == _ProfileTab.groups && !showGroupsTab) {
           _activeTab = _ProfileTab.media;
@@ -649,8 +810,13 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
                       palette: p,
                       icon: 'qr',
                       iconColor: p.accent,
-                      onTap: () =>
-                          _openQr(data.title, data.username, data.colorIndex),
+                      onTap: () => _openQr(
+                        data.title,
+                        data.username,
+                        data.colorIndex,
+                        peerKind: data.peerKind,
+                        bareId: bareId,
+                      ),
                     ),
             ),
           );
@@ -773,21 +939,29 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
               },
             ),
           ],
+          if (data.peerKind == 'user' || data.peerKind == 'channel')
+            (
+              icon: 'gift',
+              label: 'Gift',
+              active: false,
+              onTap: () => showSendStarGiftModal(
+                context,
+                store,
+                peerId: pid,
+                peerTitle: data.title,
+              ),
+            ),
           (
             icon: 'share',
             label: 'Share',
             active: false,
-            onTap: () {
-              if (data.username.isNotEmpty || data.isSelf) {
-                _openQr(data.title, data.username, data.colorIndex);
-              } else {
-                _copyValue(
-                  'tg://user?id=$pid',
-                  _CopyField.peerId,
-                  'Profile link copied',
-                );
-              }
-            },
+            onTap: () => _openQr(
+              data.title,
+              data.username,
+              data.colorIndex,
+              peerKind: data.peerKind,
+              bareId: bareId,
+            ),
           ),
         ];
 
@@ -1012,9 +1186,29 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
                             fontFamily,
                             gifts,
                             commonGroups,
+                            isSelf: data.isSelf,
                           ),
                         ],
                       ),
+                      if (canBlockPeer)
+                        ExteraSectionCard(
+                          palette: p,
+                          margin: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 6,
+                          ),
+                          radius: cardRadius,
+                          showDividers: false,
+                          children: <Widget>[
+                            ExteraDestructiveRow(
+                              palette: p,
+                              fontFamily: fontFamily,
+                              icon: 'block',
+                              title: isBlocked ? 'Unblock User' : 'Block User',
+                              onTap: () => _togglePeerBlocked(pid),
+                            ),
+                          ],
+                        ),
                     ],
                   ),
                   Positioned(
@@ -1088,6 +1282,8 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
                                       data.title,
                                       data.username,
                                       data.colorIndex,
+                                      peerKind: data.peerKind,
+                                      bareId: bareId,
                                     ),
                                   ),
                                   const SizedBox(width: 4),
@@ -1133,8 +1329,9 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
     ExteraConfig config,
     String fontFamily,
     List<StarGiftItem> gifts,
-    List<CommonGroupItem> commonGroups,
-  ) {
+    List<CommonGroupItem> commonGroups, {
+    required bool isSelf,
+  }) {
     switch (_activeTab) {
       case _ProfileTab.media:
         final items = store.sharedMediaFor(peerId, 'photos');
@@ -1271,10 +1468,12 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
           ),
         );
       case _ProfileTab.gifts:
-        final visibleGifts = gifts
-            .where((g) => !g.hidden && !g.refunded && !g.converted)
-            .toList(growable: false);
-        final list = visibleGifts.isNotEmpty ? visibleGifts : gifts;
+        final visibleGifts = isSelf
+            ? gifts.where((g) => !g.refunded).toList(growable: false)
+            : gifts
+                .where((g) => !g.hidden && !g.refunded)
+                .toList(growable: false);
+        final list = visibleGifts.isNotEmpty || isSelf ? visibleGifts : gifts;
         if (list.isEmpty) {
           return _EmptyTabState(
             icon: 'gift',
@@ -1305,7 +1504,13 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
               gift: gift,
               animate: animateGifts,
               fontFamily: fontFamily,
-              onTap: () => _openGiftDetail(gift, p, config, fontFamily),
+              onTap: () => _openGiftDetail(
+                gift,
+                p,
+                config,
+                fontFamily,
+                isSelf: isSelf,
+              ),
             );
           },
         );
@@ -1394,7 +1599,7 @@ class _GiftStickerPreview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (gift.docId <= 0) {
+    if (gift.docId == 0) {
       return SolarIcon(
         'gift',
         size: size * 0.48,

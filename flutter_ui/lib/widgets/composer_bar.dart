@@ -11,6 +11,7 @@ import '../state/chat_store.dart';
 import '../state/extera_config.dart';
 import '../theme/extera_theme.dart';
 import 'animated_custom_emoji.dart';
+import 'apple_emoji_atlas.dart';
 import 'extera_m3_controls.dart';
 import 'glass_surface.dart';
 import 'mini_app_launcher.dart';
@@ -1528,6 +1529,194 @@ class _ComposerTextFieldState extends State<_ComposerTextField> {
     }
   }
 
+  Widget _buildContextMenu(
+    BuildContext menuContext,
+    EditableTextState editableTextState,
+  ) {
+    final p = widget.palette;
+    final config = widget.config;
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final anchor = editableTextState.contextMenuAnchors.primaryAnchor;
+    final hasSelection = !widget.controller.selection.isCollapsed;
+    final hasText = widget.controller.text.isNotEmpty;
+    final canFormat = widget.onFormatWrap != null;
+
+    void closeMenu() => editableTextState.hideToolbar();
+
+    final items = <_ComposerContextMenuItem>[
+      if (hasSelection)
+        _ComposerContextMenuItem(
+          icon: 'edit',
+          label: 'Cut',
+          shortcut: 'Ctrl+X',
+          onTap: () {
+            editableTextState.cutSelection(SelectionChangedCause.toolbar);
+          },
+        ),
+      if (hasSelection)
+        _ComposerContextMenuItem(
+          icon: 'copy',
+          label: 'Copy',
+          shortcut: 'Ctrl+C',
+          onTap: () {
+            editableTextState.copySelection(SelectionChangedCause.toolbar);
+          },
+        ),
+      _ComposerContextMenuItem(
+        icon: 'attach',
+        label: 'Paste',
+        shortcut: 'Ctrl+V',
+        onTap: () {
+          editableTextState.pasteText(SelectionChangedCause.toolbar);
+        },
+      ),
+      if (hasText)
+        _ComposerContextMenuItem(
+          icon: 'check_circle',
+          label: 'Select All',
+          shortcut: 'Ctrl+A',
+          onTap: () {
+            editableTextState.selectAll(SelectionChangedCause.toolbar);
+          },
+        ),
+    ];
+
+    final formatItems = <_ComposerContextMenuItem>[
+      if (canFormat) ...<_ComposerContextMenuItem>[
+        _ComposerContextMenuItem(
+          glyph: 'B',
+          glyphWeight: FontWeight.w800,
+          label: 'Bold',
+          shortcut: 'Ctrl+B',
+          onTap: () {
+            closeMenu();
+            widget.onFormatWrap!('**', '**');
+          },
+        ),
+        _ComposerContextMenuItem(
+          glyph: 'I',
+          glyphWeight: FontWeight.w600,
+          glyphItalic: true,
+          label: 'Italic',
+          shortcut: 'Ctrl+I',
+          onTap: () {
+            closeMenu();
+            widget.onFormatWrap!('__', '__');
+          },
+        ),
+        _ComposerContextMenuItem(
+          glyph: 'S',
+          glyphWeight: FontWeight.w600,
+          glyphStrike: true,
+          label: 'Strikethrough',
+          shortcut: 'Ctrl+Shift+X',
+          onTap: () {
+            closeMenu();
+            widget.onFormatWrap!('~~', '~~');
+          },
+        ),
+        _ComposerContextMenuItem(
+          icon: 'code',
+          label: 'Monospace',
+          shortcut: 'Ctrl+Shift+M',
+          onTap: () {
+            closeMenu();
+            widget.onFormatWrap!('`', '`');
+          },
+        ),
+        _ComposerContextMenuItem(
+          icon: 'eye_off',
+          label: 'Spoiler',
+          shortcut: 'Ctrl+Shift+P',
+          onTap: () {
+            closeMenu();
+            widget.onFormatWrap!('||', '||');
+          },
+        ),
+        if (widget.onFormatQuote != null)
+          _ComposerContextMenuItem(
+            icon: 'mini_quote',
+            label: 'Quote',
+            onTap: () {
+              closeMenu();
+              widget.onFormatQuote!();
+            },
+          ),
+        if (widget.onFormatLink != null)
+          _ComposerContextMenuItem(
+            icon: 'link',
+            label: 'Create Link',
+            shortcut: 'Ctrl+K',
+            onTap: () {
+              closeMenu();
+              widget.onFormatLink!();
+            },
+          ),
+      ],
+    ];
+
+    final effectiveSurface = config.glassSurfaceStyle == GlassSurfaceStyle.solid
+        ? GlassSurfaceStyle.frosted
+        : config.glassSurfaceStyle;
+
+    return TextSelectionToolbar(
+      anchorAbove: anchor,
+      anchorBelow: anchor,
+      toolbarBuilder: (ctx, child) {
+        return GlassSurface(
+          palette: p,
+          baseColor: p.elevatedBg,
+          surfaceStyle: effectiveSurface,
+          outlineStyle: config.glassOutlineStyle == GlassOutlineStyle.hidden
+              ? GlassOutlineStyle.glare
+              : config.glassOutlineStyle,
+          borderRadius: BorderRadius.circular(18),
+          width: 236,
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          shadows: <BoxShadow>[
+            BoxShadow(
+              color: p.isDark
+                  ? const Color(0x46000000)
+                  : const Color(0x26000000),
+              blurRadius: 22,
+              offset: const Offset(0, 8),
+            ),
+          ],
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 380),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  for (final item in items)
+                    _ComposerMenuRow(
+                      palette: p,
+                      fontFamily: fontFamily,
+                      item: item,
+                    ),
+                  if (items.isNotEmpty && formatItems.isNotEmpty)
+                    Container(
+                      height: 0.75,
+                      margin: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+                      color: p.divider.withValues(alpha: p.isDark ? 0.42 : 0.72),
+                    ),
+                  for (final item in formatItems)
+                    _ComposerMenuRow(
+                      palette: p,
+                      fontFamily: fontFamily,
+                      item: item,
+                    ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+      children: const <Widget>[SizedBox.shrink()],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
@@ -1622,6 +1811,7 @@ class _ComposerTextFieldState extends State<_ComposerTextField> {
           controller: widget.controller,
           focusNode: widget.focusNode,
           onChanged: (_) => widget.onTyping?.call(),
+          contextMenuBuilder: _buildContextMenu,
           minLines: 1,
           maxLines: 5,
           style: TextStyle(
@@ -3193,7 +3383,6 @@ class _EmojiSuggestionStrip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = palette;
-    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
       child: GlassSurface(
@@ -3220,13 +3409,9 @@ class _EmojiSuggestionStrip extends StatelessWidget {
                         horizontal: 7,
                         vertical: 4,
                       ),
-                      child: Text(
-                        entry.value,
-                        style: TextStyle(
-                          fontSize: 18,
-                          fontFamily: fontFamily,
-                          fontFamilyFallback: ExteraTypography.fallbackChain,
-                        ),
+                      child: AppleEmojiGlyph(
+                        emoji: entry.value,
+                        size: 20,
                       ),
                     ),
                   ),
@@ -3560,6 +3745,126 @@ class _AutocompleteRowState extends State<_AutocompleteRow> {
                       fontFamily: widget.fontFamily,
                       fontFamilyFallback: ExteraTypography.fallbackChain,
                     ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ComposerContextMenuItem {
+  const _ComposerContextMenuItem({
+    this.icon,
+    this.glyph,
+    this.glyphWeight = FontWeight.w600,
+    this.glyphItalic = false,
+    this.glyphStrike = false,
+    required this.label,
+    this.shortcut = '',
+    required this.onTap,
+  });
+
+  final String? icon;
+  final String? glyph;
+  final FontWeight glyphWeight;
+  final bool glyphItalic;
+  final bool glyphStrike;
+  final String label;
+  final String shortcut;
+  final VoidCallback onTap;
+}
+
+class _ComposerMenuRow extends StatefulWidget {
+  const _ComposerMenuRow({
+    required this.palette,
+    required this.fontFamily,
+    required this.item,
+  });
+
+  final ExteraPalette palette;
+  final String fontFamily;
+  final _ComposerContextMenuItem item;
+
+  @override
+  State<_ComposerMenuRow> createState() => _ComposerMenuRowState();
+}
+
+class _ComposerMenuRowState extends State<_ComposerMenuRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final item = widget.item;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: item.onTap,
+        child: Container(
+          height: 34,
+          margin: const EdgeInsets.symmetric(horizontal: 5),
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(
+            color: _hovered ? p.hoverRow : Colors.transparent,
+            borderRadius: BorderRadius.circular(100),
+          ),
+          child: Row(
+            children: <Widget>[
+              SizedBox(
+                width: 18,
+                height: 18,
+                child: Center(
+                  child: item.icon != null
+                      ? SolarIcon(item.icon!, size: 17, color: p.textPrimary)
+                      : Text(
+                          item.glyph ?? '',
+                          style: TextStyle(
+                            color: p.textPrimary,
+                            fontSize: 13.5,
+                            fontWeight: item.glyphWeight,
+                            fontStyle: item.glyphItalic
+                                ? FontStyle.italic
+                                : FontStyle.normal,
+                            decoration: item.glyphStrike
+                                ? TextDecoration.lineThrough
+                                : TextDecoration.none,
+                            fontFamily: widget.fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  item.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: p.textPrimary,
+                    fontSize: 13.0,
+                    fontWeight: FontWeight.w500,
+                    fontFamily: widget.fontFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+              ),
+              if (item.shortcut.isNotEmpty) ...<Widget>[
+                const SizedBox(width: 6),
+                Text(
+                  item.shortcut,
+                  style: TextStyle(
+                    color: p.textMuted,
+                    fontSize: 11.0,
+                    fontFamily: widget.fontFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
                   ),
                 ),
               ],

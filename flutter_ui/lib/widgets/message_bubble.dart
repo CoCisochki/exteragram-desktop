@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../data/apple_emoji_catalog.dart';
+import '../kit/extera_kit.dart';
 import '../models/chat_models.dart';
 import '../state/chat_store.dart';
 import '../state/extera_config.dart';
@@ -22,6 +23,7 @@ import 'bubbles/bubble_rich_cards.dart';
 import 'bubbles/inline_meta_layout.dart';
 import 'bubbles/poll_bubble.dart';
 import 'edit_history_modal.dart';
+import 'extera_settings_modal.dart';
 import 'forward_picker_dialog.dart';
 import 'glass_surface.dart';
 import 'message_context_menu.dart';
@@ -186,33 +188,10 @@ class _MessageBubbleState extends State<MessageBubble> {
     return first.toUpperCase();
   }
 
-  void _handleDoubleTap(ExteraConfig config) {
-    if (widget.selectionMode) {
-      widget.onToggleSelect?.call();
-      return;
-    }
-    final msg = widget.message;
-    switch (config.doubleTapAction) {
-      case DoubleTapAction.reply:
-        widget.onReply();
-        break;
-      case DoubleTapAction.copy:
-        if (msg.text.isNotEmpty) {
-          Clipboard.setData(ClipboardData(text: msg.text));
-        }
-        break;
-      case DoubleTapAction.delete:
-        widget.store.deleteMessage(msg, revoke: false);
-        break;
-      case DoubleTapAction.reactions:
-        widget.store.toggleReaction(msg, '👍');
-        break;
-    }
-  }
-
   void _openContextMenuAt(Offset globalPosition, ExteraConfig config) {
     final msg = widget.message;
-    if (msg.isService || !(ModalRoute.of(context)?.isCurrent ?? true)) {
+    if ((msg.isService && msg.mediaType != 'gift') ||
+        !(ModalRoute.of(context)?.isCurrent ?? true)) {
       return;
     }
     Rect? bubbleRect;
@@ -222,19 +201,34 @@ class _MessageBubbleState extends State<MessageBubble> {
       bubbleRect = origin & renderObj.size;
     }
 
+    final previewWidget = (msg.mediaType == 'gift' && msg.gift != null)
+        ? BubbleGiftCard(
+            message: msg,
+            gift: msg.gift!,
+            palette: widget.palette,
+            config: config,
+            store: widget.store,
+            forPreview: true,
+          )
+        : _buildBubbleCore(config, forPreview: true);
+
+    final isPinned = widget.store
+        .pinnedMessagesFor(msg.peerId)
+        .any((m) => m.msgId == msg.msgId);
+
     showMessageContextMenu(
       context: context,
       globalPosition: globalPosition,
       bubbleRect: bubbleRect,
-      bubblePreview: _buildBubbleCore(config, forPreview: true),
+      bubblePreview: previewWidget,
       message: msg,
       store: widget.store,
       onReply: widget.onReply,
-      onEdit: msg.isOut && !msg.isService
+      onEdit: msg.isOut && (!msg.isService || msg.mediaType == 'gift')
           ? () => widget.store.setEditingMessage(msg)
           : null,
       onForward: () => showForwardPickerDialog(context, widget.store, msg),
-      onPin: () => widget.store.pinMessage(msg),
+      onPin: () => widget.store.pinMessage(msg, unpin: isPinned),
       onReact: (emoji) => widget.store.toggleReaction(msg, emoji),
       onTranslate: msg.text.isNotEmpty
           ? () => widget.store.translateMessage(msg)
@@ -636,13 +630,28 @@ class _MessageBubbleState extends State<MessageBubble> {
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 6),
           child: Center(
-            child: BubbleGiftCard(
-              message: msg,
-              gift: msg.gift!,
-              palette: p,
-              config: config,
-              store: widget.store,
-              forPreview: false,
+            child: KeyedSubtree(
+              key: _bubbleKey,
+              child: Listener(
+                behavior: HitTestBehavior.translucent,
+                onPointerDown: (event) {
+                  if (event.kind == PointerDeviceKind.mouse &&
+                      (event.buttons & kSecondaryMouseButton) != 0) {
+                    _openContextMenuAt(event.position, config);
+                  }
+                },
+                child: GestureDetector(
+                  onTap: widget.selectionMode ? widget.onToggleSelect : null,
+                  child: BubbleGiftCard(
+                    message: msg,
+                    gift: msg.gift!,
+                    palette: p,
+                    config: config,
+                    store: widget.store,
+                    forPreview: false,
+                  ),
+                ),
+              ),
             ),
           ),
         ),
@@ -666,7 +675,6 @@ class _MessageBubbleState extends State<MessageBubble> {
         },
         child: GestureDetector(
           onTap: widget.selectionMode ? widget.onToggleSelect : null,
-          onDoubleTap: () => _handleDoubleTap(config),
           child: _buildBubbleCore(config, forPreview: false),
         ),
       ),
@@ -1463,19 +1471,29 @@ class _MessageBubbleState extends State<MessageBubble> {
           ),
           style: textStyle,
         );
+        final Widget textNode;
         if (inlineMeta == null) {
-          return richText;
+          textNode = richText;
+        } else {
+          final slice = msg.text.substring(
+            segment.start.clamp(0, msg.text.length),
+            segment.end.clamp(0, msg.text.length),
+          );
+          textNode = BubbleTextWithMeta(
+            text: richText,
+            meta: inlineMeta,
+            maxTextWidth: maxInnerWidth,
+            lastLineIntrinsicWidth:
+                _measureLastLineIntrinsicWidth(slice, textStyle),
+          );
         }
-        final slice = msg.text.substring(
-          segment.start.clamp(0, msg.text.length),
-          segment.end.clamp(0, msg.text.length),
-        );
-        return BubbleTextWithMeta(
-          text: richText,
-          meta: inlineMeta,
-          maxTextWidth: maxInnerWidth,
-          lastLineIntrinsicWidth:
-              _measureLastLineIntrinsicWidth(slice, textStyle),
+        if (forPreview) {
+          return textNode;
+        }
+        return SelectionArea(
+          contextMenuBuilder: (context, selectableRegionState) =>
+              const SizedBox.shrink(),
+          child: textNode,
         );
       case _BlockquoteSegment():
         return BubbleBlockquoteCard(
@@ -1879,17 +1897,29 @@ class _MessageBubbleState extends State<MessageBubble> {
                   ),
                   if (msg.mediaLabel.isNotEmpty) ...<Widget>[
                     const SizedBox(height: 6),
-                    Text(
-                      msg.mediaLabel,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: p.textSecondary,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w500,
-                        fontFamily: fontFamily,
-                        fontFamilyFallback: ExteraTypography.fallbackChain,
-                      ),
+                    Builder(
+                      builder: (_) {
+                        final emojiHint = msg.mediaLabel.startsWith('Sticker ')
+                            ? msg.mediaLabel.substring(8).trim()
+                            : (msg.mediaLabel == 'Sticker'
+                                ? ''
+                                : msg.mediaLabel.trim());
+                        if (emojiHint.isNotEmpty) {
+                          return AppleEmojiGlyph(emoji: emojiHint, size: 32);
+                        }
+                        return Text(
+                          msg.mediaLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: p.textSecondary,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                            fontFamily: fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        );
+                      },
                     ),
                   ],
                 ],
@@ -1948,6 +1978,17 @@ class _MessageBubbleState extends State<MessageBubble> {
       );
     }
 
+    final interactiveStickerTile = (!forPreview && !widget.selectionMode)
+        ? MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => _showStickerInfoDialog(context, widget.store, msg),
+              child: stickerTile,
+            ),
+          )
+        : stickerTile;
+
     final Widget content;
     if (config.stickerTimeMode == StickerTimeMode.side) {
       final sidePill = Padding(
@@ -1961,11 +2002,11 @@ class _MessageBubbleState extends State<MessageBubble> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.end,
         children: isOut
-            ? <Widget>[sidePill, stickerTile]
-            : <Widget>[stickerTile, sidePill],
+            ? <Widget>[sidePill, interactiveStickerTile]
+            : <Widget>[interactiveStickerTile, sidePill],
       );
     } else {
-      content = stickerTile;
+      content = interactiveStickerTile;
     }
 
     return SelectionContainer.disabled(
@@ -2291,6 +2332,10 @@ class _MessageBubbleState extends State<MessageBubble> {
               fontFamily = ExteraTypography.monoFamily;
               fontSize = (config.messageFontSize - 0.8).clamp(11.0, 18.0);
               bgColor = baseColor.withValues(alpha: 0.12);
+              interactiveKind = 'code';
+              final eStart = e.offset.clamp(0, text.length);
+              final eEnd = (e.offset + e.length).clamp(eStart, text.length);
+              interactiveToken = text.substring(eStart, eEnd);
               break;
             case 'pre':
               fontFamily = ExteraTypography.monoFamily;
@@ -2311,17 +2356,15 @@ class _MessageBubbleState extends State<MessageBubble> {
             case 'mention':
             case 'hashtag':
             case 'bot_command':
+            case 'cashtag':
+            case 'email':
+            case 'phone':
               color = isOut ? const Color(0xFFBFE6FF) : p.accent;
               linkEntityIndex = ei;
               interactiveKind = e.type;
               final eStart = e.offset.clamp(0, text.length);
               final eEnd = (e.offset + e.length).clamp(eStart, text.length);
               interactiveToken = text.substring(eStart, eEnd).trim();
-              break;
-            case 'cashtag':
-            case 'email':
-            case 'phone':
-              color = isOut ? const Color(0xFFBFE6FF) : p.accent;
               break;
             case 'spoiler':
               spoilerId = ei;
@@ -2363,7 +2406,7 @@ class _MessageBubbleState extends State<MessageBubble> {
               });
             };
           _textRecognizers.add(recognizer);
-        } else if (linkEntityIndex != null && interactiveKind.isNotEmpty) {
+        } else if (interactiveKind.isNotEmpty) {
           final kind = interactiveKind;
           final token = interactiveToken;
           recognizer = TapGestureRecognizer()
@@ -2373,10 +2416,18 @@ class _MessageBubbleState extends State<MessageBubble> {
               }
               if (kind == 'mention') {
                 widget.store.resolveUsername(token);
-              } else if (kind == 'hashtag') {
+              } else if (kind == 'hashtag' || kind == 'cashtag') {
                 widget.store.openSearchWithQuery(token);
               } else if (kind == 'bot_command') {
                 widget.store.sendText(token);
+              } else if (kind == 'email') {
+                unawaited(openExternalUrl('mailto:$token'));
+              } else if (kind == 'phone') {
+                Clipboard.setData(ClipboardData(text: token));
+                widget.store.showToast('Phone number copied');
+              } else if (kind == 'code') {
+                Clipboard.setData(ClipboardData(text: token));
+                widget.store.showToast('Copied code to clipboard');
               }
             };
           _textRecognizers.add(recognizer);
@@ -2401,7 +2452,7 @@ class _MessageBubbleState extends State<MessageBubble> {
       final activeLinkIdx =
           (!forPreview && !hiddenSpoiler) ? linkEntityIndex : null;
 
-      if (customEmojiDocId != null && customEmojiDocId > 0 && !hiddenSpoiler) {
+      if (customEmojiDocId != null && customEmojiDocId != 0 && !hiddenSpoiler) {
         final ceSize = (config.messageFontSize * 1.32).clamp(16.0, 28.0);
         spans.add(
           WidgetSpan(
@@ -2780,4 +2831,157 @@ class _MessageBubbleState extends State<MessageBubble> {
       ),
     );
   }
+}
+
+Future<void> _showStickerInfoDialog(
+  BuildContext context,
+  ChatStore store,
+  ChatMessage msg,
+) {
+  final p = store.palette;
+  final cfg = store.config;
+  final ff = ExteraTypography.fontFamily(cfg.fontMode);
+  final emojiHint = msg.mediaLabel.startsWith('Sticker ')
+      ? msg.mediaLabel.substring(8).trim()
+      : (msg.mediaLabel == 'Sticker' ? '' : msg.mediaLabel.trim());
+  final kindLabel = switch (msg.mediaType) {
+    'sticker_tgs' => 'Animated Sticker (TGS)',
+    'sticker_webm' => 'Video Sticker (WEBM)',
+    _ => 'Static Sticker (WebP)',
+  };
+  final isAnimated =
+      msg.mediaType == 'sticker_tgs' || msg.mediaType == 'sticker_webm';
+
+  return showDialog<void>(
+    context: context,
+    barrierColor: Colors.black54,
+    builder: (dialogCtx) {
+      return ExteraDialogShell(
+        palette: p,
+        config: cfg,
+        fontFamily: ff,
+        title: 'Sticker',
+        width: 340,
+        maxHeight: 460,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Center(
+                child: SizedBox(
+                  width: 148,
+                  height: 148,
+                  child: ValueListenableBuilder<int>(
+                    valueListenable:
+                        store.docThumbNotifier(msg.peerId, msg.msgId),
+                    builder: (context, _, __) {
+                      final bytes = store.docThumbFor(msg.peerId, msg.msgId);
+                      if (isAnimated) {
+                        return AnimatedMediaFrame(
+                          store: store,
+                          streamKey: 'st_dlg:${msg.peerId}:${msg.msgId}',
+                          peerId: msg.peerId,
+                          msgId: msg.msgId,
+                          targetSize: 148,
+                          loop: true,
+                          enabled: true,
+                          fallbackBytes: bytes,
+                          width: 148,
+                          height: 148,
+                          fit: BoxFit.contain,
+                        );
+                      }
+                      if (bytes != null) {
+                        return Image.memory(
+                          bytes,
+                          width: 148,
+                          height: 148,
+                          fit: BoxFit.contain,
+                        );
+                      }
+                      return Center(
+                        child: SolarIcon(
+                          'sticker',
+                          size: 48,
+                          color: p.iconSecondary,
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              ExteraSectionCard(
+                palette: p,
+                radius: cfg.sectionRadius,
+                dividerIndent: 16.0,
+                children: <Widget>[
+                  ExteraSettingsRow(
+                    palette: p,
+                    fontFamily: ff,
+                    title: 'Format',
+                    trailing: Text(
+                      kindLabel,
+                      style: TextStyle(
+                        color: p.textSecondary,
+                        fontSize: 12.5,
+                        fontFamily: ff,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                  ),
+                  if (emojiHint.isNotEmpty)
+                    ExteraSettingsRow(
+                      palette: p,
+                      fontFamily: ff,
+                      title: 'Emoji',
+                      trailing: AppleEmojiGlyph(emoji: emojiHint, size: 22),
+                      onTap: () {
+                        Clipboard.setData(ClipboardData(text: emojiHint));
+                        store.showToast('Emoji copied');
+                      },
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: ExteraTonalButton(
+                      palette: p,
+                      fontFamily: ff,
+                      label: 'Save',
+                      onTap: () {
+                        store.saveMediaToDownloads(msg);
+                        store.showToast('Saving sticker to Downloads…');
+                        Navigator.of(dialogCtx).pop();
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: ExteraPrimaryButton(
+                      palette: p,
+                      fontFamily: ff,
+                      label: 'Sticker Packs',
+                      onTap: () {
+                        Navigator.of(dialogCtx).pop();
+                        showExteraSettingsModal(
+                          context,
+                          store,
+                          initialPage: 'stickers',
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
 }
