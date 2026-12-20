@@ -325,7 +325,10 @@ class _PrivacyPageState extends State<PrivacyPage> {
     final cloudPwd = widget.store.cloudPassword;
     final hasTwoStep = cloudPwd.hasPassword;
     final hasPasscode = widget.store.passcodeState.hasPasscode;
-    final loginEmailPattern = cloudPwd.loginEmailPattern.trim();
+    final rawLoginEmail = cloudPwd.loginEmailPattern.trim();
+    final hasLoginEmail = rawLoginEmail.isNotEmpty &&
+        !rawLoginEmail.contains(' ') &&
+        rawLoginEmail.contains('@');
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(0, 66, 0, 24),
@@ -378,9 +381,9 @@ class _PrivacyPageState extends State<PrivacyPage> {
               fontFamily: widget.fontFamily,
               leading: _securityIcon('settings_account', p),
               title: 'Login Email',
-              trailing: loginEmailPattern.isNotEmpty
+              trailing: hasLoginEmail
                   ? Text(
-                      loginEmailPattern,
+                      rawLoginEmail,
                       style: TextStyle(
                         color: p.accent,
                         fontSize: 14.0,

@@ -11,6 +11,7 @@ import '../../state/chat_store.dart';
 import '../../state/extera_config.dart';
 import '../../theme/extera_theme.dart';
 import '../../utils/url_launcher.dart';
+import '../apple_emoji_atlas.dart';
 import '../extera_m3_controls.dart';
 import '../invoice_checkout_modal.dart';
 import '../paid_reaction_sheet.dart';
@@ -187,21 +188,25 @@ class _BubbleReplyQuoteState extends State<BubbleReplyQuote> {
                               Row(
                                 children: <Widget>[
                                   Expanded(
-                                    child: Text(
-                                      msg.replyToAuthor.isNotEmpty
-                                          ? msg.replyToAuthor
-                                          : 'Reply',
+                                    child: Text.rich(
+                                      TextSpan(
+                                        children: buildAppleEmojiSpans(
+                                          msg.replyToAuthor.isNotEmpty
+                                              ? msg.replyToAuthor
+                                              : 'Reply',
+                                          style: TextStyle(
+                                            color: authorColor,
+                                            fontSize: 12.2,
+                                            fontWeight: FontWeight.w700,
+                                            height: 1.2,
+                                            fontFamily: fontFamily,
+                                            fontFamilyFallback:
+                                                ExteraTypography.fallbackChain,
+                                          ),
+                                        ),
+                                      ),
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        color: authorColor,
-                                        fontSize: 12.2,
-                                        fontWeight: FontWeight.w700,
-                                        height: 1.2,
-                                        fontFamily: fontFamily,
-                                        fontFamilyFallback:
-                                            ExteraTypography.fallbackChain,
-                                      ),
                                     ),
                                   ),
                                   if (quoteText.isNotEmpty)
@@ -214,22 +219,26 @@ class _BubbleReplyQuoteState extends State<BubbleReplyQuote> {
                               ),
                               if (previewText.isNotEmpty) ...<Widget>[
                                 const SizedBox(height: 1),
-                                Text(
-                                  previewText,
+                                Text.rich(
+                                  TextSpan(
+                                    children: buildAppleEmojiSpans(
+                                      previewText,
+                                      style: TextStyle(
+                                        color: widget.textColor
+                                            .withValues(alpha: 0.85),
+                                        fontSize: 12.2,
+                                        fontStyle: quoteText.isNotEmpty
+                                            ? FontStyle.italic
+                                            : FontStyle.normal,
+                                        height: 1.2,
+                                        fontFamily: fontFamily,
+                                        fontFamilyFallback:
+                                            ExteraTypography.fallbackChain,
+                                      ),
+                                    ),
+                                  ),
                                   maxLines: quoteText.isNotEmpty ? 2 : 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color:
-                                        widget.textColor.withValues(alpha: 0.85),
-                                    fontSize: 12.2,
-                                    fontStyle: quoteText.isNotEmpty
-                                        ? FontStyle.italic
-                                        : FontStyle.normal,
-                                    height: 1.2,
-                                    fontFamily: fontFamily,
-                                    fontFamilyFallback:
-                                        ExteraTypography.fallbackChain,
-                                  ),
                                 ),
                               ],
                             ],

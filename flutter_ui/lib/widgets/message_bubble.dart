@@ -401,7 +401,15 @@ class _MessageBubbleState extends State<MessageBubble> {
       width += 17.5;
     }
     if (msg.isDeletedLocally) {
-      width += 56.0;
+      final delPainter = TextPainter(
+        text: TextSpan(
+          text: 'deleted',
+          style: metaStyle.copyWith(fontSize: 10.8),
+        ),
+        textDirection: TextDirection.ltr,
+        maxLines: 1,
+      )..layout();
+      width += delPainter.width + 18.5;
     }
     if (hasHistory) {
       width += 30.0;
@@ -1164,13 +1172,21 @@ class _MessageBubbleState extends State<MessageBubble> {
     final lastSegmentIsText =
         segments.isNotEmpty && segments.last is _TextSegment;
 
-    final inlineMetaWidget = BubbleInlineMeta(
-      message: msg,
-      palette: p,
-      config: config,
-      store: widget.store,
-      forPreview: forPreview,
-    );
+    final inlineMetaWidget = msg.isDeletedLocally
+        ? _AyuDeletedInlineMeta(
+            message: msg,
+            palette: p,
+            config: config,
+            store: widget.store,
+            forPreview: forPreview,
+          )
+        : BubbleInlineMeta(
+            message: msg,
+            palette: p,
+            config: config,
+            store: widget.store,
+            forPreview: forPreview,
+          );
 
     // Inline meta inside BubbleTextWithMeta avoids orphan timestamp wrapping.
     final embedMetaInTranslation = showOverlayTimeInBubble &&
@@ -3358,6 +3374,174 @@ class _MessageBubbleState extends State<MessageBubble> {
             store: widget.store,
             forPreview: false,
           ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AyuDeletedInlineMeta extends StatelessWidget {
+  const _AyuDeletedInlineMeta({
+    required this.message,
+    required this.palette,
+    required this.config,
+    required this.store,
+    required this.forPreview,
+  });
+
+  final ChatMessage message;
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final ChatStore store;
+  final bool forPreview;
+
+  @override
+  Widget build(BuildContext context) {
+    final isOut = message.isOut;
+    final timeColor = isOut ? palette.outTime : palette.inTime;
+    final checkColor = isOut ? palette.outCheck : palette.inTime;
+    final deletedColor = isOut
+        ? Colors.white.withValues(alpha: 0.72)
+        : (Color.lerp(palette.textMuted, palette.danger, 0.35) ??
+            palette.textMuted);
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final viewsText = formatCompactViews(
+      message.viewsCount,
+      config.disableNumberRounding,
+    );
+
+    return SelectionContainer.disabled(
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: <Widget>[
+          SolarIcon('delete', size: 11, color: deletedColor),
+          const SizedBox(width: 2.5),
+          Text(
+            'deleted',
+            style: TextStyle(
+              color: deletedColor,
+              fontSize: 10.8,
+              fontWeight: FontWeight.w500,
+              fontStyle: FontStyle.italic,
+              height: 1.0,
+              fontFamily: fontFamily,
+              fontFamilyFallback: ExteraTypography.fallbackChain,
+            ),
+          ),
+          const SizedBox(width: 5),
+          if (message.editHistoryCount > 0) ...<Widget>[
+            MouseRegion(
+              cursor:
+                  forPreview ? MouseCursor.defer : SystemMouseCursors.click,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: forPreview
+                    ? null
+                    : () => showEditHistoryModal(context, store, message),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4.5,
+                    vertical: 1.5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: timeColor.withValues(alpha: 0.13),
+                    borderRadius: BorderRadius.circular(5),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      SolarIcon('history', size: 10, color: timeColor),
+                      const SizedBox(width: 2),
+                      Text(
+                        '${message.editHistoryCount}',
+                        style: TextStyle(
+                          color: timeColor,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          height: 1.0,
+                          fontFamily: fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 4),
+          ],
+          if (viewsText.isNotEmpty) ...<Widget>[
+            SolarIcon('eye', size: 11.5, color: timeColor),
+            const SizedBox(width: 3),
+            Text(
+              viewsText,
+              style: TextStyle(
+                color: timeColor,
+                fontSize: 11,
+                fontWeight: FontWeight.w500,
+                height: 1.0,
+                fontFamily: fontFamily,
+                fontFamilyFallback: ExteraTypography.fallbackChain,
+              ),
+            ),
+            const SizedBox(width: 5),
+          ],
+          if (message.postAuthor.isNotEmpty) ...<Widget>[
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 96),
+              child: Text(
+                '${message.postAuthor},',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: timeColor,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w500,
+                  height: 1.0,
+                  fontFamily: fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+            ),
+            const SizedBox(width: 4),
+          ],
+          if (message.editDate > 0) ...<Widget>[
+            if (config.replaceEditedWithIcon)
+              SolarIcon('edit', size: 11, color: timeColor)
+            else
+              Text(
+                'edited',
+                style: TextStyle(
+                  color: timeColor,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w500,
+                  height: 1.0,
+                  fontFamily: fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+            const SizedBox(width: 4),
+          ],
+          Text(
+            formatBubbleTime(message.date, config.formatTimeWithSeconds),
+            style: TextStyle(
+              color: timeColor,
+              fontSize: 11.2,
+              fontWeight: FontWeight.w500,
+              height: 1.0,
+              fontFamily: fontFamily,
+              fontFamilyFallback: ExteraTypography.fallbackChain,
+            ),
+          ),
+          if (isOut) ...<Widget>[
+            const SizedBox(width: 3.5),
+            SolarIcon(
+              message.isRead ? 'check_double' : 'check_single',
+              size: 13.5,
+              color: checkColor,
+            ),
+          ],
         ],
       ),
     );

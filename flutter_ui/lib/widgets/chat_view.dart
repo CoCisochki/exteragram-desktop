@@ -1678,8 +1678,27 @@ class _ChatViewState extends State<ChatView> {
     final serverOnlyCount =
         matches.where((m) => m.localIndex == null).length;
 
-    final double pinnedExtra = hasPinnedBar ? 46.0 : 0.0;
-    final double searchExtra = store.inChatSearchOpen ? 50.0 : 0.0;
+    final double headerBarBottom = switch (config.chatHeaderStyle) {
+      ChatHeaderStyle.floatingPills => 12.0 + ExteraTokens.floatingPillHeight,
+      ChatHeaderStyle.m3Minimal => 12.0 + 44.0,
+      ChatHeaderStyle.classicBar =>
+        isHeaderSolid ? 0.0 : ExteraTokens.topBarHeight,
+    };
+    final double pinnedExtra = hasPinnedBar
+        ? (isHeaderSolid
+            ? 0.0
+            : (config.chatHeaderStyle == ChatHeaderStyle.classicBar
+                ? 38.0
+                : 48.0))
+        : 0.0;
+    final double searchExtra = store.inChatSearchOpen
+        ? (isHeaderSolid
+            ? 0.0
+            : (config.chatHeaderStyle == ChatHeaderStyle.classicBar
+                ? 42.0
+                : 50.0))
+        : 0.0;
+    final double barsBottom = headerBarBottom + pinnedExtra + searchExtra;
     final isSavedMessages = store.activePeerId != 0 &&
         store.activePeerId == store.session.selfId;
     final translationEnabled =
@@ -1689,11 +1708,11 @@ class _ChatViewState extends State<ChatView> {
             (store.coreSettings.translateChatEnabled &&
                 !_translationBarDismissedPeers.contains(store.activePeerId) &&
                 messages.any((m) => !m.isOut && m.text.isNotEmpty)));
-    final double translationExtra = showTranslationBar ? 38.0 : 0.0;
+    final double translationExtra = showTranslationBar ? 44.0 : 0.0;
     final double audioExtra = store.audioPlayerState.active ? 56.0 : 0.0;
     final double baseTopOffset = isHeaderSolid
         ? (10.0 + translationExtra + audioExtra)
-        : (72.0 + pinnedExtra + searchExtra + translationExtra + audioExtra);
+        : (barsBottom + 8.0 + translationExtra + audioExtra);
     final double streamTopPadding =
         baseTopOffset + (hasFilterPill ? 38.0 : 0.0);
     final double streamBottomPadding = switch (config.composerStyle) {
@@ -2124,13 +2143,13 @@ class _ChatViewState extends State<ChatView> {
 
     final double topStackOffset = isHeaderSolid
         ? 8.0
-        : (72.0 + pinnedExtra + searchExtra);
+        : (barsBottom + 8.0);
     final double filterPillTopOffset =
         topStackOffset + translationExtra + audioExtra;
     final double toastTopOffset =
         filterPillTopOffset + (hasFilterPill ? 38.0 : 0.0);
     final double jumpListTopOffset =
-        isHeaderSolid ? 6.0 : (118.0 + pinnedExtra);
+        isHeaderSolid ? 6.0 : (barsBottom + 6.0);
 
     return ChatViewActionScope(
       onMessagePinned: _registerPinnedMessage,
@@ -2196,6 +2215,7 @@ class _ChatViewState extends State<ChatView> {
                           right: 0,
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: <Widget>[
                               if (showTranslationBar)
                                 _ChatTranslationBar(
@@ -3097,7 +3117,7 @@ class _ChatHeaderChrome extends StatelessWidget {
     final info = peerInfo;
     final hasPin = pinnedMessage != null;
     final fadeHeight =
-        76.0 + (hasPin ? 46.0 : 0.0) + (store.inChatSearchOpen ? 48.0 : 0.0);
+        76.0 + (hasPin ? 48.0 : 0.0) + (store.inChatSearchOpen ? 50.0 : 0.0);
 
     return Stack(
       children: <Widget>[
@@ -3122,7 +3142,7 @@ class _ChatHeaderChrome extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
             Padding(
-              padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: <Widget>[
@@ -3177,7 +3197,7 @@ class _ChatHeaderChrome extends StatelessWidget {
             ),
             if (pinnedMessage != null)
               Padding(
-                padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
                 child: _PinnedMessageBar(
                   store: store,
                   palette: p,
@@ -3194,7 +3214,7 @@ class _ChatHeaderChrome extends StatelessWidget {
               ),
             if (store.inChatSearchOpen)
               Padding(
-                padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
                 child: _InChatSearchBar(
                   palette: p,
                   config: config,
@@ -3231,7 +3251,7 @@ class _ChatHeaderChrome extends StatelessWidget {
     final info = peerInfo;
     final hasPin = pinnedMessage != null;
     final fadeHeight =
-        76.0 + (hasPin ? 46.0 : 0.0) + (store.inChatSearchOpen ? 48.0 : 0.0);
+        76.0 + (hasPin ? 48.0 : 0.0) + (store.inChatSearchOpen ? 50.0 : 0.0);
 
     return Stack(
       children: <Widget>[
@@ -3256,7 +3276,7 @@ class _ChatHeaderChrome extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
             Padding(
-              padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: <Widget>[
@@ -3312,7 +3332,7 @@ class _ChatHeaderChrome extends StatelessWidget {
             ),
             if (pinnedMessage != null)
               Padding(
-                padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
                 child: _PinnedMessageBar(
                   store: store,
                   palette: p,
@@ -3329,7 +3349,7 @@ class _ChatHeaderChrome extends StatelessWidget {
               ),
             if (store.inChatSearchOpen)
               Padding(
-                padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
                 child: _InChatSearchBar(
                   palette: p,
                   config: config,
@@ -3833,15 +3853,28 @@ class _PinnedMessageBarState extends State<_PinnedMessageBar> {
     );
 
     if (widget.floating) {
+      final surfaceStyle = config.glassSurfaceStyle == GlassSurfaceStyle.solid
+          ? GlassSurfaceStyle.frosted
+          : config.glassSurfaceStyle;
       return GlassSurface(
         palette: p,
         baseColor: p.headerBg,
-        surfaceStyle: config.glassSurfaceStyle,
+        surfaceStyle: surfaceStyle,
         outlineStyle: widget.borderless
             ? GlassOutlineStyle.hidden
             : config.glassOutlineStyle,
-        shadows: widget.borderless ? const <BoxShadow>[] : null,
-        borderRadius: BorderRadius.circular(19),
+        shadows: widget.borderless
+            ? const <BoxShadow>[]
+            : <BoxShadow>[
+                BoxShadow(
+                  color: p.isDark
+                      ? const Color(0x24000000)
+                      : const Color(0x12000000),
+                  blurRadius: 10,
+                  offset: const Offset(0, 2),
+                ),
+              ],
+        borderRadius: BorderRadius.circular(16),
         height: 38,
         padding: const EdgeInsets.only(left: 12, right: 4),
         child: content,
@@ -5911,29 +5944,37 @@ class _ChatTranslationBar extends StatelessWidget {
     final surfaceStyle = config.glassSurfaceStyle == GlassSurfaceStyle.solid
         ? GlassSurfaceStyle.frosted
         : config.glassSurfaceStyle;
-    final outlineStyle = config.glassOutlineStyle == GlassOutlineStyle.hidden
-        ? GlassOutlineStyle.glare
-        : config.glassOutlineStyle;
 
     return SelectionContainer.disabled(
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 520),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
             child: GlassSurface(
               palette: p,
               baseColor: p.headerBg,
               surfaceStyle: surfaceStyle,
-              outlineStyle: outlineStyle,
-              borderRadius: BorderRadius.circular(999),
-              padding: const EdgeInsets.fromLTRB(12, 5, 8, 5),
+              outlineStyle: GlassOutlineStyle.hidden,
+              shadows: <BoxShadow>[
+                BoxShadow(
+                  color: p.isDark
+                      ? const Color(0x22000000)
+                      : const Color(0x12000000),
+                  blurRadius: 10,
+                  offset: const Offset(0, 2),
+                ),
+              ],
+              borderRadius: BorderRadius.circular(20),
+              height: 36,
+              padding: const EdgeInsets.fromLTRB(12, 4, 8, 4),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
                   SolarIcon('translate', size: 15, color: p.accent),
                   const SizedBox(width: 8),
-                  Expanded(
+                  Flexible(
                     child: Text(
                       enabled
                           ? 'Translated to ${targetLang.toUpperCase()}'
@@ -5949,7 +5990,7 @@ class _ChatTranslationBar extends StatelessWidget {
                       ),
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 10),
                   MouseRegion(
                     cursor: SystemMouseCursors.click,
                     child: GestureDetector(

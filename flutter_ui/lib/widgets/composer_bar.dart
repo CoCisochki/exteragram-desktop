@@ -2540,16 +2540,21 @@ class _IntegratedEditBanner extends StatelessWidget {
                       ),
                     ),
                     if (preview.isNotEmpty)
-                      Text(
-                        preview,
+                      Text.rich(
+                        TextSpan(
+                          children: buildAppleEmojiSpans(
+                            preview,
+                            style: TextStyle(
+                              color: p.textSecondary,
+                              fontSize: 12,
+                              fontFamily: fontFamily,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                        ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: p.textSecondary,
-                          fontSize: 12,
-                          fontFamily: fontFamily,
-                          fontFamilyFallback: ExteraTypography.fallbackChain,
-                        ),
                       ),
                   ],
                 ),
@@ -2637,16 +2642,20 @@ class _EditDockStrip extends StatelessWidget {
                   ),
                 ),
                 if (preview.isNotEmpty)
-                  Text(
-                    preview,
+                  Text.rich(
+                    TextSpan(
+                      children: buildAppleEmojiSpans(
+                        preview,
+                        style: TextStyle(
+                          color: p.textSecondary,
+                          fontSize: 12,
+                          fontFamily: fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                    ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: p.textSecondary,
-                      fontSize: 12,
-                      fontFamily: fontFamily,
-                      fontFamilyFallback: ExteraTypography.fallbackChain,
-                    ),
                   ),
               ],
             ),
@@ -2729,19 +2738,24 @@ class _IntegratedReplyBanner extends StatelessWidget {
                     Row(
                       children: <Widget>[
                         Flexible(
-                          child: Text(
-                            hasQuote
-                                ? 'Quote from $authorName'
-                                : 'Reply to $authorName',
+                          child: Text.rich(
+                            TextSpan(
+                              children: buildAppleEmojiSpans(
+                                hasQuote
+                                    ? 'Quote from $authorName'
+                                    : 'Reply to $authorName',
+                                style: TextStyle(
+                                  color: authorColor,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  fontFamily: fontFamily,
+                                  fontFamilyFallback:
+                                      ExteraTypography.fallbackChain,
+                                ),
+                              ),
+                            ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: authorColor,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              fontFamily: fontFamily,
-                              fontFamilyFallback: ExteraTypography.fallbackChain,
-                            ),
                           ),
                         ),
                         if (hasQuote) ...<Widget>[
@@ -2751,18 +2765,24 @@ class _IntegratedReplyBanner extends StatelessWidget {
                       ],
                     ),
                     if (snippet.isNotEmpty)
-                      Text(
-                        snippet,
+                      Text.rich(
+                        TextSpan(
+                          children: buildAppleEmojiSpans(
+                            snippet.replaceAll('\n', ' '),
+                            style: TextStyle(
+                              color: p.textSecondary,
+                              fontSize: 12,
+                              fontStyle: hasQuote
+                                  ? FontStyle.italic
+                                  : FontStyle.normal,
+                              fontFamily: fontFamily,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                        ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: p.textSecondary,
-                          fontSize: 12,
-                          fontStyle:
-                              hasQuote ? FontStyle.italic : FontStyle.normal,
-                          fontFamily: fontFamily,
-                          fontFamilyFallback: ExteraTypography.fallbackChain,
-                        ),
                       ),
                   ],
                 ),
@@ -2929,19 +2949,23 @@ class _ReplyDockStrip extends StatelessWidget {
               Row(
                 children: <Widget>[
                   Flexible(
-                    child: Text(
-                      hasQuote
-                          ? 'Quote from $authorName'
-                          : 'Reply to $authorName',
+                    child: Text.rich(
+                      TextSpan(
+                        children: buildAppleEmojiSpans(
+                          hasQuote
+                              ? 'Quote from $authorName'
+                              : 'Reply to $authorName',
+                          style: TextStyle(
+                            color: authorColor,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            fontFamily: fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                      ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: authorColor,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        fontFamily: fontFamily,
-                        fontFamilyFallback: ExteraTypography.fallbackChain,
-                      ),
                     ),
                   ),
                   if (hasQuote) ...<Widget>[
@@ -2951,17 +2975,22 @@ class _ReplyDockStrip extends StatelessWidget {
                 ],
               ),
               if (snippet.isNotEmpty)
-                Text(
-                  snippet,
+                Text.rich(
+                  TextSpan(
+                    children: buildAppleEmojiSpans(
+                      snippet.replaceAll('\n', ' '),
+                      style: TextStyle(
+                        color: p.textSecondary,
+                        fontSize: 12,
+                        fontStyle:
+                            hasQuote ? FontStyle.italic : FontStyle.normal,
+                        fontFamily: fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                  ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: p.textSecondary,
-                    fontSize: 12,
-                    fontStyle: hasQuote ? FontStyle.italic : FontStyle.normal,
-                    fontFamily: fontFamily,
-                    fontFamilyFallback: ExteraTypography.fallbackChain,
-                  ),
                 ),
             ],
           ),
