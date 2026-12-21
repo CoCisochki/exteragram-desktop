@@ -10,6 +10,7 @@ import '../state/chat_store.dart';
 import '../state/extera_config.dart';
 import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
+import 'apple_emoji_atlas.dart';
 import 'call_window_modal.dart';
 import 'extera_m3_controls.dart';
 import 'glass_surface.dart';
@@ -38,24 +39,41 @@ class _GroupCallModal extends StatefulWidget {
 }
 
 class _GroupCallModalState extends State<_GroupCallModal>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _pulseCtrl;
+    with TickerProviderStateMixin {
+  late final AnimationController _recordPulseCtrl;
+  late final AnimationController _speakingPulseCtrl;
   Timer? _recordTicker;
   bool _closing = false;
   bool _showFingerprintInfo = false;
+  bool _showOptions = false;
   bool _awaitingInviteCopy = false;
+  bool _muteNewParticipants = false;
+  int _selectedJoinAsPeerId = 0;
   int _expandedPeerId = 0;
 
   @override
   void initState() {
     super.initState();
-    _pulseCtrl = AnimationController(
+    _recordPulseCtrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1100),
     );
+    _speakingPulseCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1400),
+    );
+    _selectedJoinAsPeerId = widget.store.session.selfId;
+    widget.store.loadMediaDevices();
     widget.store.addListener(_onStoreChanged);
     widget.store.groupCallInviteNotifier.addListener(_onInviteLinkReady);
     _syncRecordingTicker(widget.store.groupCallState.isRecording);
+    _syncSpeakingPulse(widget.store.groupCallState);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncSpeakingPulse(widget.store.groupCallState);
   }
 
   @override
@@ -64,14 +82,15 @@ class _GroupCallModalState extends State<_GroupCallModal>
     _recordTicker = null;
     widget.store.groupCallInviteNotifier.removeListener(_onInviteLinkReady);
     widget.store.removeListener(_onStoreChanged);
-    _pulseCtrl.dispose();
+    _speakingPulseCtrl.dispose();
+    _recordPulseCtrl.dispose();
     super.dispose();
   }
 
   void _syncRecordingTicker(bool recording) {
     if (recording) {
-      if (!_pulseCtrl.isAnimating) {
-        _pulseCtrl.repeat(reverse: true);
+      if (!_recordPulseCtrl.isAnimating) {
+        _recordPulseCtrl.repeat(reverse: true);
       }
       _recordTicker ??= Timer.periodic(const Duration(seconds: 1), (_) {
         if (mounted) {
@@ -79,13 +98,168 @@ class _GroupCallModalState extends State<_GroupCallModal>
         }
       });
     } else {
-      if (_pulseCtrl.isAnimating) {
-        _pulseCtrl.stop();
-        _pulseCtrl.value = 0.0;
+      if (_recordPulseCtrl.isAnimating) {
+        _recordPulseCtrl.stop();
+        _recordPulseCtrl.value = 0.0;
       }
       _recordTicker?.cancel();
       _recordTicker = null;
     }
+  }
+
+  void _syncSpeakingPulse(GroupCallStateInfo gc) {
+    final animationsEnabled =
+        mounted ? ExteraMotion.animationsEnabled(context) : true;
+    final anySpeaking =
+        gc.participants.any((part) => part.speaking && !part.mutedByMe);
+    if (animationsEnabled && anySpeaking) {
+      if (!_speakingPulseCtrl.isAnimating) {
+        _speakingPulseCtrl.repeat();
+      }
+    } else if (_speakingPulseCtrl.isAnimating) {
+      _speakingPulseCtrl.stop();
+      _speakingPulseCtrl.value = 0.0;
+    }
+  }
+
+  String _deviceLabel(List<MediaDeviceItem> devices, String selectedId) {
+    if (selectedId.isNotEmpty) {
+      for (final d in devices) {
+        if (d.id == selectedId && d.name.isNotEmpty) {
+          return d.name;
+        }
+      }
+    }
+    return 'Default';
+  }
+
+  Future<void> _pickMediaDevice(
+    BuildContext anchorCtx, {
+    required String kind,
+    required List<MediaDeviceItem> devices,
+    required String selectedId,
+    required ExteraPalette p,
+    required ExteraConfig cfg,
+    required String fontFamily,
+  }) async {
+    if (devices.isEmpty) {
+      widget.store.loadMediaDevices();
+      widget.store.showToast('No devices detected');
+      return;
+    }
+    final box = anchorCtx.findRenderObject() as RenderBox?;
+    final anchor = box != null
+        ? box.localToGlobal(Offset(box.size.width, box.size.height))
+        : const Offset(420, 320);
+    final iconName =
+        kind == 'camera' ? 'video' : (kind == 'capture' ? 'mic' : 'unmute');
+    final options = <({String value, String label, bool selected, String? icon})>[
+      (
+        value: '',
+        label: 'System Default',
+        selected: selectedId.isEmpty,
+        icon: iconName,
+      ),
+      for (final d in devices)
+        (
+          value: d.id,
+          label: d.name.isNotEmpty ? d.name : d.id,
+          selected: d.id == selectedId,
+          icon: iconName,
+        ),
+    ];
+    final choice = await showExteraGlassMenu<String>(
+      context: anchorCtx,
+      anchorGlobal: anchor,
+      palette: p,
+      surfaceStyle: cfg.glassSurfaceStyle,
+      outlineStyle: cfg.glassOutlineStyle,
+      menuStyle: cfg.messageMenuStyle,
+      fontFamily: fontFamily,
+      width: 260,
+      options: options,
+    );
+    if (!mounted || choice == null) {
+      return;
+    }
+    widget.store.setMediaDevice(kind, choice);
+  }
+
+  List<({int peerId, String name})> _joinAsCandidates() {
+    final selfId = widget.store.session.selfId;
+    final selfName = widget.store.session.selfName.trim().isNotEmpty
+        ? widget.store.session.selfName.trim()
+        : 'You';
+    final out = <({int peerId, String name})>[
+      (peerId: selfId, name: selfName),
+    ];
+    for (final d in widget.store.dialogs) {
+      if (d.peerId == selfId || d.peerId == 0) {
+        continue;
+      }
+      if (d.peerKind == 'channel' && d.title.trim().isNotEmpty) {
+        out.add((peerId: d.peerId, name: d.title.trim()));
+      }
+      if (out.length >= 12) {
+        break;
+      }
+    }
+    return out;
+  }
+
+  String _joinAsLabel() {
+    for (final c in _joinAsCandidates()) {
+      if (c.peerId == _selectedJoinAsPeerId) {
+        return c.name;
+      }
+    }
+    final selfName = widget.store.session.selfName.trim();
+    return selfName.isNotEmpty ? selfName : 'You';
+  }
+
+  Future<void> _pickJoinAs(
+    BuildContext anchorCtx, {
+    required ExteraPalette p,
+    required ExteraConfig cfg,
+    required String fontFamily,
+  }) async {
+    final candidates = _joinAsCandidates();
+    if (candidates.length <= 1) {
+      widget.store.showToast('No channels available to join as');
+      return;
+    }
+    final box = anchorCtx.findRenderObject() as RenderBox?;
+    final anchor = box != null
+        ? box.localToGlobal(Offset(box.size.width, box.size.height))
+        : const Offset(420, 320);
+    final choice = await showExteraGlassMenu<int>(
+      context: anchorCtx,
+      anchorGlobal: anchor,
+      palette: p,
+      surfaceStyle: cfg.glassSurfaceStyle,
+      outlineStyle: cfg.glassOutlineStyle,
+      menuStyle: cfg.messageMenuStyle,
+      fontFamily: fontFamily,
+      width: 240,
+      options: candidates
+          .map(
+            (c) => (
+              value: c.peerId,
+              label: c.name,
+              selected: c.peerId == _selectedJoinAsPeerId,
+              icon: c.peerId == widget.store.session.selfId
+                  ? 'profile'
+                  : 'channel',
+            ),
+          )
+          .toList(growable: false),
+    );
+    if (!mounted || choice == null || choice == _selectedJoinAsPeerId) {
+      return;
+    }
+    setState(() => _selectedJoinAsPeerId = choice);
+    // Core bridge does not yet implement rejoin_as; surface that honestly.
+    widget.store.showToast('Display identity switch requires core bridge support');
   }
 
   void _onInviteLinkReady() {
@@ -110,6 +284,7 @@ class _GroupCallModalState extends State<_GroupCallModal>
       return;
     }
     _syncRecordingTicker(widget.store.groupCallState.isRecording);
+    _syncSpeakingPulse(widget.store.groupCallState);
     setState(() {});
   }
 
@@ -215,7 +390,8 @@ class _GroupCallModalState extends State<_GroupCallModal>
       return;
     }
 
-    final result = await showExteraDialog<({String title, bool video})>(
+    final result =
+        await showExteraDialog<({String title, bool video, bool videoPortrait})>(
       context: context,
       barrierColor: Colors.black54,
       builder: (_) => _GroupCallRecordDialog(
@@ -233,7 +409,7 @@ class _GroupCallModalState extends State<_GroupCallModal>
         'enabled': true,
         if (result.title.isNotEmpty) 'title': result.title,
         'video': result.video,
-        'videoPortrait': false,
+        'videoPortrait': result.video ? result.videoPortrait : false,
       },
     );
   }
@@ -396,16 +572,6 @@ class _GroupCallModalState extends State<_GroupCallModal>
       if (listeners.isNotEmpty) (label: 'Listeners', items: listeners),
     ];
 
-    final anySpeaking = gc.participants.any((part) => part.speaking && !part.mutedByMe);
-    final animationsEnabled = ExteraMotion.animationsEnabled(context);
-    if (animationsEnabled && anySpeaking) {
-      if (!_pulseCtrl.isAnimating) {
-        _pulseCtrl.repeat();
-      }
-    } else if (_pulseCtrl.isAnimating) {
-      _pulseCtrl.stop();
-    }
-
     final widgets = <Widget>[];
     for (final section in sections) {
       widgets.add(
@@ -436,7 +602,7 @@ class _GroupCallModalState extends State<_GroupCallModal>
               avatarCorners: cfg.avatarCorners,
               fontFamily: fontFamily,
               canManage: gc.canManage,
-              pulseAnimation: _pulseCtrl,
+              pulseAnimation: _speakingPulseCtrl,
               onToggleExpand: () {
                 setState(() {
                   _expandedPeerId =
@@ -522,6 +688,18 @@ class _GroupCallModalState extends State<_GroupCallModal>
         _HeaderGlassPillBtn(
           palette: p,
           config: cfg,
+          icon: 'settings_sounds',
+          tooltip: 'Audio & Call Options',
+          onTap: () {
+            if (!_showOptions) {
+              widget.store.loadMediaDevices();
+            }
+            setState(() => _showOptions = !_showOptions);
+          },
+        ),
+        _HeaderGlassPillBtn(
+          palette: p,
+          config: cfg,
           icon: 'link',
           tooltip: 'Copy Invite Link',
           onTap: () => _copyInviteLink(gc),
@@ -570,7 +748,7 @@ class _GroupCallModalState extends State<_GroupCallModal>
                 ),
                 if (gc.isRecording) ...<Widget>[
                   _RecordingBadgePill(
-                    pulse: _pulseCtrl,
+                    pulse: _recordPulseCtrl,
                     startDateSec: gc.recordStartDate,
                     fontFamily: fontFamily,
                   ),
@@ -621,6 +799,125 @@ class _GroupCallModalState extends State<_GroupCallModal>
               ],
             ),
           ),
+          if (_showOptions) ...<Widget>[
+            Builder(
+              builder: (context) {
+                final devices = widget.store.mediaDevices;
+                final activePlaybackId = devices.callPlaybackId.isNotEmpty
+                    ? devices.callPlaybackId
+                    : devices.playbackId;
+                final activeCaptureId = devices.callCaptureId.isNotEmpty
+                    ? devices.callCaptureId
+                    : devices.captureId;
+                return Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+                  child: ExteraSectionCard(
+                    palette: p,
+                    margin: EdgeInsets.zero,
+                    radius: cfg.sectionRadius,
+                    dividerIndent: 54,
+                    children: <Widget>[
+                      Builder(
+                        builder: (rowCtx) => ExteraSettingsRow(
+                          palette: p,
+                          fontFamily: fontFamily,
+                          icon: 'unmute',
+                          title: 'Output Device',
+                          trailingText: _deviceLabel(
+                            devices.playback,
+                            activePlaybackId,
+                          ),
+                          onTap: () => _pickMediaDevice(
+                            rowCtx,
+                            kind: 'playback',
+                            devices: devices.playback,
+                            selectedId: activePlaybackId,
+                            p: p,
+                            cfg: cfg,
+                            fontFamily: fontFamily,
+                          ),
+                        ),
+                      ),
+                      Builder(
+                        builder: (rowCtx) => ExteraSettingsRow(
+                          palette: p,
+                          fontFamily: fontFamily,
+                          icon: 'mic',
+                          title: 'Microphone',
+                          trailingText: _deviceLabel(
+                            devices.capture,
+                            activeCaptureId,
+                          ),
+                          onTap: () => _pickMediaDevice(
+                            rowCtx,
+                            kind: 'capture',
+                            devices: devices.capture,
+                            selectedId: activeCaptureId,
+                            p: p,
+                            cfg: cfg,
+                            fontFamily: fontFamily,
+                          ),
+                        ),
+                      ),
+                      Builder(
+                        builder: (rowCtx) => ExteraSettingsRow(
+                          palette: p,
+                          fontFamily: fontFamily,
+                          icon: 'video',
+                          title: 'Camera',
+                          trailingText: _deviceLabel(
+                            devices.camera,
+                            devices.cameraId,
+                          ),
+                          onTap: () => _pickMediaDevice(
+                            rowCtx,
+                            kind: 'camera',
+                            devices: devices.camera,
+                            selectedId: devices.cameraId,
+                            p: p,
+                            cfg: cfg,
+                            fontFamily: fontFamily,
+                          ),
+                        ),
+                      ),
+                      Builder(
+                        builder: (rowCtx) => ExteraSettingsRow(
+                          palette: p,
+                          fontFamily: fontFamily,
+                          icon: 'profile',
+                          title: 'Display As',
+                          trailingText: _joinAsLabel(),
+                          onTap: () => _pickJoinAs(
+                            rowCtx,
+                            p: p,
+                            cfg: cfg,
+                            fontFamily: fontFamily,
+                          ),
+                        ),
+                      ),
+                      if (gc.canManage)
+                        ExteraSettingsRow(
+                          palette: p,
+                          fontFamily: fontFamily,
+                          icon: 'mute',
+                          title: 'Mute New Participants',
+                          subtitle: 'Requires core bridge support to sync remotely',
+                          switchValue: _muteNewParticipants,
+                          md3Controls: cfg.md3Controls,
+                          transitionMode: cfg.transitionMode,
+                          onSwitchChanged: (v) {
+                            setState(() => _muteNewParticipants = v);
+                            widget.store.showToast(
+                              'Mute-new preference saved locally',
+                            );
+                          },
+                        ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ],
           if (_showFingerprintInfo && gc.emojiFingerprint.isNotEmpty)
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
@@ -732,7 +1029,10 @@ class _GroupCallModalState extends State<_GroupCallModal>
                       iconSize: 19,
                       color: const Color(0xFFE5484D),
                       iconColor: Colors.white,
-                      icon: 'close',
+                      iconWidget: const CallHangUpIcon(
+                        size: 20,
+                        color: Colors.white,
+                      ),
                       label: 'Leave',
                       onTap: () => widget.store.groupCallAction('hangup'),
                     ),
@@ -875,6 +1175,7 @@ class _GroupCallRecordDialog extends StatefulWidget {
 class _GroupCallRecordDialogState extends State<_GroupCallRecordDialog> {
   final TextEditingController _titleCtrl = TextEditingController();
   bool _recordVideo = false;
+  bool _videoPortrait = false;
 
   @override
   void dispose() {
@@ -905,9 +1206,11 @@ class _GroupCallRecordDialogState extends State<_GroupCallRecordDialog> {
               fontFamily: ff,
               hintText: 'Recording title (optional)',
               autofocus: true,
-              onSubmitted: (_) => Navigator.of(context).pop(
-                (title: _titleCtrl.text.trim(), video: _recordVideo),
-              ),
+              onSubmitted: (_) => Navigator.of(context).pop((
+                title: _titleCtrl.text.trim(),
+                video: _recordVideo,
+                videoPortrait: _videoPortrait,
+              )),
             ),
             const SizedBox(height: 12),
             ExteraSectionCard(
@@ -928,6 +1231,29 @@ class _GroupCallRecordDialogState extends State<_GroupCallRecordDialog> {
                 ),
               ],
             ),
+            if (_recordVideo) ...<Widget>[
+              const SizedBox(height: 12),
+              Text(
+                'Video Orientation',
+                style: TextStyle(
+                  color: p.accent,
+                  fontSize: 12.2,
+                  fontWeight: FontWeight.w500,
+                  fontFamily: ff,
+                ),
+              ),
+              const SizedBox(height: 6),
+              ExteraPillSelector<bool>(
+                palette: p,
+                fontFamily: ff,
+                value: _videoPortrait,
+                onChanged: (v) => setState(() => _videoPortrait = v),
+                options: const <({bool value, String label})>[
+                  (value: false, label: 'Landscape'),
+                  (value: true, label: 'Portrait'),
+                ],
+              ),
+            ],
             const SizedBox(height: 14),
             Row(
               children: <Widget>[
@@ -948,9 +1274,11 @@ class _GroupCallRecordDialogState extends State<_GroupCallRecordDialog> {
                     icon: 'video',
                     label: 'Start',
                     height: 38,
-                    onTap: () => Navigator.of(context).pop(
-                      (title: _titleCtrl.text.trim(), video: _recordVideo),
-                    ),
+                    onTap: () => Navigator.of(context).pop((
+                      title: _titleCtrl.text.trim(),
+                      video: _recordVideo,
+                      videoPortrait: _videoPortrait,
+                    )),
                   ),
                 ),
               ],
@@ -1167,18 +1495,22 @@ class _VideoEndpointsGrid extends StatelessWidget {
                             color: const Color(0xA6070A0F),
                             borderRadius: BorderRadius.circular(10),
                           ),
-                          child: Text(
-                            label,
+                          child: Text.rich(
+                            TextSpan(
+                              children: buildAppleEmojiSpans(
+                                label,
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 11.4,
+                                  fontWeight: FontWeight.w500,
+                                  fontFamily: fontFamily,
+                                  fontFamilyFallback:
+                                      ExteraTypography.fallbackChain,
+                                ),
+                              ),
+                            ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 11.4,
-                              fontWeight: FontWeight.w500,
-                              fontFamily: fontFamily,
-                              fontFamilyFallback:
-                                  ExteraTypography.fallbackChain,
-                            ),
                           ),
                         ),
                       ),
@@ -1438,20 +1770,24 @@ class _ParticipantRowState extends State<_ParticipantRow> {
                           Row(
                             children: <Widget>[
                               Flexible(
-                                child: Text(
-                                  part.name.isNotEmpty
-                                      ? part.name
-                                      : 'Participant',
+                                child: Text.rich(
+                                  TextSpan(
+                                    children: buildAppleEmojiSpans(
+                                      part.name.isNotEmpty
+                                          ? part.name
+                                          : 'Participant',
+                                      style: TextStyle(
+                                        color: p.textPrimary,
+                                        fontSize: 14.0,
+                                        fontWeight: FontWeight.w500,
+                                        fontFamily: widget.fontFamily,
+                                        fontFamilyFallback:
+                                            ExteraTypography.fallbackChain,
+                                      ),
+                                    ),
+                                  ),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: p.textPrimary,
-                                    fontSize: 14.0,
-                                    fontWeight: FontWeight.w500,
-                                    fontFamily: widget.fontFamily,
-                                    fontFamilyFallback:
-                                        ExteraTypography.fallbackChain,
-                                  ),
                                 ),
                               ),
                               if (part.videoJoined) ...<Widget>[
@@ -1707,7 +2043,8 @@ class _GroupControlButton extends StatefulWidget {
     required this.iconSize,
     required this.color,
     required this.iconColor,
-    required this.icon,
+    this.icon,
+    this.iconWidget,
     required this.label,
     required this.onTap,
   });
@@ -1718,7 +2055,8 @@ class _GroupControlButton extends StatefulWidget {
   final double iconSize;
   final Color color;
   final Color iconColor;
-  final String icon;
+  final String? icon;
+  final Widget? iconWidget;
   final String label;
   final VoidCallback onTap;
 
@@ -1755,11 +2093,12 @@ class _GroupControlButtonState extends State<_GroupControlButton> {
                 shape: BoxShape.circle,
               ),
               alignment: Alignment.center,
-              child: SolarIcon(
-                widget.icon,
-                size: widget.iconSize,
-                color: widget.iconColor,
-              ),
+              child: widget.iconWidget ??
+                  SolarIcon(
+                    widget.icon ?? 'calls',
+                    size: widget.iconSize,
+                    color: widget.iconColor,
+                  ),
             ),
             const SizedBox(height: 6),
             Text(

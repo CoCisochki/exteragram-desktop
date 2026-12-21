@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -25,8 +26,10 @@ import 'solar_icon.dart';
 Future<void> showStoryViewerDialog(
   BuildContext context,
   ChatStore store,
-  int peerId,
-) {
+  int peerId, {
+  int? initialStoryId,
+  List<StoryItem>? archiveStories,
+}) {
   final enabled = ExteraMotion.animationsEnabled(context);
 
   return showExteraDialog<void>(
@@ -40,6 +43,8 @@ Future<void> showStoryViewerDialog(
     builder: (_) => _StoryViewerDialog(
       store: store,
       initialPeerId: peerId,
+      initialStoryId: initialStoryId,
+      archiveStories: archiveStories,
     ),
     transitionBuilder: (_, animation, __, child) {
       if (!enabled) {
@@ -68,10 +73,14 @@ class _StoryViewerDialog extends StatefulWidget {
   const _StoryViewerDialog({
     required this.store,
     required this.initialPeerId,
+    this.initialStoryId,
+    this.archiveStories,
   });
 
   final ChatStore store;
   final int initialPeerId;
+  final int? initialStoryId;
+  final List<StoryItem>? archiveStories;
 
   @override
   State<_StoryViewerDialog> createState() => _StoryViewerDialogState();
@@ -128,7 +137,9 @@ class _StoryViewerDialogState extends State<_StoryViewerDialog>
     )..addStatusListener(_onProgressStatus);
     _replyFocus.addListener(_onReplyFocusChanged);
     widget.store.addListener(_onStoreChanged);
-    widget.store.openPeerStories(_currentPeerId);
+    if (widget.archiveStories == null) {
+      widget.store.openPeerStories(_currentPeerId);
+    }
     _syncPeerState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
@@ -204,8 +215,16 @@ class _StoryViewerDialogState extends State<_StoryViewerDialog>
     }
   }
 
+  List<StoryItem> _activeStories() {
+    final override = widget.archiveStories;
+    if (override != null && override.isNotEmpty) {
+      return override;
+    }
+    return widget.store.peerStoriesFor(_currentPeerId);
+  }
+
   StoryItem? _currentStoryOrNull() {
-    final stories = widget.store.peerStoriesFor(_currentPeerId);
+    final stories = _activeStories();
     if (stories.isEmpty) {
       return null;
     }
@@ -213,7 +232,7 @@ class _StoryViewerDialogState extends State<_StoryViewerDialog>
   }
 
   void _syncPeerState() {
-    final stories = widget.store.peerStoriesFor(_currentPeerId);
+    final stories = _activeStories();
     if (stories.isEmpty) {
       _progressCtrl.stop();
       _progressCtrl.value = 0.0;
@@ -225,8 +244,16 @@ class _StoryViewerDialogState extends State<_StoryViewerDialog>
     var nextIndex = _index;
     if (_initializedPeerId != _currentPeerId) {
       _initializedPeerId = _currentPeerId;
-      final firstUnread = stories.indexWhere((s) => s.unread);
-      nextIndex = firstUnread >= 0 ? firstUnread : 0;
+      final wantedId = _currentPeerId == widget.initialPeerId
+          ? widget.initialStoryId
+          : null;
+      if (wantedId != null) {
+        final matchIdx = stories.indexWhere((s) => s.id == wantedId);
+        nextIndex = matchIdx >= 0 ? matchIdx : 0;
+      } else {
+        final firstUnread = stories.indexWhere((s) => s.unread);
+        nextIndex = firstUnread >= 0 ? firstUnread : 0;
+      }
     } else if (nextIndex >= stories.length) {
       nextIndex = stories.length - 1;
     } else if (nextIndex < 0) {
@@ -300,8 +327,14 @@ class _StoryViewerDialogState extends State<_StoryViewerDialog>
   }
 
   void _step(int delta) {
-    final stories = widget.store.peerStoriesFor(_currentPeerId);
+    final stories = _activeStories();
     if (stories.isEmpty) {
+      if (widget.archiveStories != null) {
+        if (delta > 0 && mounted) {
+          Navigator.of(context).pop();
+        }
+        return;
+      }
       _switchPeerBy(delta > 0 ? 1 : -1, closeAtEnd: delta > 0);
       return;
     }
@@ -318,6 +351,12 @@ class _StoryViewerDialogState extends State<_StoryViewerDialog>
     }
 
     _storyTransitionDir = delta >= 0 ? 1 : -1;
+    if (widget.archiveStories != null) {
+      if (nextIndex >= stories.length && mounted) {
+        Navigator.of(context).pop();
+      }
+      return;
+    }
     if (nextIndex >= stories.length) {
       _switchPeerBy(1, closeAtEnd: true);
     } else {
@@ -477,6 +516,80 @@ class _StoryViewerDialogState extends State<_StoryViewerDialog>
     }
   }
 
+  Future<void> _saveCurrentStory(StoryItem story) async {
+    final bytes = widget.store.storyMediaFor(_currentPeerId, story.id);
+    if (bytes == null || bytes.isEmpty) {
+      widget.store.showToast(
+        story.isVideo
+            ? 'Video download is not cached locally'
+            : 'Story media is still loading',
+      );
+      return;
+    }
+    try {
+      final home = Platform.environment['HOME'] ??
+          Platform.environment['USERPROFILE'] ??
+          Directory.systemTemp.path;
+      final dir = Directory('$home${Platform.pathSeparator}Downloads');
+      if (!await dir.exists()) {
+        await dir.create(recursive: true);
+      }
+      final fileName = 'exteragram_story_${_currentPeerId}_${story.id}.jpg';
+      final file = File('${dir.path}${Platform.pathSeparator}$fileName');
+      await file.writeAsBytes(bytes, flush: true);
+      if (mounted) {
+        widget.store.showToast('Saved to Downloads/$fileName');
+      }
+    } catch (_) {
+      if (mounted) {
+        widget.store.showToast('Failed to save story media');
+      }
+    }
+  }
+
+  String _storyLinkFor(StoryItem story) {
+    final store = widget.store;
+    final info = store.peerInfo;
+    if (info != null &&
+        info.peerId == _currentPeerId &&
+        info.username.trim().isNotEmpty) {
+      return 'https://t.me/${info.username.trim()}/s/${story.id}';
+    }
+    return 'tg://story?peer=$_currentPeerId&id=${story.id}';
+  }
+
+  Future<void> _copyStoryLink(StoryItem story) async {
+    final link = _storyLinkFor(story);
+    await Clipboard.setData(ClipboardData(text: link));
+    if (mounted) {
+      widget.store.showToast('Story link copied');
+    }
+  }
+
+  Future<void> _openReportDialog(StoryItem story) async {
+    setState(() => _modalOverlayPaused = true);
+    _applyPauseState();
+    await _showReportStoryDialog(
+      context,
+      widget.store,
+      peerId: _currentPeerId,
+      storyId: story.id,
+      storyLink: _storyLinkFor(story),
+    );
+    if (mounted) {
+      setState(() => _modalOverlayPaused = false);
+      _applyPauseState();
+    }
+  }
+
+  void _setMenuPaused(bool paused) {
+    if (_modalOverlayPaused == paused || !mounted) {
+      return;
+    }
+    setState(() => _modalOverlayPaused = paused);
+    _applyPauseState();
+  }
+
   Future<void> _deleteCurrentStory(StoryItem story) async {
     final p = widget.store.palette;
     final cfg = widget.store.config;
@@ -499,7 +612,7 @@ class _StoryViewerDialogState extends State<_StoryViewerDialog>
     setState(() => _modalOverlayPaused = false);
     if (ok) {
       widget.store.storyAction(_currentPeerId, story.id, 'delete');
-      final stories = widget.store.peerStoriesFor(_currentPeerId);
+      final stories = _activeStories();
       if (stories.length <= 1) {
         Navigator.of(context).pop();
       } else {
@@ -614,6 +727,9 @@ class _StoryViewerDialogState extends State<_StoryViewerDialog>
   }
 
   bool _hasPeerOffset(ChatStore store, int delta) {
+    if (widget.archiveStories != null) {
+      return false;
+    }
     final sources = store.storySources;
     final idx = sources.indexWhere((s) => s.peerId == _currentPeerId);
     if (idx < 0) {
@@ -621,6 +737,22 @@ class _StoryViewerDialogState extends State<_StoryViewerDialog>
     }
     final target = idx + delta;
     return target >= 0 && target < sources.length;
+  }
+
+  StorySourceItem? _peerSourceAtOffset(ChatStore store, int delta) {
+    if (widget.archiveStories != null) {
+      return null;
+    }
+    final sources = store.storySources;
+    final idx = sources.indexWhere((s) => s.peerId == _currentPeerId);
+    if (idx < 0) {
+      return null;
+    }
+    final target = idx + delta;
+    if (target < 0 || target >= sources.length) {
+      return null;
+    }
+    return sources[target];
   }
 
   @override
@@ -651,7 +783,7 @@ class _StoryViewerDialogState extends State<_StoryViewerDialog>
                     ? GlassOutlineStyle.glare
                     : config.glassOutlineStyle;
 
-            final stories = store.peerStoriesFor(_currentPeerId);
+            final stories = _activeStories();
             final safeIndex = stories.isEmpty
                 ? 0
                 : _index.clamp(0, stories.length - 1);
@@ -724,6 +856,8 @@ class _StoryViewerDialogState extends State<_StoryViewerDialog>
                 LayoutBuilder(
                   builder: (context, constraints) {
                     final showSideArrows = constraints.maxWidth >= 620.0;
+                    final showSiblingCards = constraints.maxWidth >= 900.0 &&
+                        widget.archiveStories == null;
                     final maxCardHeight =
                         math.max(320.0, constraints.maxHeight - 40.0);
                     final sideReserve = showSideArrows ? 148.0 : 24.0;
@@ -739,10 +873,51 @@ class _StoryViewerDialogState extends State<_StoryViewerDialog>
                       maxCardHeight,
                       cardWidth * (16.0 / 9.0),
                     );
+                    final prevPeer =
+                        showSiblingCards ? _peerSourceAtOffset(store, -1) : null;
+                    final nextPeer =
+                        showSiblingCards ? _peerSourceAtOffset(store, 1) : null;
+                    final siblingW = (cardWidth * 0.54).clamp(150.0, 240.0);
+                    final siblingH = siblingW * (16.0 / 9.0);
+                    final centerX = constraints.maxWidth * 0.5;
+                    final siblingGap = 28.0;
 
                     return Stack(
                       alignment: Alignment.center,
                       children: <Widget>[
+                        if (prevPeer != null &&
+                            centerX - cardWidth * 0.5 - siblingGap - siblingW >
+                                12.0)
+                          Positioned(
+                            left: centerX -
+                                cardWidth * 0.5 -
+                                siblingGap -
+                                siblingW,
+                            width: siblingW,
+                            height: siblingH,
+                            child: _SiblingStoryPreviewCard(
+                              store: store,
+                              source: prevPeer,
+                              avatarCorners: config.avatarCorners,
+                              fontFamily: fontFamily,
+                              onTap: () => _switchPeerBy(-1, closeAtEnd: false),
+                            ),
+                          ),
+                        if (nextPeer != null &&
+                            centerX + cardWidth * 0.5 + siblingGap + siblingW <
+                                constraints.maxWidth - 12.0)
+                          Positioned(
+                            left: centerX + cardWidth * 0.5 + siblingGap,
+                            width: siblingW,
+                            height: siblingH,
+                            child: _SiblingStoryPreviewCard(
+                              store: store,
+                              source: nextPeer,
+                              avatarCorners: config.avatarCorners,
+                              fontFamily: fontFamily,
+                              onTap: () => _switchPeerBy(1, closeAtEnd: false),
+                            ),
+                          ),
                         SizedBox(
                           width: cardWidth,
                           height: cardHeight,
@@ -751,6 +926,7 @@ class _StoryViewerDialogState extends State<_StoryViewerDialog>
                             peerId: _currentPeerId,
                             peerHasAvatar: peer.hasAvatar,
                             palette: p,
+                            config: config,
                             glassPalette: glassPalette,
                             glassBaseColor: glassBaseColor,
                             surfaceStyle: glassSurfaceStyle,
@@ -780,6 +956,7 @@ class _StoryViewerDialogState extends State<_StoryViewerDialog>
                             onTapPrev: () => _step(-1),
                             onTapNext: () => _step(1),
                             onHoldChanged: _setHoldPaused,
+                            onMenuOpenChanged: _setMenuPaused,
                             onTogglePause: _toggleManualPause,
                             onToggleMute: currentStory != null &&
                                     currentStory.isVideo
@@ -833,18 +1010,28 @@ class _StoryViewerDialogState extends State<_StoryViewerDialog>
                                       peer.name,
                                     )
                                 : null,
-                            onOwnerAction: (action) {
+                            onMenuAction: (action) {
                               if (currentStory == null) {
                                 return;
                               }
-                              if (action == 'delete') {
-                                _deleteCurrentStory(currentStory);
-                              } else {
-                                store.storyAction(
-                                  _currentPeerId,
-                                  currentStory.id,
-                                  action,
-                                );
+                              switch (action) {
+                                case 'delete':
+                                  _deleteCurrentStory(currentStory);
+                                case 'save':
+                                  unawaited(_saveCurrentStory(currentStory));
+                                case 'copy_link':
+                                  unawaited(_copyStoryLink(currentStory));
+                                case 'stealth':
+                                  store.activateStoryStealth();
+                                  store.showToast('Stealth mode requested');
+                                case 'report':
+                                  unawaited(_openReportDialog(currentStory));
+                                default:
+                                  store.storyAction(
+                                    _currentPeerId,
+                                    currentStory.id,
+                                    action,
+                                  );
                               }
                             },
                             formatCount: _formatCount,
@@ -903,6 +1090,7 @@ class _StoryStageCard extends StatelessWidget {
     required this.peerId,
     required this.peerHasAvatar,
     required this.palette,
+    required this.config,
     required this.glassPalette,
     required this.glassBaseColor,
     required this.surfaceStyle,
@@ -932,6 +1120,7 @@ class _StoryStageCard extends StatelessWidget {
     required this.onTapPrev,
     required this.onTapNext,
     required this.onHoldChanged,
+    required this.onMenuOpenChanged,
     required this.onTogglePause,
     required this.onToggleMute,
     required this.onClose,
@@ -940,7 +1129,7 @@ class _StoryStageCard extends StatelessWidget {
     required this.onSendReply,
     required this.onOpenViews,
     this.onRepost,
-    required this.onOwnerAction,
+    required this.onMenuAction,
     required this.formatCount,
   });
 
@@ -948,6 +1137,7 @@ class _StoryStageCard extends StatelessWidget {
   final int peerId;
   final bool peerHasAvatar;
   final ExteraPalette palette;
+  final ExteraConfig config;
   final ExteraPalette glassPalette;
   final Color glassBaseColor;
   final GlassSurfaceStyle surfaceStyle;
@@ -977,6 +1167,7 @@ class _StoryStageCard extends StatelessWidget {
   final VoidCallback onTapPrev;
   final VoidCallback onTapNext;
   final ValueChanged<bool> onHoldChanged;
+  final ValueChanged<bool> onMenuOpenChanged;
   final VoidCallback onTogglePause;
   final VoidCallback? onToggleMute;
   final VoidCallback onClose;
@@ -985,7 +1176,7 @@ class _StoryStageCard extends StatelessWidget {
   final VoidCallback onSendReply;
   final VoidCallback onOpenViews;
   final VoidCallback? onRepost;
-  final ValueChanged<String> onOwnerAction;
+  final ValueChanged<String> onMenuAction;
   final String Function(int) formatCount;
 
   @override
@@ -1164,20 +1355,26 @@ class _StoryStageCard extends StatelessWidget {
                                             crossAxisAlignment:
                                                 CrossAxisAlignment.start,
                                             children: <Widget>[
-                                              Text(
-                                                peerName,
+                                              Text.rich(
+                                                TextSpan(
+                                                  children:
+                                                      buildAppleEmojiSpans(
+                                                    peerName,
+                                                    style: TextStyle(
+                                                      color: Colors.white,
+                                                      fontSize: 13.8,
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                      height: 1.2,
+                                                      fontFamily: fontFamily,
+                                                      fontFamilyFallback:
+                                                          ExteraTypography
+                                                              .fallbackChain,
+                                                    ),
+                                                  ),
+                                                ),
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(
-                                                  color: Colors.white,
-                                                  fontSize: 13.8,
-                                                  fontWeight: FontWeight.w600,
-                                                  height: 1.2,
-                                                  fontFamily: fontFamily,
-                                                  fontFamilyFallback:
-                                                      ExteraTypography
-                                                          .fallbackChain,
-                                                ),
                                               ),
                                               if (timeLabel
                                                   .isNotEmpty) ...<Widget>[
@@ -1239,17 +1436,19 @@ class _StoryStageCard extends StatelessWidget {
                                     : 'Pause (Space)',
                                 onTap: onTogglePause,
                               ),
-                              if (isOwner && story != null) ...<Widget>[
+                              if (story != null) ...<Widget>[
                                 const SizedBox(width: 6),
-                                _StoryOwnerMenuButton(
+                                _StoryMenuButton(
                                   palette: glassPalette,
+                                  config: config,
                                   baseColor: glassBaseColor,
                                   surfaceStyle: surfaceStyle,
                                   outlineStyle: outlineStyle,
                                   story: story,
+                                  isOwner: isOwner,
                                   fontFamily: fontFamily,
-                                  dangerColor: palette.danger,
-                                  onSelected: onOwnerAction,
+                                  onMenuOpenChanged: onMenuOpenChanged,
+                                  onSelected: onMenuAction,
                                 ),
                               ],
                               const SizedBox(width: 6),
@@ -1442,30 +1641,55 @@ class _StoryStageCard extends StatelessWidget {
                                 child: Row(
                                   children: <Widget>[
                                     Expanded(
-                                      child: TextField(
-                                        controller: replyController,
-                                        focusNode: replyFocusNode,
-                                        onSubmitted: (_) => onSendReply(),
-                                        style: TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 13.2,
-                                          fontFamily: fontFamily,
-                                          fontFamilyFallback:
-                                              ExteraTypography.fallbackChain,
-                                        ),
-                                        cursorColor: palette.accent,
-                                        decoration: InputDecoration(
-                                          hintText: 'Reply to story...',
-                                          hintStyle: TextStyle(
-                                            color: Colors.white
-                                                .withValues(alpha: 0.56),
-                                            fontSize: 13.2,
-                                            fontFamily: fontFamily,
+                                      child: Stack(
+                                        alignment: Alignment.centerLeft,
+                                        children: <Widget>[
+                                          ListenableBuilder(
+                                            listenable: replyController,
+                                            builder: (_, __) {
+                                              if (replyController
+                                                  .text.isNotEmpty) {
+                                                return const SizedBox.shrink();
+                                              }
+                                              return IgnorePointer(
+                                                child: Text(
+                                                  'Reply to story...',
+                                                  style: TextStyle(
+                                                    color: Colors.white
+                                                        .withValues(
+                                                      alpha: 0.56,
+                                                    ),
+                                                    fontSize: 13.2,
+                                                    fontFamily: fontFamily,
+                                                    fontFamilyFallback:
+                                                        ExteraTypography
+                                                            .fallbackChain,
+                                                  ),
+                                                ),
+                                              );
+                                            },
                                           ),
-                                          border: InputBorder.none,
-                                          isDense: true,
-                                          contentPadding: EdgeInsets.zero,
-                                        ),
+                                          EditableText(
+                                            controller: replyController,
+                                            focusNode: replyFocusNode,
+                                            onSubmitted: (_) => onSendReply(),
+                                            textInputAction:
+                                                TextInputAction.send,
+                                            style: TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 13.2,
+                                              fontFamily: fontFamily,
+                                              fontFamilyFallback:
+                                                  ExteraTypography
+                                                      .fallbackChain,
+                                            ),
+                                            cursorColor: palette.accent,
+                                            backgroundCursorColor:
+                                                Colors.transparent,
+                                            selectionColor: palette.accent
+                                                .withValues(alpha: 0.35),
+                                          ),
+                                        ],
                                       ),
                                     ),
                                     GestureDetector(
@@ -1719,105 +1943,391 @@ class _StoryStageCard extends StatelessWidget {
   }
 }
 
-class _StoryOwnerMenuButton extends StatelessWidget {
-  const _StoryOwnerMenuButton({
-    required this.palette,
-    required this.baseColor,
-    required this.surfaceStyle,
-    required this.outlineStyle,
-    required this.story,
+class _SiblingStoryPreviewCard extends StatefulWidget {
+  const _SiblingStoryPreviewCard({
+    required this.store,
+    required this.source,
+    required this.avatarCorners,
     required this.fontFamily,
-    required this.dangerColor,
-    required this.onSelected,
+    required this.onTap,
   });
 
-  final ExteraPalette palette;
-  final Color baseColor;
-  final GlassSurfaceStyle surfaceStyle;
-  final GlassOutlineStyle outlineStyle;
-  final StoryItem story;
+  final ChatStore store;
+  final StorySourceItem source;
+  final double avatarCorners;
   final String fontFamily;
-  final Color dangerColor;
-  final ValueChanged<String> onSelected;
+  final VoidCallback onTap;
+
+  @override
+  State<_SiblingStoryPreviewCard> createState() =>
+      _SiblingStoryPreviewCardState();
+}
+
+class _SiblingStoryPreviewCardState extends State<_SiblingStoryPreviewCard> {
+  bool _hovered = false;
 
   @override
   Widget build(BuildContext context) {
-    return PopupMenuButton<String>(
-      padding: EdgeInsets.zero,
-      color: baseColor,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-      onSelected: onSelected,
-      itemBuilder: (_) => <PopupMenuEntry<String>>[
-        PopupMenuItem<String>(
-          value: story.pinned ? 'unpin' : 'pin',
-          child: Row(
-            children: <Widget>[
-              SolarIcon(
-                story.pinned ? 'unpin' : 'pin',
-                size: 16,
-                color: Colors.white,
-              ),
-              const SizedBox(width: 8),
-              Text(
-                story.pinned ? 'Unpin from Profile' : 'Pin to Profile',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 13.0,
-                  fontFamily: fontFamily,
+    final src = widget.source;
+    final stories = widget.store.peerStoriesFor(src.peerId);
+    final previewStory = stories.isNotEmpty ? stories.first : null;
+    final borderRadius = BorderRadius.circular(20);
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: AnimatedOpacity(
+          duration: const Duration(milliseconds: 150),
+          opacity: _hovered ? 0.72 : 0.44,
+          child: AnimatedScale(
+            duration: const Duration(milliseconds: 150),
+            curve: Curves.easeOutCubic,
+            scale: _hovered ? 1.03 : 1.0,
+            child: ClipRRect(
+              borderRadius: borderRadius,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: const Color(0xFF10151E),
+                  borderRadius: borderRadius,
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.14),
+                  ),
+                ),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: <Widget>[
+                    if (previewStory != null)
+                      ValueListenableBuilder<int>(
+                        valueListenable: widget.store
+                            .storyMediaNotifier(src.peerId, previewStory.id),
+                        builder: (_, __, ___) {
+                          final bytes = widget.store
+                              .storyMediaFor(src.peerId, previewStory.id);
+                          if (bytes != null) {
+                            return Image.memory(
+                              bytes,
+                              fit: BoxFit.cover,
+                              gaplessPlayback: true,
+                            );
+                          }
+                          return const SizedBox.shrink();
+                        },
+                      ),
+                    const ColoredBox(color: Color(0x70070A10)),
+                    Center(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Container(
+                              padding: const EdgeInsets.all(3),
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: src.unreadCount > 0
+                                      ? widget.store.palette.accent
+                                      : Colors.white38,
+                                  width: 2.0,
+                                ),
+                              ),
+                              child: PeerAvatar(
+                                size: 48,
+                                colorIndex: src.colorIndex,
+                                initials: src.initials,
+                                store: widget.store,
+                                peerId: src.peerId,
+                                hasAvatar: src.hasAvatar,
+                                avatarCorners: widget.avatarCorners,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            Text.rich(
+                              TextSpan(
+                                children: buildAppleEmojiSpans(
+                                  src.name.isNotEmpty ? src.name : 'Story',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 13.0,
+                                    fontWeight: FontWeight.w600,
+                                    fontFamily: widget.fontFamily,
+                                    fontFamilyFallback:
+                                        ExteraTypography.fallbackChain,
+                                  ),
+                                ),
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.center,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-            ],
+            ),
           ),
-        ),
-        PopupMenuItem<String>(
-          value: story.inProfile ? 'remove_profile' : 'save_profile',
-          child: Row(
-            children: <Widget>[
-              const SolarIcon('save', size: 16, color: Colors.white),
-              const SizedBox(width: 8),
-              Text(
-                story.inProfile ? 'Remove from Profile' : 'Save to Profile',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 13.0,
-                  fontFamily: fontFamily,
-                ),
-              ),
-            ],
-          ),
-        ),
-        PopupMenuItem<String>(
-          value: 'delete',
-          child: Row(
-            children: <Widget>[
-              SolarIcon('delete', size: 16, color: dangerColor),
-              const SizedBox(width: 8),
-              Text(
-                'Delete Story',
-                style: TextStyle(
-                  color: dangerColor,
-                  fontSize: 13.0,
-                  fontFamily: fontFamily,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-      child: GlassSurface(
-        palette: palette,
-        baseColor: baseColor,
-        surfaceStyle: surfaceStyle,
-        outlineStyle: outlineStyle,
-        borderRadius: BorderRadius.circular(18),
-        width: 34,
-        height: 34,
-        child: const Center(
-          child: SolarIcon('more', size: 17, color: Colors.white),
         ),
       ),
     );
   }
+}
+
+class _StoryMenuButton extends StatelessWidget {
+  const _StoryMenuButton({
+    required this.palette,
+    required this.config,
+    required this.baseColor,
+    required this.surfaceStyle,
+    required this.outlineStyle,
+    required this.story,
+    required this.isOwner,
+    required this.fontFamily,
+    required this.onMenuOpenChanged,
+    required this.onSelected,
+  });
+
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final Color baseColor;
+  final GlassSurfaceStyle surfaceStyle;
+  final GlassOutlineStyle outlineStyle;
+  final StoryItem story;
+  final bool isOwner;
+  final String fontFamily;
+  final ValueChanged<bool> onMenuOpenChanged;
+  final ValueChanged<String> onSelected;
+
+  Future<void> _openMenu(BuildContext btnCtx) async {
+    final box = btnCtx.findRenderObject() as RenderBox?;
+    final anchor = box != null
+        ? box.localToGlobal(Offset(box.size.width, box.size.height))
+        : const Offset(480, 120);
+    onMenuOpenChanged(true);
+    final options = isOwner
+        ? <({String value, String label, bool selected, String? icon})>[
+            (
+              value: story.pinned ? 'unpin' : 'pin',
+              label: story.pinned ? 'Unpin from Profile' : 'Pin to Profile',
+              selected: story.pinned,
+              icon: story.pinned ? 'unpin' : 'pin',
+            ),
+            (
+              value: story.inProfile ? 'remove_profile' : 'save_profile',
+              label: story.inProfile ? 'Remove from Profile' : 'Save to Profile',
+              selected: story.inProfile,
+              icon: 'save',
+            ),
+            const (
+              value: 'save',
+              label: 'Save',
+              selected: false,
+              icon: 'download',
+            ),
+            const (
+              value: 'copy_link',
+              label: 'Copy Link',
+              selected: false,
+              icon: 'link',
+            ),
+            const (
+              value: 'delete',
+              label: 'Delete Story',
+              selected: false,
+              icon: 'delete',
+            ),
+          ]
+        : const <({String value, String label, bool selected, String? icon})>[
+            (
+              value: 'save',
+              label: 'Save',
+              selected: false,
+              icon: 'download',
+            ),
+            (
+              value: 'copy_link',
+              label: 'Copy Link',
+              selected: false,
+              icon: 'link',
+            ),
+            (
+              value: 'stealth',
+              label: 'Stealth Mode',
+              selected: false,
+              icon: 'incognito',
+            ),
+            (
+              value: 'report',
+              label: 'Report',
+              selected: false,
+              icon: 'info',
+            ),
+          ];
+
+    final choice = await showExteraGlassMenu<String>(
+      context: btnCtx,
+      anchorGlobal: anchor,
+      palette: palette,
+      surfaceStyle: surfaceStyle,
+      outlineStyle: outlineStyle,
+      menuStyle: config.messageMenuStyle,
+      fontFamily: fontFamily,
+      width: 214.0,
+      options: options,
+    );
+    onMenuOpenChanged(false);
+    if (choice != null) {
+      onSelected(choice);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Builder(
+      builder: (btnCtx) => MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: Tooltip(
+          message: 'More options',
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => _openMenu(btnCtx),
+            child: GlassSurface(
+              palette: palette,
+              baseColor: baseColor,
+              surfaceStyle: surfaceStyle,
+              outlineStyle: outlineStyle,
+              borderRadius: BorderRadius.circular(18),
+              width: 34,
+              height: 34,
+              child: const Center(
+                child: SolarIcon('more', size: 17, color: Colors.white),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+Future<void> _showReportStoryDialog(
+  BuildContext context,
+  ChatStore store, {
+  required int peerId,
+  required int storyId,
+  required String storyLink,
+}) {
+  final p = store.palette;
+  final cfg = store.config;
+  final ff = ExteraTypography.fontFamily(cfg.fontMode);
+  const reasons = <String>[
+    'Spam',
+    'Violence',
+    'Pornography',
+    'Child Abuse',
+    'Copyright',
+    'Fake',
+    'Other',
+  ];
+  var selectedReason = reasons.first;
+  final noteCtrl = TextEditingController();
+
+  return showExteraDialog<void>(
+    context: context,
+    barrierColor: Colors.black54,
+    builder: (dialogCtx) {
+      return StatefulBuilder(
+        builder: (_, setModalState) {
+          return ExteraDialogShell(
+            palette: p,
+            config: cfg,
+            fontFamily: ff,
+            title: 'Report Story',
+            width: 390,
+            maxHeight: 540,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  ExteraSectionCard(
+                    palette: p,
+                    radius: cfg.sectionRadius,
+                    dividerIndent: 16.0,
+                    children: <Widget>[
+                      for (final reason in reasons)
+                        ExteraSettingsRow(
+                          palette: p,
+                          fontFamily: ff,
+                          title: reason,
+                          trailing: selectedReason == reason
+                              ? SolarIcon(
+                                  'check_circle',
+                                  size: 18,
+                                  color: p.accent,
+                                )
+                              : null,
+                          onTap: () =>
+                              setModalState(() => selectedReason = reason),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  ExteraTextField(
+                    controller: noteCtrl,
+                    palette: p,
+                    fontFamily: ff,
+                    labelText: 'Additional details (optional)',
+                    hintText: 'Describe the issue...',
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: ExteraTonalButton(
+                          palette: p,
+                          fontFamily: ff,
+                          label: 'Cancel',
+                          onTap: () => Navigator.of(dialogCtx).pop(),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: ExteraTonalButton(
+                          palette: p,
+                          fontFamily: ff,
+                          label: 'Report',
+                          danger: true,
+                          onTap: () {
+                            final note = noteCtrl.text.trim();
+                            final summary = note.isEmpty
+                                ? 'Report [$selectedReason]: $storyLink (peer=$peerId story=$storyId)'
+                                : 'Report [$selectedReason]: $storyLink (peer=$peerId story=$storyId) — $note';
+                            Clipboard.setData(ClipboardData(text: summary));
+                            Navigator.of(dialogCtx).pop();
+                            store.showToast(
+                              'Report copied ($selectedReason)',
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      );
+    },
+  ).whenComplete(noteCtrl.dispose);
 }
 
 class _StoryRepostDialog extends StatefulWidget {

@@ -5,6 +5,7 @@ import 'dart:ui' show FontFeature;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../bridge/native_bridge.dart';
 import '../kit/extera_kit.dart';
 import '../models/chat_models.dart';
 import '../state/chat_store.dart';
@@ -108,6 +109,8 @@ class _ChatExportDialogState extends State<_ChatExportDialog> {
   final TextEditingController _fromDateController = TextEditingController();
   final TextEditingController _toDateController = TextEditingController();
   final TextEditingController _outputDirController = TextEditingController();
+  static int _dirPickSeq = 920000;
+  StreamSubscription<BridgeJsonEvent>? _dirPickSub;
 
   @override
   void initState() {
@@ -128,18 +131,56 @@ class _ChatExportDialogState extends State<_ChatExportDialog> {
 
   @override
   void dispose() {
+    _dirPickSub?.cancel();
     _fromDateController.dispose();
     _toDateController.dispose();
     _outputDirController.dispose();
     super.dispose();
   }
 
-  int _parseDateTimestamp(String raw, {required bool endOfDay}) {
+  static final RegExp _kIsoDateRe = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$');
+
+  DateTime? _parseStrictIsoDate(String raw) {
     final trimmed = raw.trim();
     if (trimmed.isEmpty) {
-      return 0;
+      return null;
     }
-    final dt = DateTime.tryParse(trimmed);
+    final match = _kIsoDateRe.firstMatch(trimmed);
+    if (match == null) {
+      return null;
+    }
+    final year = int.tryParse(match.group(1)!) ?? 0;
+    final month = int.tryParse(match.group(2)!) ?? 0;
+    final day = int.tryParse(match.group(3)!) ?? 0;
+    if (year < 2000 || year > 2100 || month < 1 || month > 12 || day < 1) {
+      return null;
+    }
+    final dt = DateTime(year, month, day);
+    if (dt.year != year || dt.month != month || dt.day != day) {
+      return null;
+    }
+    return dt;
+  }
+
+  String? _dateValidationError() {
+    final fromRaw = _fromDateController.text.trim();
+    final toRaw = _toDateController.text.trim();
+    final fromDt = fromRaw.isEmpty ? null : _parseStrictIsoDate(fromRaw);
+    final toDt = toRaw.isEmpty ? null : _parseStrictIsoDate(toRaw);
+    if (fromRaw.isNotEmpty && fromDt == null) {
+      return 'Invalid start date. Use YYYY-MM-DD.';
+    }
+    if (toRaw.isNotEmpty && toDt == null) {
+      return 'Invalid end date. Use YYYY-MM-DD.';
+    }
+    if (fromDt != null && toDt != null && fromDt.isAfter(toDt)) {
+      return 'Start date must be on or before end date.';
+    }
+    return null;
+  }
+
+  int _parseDateTimestamp(String raw, {required bool endOfDay}) {
+    final dt = _parseStrictIsoDate(raw);
     if (dt == null) {
       return 0;
     }
@@ -147,6 +188,40 @@ class _ChatExportDialogState extends State<_ChatExportDialog> {
         ? DateTime(dt.year, dt.month, dt.day, 23, 59, 59)
         : DateTime(dt.year, dt.month, dt.day);
     return adjusted.millisecondsSinceEpoch ~/ 1000;
+  }
+
+  void _pickOutputDirectory() {
+    _dirPickSub?.cancel();
+    final reqId = ++_dirPickSeq;
+    _dirPickSub = widget.store.bridge.jsonStream.listen((event) {
+      if (event.kind != 'file_picked') {
+        return;
+      }
+      final payloadReqId = (event.payload['requestId'] as num?)?.toInt() ?? 0;
+      if (payloadReqId != reqId) {
+        return;
+      }
+      _dirPickSub?.cancel();
+      _dirPickSub = null;
+      final rawPaths = event.payload['paths'] as List<dynamic>? ?? const [];
+      final paths = rawPaths.whereType<String>().toList(growable: false);
+      if (paths.isEmpty || !mounted) {
+        return;
+      }
+      final picked = paths.first.trim();
+      if (picked.isEmpty) {
+        return;
+      }
+      final isDir = FileSystemEntity.isDirectorySync(picked);
+      final targetDir = isDir ? picked : File(picked).parent.path;
+      setState(() {
+        _outputDirController.text = targetDir;
+      });
+      if (!isDir) {
+        widget.store.showToast('Using parent folder of selected file');
+      }
+    });
+    widget.store.bridge.pickFile(reqId, mediaOnly: false);
   }
 
   void _applyDatePresetDays(int days) {
@@ -166,6 +241,12 @@ class _ChatExportDialogState extends State<_ChatExportDialog> {
   }
 
   void _startExport() {
+    final dateErr = _dateValidationError();
+    if (dateErr != null) {
+      widget.store.showToast(dateErr);
+      setState(() {});
+      return;
+    }
     final fullAccount = _fullAccount || widget.peerId == 0;
     final fromTs = _parseDateTimestamp(
       _fromDateController.text,
@@ -657,7 +738,7 @@ class _ChatExportDialogState extends State<_ChatExportDialog> {
             fontFamily: fontFamily,
             icon: 'download',
             label: 'Retry Export',
-            onTap: _startExport,
+            onTap: _dateValidationError() == null ? _startExport : null,
           ),
         ],
       );
@@ -668,7 +749,7 @@ class _ChatExportDialogState extends State<_ChatExportDialog> {
       fontFamily: fontFamily,
       icon: 'download',
       label: 'Start Export',
-      onTap: _startExport,
+      onTap: _dateValidationError() == null ? _startExport : null,
     );
   }
 
@@ -1071,6 +1152,7 @@ class _ChatExportDialogState extends State<_ChatExportDialog> {
                                     palette: p,
                                     hintText: 'From (YYYY-MM-DD)',
                                     fontFamily: fontFamily,
+                                    onChanged: (_) => setState(() {}),
                                   ),
                                 ),
                                 const SizedBox(width: 8),
@@ -1080,10 +1162,36 @@ class _ChatExportDialogState extends State<_ChatExportDialog> {
                                     palette: p,
                                     hintText: 'To (YYYY-MM-DD)',
                                     fontFamily: fontFamily,
+                                    onChanged: (_) => setState(() {}),
                                   ),
                                 ),
                               ],
                             ),
+                            if (_dateValidationError() != null) ...<Widget>[
+                              const SizedBox(height: 6),
+                              Row(
+                                children: <Widget>[
+                                  SolarIcon(
+                                    'info',
+                                    size: 14,
+                                    color: p.danger,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text(
+                                      _dateValidationError()!,
+                                      style: TextStyle(
+                                        color: p.danger,
+                                        fontSize: 11.8,
+                                        fontFamily: fontFamily,
+                                        fontFamilyFallback:
+                                            ExteraTypography.fallbackChain,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
                             const SizedBox(height: 12),
                             Text(
                               'Output Directory',
@@ -1097,12 +1205,29 @@ class _ChatExportDialogState extends State<_ChatExportDialog> {
                               ),
                             ),
                             const SizedBox(height: 6),
-                            ExteraTextField(
-                              controller: _outputDirController,
-                              palette: p,
-                              prefixIcon: 'folder',
-                              hintText: 'Export folder path',
-                              fontFamily: fontFamily,
+                            Row(
+                              children: <Widget>[
+                                Expanded(
+                                  child: ExteraTextField(
+                                    controller: _outputDirController,
+                                    palette: p,
+                                    prefixIcon: 'folder',
+                                    hintText: 'Export folder path',
+                                    fontFamily: fontFamily,
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                ExteraTonalButton(
+                                  palette: p,
+                                  fontFamily: fontFamily,
+                                  label: 'Browse',
+                                  icon: 'folder',
+                                  height: 42,
+                                  radius: 12,
+                                  expanded: false,
+                                  onTap: _pickOutputDirectory,
+                                ),
+                              ],
                             ),
                           ],
                         ),
@@ -1112,7 +1237,10 @@ class _ChatExportDialogState extends State<_ChatExportDialog> {
                 ),
                 ),
               ),
-              Divider(height: 1, color: p.divider),
+              ColoredBox(
+                color: p.divider,
+                child: const SizedBox(width: double.infinity, height: 1),
+              ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
                 child: _buildStatusSection(

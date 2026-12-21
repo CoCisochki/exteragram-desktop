@@ -8,7 +8,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 
-import '../kit/extera_kit.dart';
 import '../models/chat_models.dart';
 import '../state/chat_store.dart';
 import '../theme/extera_motion.dart';
@@ -18,7 +17,6 @@ import 'animated_custom_emoji.dart';
 import 'animated_media_frame.dart';
 import 'apple_emoji_atlas.dart';
 import 'bubbles/bubble_media.dart';
-import 'bubbles/bubble_meta.dart';
 import 'extera_m3_controls.dart';
 import 'forward_picker_dialog.dart';
 import 'glass_surface.dart';

@@ -5,8 +5,11 @@ import 'package:flutter/material.dart';
 import '../kit/extera_kit.dart';
 import '../models/chat_models.dart';
 import '../state/chat_store.dart';
+import '../state/extera_config.dart';
 import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
+import 'apple_emoji_atlas.dart';
+import 'extera_m3_controls.dart';
 import 'peer_avatar.dart';
 import 'settings/settings_routes.dart';
 import 'solar_icon.dart';
@@ -32,19 +35,41 @@ class _StoriesRailState extends State<StoriesRail> {
     widget.store.loadStories();
   }
 
+  String _initialsFor(String name) {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) {
+      return 'M';
+    }
+    final parts = trimmed.split(RegExp(r'\s+'));
+    if (parts.length >= 2 && parts[0].isNotEmpty && parts[1].isNotEmpty) {
+      return '${parts[0].characters.first}${parts[1].characters.first}'
+          .toUpperCase();
+    }
+    return trimmed.characters.first.toUpperCase();
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: widget.store,
       builder: (context, _) {
         final store = widget.store;
-        final sources = store.storySources;
-        if (sources.isEmpty) {
-          return const SizedBox.shrink();
-        }
         final p = store.palette;
         final config = store.config;
         final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+        final selfId = store.session.selfId;
+        StorySourceItem? selfSource;
+        if (selfId != 0) {
+          for (final s in store.storySources) {
+            if (s.peerId == selfId) {
+              selfSource = s;
+              break;
+            }
+          }
+        }
+        final otherSources = store.storySources
+            .where((s) => selfId == 0 || s.peerId != selfId)
+            .toList(growable: false);
         final stealth = store.storyStealthState;
         final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
         final stealthActive = stealth != null && stealth.activeUntil > nowSec;
@@ -65,18 +90,25 @@ class _StoriesRailState extends State<StoriesRail> {
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            itemCount: prefixCount + sources.length,
+            itemCount: prefixCount + otherSources.length,
             separatorBuilder: (_, __) => const SizedBox(width: 10),
             itemBuilder: (context, index) {
               if (index == 0) {
-                return _RailActionItem(
-                  icon: 'add',
-                  label: 'New Story',
+                return _MyStoryTile(
+                  store: store,
+                  selfId: selfId,
+                  selfName: store.session.selfName,
+                  selfColorIndex: store.session.selfColorIndex,
+                  selfInitials: selfSource?.initials ??
+                      _initialsFor(store.session.selfName),
+                  selfSource: selfSource,
                   palette: p,
                   avatarCorners: config.avatarCorners,
                   fontFamily: fontFamily,
-                  highlight: true,
-                  onTap: () => StoryComposerModal.show(context, store),
+                  onOpenViewer: selfSource != null && selfId != 0
+                      ? () => showStoryViewerDialog(context, store, selfId)
+                      : null,
+                  onCompose: () => StoryComposerModal.show(context, store),
                 );
               }
               if (index == 1) {
@@ -90,7 +122,7 @@ class _StoriesRailState extends State<StoriesRail> {
                   onTap: () => StoryArchiveModal.show(context, store),
                 );
               }
-              final src = sources[index - prefixCount];
+              final src = otherSources[index - prefixCount];
               return _StoryAvatarItem(
                 source: src,
                 store: store,
@@ -103,6 +135,200 @@ class _StoriesRailState extends State<StoriesRail> {
           ),
         );
       },
+    );
+  }
+}
+
+class _MyStoryTile extends StatefulWidget {
+  const _MyStoryTile({
+    required this.store,
+    required this.selfId,
+    required this.selfName,
+    required this.selfColorIndex,
+    required this.selfInitials,
+    required this.selfSource,
+    required this.palette,
+    required this.avatarCorners,
+    required this.fontFamily,
+    required this.onOpenViewer,
+    required this.onCompose,
+  });
+
+  final ChatStore store;
+  final int selfId;
+  final String selfName;
+  final int selfColorIndex;
+  final String selfInitials;
+  final StorySourceItem? selfSource;
+  final ExteraPalette palette;
+  final double avatarCorners;
+  final String fontFamily;
+  final VoidCallback? onOpenViewer;
+  final VoidCallback onCompose;
+
+  @override
+  State<_MyStoryTile> createState() => _MyStoryTileState();
+}
+
+class _MyStoryTileState extends State<_MyStoryTile> {
+  bool _hovered = false;
+  bool _pressed = false;
+
+  static const double _ringSize = 50.0;
+  static const double _avatarSize = 42.0;
+  static const double _itemWidth = 58.0;
+
+  double _radiusFor(double size) {
+    if (widget.avatarCorners >= 28.0) {
+      return size / 2.0;
+    }
+    return widget.avatarCorners.clamp(0.0, 28.0) * size / 56.0;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final hasStory = widget.selfSource != null;
+    final hasUnread = (widget.selfSource?.unreadCount ?? 0) > 0;
+    final outerRadius = _radiusFor(_ringSize);
+    final innerGapSize = _avatarSize + 4.0;
+    final innerGapRadius = _radiusFor(innerGapSize);
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: (_) => setState(() => _pressed = true),
+        onTapUp: (_) => setState(() => _pressed = false),
+        onTapCancel: () => setState(() => _pressed = false),
+        onTap: widget.onOpenViewer ?? widget.onCompose,
+        onSecondaryTap: widget.onCompose,
+        child: SizedBox(
+          width: _itemWidth,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: <Widget>[
+              AnimatedScale(
+                scale: _pressed ? 0.93 : (_hovered ? 1.04 : 1.0),
+                duration: const Duration(milliseconds: 120),
+                curve: Curves.easeOutCubic,
+                child: SizedBox(
+                  width: _ringSize,
+                  height: _ringSize,
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: <Widget>[
+                      Container(
+                        width: _ringSize,
+                        height: _ringSize,
+                        padding: EdgeInsets.all(hasUnread ? 2.0 : 0.8),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(outerRadius),
+                          gradient: hasUnread
+                              ? LinearGradient(
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
+                                  colors: <Color>[
+                                    p.accent,
+                                    const Color(0xFF42D6A4),
+                                  ],
+                                )
+                              : null,
+                          border: hasUnread
+                              ? null
+                              : Border.all(
+                                  color: hasStory
+                                      ? p.accent.withValues(alpha: 0.55)
+                                      : p.divider.withValues(alpha: 0.45),
+                                  width: 1.4,
+                                ),
+                        ),
+                        child: Container(
+                          width: innerGapSize,
+                          height: innerGapSize,
+                          padding: const EdgeInsets.all(2.0),
+                          decoration: BoxDecoration(
+                            color: p.windowBg,
+                            borderRadius: BorderRadius.circular(innerGapRadius),
+                          ),
+                          child: widget.selfId != 0
+                              ? PeerAvatar(
+                                  size: _avatarSize,
+                                  colorIndex: widget.selfColorIndex,
+                                  initials: widget.selfInitials,
+                                  store: widget.store,
+                                  peerId: widget.selfId,
+                                  hasAvatar: widget.selfSource?.hasAvatar ?? true,
+                                  avatarCorners: widget.avatarCorners,
+                                )
+                              : Container(
+                                  decoration: BoxDecoration(
+                                    color: p.accent.withValues(alpha: 0.14),
+                                    borderRadius: BorderRadius.circular(
+                                      _radiusFor(_avatarSize),
+                                    ),
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: SolarIcon(
+                                    'profile',
+                                    size: 20,
+                                    color: p.accent,
+                                  ),
+                                ),
+                        ),
+                      ),
+                      Positioned(
+                        right: -1,
+                        bottom: -1,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: widget.onCompose,
+                          child: Container(
+                            width: 19,
+                            height: 19,
+                            decoration: BoxDecoration(
+                              color: p.accent,
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: p.windowBg,
+                                width: 2.0,
+                              ),
+                            ),
+                            alignment: Alignment.center,
+                            child: SolarIcon(
+                              'add',
+                              size: 11,
+                              color: p.onAccent,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'My Story',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: hasStory ? p.textPrimary : p.textSecondary,
+                  fontSize: 11.2,
+                  fontWeight: hasStory ? FontWeight.w500 : FontWeight.w400,
+                  height: 1.18,
+                  fontFamily: widget.fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -338,19 +564,23 @@ class _StoryAvatarItemState extends State<_StoryAvatarItem> {
                 ),
               ),
               const SizedBox(height: 4),
-              Text(
-                _firstName(src.name),
+              Text.rich(
+                TextSpan(
+                  children: buildAppleEmojiSpans(
+                    _firstName(src.name),
+                    style: TextStyle(
+                      color: hasUnread ? p.textPrimary : p.textSecondary,
+                      fontSize: 11.2,
+                      fontWeight: hasUnread ? FontWeight.w500 : FontWeight.w400,
+                      height: 1.18,
+                      fontFamily: widget.fontFamily,
+                      fontFamilyFallback: ExteraTypography.fallbackChain,
+                    ),
+                  ),
+                ),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: hasUnread ? p.textPrimary : p.textSecondary,
-                  fontSize: 11.2,
-                  fontWeight: hasUnread ? FontWeight.w500 : FontWeight.w400,
-                  height: 1.18,
-                  fontFamily: widget.fontFamily,
-                  fontFamilyFallback: ExteraTypography.fallbackChain,
-                ),
               ),
             ],
           ),
@@ -642,13 +872,20 @@ class _StoryArchiveModalState extends State<StoryArchiveModal> {
                           final item = items[index];
                           return _ArchiveStoryTile(
                             store: store,
+                            config: cfg,
                             selfId: selfId,
                             item: item,
                             palette: p,
                             fontFamily: fontFamily,
                             onTap: () {
                               if (selfId != 0) {
-                                showStoryViewerDialog(context, store, selfId);
+                                showStoryViewerDialog(
+                                  context,
+                                  store,
+                                  selfId,
+                                  initialStoryId: item.id,
+                                  archiveStories: items,
+                                );
                               }
                             },
                             onTogglePin: () => store.storyAction(
@@ -679,6 +916,7 @@ class _StoryArchiveModalState extends State<StoryArchiveModal> {
 class _ArchiveStoryTile extends StatelessWidget {
   const _ArchiveStoryTile({
     required this.store,
+    required this.config,
     required this.selfId,
     required this.item,
     required this.palette,
@@ -690,6 +928,7 @@ class _ArchiveStoryTile extends StatelessWidget {
   });
 
   final ChatStore store;
+  final ExteraConfig config;
   final int selfId;
   final StoryItem item;
   final ExteraPalette palette;
@@ -698,6 +937,53 @@ class _ArchiveStoryTile extends StatelessWidget {
   final VoidCallback onTogglePin;
   final VoidCallback onToggleProfile;
   final VoidCallback onDelete;
+
+  Future<void> _openMenu(BuildContext btnCtx) async {
+    final box = btnCtx.findRenderObject() as RenderBox?;
+    final anchor = box != null
+        ? box.localToGlobal(Offset(box.size.width, box.size.height))
+        : const Offset(300, 240);
+    final choice = await showExteraGlassMenu<String>(
+      context: btnCtx,
+      anchorGlobal: anchor,
+      palette: palette,
+      surfaceStyle: config.glassSurfaceStyle,
+      outlineStyle: config.glassOutlineStyle,
+      menuStyle: config.messageMenuStyle,
+      fontFamily: fontFamily,
+      width: 204.0,
+      options: <({String value, String label, bool selected, String? icon})>[
+        (
+          value: 'pin',
+          label: item.pinned ? 'Unpin' : 'Pin to Profile',
+          selected: item.pinned,
+          icon: item.pinned ? 'unpin' : 'pin',
+        ),
+        (
+          value: 'profile',
+          label: item.inProfile ? 'Remove from Profile' : 'Save to Profile',
+          selected: item.inProfile,
+          icon: 'save',
+        ),
+        const (
+          value: 'delete',
+          label: 'Delete',
+          selected: false,
+          icon: 'delete',
+        ),
+      ],
+    );
+    switch (choice) {
+      case 'pin':
+        onTogglePin();
+      case 'profile':
+        onToggleProfile();
+      case 'delete':
+        onDelete();
+      case null:
+        break;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -775,95 +1061,24 @@ class _ArchiveStoryTile extends StatelessWidget {
               Positioned(
                 top: 6,
                 right: 6,
-                child: PopupMenuButton<String>(
-                  padding: EdgeInsets.zero,
-                  color: p.elevatedBg,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  onSelected: (v) {
-                    switch (v) {
-                      case 'pin':
-                        onTogglePin();
-                      case 'profile':
-                        onToggleProfile();
-                      case 'delete':
-                        onDelete();
-                    }
-                  },
-                  itemBuilder: (_) => <PopupMenuEntry<String>>[
-                    PopupMenuItem<String>(
-                      value: 'pin',
-                      child: Row(
-                        children: <Widget>[
-                          SolarIcon(
-                            item.pinned ? 'unpin' : 'pin',
-                            size: 16,
-                            color: p.textPrimary,
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            item.pinned ? 'Unpin' : 'Pin to Profile',
-                            style: TextStyle(
-                              color: p.textPrimary,
-                              fontSize: 13.0,
-                              fontFamily: fontFamily,
-                            ),
-                          ),
-                        ],
+                child: Builder(
+                  builder: (btnCtx) => MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => _openMenu(btnCtx),
+                      child: Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: BoxDecoration(
+                          color: const Color(0xA6070A10),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const SolarIcon(
+                          'more',
+                          size: 14,
+                          color: Colors.white,
+                        ),
                       ),
-                    ),
-                    PopupMenuItem<String>(
-                      value: 'profile',
-                      child: Row(
-                        children: <Widget>[
-                          SolarIcon(
-                            'save',
-                            size: 16,
-                            color: p.textPrimary,
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            item.inProfile
-                                ? 'Remove from Profile'
-                                : 'Save to Profile',
-                            style: TextStyle(
-                              color: p.textPrimary,
-                              fontSize: 13.0,
-                              fontFamily: fontFamily,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    PopupMenuItem<String>(
-                      value: 'delete',
-                      child: Row(
-                        children: <Widget>[
-                          SolarIcon('delete', size: 16, color: p.danger),
-                          const SizedBox(width: 8),
-                          Text(
-                            'Delete',
-                            style: TextStyle(
-                              color: p.danger,
-                              fontSize: 13.0,
-                              fontFamily: fontFamily,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                  child: Container(
-                    padding: const EdgeInsets.all(4),
-                    decoration: BoxDecoration(
-                      color: const Color(0xA6070A10),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: const SolarIcon(
-                      'more',
-                      size: 14,
-                      color: Colors.white,
                     ),
                   ),
                 ),

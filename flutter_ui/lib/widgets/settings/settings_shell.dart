@@ -709,6 +709,9 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
         page == SettingsPageId.business) {
       return ((_currentScrollOffset - 100.0) / 36.0).clamp(0.0, 1.0);
     }
+    if (page == SettingsPageId.exteraMenu) {
+      return ((_currentScrollOffset - 40.0) / 32.0).clamp(0.0, 1.0);
+    }
     return ((_currentScrollOffset - 72.0) / 36.0).clamp(0.0, 1.0);
   }
 

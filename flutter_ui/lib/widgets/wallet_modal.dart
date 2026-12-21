@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -13,6 +14,7 @@ import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import '../utils/url_launcher.dart';
 import 'animated_media_frame.dart';
+import 'apple_emoji_atlas.dart';
 import 'extera_m3_controls.dart';
 import 'glass_surface.dart';
 import 'peer_avatar.dart';
@@ -81,6 +83,7 @@ class _WalletModalState extends State<_WalletModal> {
 
   _WalletTab _tab = _WalletTab.activity;
   _WalletSubView _subView = _WalletSubView.none;
+  bool _navForward = true;
   _OnboardingMode _onboardingMode = _OnboardingMode.create;
   bool _importUseRestorePhrase = false;
   final List<String> _seedWords = <String>[];
@@ -452,6 +455,7 @@ class _WalletModalState extends State<_WalletModal> {
       subtitle: _shortAddress(addr),
       peerId: widget.store.session.selfId,
       colorIndex: widget.store.session.selfColorIndex,
+      isTonAddress: true,
     );
   }
 
@@ -528,8 +532,301 @@ class _WalletModalState extends State<_WalletModal> {
         ..clear()
         ..addAll(card?.stickerAddresses ?? const <String>[]);
       _formError = '';
+      _navForward = true;
       _subView = _WalletSubView.customizeCard;
     });
+  }
+
+  void _setSubView(_WalletSubView next) {
+    if (_subView == next) {
+      return;
+    }
+    _navForward = next != _WalletSubView.none;
+    setState(() {
+      _subView = next;
+      _formError = '';
+    });
+  }
+
+  static String _sanitizeTransferComment(String raw) {
+    final collapsed = raw
+        .replaceAll(RegExp(r'[\u0000-\u001F\u007F]+'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (collapsed.isEmpty) {
+      return '';
+    }
+    // Suppress spammy emoji-only or high-emoji-density memo text in overview rows.
+    final runes = collapsed.runes.toList(growable: false);
+    var alnum = 0;
+    var nonBasic = 0;
+    for (final r in runes) {
+      final isAsciiAlnum = (r >= 48 && r <= 57) ||
+          (r >= 65 && r <= 90) ||
+          (r >= 97 && r <= 122);
+      final isCyrillic = r >= 0x0400 && r <= 0x04FF;
+      if (isAsciiAlnum || isCyrillic) {
+        alnum++;
+      } else if (r > 0x2000) {
+        nonBasic++;
+      }
+    }
+    if (alnum == 0 || (nonBasic > 0 && nonBasic * 2 >= alnum)) {
+      return '';
+    }
+    return collapsed;
+  }
+
+  void _showTransactionDetailsModal(
+    WalletTransferItem tx, {
+    required DialogItem? matchedPeer,
+    required String friendlyCounterparty,
+    required String amountText,
+    required String dateLabel,
+  }) {
+    final hasHash = tx.hash.trim().isNotEmpty;
+    final statusLabel = tx.failed
+        ? 'Failed'
+        : (tx.pending ? 'Pending' : 'Completed');
+    final explorerUrl = hasHash
+        ? 'https://tonviewer.com/transaction/${tx.hash.trim()}'
+        : (friendlyCounterparty.isNotEmpty
+            ? 'https://tonviewer.com/$friendlyCounterparty'
+            : '');
+    final counterpartyLabel = tx.counterpartyName.trim().isNotEmpty
+        ? tx.counterpartyName.trim()
+        : (friendlyCounterparty.isNotEmpty
+            ? friendlyCounterparty
+            : (tx.incoming ? 'Unknown sender' : 'Unknown recipient'));
+    final cleanComment = tx.comment.trim();
+
+    showExteraDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'Close transaction details',
+      barrierColor: Colors.black.withValues(alpha: 0.56),
+      builder: (dialogCtx) {
+        final p = widget.store.palette;
+        final cfg = widget.store.config;
+        final fontFamily = ExteraTypography.fontFamily(cfg.fontMode);
+        final statusColor = tx.failed
+            ? p.danger
+            : (tx.pending ? const Color(0xFFF5A623) : _kIncomeGreen);
+        final amountColor = tx.failed
+            ? p.danger
+            : (tx.incoming ? _kIncomeGreen : p.textPrimary);
+
+        return ExteraDialogShell(
+          palette: p,
+          config: cfg,
+          title: 'Transaction Details',
+          fontFamily: fontFamily,
+          width: 420,
+          maxHeight: 620,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                ExteraSectionCard(
+                  palette: p,
+                  margin: EdgeInsets.zero,
+                  radius: cfg.sectionRadius,
+                  showDividers: false,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 18,
+                  ),
+                  children: <Widget>[
+                    Center(
+                      child: matchedPeer != null
+                          ? PeerAvatar(
+                              size: 52,
+                              colorIndex: matchedPeer.colorIndex,
+                              initials: matchedPeer.initials,
+                              store: widget.store,
+                              peerId: matchedPeer.peerId,
+                              hasAvatar: matchedPeer.hasAvatar,
+                              avatarCorners: 26.0,
+                            )
+                          : Container(
+                              width: 52,
+                              height: 52,
+                              decoration: BoxDecoration(
+                                color: tx.failed ? p.danger : _kRowIconBlue,
+                                shape: BoxShape.circle,
+                              ),
+                              alignment: Alignment.center,
+                              child: CustomPaint(
+                                size: const Size(52, 52),
+                                painter: _TransferDirectionPainter(
+                                  incoming: tx.incoming,
+                                  accentColor:
+                                      tx.failed ? p.danger : _kRowIconBlue,
+                                ),
+                              ),
+                            ),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: <Widget>[
+                        Text(
+                          amountText,
+                          style: TextStyle(
+                            color: amountColor,
+                            fontSize: 24.0,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.4,
+                            fontFamily: fontFamily,
+                          ),
+                        ),
+                        const SizedBox(width: 7),
+                        const _TonDiamondIcon(
+                          size: 19,
+                          color: Color(0xFF2395F7),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Center(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: statusColor.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          statusLabel,
+                          style: TextStyle(
+                            color: statusColor,
+                            fontSize: 11.8,
+                            fontWeight: FontWeight.w600,
+                            fontFamily: fontFamily,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                ExteraSectionCard(
+                  palette: p,
+                  margin: EdgeInsets.zero,
+                  radius: cfg.sectionRadius,
+                  dividerIndent: 16,
+                  children: <Widget>[
+                    _TxDetailRow(
+                      palette: p,
+                      fontFamily: fontFamily,
+                      label: tx.incoming ? 'From' : 'To',
+                      value: counterpartyLabel,
+                      useEmoji: tx.counterpartyName.trim().isNotEmpty,
+                      monospace: tx.counterpartyName.trim().isEmpty &&
+                          friendlyCounterparty.isNotEmpty,
+                      onCopy: friendlyCounterparty.isNotEmpty
+                          ? () {
+                              Clipboard.setData(
+                                ClipboardData(text: friendlyCounterparty),
+                              );
+                              widget.store.showToast('Address copied');
+                            }
+                          : null,
+                    ),
+                    if (dateLabel.isNotEmpty)
+                      _TxDetailRow(
+                        palette: p,
+                        fontFamily: fontFamily,
+                        label: 'Date',
+                        value: dateLabel,
+                      ),
+                    _TxDetailRow(
+                      palette: p,
+                      fontFamily: fontFamily,
+                      label: 'Network Fee',
+                      value: '${_formatTon(tx.feeNano, maxDecimals: 6)} TON',
+                    ),
+                    if (tx.stakingKind.trim().isNotEmpty)
+                      _TxDetailRow(
+                        palette: p,
+                        fontFamily: fontFamily,
+                        label: 'Staking',
+                        value: tx.stakingKind.trim(),
+                      ),
+                    if (tx.nftName.trim().isNotEmpty)
+                      _TxDetailRow(
+                        palette: p,
+                        fontFamily: fontFamily,
+                        label: 'Collectible',
+                        value: tx.nftName.trim(),
+                        useEmoji: true,
+                      ),
+                    if (cleanComment.isNotEmpty)
+                      _TxDetailRow(
+                        palette: p,
+                        fontFamily: fontFamily,
+                        label: 'Comment',
+                        value: cleanComment,
+                        useEmoji: true,
+                      ),
+                    if (hasHash)
+                      _TxDetailRow(
+                        palette: p,
+                        fontFamily: fontFamily,
+                        label: 'Hash',
+                        value: tx.hash.trim(),
+                        monospace: true,
+                        maxLines: 2,
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: ExteraPrimaryButton(
+                        palette: p,
+                        fontFamily: fontFamily,
+                        icon: 'copy',
+                        label: hasHash ? 'Copy Hash' : 'Copy Address',
+                        onTap: (hasHash || friendlyCounterparty.isNotEmpty)
+                            ? () {
+                                Clipboard.setData(
+                                  ClipboardData(
+                                    text: hasHash
+                                        ? tx.hash.trim()
+                                        : friendlyCounterparty,
+                                  ),
+                                );
+                                widget.store.showToast(
+                                  hasHash ? 'Hash copied' : 'Address copied',
+                                );
+                              }
+                            : null,
+                      ),
+                    ),
+                    if (explorerUrl.isNotEmpty) ...<Widget>[
+                      const SizedBox(width: 8),
+                      ExteraTonalButton(
+                        palette: p,
+                        fontFamily: fontFamily,
+                        icon: 'external',
+                        label: 'Open in Tonviewer',
+                        expanded: false,
+                        onTap: () => unawaited(openExternalUrl(explorerUrl)),
+                      ),
+                    ],
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 
   String _headerTitle() {
@@ -572,10 +869,7 @@ class _WalletModalState extends State<_WalletModal> {
                 return KeyEventResult.handled;
               }
               if (_subView != _WalletSubView.none && !_sending && !_actionBusy) {
-                setState(() {
-                  _subView = _WalletSubView.none;
-                  _formError = '';
-                });
+                _setSubView(_WalletSubView.none);
               } else {
                 Navigator.of(context).pop();
               }
@@ -633,66 +927,112 @@ class _WalletModalState extends State<_WalletModal> {
                             isLocked: isLocked,
                           ),
                           Expanded(
-                            child: missingWallet
-                                ? _buildOnboardingView(
-                                    p,
-                                    config,
-                                    fontFamily,
-                                    state,
-                                  )
-                                : isLocked
-                                    ? _buildLockedVaultView(
+                            child: AnimatedSwitcher(
+                              duration: const Duration(milliseconds: 220),
+                              switchInCurve: Curves.easeOutCubic,
+                              switchOutCurve: Curves.easeInCubic,
+                              transitionBuilder: (child, animation) {
+                                final isEntering =
+                                    child.key == ValueKey<String>(
+                                      missingWallet
+                                          ? 'onboarding'
+                                          : (isLocked
+                                              ? 'locked'
+                                              : 'sub_${_subView.name}'),
+                                    );
+                                final beginOffset = isEntering
+                                    ? Offset(_navForward ? 0.06 : -0.06, 0.0)
+                                    : Offset(_navForward ? -0.05 : 0.05, 0.0);
+                                final slide = Tween<Offset>(
+                                  begin: beginOffset,
+                                  end: Offset.zero,
+                                ).animate(
+                                  CurvedAnimation(
+                                    parent: animation,
+                                    curve: Curves.easeOutCubic,
+                                  ),
+                                );
+                                return FadeTransition(
+                                  opacity: animation,
+                                  child: SlideTransition(
+                                    position: slide,
+                                    child: child,
+                                  ),
+                                );
+                              },
+                              child: KeyedSubtree(
+                                key: ValueKey<String>(
+                                  missingWallet
+                                      ? 'onboarding'
+                                      : (isLocked
+                                          ? 'locked'
+                                          : 'sub_${_subView.name}'),
+                                ),
+                                child: missingWallet
+                                    ? _buildOnboardingView(
                                         p,
                                         config,
                                         fontFamily,
                                         state,
                                       )
-                                    : switch (_subView) {
-                                        _WalletSubView.none => _buildOverview(
-                                            p: p,
-                                            config: config,
-                                            fontFamily: fontFamily,
-                                            state: state,
-                                          ),
-                                        _WalletSubView.send => _buildSendView(
-                                            p: p,
-                                            config: config,
-                                            fontFamily: fontFamily,
-                                            state: state,
-                                          ),
-                                        _WalletSubView.buy => _buildBuyTonView(
-                                            p: p,
-                                            config: config,
-                                            fontFamily: fontFamily,
-                                            state: state,
-                                          ),
-                                        _WalletSubView.staking =>
-                                          _buildStakingView(
-                                            p: p,
-                                            config: config,
-                                            fontFamily: fontFamily,
-                                          ),
-                                        _WalletSubView.security =>
-                                          _buildSecurityView(
-                                            p: p,
-                                            config: config,
-                                            fontFamily: fontFamily,
-                                            state: state,
-                                          ),
-                                        _WalletSubView.customizeCard =>
-                                          _buildCustomizeCardView(
-                                            p: p,
-                                            config: config,
-                                            fontFamily: fontFamily,
-                                            state: state,
-                                          ),
-                                        _WalletSubView.collectibleDetail =>
-                                          _buildCollectibleDetailView(
-                                            p: p,
-                                            config: config,
-                                            fontFamily: fontFamily,
-                                          ),
-                                      },
+                                    : isLocked
+                                        ? _buildLockedVaultView(
+                                            p,
+                                            config,
+                                            fontFamily,
+                                            state,
+                                          )
+                                        : switch (_subView) {
+                                            _WalletSubView.none =>
+                                              _buildOverview(
+                                                p: p,
+                                                config: config,
+                                                fontFamily: fontFamily,
+                                                state: state,
+                                              ),
+                                            _WalletSubView.send =>
+                                              _buildSendView(
+                                                p: p,
+                                                config: config,
+                                                fontFamily: fontFamily,
+                                                state: state,
+                                              ),
+                                            _WalletSubView.buy =>
+                                              _buildBuyTonView(
+                                                p: p,
+                                                config: config,
+                                                fontFamily: fontFamily,
+                                                state: state,
+                                              ),
+                                            _WalletSubView.staking =>
+                                              _buildStakingView(
+                                                p: p,
+                                                config: config,
+                                                fontFamily: fontFamily,
+                                              ),
+                                            _WalletSubView.security =>
+                                              _buildSecurityView(
+                                                p: p,
+                                                config: config,
+                                                fontFamily: fontFamily,
+                                                state: state,
+                                              ),
+                                            _WalletSubView.customizeCard =>
+                                              _buildCustomizeCardView(
+                                                p: p,
+                                                config: config,
+                                                fontFamily: fontFamily,
+                                                state: state,
+                                              ),
+                                            _WalletSubView.collectibleDetail =>
+                                              _buildCollectibleDetailView(
+                                                p: p,
+                                                config: config,
+                                                fontFamily: fontFamily,
+                                              ),
+                                          },
+                              ),
+                            ),
                           ),
                         ],
                       ),
@@ -755,10 +1095,7 @@ class _WalletModalState extends State<_WalletModal> {
               }
               if (isSubView) {
                 if (!_sending && !_actionBusy) {
-                  setState(() {
-                    _subView = _WalletSubView.none;
-                    _formError = '';
-                  });
+                  _setSubView(_WalletSubView.none);
                 }
               } else {
                 Navigator.of(context).pop();
@@ -920,6 +1257,7 @@ class _WalletModalState extends State<_WalletModal> {
             label: 'Security & Backup',
             onTap: () => setState(() {
               _menuOpen = false;
+              _navForward = true;
               _subView = _WalletSubView.security;
               _formError = '';
               _confirmingReset = false;
@@ -1451,6 +1789,8 @@ class _WalletModalState extends State<_WalletModal> {
             state.ownCard!.backgroundAddress.isNotEmpty)
         ? p.accent
         : null;
+    final animateStickers = widget.store.coreSettings
+        .isAnimationEnabled(PowerSavingBits.stickersPanel);
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
@@ -1463,6 +1803,10 @@ class _WalletModalState extends State<_WalletModal> {
           palette: p,
           fontFamily: fontFamily,
           customTint: cardTint,
+          ownCard: state.ownCard,
+          collectibles: state.collectibles,
+          store: widget.store,
+          animate: animateStickers,
           onChipTap: () => _openReceiveQr(state),
           onAddressTap: () => _copyAddress(friendlyAddr),
         ),
@@ -1474,10 +1818,7 @@ class _WalletModalState extends State<_WalletModal> {
                 label: 'Add Funds',
                 fontFamily: fontFamily,
                 onTap: () {
-                  setState(() {
-                    _subView = _WalletSubView.buy;
-                    _formError = '';
-                  });
+                  _setSubView(_WalletSubView.buy);
                   widget.store.walletAction(<String, dynamic>{
                     'action': 'request_onramp',
                     'currency': _onrampCurrency,
@@ -1490,10 +1831,7 @@ class _WalletModalState extends State<_WalletModal> {
               child: _SolidBluePillButton(
                 label: 'Send',
                 fontFamily: fontFamily,
-                onTap: () => setState(() {
-                  _subView = _WalletSubView.send;
-                  _formError = '';
-                }),
+                onTap: () => _setSubView(_WalletSubView.send),
               ),
             ),
           ],
@@ -1505,23 +1843,54 @@ class _WalletModalState extends State<_WalletModal> {
           title: aprLabel,
           subtitle: 'Withdraw any time',
           onTap: () {
-            setState(() {
-              _subView = _WalletSubView.staking;
-              _formError = '';
-            });
+            _setSubView(_WalletSubView.staking);
             _requestStaking();
           },
         ),
         const SizedBox(height: 14),
-        _SecondaryTabPills(
-          palette: p,
-          fontFamily: fontFamily,
-          activeTab: _tab,
-          collectiblesCount: state.collectibles.length,
-          pendingConnectCount: state.pendingTonConnectList.length,
-          onChanged: (next) => setState(() => _tab = next),
-        ),
-        const SizedBox(height: 12),
+        if (_tab != _WalletTab.activity) ...<Widget>[
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10, left: 2, right: 2),
+            child: Row(
+              children: <Widget>[
+                MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: GestureDetector(
+                    onTap: () => setState(() => _tab = _WalletTab.activity),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        SolarIcon('back', size: 15, color: p.accent),
+                        const SizedBox(width: 6),
+                        Text(
+                          'Activity',
+                          style: TextStyle(
+                            color: p.accent,
+                            fontSize: 13.0,
+                            fontWeight: FontWeight.w600,
+                            fontFamily: fontFamily,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const Spacer(),
+                Text(
+                  _tab == _WalletTab.collectibles
+                      ? 'Collectibles'
+                      : 'TON Connect',
+                  style: TextStyle(
+                    color: p.textSecondary,
+                    fontSize: 12.6,
+                    fontWeight: FontWeight.w600,
+                    fontFamily: fontFamily,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
         _buildTabBody(p, config, fontFamily, state),
       ],
     );
@@ -1552,22 +1921,50 @@ class _WalletModalState extends State<_WalletModal> {
                 color: p.settingsCard,
                 borderRadius: BorderRadius.circular(20),
               ),
-              padding: const EdgeInsets.symmetric(vertical: 6),
+              clipBehavior: Clip.antiAlias,
+              padding: const EdgeInsets.symmetric(vertical: 4),
               child: Column(
                 children: <Widget>[
-                  for (final tx in state.transfers)
-                    _TransferRow(
-                      tx: tx,
-                      store: widget.store,
-                      palette: p,
-                      fontFamily: fontFamily,
-                      matchedPeer: _findPeerByName(tx.counterpartyName),
-                      friendlyCounterparty:
-                          _toFriendlyTonAddress(tx.counterparty),
-                      amountText:
-                          '${tx.incoming ? '+' : '-'}${_formatTon(tx.amountNano, maxDecimals: 4)}',
-                      dateLabel: _formatDate12h(tx.date),
+                  for (var i = 0; i < state.transfers.length; i++) ...<Widget>[
+                    if (i > 0)
+                      Container(
+                        margin: const EdgeInsets.only(left: 68, right: 14),
+                        height: 0.7,
+                        color: p.isDark
+                            ? Colors.white.withValues(alpha: 0.06)
+                            : Colors.black.withValues(alpha: 0.07),
+                      ),
+                    Builder(
+                      builder: (_) {
+                        final tx = state.transfers[i];
+                        final matchedPeer =
+                            _findPeerByName(tx.counterpartyName);
+                        final friendlyCounterparty =
+                            _toFriendlyTonAddress(tx.counterparty);
+                        final amountText =
+                            '${tx.incoming ? '+' : '-'}${_formatTon(tx.amountNano, maxDecimals: 4)}';
+                        final dateLabel = _formatDate12h(tx.date);
+                        return _TransferRow(
+                          tx: tx,
+                          store: widget.store,
+                          palette: p,
+                          fontFamily: fontFamily,
+                          matchedPeer: matchedPeer,
+                          friendlyCounterparty: friendlyCounterparty,
+                          amountText: amountText,
+                          dateLabel: dateLabel,
+                          sanitizedComment: _sanitizeTransferComment(tx.comment),
+                          onTap: () => _showTransactionDetailsModal(
+                            tx,
+                            matchedPeer: matchedPeer,
+                            friendlyCounterparty: friendlyCounterparty,
+                            amountText: amountText,
+                            dateLabel: dateLabel,
+                          ),
+                        );
+                      },
                     ),
+                  ],
                 ],
               ),
             ),
@@ -1619,6 +2016,7 @@ class _WalletModalState extends State<_WalletModal> {
                     _nftCommentCtrl.clear();
                     _nftMaxFeeCtrl.clear();
                     _formError = '';
+                    _navForward = true;
                     _subView = _WalletSubView.collectibleDetail;
                   }),
                   child: _CollectibleCard(
@@ -2729,6 +3127,10 @@ class _PhysicalBankCard extends StatelessWidget {
     required this.onChipTap,
     required this.onAddressTap,
     this.customTint,
+    this.ownCard,
+    this.collectibles = const <WalletCollectibleItem>[],
+    this.store,
+    this.animate = true,
   });
 
   final String balanceText;
@@ -2740,11 +3142,141 @@ class _PhysicalBankCard extends StatelessWidget {
   final VoidCallback onChipTap;
   final VoidCallback onAddressTap;
   final Color? customTint;
+  final WalletOwnCardState? ownCard;
+  final List<WalletCollectibleItem> collectibles;
+  final ChatStore? store;
+  final bool animate;
+
+  WalletCollectibleItem? _findBackgroundCollectible() {
+    final bgAddr = ownCard?.backgroundAddress.trim() ?? '';
+    if (bgAddr.isEmpty) {
+      return null;
+    }
+    for (final item in collectibles) {
+      if (item.address.trim() == bgAddr) {
+        return item;
+      }
+    }
+    return null;
+  }
+
+  Widget? _buildBackgroundMedia(WalletCollectibleItem item) {
+    final s = store;
+    if (s != null && item.docId != 0) {
+      return ValueListenableBuilder<int>(
+        valueListenable: s.docThumbByIdNotifier(item.docId),
+        builder: (_, __, ___) {
+          final thumb = s.docThumbById(item.docId);
+          final fallback = (thumb != null && thumb.isNotEmpty)
+              ? Image.memory(
+                  thumb,
+                  fit: BoxFit.cover,
+                  gaplessPlayback: true,
+                )
+              : const SizedBox.shrink();
+          if (!animate) {
+            return fallback;
+          }
+          return AnimatedMediaFrame(
+            store: s,
+            streamKey: 'wallet_card_bg:${item.docId}',
+            docId: item.docId,
+            targetSize: 512,
+            fit: BoxFit.cover,
+            fallbackBytes: thumb,
+            placeholder: fallback,
+          );
+        },
+      );
+    }
+    if (item.imageUrl.trim().isNotEmpty) {
+      return Image.network(
+        item.imageUrl.trim(),
+        fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+      );
+    }
+    return null;
+  }
+
+  Widget _buildCardSticker(
+    Map<String, dynamic> sticker,
+    double cardW,
+    double cardH,
+  ) {
+    final s = store;
+    if (s == null) {
+      return const SizedBox.shrink();
+    }
+    final rawDoc = sticker['docId'];
+    final docId = rawDoc is int
+        ? rawDoc
+        : (rawDoc is num ? rawDoc.toInt() : (int.tryParse('$rawDoc') ?? 0));
+    if (docId == 0) {
+      return const SizedBox.shrink();
+    }
+    final x = (sticker['x'] as num?)?.toDouble() ?? 0.0;
+    final y = (sticker['y'] as num?)?.toDouble() ?? 0.0;
+    final w = (sticker['width'] as num?)?.toDouble() ?? 0.0;
+    final h = (sticker['height'] as num?)?.toDouble() ?? 0.0;
+    final rotDeg = (sticker['rotation'] as num?)?.toDouble() ?? 0.0;
+    if (!x.isFinite || !y.isFinite || !w.isFinite || !h.isFinite || w <= 0 || h <= 0) {
+      return const SizedBox.shrink();
+    }
+    final side = math.min(w * cardW, h * cardH).clamp(20.0, 96.0);
+    final cx = (x + w * 0.5) * cardW;
+    final cy = (y + h * 0.5) * cardH;
+    final angleRad = rotDeg.isFinite ? (rotDeg * math.pi / 180.0) : 0.0;
+
+    return Positioned(
+      left: cx - side * 0.5,
+      top: cy - side * 0.5,
+      width: side,
+      height: side,
+      child: IgnorePointer(
+        child: Transform.rotate(
+          angle: angleRad,
+          child: ValueListenableBuilder<int>(
+            valueListenable: s.docThumbByIdNotifier(docId),
+            builder: (_, __, ___) {
+              final thumb = s.docThumbById(docId);
+              final fallback = (thumb != null && thumb.isNotEmpty)
+                  ? Image.memory(
+                      thumb,
+                      width: side,
+                      height: side,
+                      fit: BoxFit.contain,
+                      gaplessPlayback: true,
+                    )
+                  : const SizedBox.shrink();
+              if (!animate) {
+                return fallback;
+              }
+              return AnimatedMediaFrame(
+                store: s,
+                streamKey: 'wallet_card_st:$docId',
+                docId: docId,
+                targetSize: (side * 2).round(),
+                width: side,
+                height: side,
+                fit: BoxFit.contain,
+                fallbackBytes: thumb,
+                placeholder: fallback,
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final p = palette;
     final lines = _splitAddressLines(friendlyAddress);
+    final bgItem = _findBackgroundCollectible();
+    final bgMedia = bgItem != null ? _buildBackgroundMedia(bgItem) : null;
+    final stickers = ownCard?.stickers ?? const <Map<String, dynamic>>[];
 
     return Container(
       height: 206,
@@ -2753,7 +3285,7 @@ class _PhysicalBankCard extends StatelessWidget {
         boxShadow: <BoxShadow>[
           BoxShadow(
             color: (customTint ?? const Color(0xFF0A6AE8))
-                .withValues(alpha: p.isDark ? 0.30 : 0.22),
+                .withValues(alpha: p.isDark ? 0.34 : 0.24),
             blurRadius: 24,
             offset: const Offset(0, 10),
           ),
@@ -2761,165 +3293,209 @@ class _PhysicalBankCard extends StatelessWidget {
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(22),
-        child: Stack(
-          fit: StackFit.expand,
-          children: <Widget>[
-            CustomPaint(
-              painter: _BankCardSunburstPainter(customTint: customTint),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(22, 20, 12, 18),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        const SizedBox(height: 24),
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.center,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final cardW = constraints.maxWidth;
+            final cardH = constraints.maxHeight;
+            return Stack(
+              fit: StackFit.expand,
+              children: <Widget>[
+                CustomPaint(
+                  painter: _BankCardSunburstPainter(customTint: customTint),
+                ),
+                if (bgMedia != null) ...<Widget>[
+                  Opacity(opacity: 0.72, child: bgMedia),
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: <Color>[
+                          const Color(0xFF041D42).withValues(alpha: 0.56),
+                          const Color(0xFF082D64).withValues(alpha: 0.32),
+                          const Color(0xFF03142E).withValues(alpha: 0.62),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+                for (final st in stickers) _buildCardSticker(st, cardW, cardH),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(22, 20, 11, 18),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: <Widget>[
-                            const _TonDiamondIcon(size: 32),
-                            const SizedBox(width: 9),
-                            Flexible(
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                crossAxisAlignment: CrossAxisAlignment.baseline,
-                                textBaseline: TextBaseline.alphabetic,
-                                children: <Widget>[
-                                  Flexible(
-                                    child: Text(
-                                      balanceText,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 30.0,
-                                        fontWeight: FontWeight.w700,
-                                        letterSpacing: -0.6,
-                                        height: 1.05,
-                                        fontFamily: fontFamily,
+                            const SizedBox(height: 24),
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.center,
+                              children: <Widget>[
+                                const _TonDiamondIcon(size: 32),
+                                const SizedBox(width: 9),
+                                Flexible(
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.baseline,
+                                    textBaseline: TextBaseline.alphabetic,
+                                    children: <Widget>[
+                                      Flexible(
+                                        child: Text(
+                                          balanceText,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 30.0,
+                                            fontWeight: FontWeight.w700,
+                                            letterSpacing: -0.6,
+                                            height: 1.05,
+                                            fontFamily: fontFamily,
+                                          ),
+                                        ),
                                       ),
-                                    ),
+                                      const SizedBox(width: 7),
+                                      Text(
+                                        'TON',
+                                        style: TextStyle(
+                                          color: Colors.white
+                                              .withValues(alpha: 0.62),
+                                          fontSize: 22.0,
+                                          fontWeight: FontWeight.w500,
+                                          letterSpacing: 0.2,
+                                          height: 1.05,
+                                          fontFamily: fontFamily,
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                  const SizedBox(width: 7),
-                                  Text(
-                                    'TON',
-                                    style: TextStyle(
-                                      color:
-                                          Colors.white.withValues(alpha: 0.60),
-                                      fontSize: 22.0,
-                                      fontWeight: FontWeight.w500,
-                                      letterSpacing: 0.2,
-                                      height: 1.05,
-                                      fontFamily: fontFamily,
-                                    ),
+                                ),
+                              ],
+                            ),
+                            if (fiatText.isNotEmpty) ...<Widget>[
+                              const SizedBox(height: 5),
+                              Padding(
+                                padding: const EdgeInsets.only(left: 2),
+                                child: Text(
+                                  fiatText,
+                                  style: TextStyle(
+                                    color: Colors.white.withValues(alpha: 0.72),
+                                    fontSize: 14.0,
+                                    fontWeight: FontWeight.w500,
+                                    fontFamily: fontFamily,
                                   ),
-                                ],
+                                ),
+                              ),
+                            ],
+                            const Spacer(),
+                            RichText(
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              text: TextSpan(
+                                children: buildAppleEmojiSpans(
+                                  holderName,
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w600,
+                                    letterSpacing: 0.45,
+                                    fontFamily: fontFamily,
+                                    fontFamilyFallback:
+                                        ExteraTypography.fallbackChain,
+                                  ),
+                                ),
                               ),
                             ),
                           ],
                         ),
-                        if (fiatText.isNotEmpty) ...<Widget>[
-                          const SizedBox(height: 5),
-                          Padding(
-                            padding: const EdgeInsets.only(left: 2),
-                            child: Text(
-                              fiatText,
-                              style: TextStyle(
-                                color: Colors.white.withValues(alpha: 0.68),
-                                fontSize: 14.0,
-                                fontWeight: FontWeight.w500,
-                                fontFamily: fontFamily,
-                              ),
-                            ),
-                          ),
-                        ],
-                        const Spacer(),
-                        Text(
-                          holderName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w600,
-                            letterSpacing: 0.45,
-                            fontFamily: fontFamily,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Center(
-                    child: _SilverEmvChipButton(onTap: onChipTap),
-                  ),
-                  if (lines != null) ...<Widget>[
-                    const SizedBox(width: 10),
-                    Center(
-                      child: MouseRegion(
-                        cursor: SystemMouseCursors.click,
-                        child: Tooltip(
-                          message: 'Copy TON address',
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: onAddressTap,
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              alignment: Alignment.center,
-                              child: RotatedBox(
-                                quarterTurns: 1,
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  crossAxisAlignment: CrossAxisAlignment.center,
-                                  children: <Widget>[
-                                    Text(
-                                      lines.$1,
-                                      softWrap: false,
-                                      maxLines: 1,
-                                      style: TextStyle(
-                                        color:
-                                            Colors.white.withValues(alpha: 0.36),
-                                        fontSize: 9.2,
-                                        fontWeight: FontWeight.w600,
-                                        letterSpacing: 0.35,
-                                        height: 1.25,
-                                        fontFamily: 'RobotoMono',
-                                        fontFamilyFallback:
-                                            ExteraTypography.fallbackChain,
-                                      ),
+                      ),
+                      const SizedBox(width: 8),
+                      Center(
+                        child: _SilverEmvChipButton(onTap: onChipTap),
+                      ),
+                      if (lines != null) ...<Widget>[
+                        const SizedBox(width: 10),
+                        Center(
+                          child: MouseRegion(
+                            cursor: SystemMouseCursors.click,
+                            child: Tooltip(
+                              message: 'Copy TON address',
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: onAddressTap,
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: Alignment.center,
+                                  child: RotatedBox(
+                                    quarterTurns: 1,
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.center,
+                                      children: <Widget>[
+                                        for (final line in <String>[
+                                          lines.$1,
+                                          lines.$2,
+                                        ])
+                                          Text(
+                                            line,
+                                            softWrap: false,
+                                            maxLines: 1,
+                                            style: TextStyle(
+                                              // Embossed dark royal-blue stamp matching phone_12_wallet.png.
+                                              color: bgMedia != null
+                                                  ? Colors.white
+                                                      .withValues(alpha: 0.50)
+                                                  : const Color(0xFF043D99)
+                                                      .withValues(alpha: 0.68),
+                                              shadows: bgMedia != null
+                                                  ? null
+                                                  : <Shadow>[
+                                                      Shadow(
+                                                        color: const Color(
+                                                          0xFF6BC0FF,
+                                                        ).withValues(
+                                                          alpha: 0.34,
+                                                        ),
+                                                        offset:
+                                                            const Offset(0.6, 0.4),
+                                                        blurRadius: 0.4,
+                                                      ),
+                                                    ],
+                                              fontSize: 9.2,
+                                              fontWeight: FontWeight.w700,
+                                              letterSpacing: 0.35,
+                                              height: 1.25,
+                                              fontFamily: 'RobotoMono',
+                                              fontFamilyFallback:
+                                                  ExteraTypography
+                                                      .fallbackChain,
+                                            ),
+                                          ),
+                                      ],
                                     ),
-                                    Text(
-                                      lines.$2,
-                                      softWrap: false,
-                                      maxLines: 1,
-                                      style: TextStyle(
-                                        color:
-                                            Colors.white.withValues(alpha: 0.36),
-                                        fontSize: 9.2,
-                                        fontWeight: FontWeight.w600,
-                                        letterSpacing: 0.35,
-                                        height: 1.25,
-                                        fontFamily: 'RobotoMono',
-                                        fontFamilyFallback:
-                                            ExteraTypography.fallbackChain,
-                                      ),
-                                    ),
-                                  ],
+                                  ),
                                 ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ],
+                      ],
+                    ],
+                  ),
+                ),
+                // Crisp top specular rim & subtle inner bevel
+                IgnorePointer(
+                  child: CustomPaint(
+                    painter: const _CardSpecularRimPainter(radius: 22.0),
+                  ),
+                ),
+              ],
+            );
+          },
         ),
       ),
     );
@@ -2939,6 +3515,39 @@ class _PhysicalBankCard extends StatelessWidget {
   }
 }
 
+class _CardSpecularRimPainter extends CustomPainter {
+  const _CardSpecularRimPainter({required this.radius});
+
+  final double radius;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    final rrect = RRect.fromRectAndRadius(
+      rect.deflate(0.6),
+      Radius.circular(radius - 0.5),
+    );
+    final rimPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.2
+      ..shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: <Color>[
+          Colors.white.withValues(alpha: 0.42),
+          Colors.white.withValues(alpha: 0.08),
+          Colors.black.withValues(alpha: 0.14),
+        ],
+        stops: const <double>[0.0, 0.34, 1.0],
+      ).createShader(rect);
+    canvas.drawRRect(rrect, rimPaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _CardSpecularRimPainter oldDelegate) =>
+      oldDelegate.radius != radius;
+}
+
 class _BankCardSunburstPainter extends CustomPainter {
   const _BankCardSunburstPainter({this.customTint});
 
@@ -2947,25 +3556,57 @@ class _BankCardSunburstPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
+    final center = Offset(size.width * 0.48, size.height * 0.47);
     final leftColor = customTint != null
-        ? Color.lerp(const Color(0xFF0757C8), customTint, 0.35)!
-        : const Color(0xFF0757C8);
+        ? Color.lerp(const Color(0xFF0656C8), customTint, 0.32)!
+        : const Color(0xFF0656C8);
     final midColor = customTint != null
-        ? Color.lerp(const Color(0xFF1C8EF9), customTint, 0.25)!
-        : const Color(0xFF1C8EF9);
+        ? Color.lerp(const Color(0xFF1A8DF9), customTint, 0.22)!
+        : const Color(0xFF1A8DF9);
     final rightColor = customTint != null
-        ? Color.lerp(const Color(0xFF0A6AE8), customTint, 0.35)!
+        ? Color.lerp(const Color(0xFF0A6AE8), customTint, 0.32)!
         : const Color(0xFF0A6AE8);
 
-    // Primary metallic blue base gradient
+    // Primary metallic royal-blue base gradient
     final basePaint = Paint()
       ..shader = LinearGradient(
         begin: Alignment.bottomLeft,
         end: Alignment.topRight,
         colors: <Color>[leftColor, midColor, rightColor],
-        stops: const <double>[0.0, 0.52, 1.0],
+        stops: const <double>[0.0, 0.50, 1.0],
       ).createShader(rect);
     canvas.drawRect(rect, basePaint);
+
+    // Fine radial sunburst rays fanning from card center
+    final maxR = math.sqrt(size.width * size.width + size.height * size.height);
+    const rayCount = 72;
+    final rayPaint = Paint()..style = PaintingStyle.stroke;
+    for (var i = 0; i < rayCount; i++) {
+      final angle = (i / rayCount) * math.pi * 2.0;
+      final strength = (math.sin(angle * 3.0 + 0.6) * 0.5 + 0.5);
+      final isLight = i.isEven;
+      rayPaint
+        ..strokeWidth = isLight ? 1.1 : 0.8
+        ..color = (isLight ? Colors.white : const Color(0xFF023180))
+            .withValues(alpha: isLight ? (0.02 + 0.045 * strength) : 0.032);
+      canvas.drawLine(
+        center,
+        Offset(
+          center.dx + math.cos(angle) * maxR,
+          center.dy + math.sin(angle) * maxR,
+        ),
+        rayPaint,
+      );
+    }
+
+    // Subtle concentric brushed metallic sheen rings
+    final ringPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.7;
+    for (var r = 18.0; r < maxR * 0.55; r += 9.5) {
+      ringPaint.color = Colors.white.withValues(alpha: 0.022);
+      canvas.drawCircle(center, r, ringPaint);
+    }
 
     // Brushed metallic sweep sheen
     final sweepPaint = Paint()
@@ -2973,11 +3614,11 @@ class _BankCardSunburstPainter extends CustomPainter {
         center: const Alignment(-0.04, -0.06),
         colors: <Color>[
           Colors.white.withValues(alpha: 0.00),
+          Colors.white.withValues(alpha: 0.16),
+          Colors.black.withValues(alpha: 0.10),
+          Colors.white.withValues(alpha: 0.00),
           Colors.white.withValues(alpha: 0.14),
           Colors.black.withValues(alpha: 0.09),
-          Colors.white.withValues(alpha: 0.00),
-          Colors.white.withValues(alpha: 0.12),
-          Colors.black.withValues(alpha: 0.08),
           Colors.white.withValues(alpha: 0.00),
         ],
         stops: const <double>[0.0, 0.16, 0.32, 0.50, 0.68, 0.84, 1.0],
@@ -2988,23 +3629,38 @@ class _BankCardSunburstPainter extends CustomPainter {
     final radialPaint = Paint()
       ..shader = RadialGradient(
         center: const Alignment(-0.04, -0.06),
-        radius: 0.82,
+        radius: 0.80,
         colors: <Color>[
-          const Color(0xFF42B3FF).withValues(alpha: 0.38),
+          const Color(0xFF47B6FF).withValues(alpha: 0.42),
           const Color(0xFF1784F2).withValues(alpha: 0.10),
           Colors.transparent,
         ],
-        stops: const <double>[0.0, 0.55, 1.0],
+        stops: const <double>[0.0, 0.52, 1.0],
       ).createShader(rect);
     canvas.drawRect(rect, radialPaint);
 
-    // Faint 4-point sparkles
-    _drawSparkle(canvas, Offset(size.width * 0.77, size.height * 0.29), 4.6, 0.48);
-    _drawSparkle(canvas, Offset(size.width * 0.79, size.height * 0.66), 4.8, 0.44);
-    _drawSparkle(canvas, Offset(size.width * 0.35, size.height * 0.44), 3.6, 0.34);
-    _drawSparkle(canvas, Offset(size.width * 0.22, size.height * 0.66), 4.6, 0.40);
-    _drawSparkle(canvas, Offset(size.width * 0.10, size.height * 0.90), 4.4, 0.30);
-    _drawSparkle(canvas, Offset(size.width * 0.84, size.height * 0.89), 4.0, 0.30);
+    // Subtle top glossy highlight band
+    final topGloss = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: <Color>[
+          Colors.white.withValues(alpha: 0.16),
+          Colors.white.withValues(alpha: 0.00),
+        ],
+      ).createShader(Rect.fromLTWH(0, 0, size.width, size.height * 0.28));
+    canvas.drawRect(
+      Rect.fromLTWH(0, 0, size.width, size.height * 0.28),
+      topGloss,
+    );
+
+    // Crisp 4-point sparkles
+    _drawSparkle(canvas, Offset(size.width * 0.77, size.height * 0.29), 4.6, 0.52);
+    _drawSparkle(canvas, Offset(size.width * 0.79, size.height * 0.66), 4.8, 0.46);
+    _drawSparkle(canvas, Offset(size.width * 0.35, size.height * 0.44), 3.6, 0.38);
+    _drawSparkle(canvas, Offset(size.width * 0.22, size.height * 0.66), 4.6, 0.44);
+    _drawSparkle(canvas, Offset(size.width * 0.10, size.height * 0.90), 4.4, 0.32);
+    _drawSparkle(canvas, Offset(size.width * 0.84, size.height * 0.89), 4.0, 0.32);
   }
 
   void _drawSparkle(Canvas canvas, Offset center, double radius, double alpha) {
@@ -3363,15 +4019,13 @@ class _MergedHeaderCapsuleState extends State<_MergedHeaderCapsule> {
                     ),
                   ),
                   alignment: Alignment.center,
-                  child: SolarIcon('qr', size: 19, color: p.textPrimary),
+                  child: CustomPaint(
+                    size: const Size(19, 19),
+                    painter: _ScanViewfinderPainter(p.textPrimary),
+                  ),
                 ),
               ),
             ),
-          ),
-          Container(
-            width: 1,
-            height: 18,
-            color: p.textPrimary.withValues(alpha: 0.10),
           ),
           MouseRegion(
             cursor: SystemMouseCursors.click,
@@ -3428,6 +4082,75 @@ class _MergedHeaderCapsuleState extends State<_MergedHeaderCapsule> {
       ),
     );
   }
+}
+
+class _ScanViewfinderPainter extends CustomPainter {
+  const _ScanViewfinderPainter(this.color);
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final stroke = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.85
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    const pad = 1.6;
+    const arm = 4.6;
+    const r = 3.0;
+
+    // Top-left bracket
+    canvas.drawPath(
+      Path()
+        ..moveTo(pad, pad + arm)
+        ..lineTo(pad, pad + r)
+        ..quadraticBezierTo(pad, pad, pad + r, pad)
+        ..lineTo(pad + arm, pad),
+      stroke,
+    );
+    // Top-right bracket
+    canvas.drawPath(
+      Path()
+        ..moveTo(w - pad - arm, pad)
+        ..lineTo(w - pad - r, pad)
+        ..quadraticBezierTo(w - pad, pad, w - pad, pad + r)
+        ..lineTo(w - pad, pad + arm),
+      stroke,
+    );
+    // Bottom-left bracket
+    canvas.drawPath(
+      Path()
+        ..moveTo(pad, h - pad - arm)
+        ..lineTo(pad, h - pad - r)
+        ..quadraticBezierTo(pad, h - pad, pad + r, h - pad)
+        ..lineTo(pad + arm, h - pad),
+      stroke,
+    );
+    // Bottom-right bracket
+    canvas.drawPath(
+      Path()
+        ..moveTo(w - pad - arm, h - pad)
+        ..lineTo(w - pad - r, h - pad)
+        ..quadraticBezierTo(w - pad, h - pad, w - pad, h - pad - r)
+        ..lineTo(w - pad, h - pad - arm),
+      stroke,
+    );
+    // Center horizontal scan bar
+    canvas.drawLine(
+      Offset(w * 0.27, h * 0.50),
+      Offset(w * 0.73, h * 0.50),
+      stroke,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _ScanViewfinderPainter oldDelegate) =>
+      oldDelegate.color != color;
 }
 
 class _ThreeDotsPainter extends CustomPainter {
@@ -3613,7 +4336,11 @@ class _StakingBannerCardState extends State<_StakingBannerCard> {
         padding: const EdgeInsets.fromLTRB(14, 13, 14, 13),
           decoration: BoxDecoration(
             color: _hovered
-                ? Color.lerp(p.settingsCard, Colors.white, p.isDark ? 0.04 : 0.0)
+                ? Color.lerp(
+                    p.settingsCard,
+                    p.isDark ? Colors.white : Colors.black,
+                    p.isDark ? 0.045 : 0.04,
+                  )
                 : p.settingsCard,
             borderRadius: BorderRadius.circular(18),
           ),
@@ -3729,81 +4456,99 @@ class _StakingGrowthPainter extends CustomPainter {
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
-class _SecondaryTabPills extends StatelessWidget {
-  const _SecondaryTabPills({
+// =============================================================================
+// Transaction History Rows, Details, Collectibles, TON Connect
+// =============================================================================
+
+class _TxDetailRow extends StatelessWidget {
+  const _TxDetailRow({
     required this.palette,
     required this.fontFamily,
-    required this.activeTab,
-    required this.collectiblesCount,
-    required this.pendingConnectCount,
-    required this.onChanged,
+    required this.label,
+    required this.value,
+    this.useEmoji = false,
+    this.monospace = false,
+    this.maxLines = 3,
+    this.onCopy,
   });
 
   final ExteraPalette palette;
   final String fontFamily;
-  final _WalletTab activeTab;
-  final int collectiblesCount;
-  final int pendingConnectCount;
-  final ValueChanged<_WalletTab> onChanged;
+  final String label;
+  final String value;
+  final bool useEmoji;
+  final bool monospace;
+  final int maxLines;
+  final VoidCallback? onCopy;
 
   @override
   Widget build(BuildContext context) {
-    final p = palette;
-    final items = <ExteraPillTabItem<_WalletTab>>[
-      const ExteraPillTabItem<_WalletTab>(
-        value: _WalletTab.activity,
-        label: 'Activity',
-      ),
-      ExteraPillTabItem<_WalletTab>(
-        value: _WalletTab.collectibles,
-        label: collectiblesCount > 0
-            ? 'Collectibles ($collectiblesCount)'
-            : 'Collectibles',
-      ),
-      ExteraPillTabItem<_WalletTab>(
-        value: _WalletTab.tonConnect,
-        label: 'Connect',
-        badgeCount: pendingConnectCount,
-      ),
-    ];
-
-    final bar = ExteraSlidingPillBar<_WalletTab>(
-      items: items,
-      selected: activeTab,
-      onSelected: onChanged,
-      pillColor: p.isDark
-          ? Colors.white.withValues(alpha: 0.12)
-          : Colors.black.withValues(alpha: 0.08),
-      backgroundColor: p.settingsCard.withValues(alpha: 0.72),
-      activeTextColor: p.textPrimary,
-      inactiveTextColor: p.textSecondary,
-      height: 36,
-      padding: const EdgeInsets.all(3),
-      fontFamily: fontFamily,
-      badgeColor: _kActionBlue,
-      badgeTextColor: Colors.white,
+    final style = TextStyle(
+      color: palette.textPrimary,
+      fontSize: monospace ? 12.2 : 13.2,
+      fontWeight: FontWeight.w500,
+      fontFamily: monospace ? 'RobotoMono' : fontFamily,
+      fontFamilyFallback: ExteraTypography.fallbackChain,
     );
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        const minBarWidth = 340.0;
-        if (constraints.maxWidth < minBarWidth) {
-          return SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: SizedBox(width: minBarWidth, child: bar),
-          );
-        }
-        return bar;
-      },
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            label,
+            style: TextStyle(
+              color: palette.textSecondary,
+              fontSize: 13.0,
+              fontFamily: fontFamily,
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: useEmoji
+                  ? RichText(
+                      maxLines: maxLines,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.end,
+                      text: TextSpan(
+                        children: buildAppleEmojiSpans(value, style: style),
+                      ),
+                    )
+                  : Text(
+                      value,
+                      maxLines: maxLines,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.end,
+                      style: style,
+                    ),
+            ),
+          ),
+          if (onCopy != null) ...<Widget>[
+            const SizedBox(width: 8),
+            MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: GestureDetector(
+                onTap: onCopy,
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 1),
+                  child: SolarIcon(
+                    'copy',
+                    size: 14.5,
+                    color: palette.iconSecondary,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }
 
-// =============================================================================
-// Transaction History Rows, Collectibles, TON Connect
-// =============================================================================
-
-class _TransferRow extends StatelessWidget {
+class _TransferRow extends StatefulWidget {
   const _TransferRow({
     required this.tx,
     required this.store,
@@ -3813,6 +4558,8 @@ class _TransferRow extends StatelessWidget {
     required this.friendlyCounterparty,
     required this.amountText,
     required this.dateLabel,
+    required this.sanitizedComment,
+    required this.onTap,
   });
 
   final WalletTransferItem tx;
@@ -3823,16 +4570,26 @@ class _TransferRow extends StatelessWidget {
   final String friendlyCounterparty;
   final String amountText;
   final String dateLabel;
+  final String sanitizedComment;
+  final VoidCallback onTap;
+
+  @override
+  State<_TransferRow> createState() => _TransferRowState();
+}
+
+class _TransferRowState extends State<_TransferRow> {
+  bool _hovered = false;
 
   @override
   Widget build(BuildContext context) {
-    final p = palette;
+    final p = widget.palette;
+    final tx = widget.tx;
     final hasNamedCounterparty = tx.counterpartyName.trim().isNotEmpty;
     final hasNftName = tx.nftName.trim().isNotEmpty;
-    final isFriendly = friendlyCounterparty.length >= 16;
+    final isFriendly = widget.friendlyCounterparty.length >= 16;
 
-    final baseSubtitle = tx.comment.trim().isNotEmpty
-        ? tx.comment.trim()
+    final baseSubtitle = widget.sanitizedComment.isNotEmpty
+        ? widget.sanitizedComment
         : (tx.stakingKind.trim().isNotEmpty
             ? tx.stakingKind.trim()
             : (tx.incoming ? 'Incoming transfer' : 'Outgoing transfer'));
@@ -3844,130 +4601,156 @@ class _TransferRow extends StatelessWidget {
         ? p.danger
         : (tx.incoming ? _kIncomeGreen : p.textPrimary);
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: <Widget>[
-          if (matchedPeer != null)
-            PeerAvatar(
-              size: 40,
-              colorIndex: matchedPeer!.colorIndex,
-              initials: matchedPeer!.initials,
-              store: store,
-              peerId: matchedPeer!.peerId,
-              hasAvatar: matchedPeer!.hasAvatar,
-              avatarCorners: 20.0,
-            )
-          else
-            Container(
-              width: 40,
-              height: 40,
-              decoration: BoxDecoration(
-                color: tx.failed ? p.danger : _kRowIconBlue,
-                shape: BoxShape.circle,
-              ),
-              alignment: Alignment.center,
-              child: CustomPaint(
-                size: const Size(18, 18),
-                painter: _TransferDirectionPainter(incoming: tx.incoming),
-              ),
-            ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                if (hasNamedCounterparty)
-                  Text(
-                    tx.counterpartyName.trim(),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: p.textPrimary,
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w600,
-                      fontFamily: fontFamily,
-                    ),
-                  )
-                else if (hasNftName)
-                  Text(
-                    tx.nftName.trim(),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: p.textPrimary,
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w600,
-                      fontFamily: fontFamily,
-                    ),
-                  )
-                else if (isFriendly)
-                  _AddressMicroPills(
-                    friendlyAddress: friendlyCounterparty,
-                    palette: p,
-                    fontFamily: fontFamily,
-                  )
-                else
-                  Text(
-                    tx.incoming ? 'Received TON' : 'Sent TON',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: p.textPrimary,
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w600,
-                      fontFamily: fontFamily,
-                    ),
+    final titleStyle = TextStyle(
+      color: p.textPrimary,
+      fontSize: 14.5,
+      fontWeight: FontWeight.w600,
+      fontFamily: widget.fontFamily,
+      fontFamilyFallback: ExteraTypography.fallbackChain,
+    );
+
+    final subtitleStyle = TextStyle(
+      color: tx.failed ? p.danger : p.textSecondary,
+      fontSize: 13.0,
+      fontFamily: widget.fontFamily,
+      fontFamilyFallback: ExteraTypography.fallbackChain,
+    );
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 110),
+          color: _hovered
+              ? (p.isDark
+                  ? Colors.white.withValues(alpha: 0.04)
+                  : Colors.black.withValues(alpha: 0.035))
+              : Colors.transparent,
+          padding: const EdgeInsets.fromLTRB(14, 11, 14, 11),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: <Widget>[
+              if (widget.matchedPeer != null)
+                PeerAvatar(
+                  size: 42,
+                  colorIndex: widget.matchedPeer!.colorIndex,
+                  initials: widget.matchedPeer!.initials,
+                  store: widget.store,
+                  peerId: widget.matchedPeer!.peerId,
+                  hasAvatar: widget.matchedPeer!.hasAvatar,
+                  avatarCorners: 21.0,
+                )
+              else
+                Container(
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    color: tx.failed ? p.danger : _kRowIconBlue,
+                    shape: BoxShape.circle,
                   ),
-                const SizedBox(height: 2),
-                Text(
-                  subtitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: tx.failed ? p.danger : p.textSecondary,
-                    fontSize: 13.0,
-                    fontFamily: fontFamily,
+                  alignment: Alignment.center,
+                  child: CustomPaint(
+                    size: const Size(42, 42),
+                    painter: _TransferDirectionPainter(
+                      incoming: tx.incoming,
+                      accentColor: tx.failed ? p.danger : _kRowIconBlue,
+                    ),
                   ),
                 ),
-                if (dateLabel.isNotEmpty) ...<Widget>[
-                  const SizedBox(height: 1),
-                  Text(
-                    dateLabel,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: p.textSecondary.withValues(alpha: 0.72),
-                      fontSize: 12.2,
-                      fontFamily: fontFamily,
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    if (hasNamedCounterparty)
+                      RichText(
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        text: TextSpan(
+                          children: buildAppleEmojiSpans(
+                            tx.counterpartyName.trim(),
+                            style: titleStyle,
+                          ),
+                        ),
+                      )
+                    else if (hasNftName)
+                      RichText(
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        text: TextSpan(
+                          children: buildAppleEmojiSpans(
+                            tx.nftName.trim(),
+                            style: titleStyle,
+                          ),
+                        ),
+                      )
+                    else if (isFriendly)
+                      _AddressMicroPills(
+                        friendlyAddress: widget.friendlyCounterparty,
+                        palette: p,
+                        fontFamily: widget.fontFamily,
+                      )
+                    else
+                      Text(
+                        tx.incoming ? 'Received TON' : 'Sent TON',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: titleStyle,
+                      ),
+                    const SizedBox(height: 2),
+                    RichText(
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      text: TextSpan(
+                        children: buildAppleEmojiSpans(
+                          subtitle,
+                          style: subtitleStyle,
+                        ),
+                      ),
                     ),
+                    if (widget.dateLabel.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 1),
+                      Text(
+                        widget.dateLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: p.textSecondary.withValues(alpha: 0.72),
+                          fontSize: 12.2,
+                          fontFamily: widget.fontFamily,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Text(
+                    widget.amountText,
+                    style: TextStyle(
+                      color: amountColor,
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w600,
+                      fontFamily: widget.fontFamily,
+                    ),
+                  ),
+                  const SizedBox(width: 5),
+                  const _TonDiamondIcon(
+                    size: 13,
+                    color: Color(0xFF2395F7),
                   ),
                 ],
-              ],
-            ),
-          ),
-          const SizedBox(width: 10),
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Text(
-                amountText,
-                style: TextStyle(
-                  color: amountColor,
-                  fontSize: 14.5,
-                  fontWeight: FontWeight.w600,
-                  fontFamily: fontFamily,
-                ),
-              ),
-              const SizedBox(width: 5),
-              const _TonDiamondIcon(
-                size: 13,
-                color: Color(0xFF2395F7),
               ),
             ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -3997,29 +4780,42 @@ class _AddressMicroPills extends StatelessWidget {
     final tail = len > 4 ? friendlyAddress.substring(len - 4) : '';
 
     final pillBg = p.isDark
-        ? Colors.black.withValues(alpha: 0.42)
-        : Colors.black.withValues(alpha: 0.06);
+        ? Colors.black.withValues(alpha: 0.56)
+        : Colors.black.withValues(alpha: 0.065);
 
-    Widget pill(String text, {bool muted = false}) {
+    Widget pill(String text, {bool blurredMask = false}) {
+      final textWidget = Text(
+        text,
+        style: TextStyle(
+          color: blurredMask
+              ? p.textPrimary.withValues(alpha: 0.56)
+              : p.textPrimary,
+          fontSize: 12.2,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.25,
+          fontFamily: fontFamily,
+          fontFamilyFallback: ExteraTypography.fallbackChain,
+        ),
+      );
+
       return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        clipBehavior: Clip.antiAlias,
+        padding: const EdgeInsets.symmetric(horizontal: 6.5, vertical: 2),
         decoration: BoxDecoration(
           color: pillBg,
-          borderRadius: BorderRadius.circular(6),
+          borderRadius: BorderRadius.circular(6.5),
         ),
-        child: Text(
-          text,
-          style: TextStyle(
-            color: muted
-                ? p.textPrimary.withValues(alpha: 0.62)
-                : p.textPrimary,
-            fontSize: 12.2,
-            fontWeight: FontWeight.w600,
-            letterSpacing: 0.15,
-            fontFamily: fontFamily,
-            fontFamilyFallback: ExteraTypography.fallbackChain,
-          ),
-        ),
+        child: blurredMask
+            ? Stack(
+                alignment: Alignment.center,
+                children: <Widget>[
+                  ImageFiltered(
+                    imageFilter: ui.ImageFilter.blur(sigmaX: 2.3, sigmaY: 1.6),
+                    child: textWidget,
+                  ),
+                ],
+              )
+            : textWidget,
       );
     }
 
@@ -4032,7 +4828,7 @@ class _AddressMicroPills extends StatelessWidget {
           pill(head),
           if (mid.isNotEmpty) ...<Widget>[
             const SizedBox(width: 4),
-            pill(mid, muted: true),
+            pill(mid, blurredMask: true),
           ],
           if (tail.isNotEmpty) ...<Widget>[
             const SizedBox(width: 4),
@@ -4045,56 +4841,66 @@ class _AddressMicroPills extends StatelessWidget {
 }
 
 class _TransferDirectionPainter extends CustomPainter {
-  const _TransferDirectionPainter({required this.incoming});
+  const _TransferDirectionPainter({
+    required this.incoming,
+    this.accentColor = _kRowIconBlue,
+  });
 
   final bool incoming;
+  final Color accentColor;
 
   @override
   void paint(Canvas canvas, Size size) {
     final cx = size.width * 0.5;
     final cy = size.height * 0.5;
-    final ringPaint = Paint()
-      ..color = Colors.white
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.65;
+    final discRadius = size.width * 0.30;
 
-    canvas.drawCircle(Offset(cx, cy), size.width * 0.44, ringPaint);
+    // Solid white inner disc matching phone_12_wallet.png.
+    canvas.drawCircle(
+      Offset(cx, cy),
+      discRadius,
+      Paint()
+        ..color = Colors.white
+        ..style = PaintingStyle.fill,
+    );
 
     final arrowPaint = Paint()
-      ..color = Colors.white
+      ..color = accentColor
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.85
+      ..strokeWidth = size.width * 0.062
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
 
+    final span = discRadius * 0.52;
     if (incoming) {
       canvas.drawLine(
-        Offset(cx, size.height * 0.28),
-        Offset(cx, size.height * 0.70),
+        Offset(cx, cy - span),
+        Offset(cx, cy + span * 0.92),
         arrowPaint,
       );
       final head = Path()
-        ..moveTo(size.width * 0.34, size.height * 0.54)
-        ..lineTo(cx, size.height * 0.72)
-        ..lineTo(size.width * 0.66, size.height * 0.54);
+        ..moveTo(cx - span * 0.78, cy + span * 0.16)
+        ..lineTo(cx, cy + span * 0.98)
+        ..lineTo(cx + span * 0.78, cy + span * 0.16);
       canvas.drawPath(head, arrowPaint);
     } else {
       canvas.drawLine(
-        Offset(cx, size.height * 0.72),
-        Offset(cx, size.height * 0.30),
+        Offset(cx, cy + span),
+        Offset(cx, cy - span * 0.92),
         arrowPaint,
       );
       final head = Path()
-        ..moveTo(size.width * 0.34, size.height * 0.46)
-        ..lineTo(cx, size.height * 0.28)
-        ..lineTo(size.width * 0.66, size.height * 0.46);
+        ..moveTo(cx - span * 0.78, cy - span * 0.16)
+        ..lineTo(cx, cy - span * 0.98)
+        ..lineTo(cx + span * 0.78, cy - span * 0.16);
       canvas.drawPath(head, arrowPaint);
     }
   }
 
   @override
   bool shouldRepaint(covariant _TransferDirectionPainter oldDelegate) {
-    return oldDelegate.incoming != incoming;
+    return oldDelegate.incoming != incoming ||
+        oldDelegate.accentColor != accentColor;
   }
 }
 

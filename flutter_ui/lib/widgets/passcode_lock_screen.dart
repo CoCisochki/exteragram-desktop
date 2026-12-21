@@ -1,10 +1,13 @@
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../kit/extera_kit.dart';
 import '../state/chat_store.dart';
 import '../state/extera_config.dart';
+import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import 'glass_surface.dart';
 import 'solar_icon.dart';
@@ -27,8 +30,13 @@ class PasscodeLockScreen extends StatefulWidget {
   State<PasscodeLockScreen> createState() => _PasscodeLockScreenState();
 }
 
-class _PasscodeLockScreenState extends State<PasscodeLockScreen> {
+class _PasscodeLockScreenState extends State<PasscodeLockScreen>
+    with SingleTickerProviderStateMixin {
   final TextEditingController _passcodeCtrl = TextEditingController();
+  final FocusScopeNode _lockScopeNode = FocusScopeNode(
+    debugLabel: 'PasscodeLockScope',
+  );
+  late final AnimationController _shakeCtrl;
 
   bool _obscure = true;
   bool _submitting = false;
@@ -40,8 +48,17 @@ class _PasscodeLockScreenState extends State<PasscodeLockScreen> {
   @override
   void initState() {
     super.initState();
+    _shakeCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 420),
+    );
     _lastResultSeq = widget.store.lastPasscodeResult?.seq ?? 0;
     widget.store.addListener(_onStoreChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _lockScopeNode.requestFocus();
+      }
+    });
   }
 
   @override
@@ -57,8 +74,62 @@ class _PasscodeLockScreenState extends State<PasscodeLockScreen> {
   @override
   void dispose() {
     widget.store.removeListener(_onStoreChanged);
+    _shakeCtrl.dispose();
+    _lockScopeNode.dispose();
     _passcodeCtrl.dispose();
     super.dispose();
+  }
+
+  void _triggerShake() {
+    if (!mounted) {
+      return;
+    }
+    if (!ExteraMotion.animationsEnabled(context)) {
+      return;
+    }
+    _shakeCtrl.forward(from: 0.0);
+  }
+
+  KeyEventResult _trapShortcuts(FocusNode _, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    final hw = HardwareKeyboard.instance;
+    final ctrlOrMeta = hw.isControlPressed || hw.isMetaPressed;
+    final alt = hw.isAltPressed;
+
+    // Allow clipboard/select-all edits inside the passcode input, but block
+    // every other modifier shortcut or F-key from reaching DesktopShortcutController.
+    if (ctrlOrMeta && !alt) {
+      final isEditKey = key == LogicalKeyboardKey.keyA ||
+          key == LogicalKeyboardKey.keyC ||
+          key == LogicalKeyboardKey.keyV ||
+          key == LogicalKeyboardKey.keyX ||
+          key == LogicalKeyboardKey.backspace ||
+          key == LogicalKeyboardKey.delete;
+      return isEditKey ? KeyEventResult.ignored : KeyEventResult.handled;
+    }
+    if (alt) {
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.escape ||
+        key == LogicalKeyboardKey.tab ||
+        key == LogicalKeyboardKey.f1 ||
+        key == LogicalKeyboardKey.f2 ||
+        key == LogicalKeyboardKey.f3 ||
+        key == LogicalKeyboardKey.f4 ||
+        key == LogicalKeyboardKey.f5 ||
+        key == LogicalKeyboardKey.f6 ||
+        key == LogicalKeyboardKey.f7 ||
+        key == LogicalKeyboardKey.f8 ||
+        key == LogicalKeyboardKey.f9 ||
+        key == LogicalKeyboardKey.f10 ||
+        key == LogicalKeyboardKey.f11 ||
+        key == LogicalKeyboardKey.f12) {
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
   }
 
   void _onStoreChanged() {
@@ -77,6 +148,7 @@ class _PasscodeLockScreenState extends State<PasscodeLockScreen> {
           _errorText =
               res.error.isNotEmpty ? res.error : 'Incorrect passcode.';
           _passcodeCtrl.clear();
+          _triggerShake();
         }
       }
       setState(() {});
@@ -87,6 +159,7 @@ class _PasscodeLockScreenState extends State<PasscodeLockScreen> {
     final code = _passcodeCtrl.text;
     if (code.isEmpty) {
       setState(() => _errorText = 'Enter your passcode.');
+      _triggerShake();
       return;
     }
     setState(() {
@@ -110,43 +183,59 @@ class _PasscodeLockScreenState extends State<PasscodeLockScreen> {
     final p = widget.palette;
     final cfg = widget.config;
 
-    return Material(
-      type: MaterialType.transparency,
-      child: SizedBox.expand(
-        child: ClipRect(
-          child: Stack(
-            fit: StackFit.expand,
-            children: <Widget>[
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () {},
-                child: BackdropFilter(
-                  filter: ui.ImageFilter.blur(
-                    sigmaX: 24.0,
-                    sigmaY: 24.0,
-                    tileMode: TileMode.clamp,
-                  ),
-                  child: ColoredBox(
-                    color: p.windowBg.withValues(
-                      alpha: p.isDark ? 0.78 : 0.84,
+    return FocusScope(
+      node: _lockScopeNode,
+      autofocus: true,
+      onKeyEvent: _trapShortcuts,
+      child: Material(
+        type: MaterialType.transparency,
+        child: SizedBox.expand(
+          child: ClipRect(
+            child: Stack(
+              fit: StackFit.expand,
+              children: <Widget>[
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () {},
+                  child: BackdropFilter(
+                    filter: ui.ImageFilter.blur(
+                      sigmaX: 24.0,
+                      sigmaY: 24.0,
+                      tileMode: TileMode.clamp,
+                    ),
+                    child: ColoredBox(
+                      color: p.windowBg.withValues(
+                        alpha: p.isDark ? 0.78 : 0.84,
+                      ),
                     ),
                   ),
                 ),
-              ),
-              Center(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(24),
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 380),
-                    child: GlassSurface(
-                      palette: p,
-                      surfaceStyle: cfg.glassSurfaceStyle,
-                      outlineStyle: cfg.glassOutlineStyle,
-                      // Opaque baseColor required: GlassSurface replaces alpha.
-                      baseColor: p.settingsCard,
-                      borderRadius: BorderRadius.circular(24),
-                      padding: const EdgeInsets.fromLTRB(24, 28, 24, 20),
-                      child: Column(
+                Center(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(24),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 380),
+                      child: AnimatedBuilder(
+                        animation: _shakeCtrl,
+                        builder: (context, child) {
+                          final t = _shakeCtrl.value;
+                          final dx = t <= 0.0 || t >= 1.0
+                              ? 0.0
+                              : math.sin(t * math.pi * 5.0) * (1.0 - t) * 12.0;
+                          return Transform.translate(
+                            offset: Offset(dx, 0.0),
+                            child: child,
+                          );
+                        },
+                        child: GlassSurface(
+                          palette: p,
+                          surfaceStyle: cfg.glassSurfaceStyle,
+                          outlineStyle: cfg.glassOutlineStyle,
+                          // Opaque baseColor required: GlassSurface replaces alpha.
+                          baseColor: p.settingsCard,
+                          borderRadius: BorderRadius.circular(24),
+                          padding: const EdgeInsets.fromLTRB(24, 28, 24, 20),
+                          child: Column(
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: <Widget>[
@@ -358,9 +447,11 @@ class _PasscodeLockScreenState extends State<PasscodeLockScreen> {
                   ),
                 ),
               ),
+              ),
             ],
           ),
         ),
+      ),
       ),
     );
   }

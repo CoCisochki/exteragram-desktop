@@ -8,7 +8,6 @@ import '../state/extera_config.dart';
 import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import 'bubbles/bubble_media.dart';
-import 'bubbles/bubble_meta.dart';
 import 'extera_m3_controls.dart';
 import 'glass_surface.dart';
 import 'solar_icon.dart';

@@ -22,8 +22,28 @@ Future<void> showCallWindowModal(BuildContext context, ChatStore store) {
   return showExteraDialog<void>(
     context: context,
     barrierColor: Colors.black54,
-    builder: (ctx) => _CallWindowModal(store: store),
+    builder: (ctx) => CallWindowModal(store: store),
   );
+}
+
+class CallHangUpIcon extends StatelessWidget {
+  const CallHangUpIcon({
+    super.key,
+    required this.size,
+    required this.color,
+  });
+
+  final double size;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    // Solar `calls` handset opens toward top-right; +135° points both ends down.
+    return Transform.rotate(
+      angle: math.pi * 0.75,
+      child: SolarIcon('calls', size: size, color: color),
+    );
+  }
 }
 
 Future<ScreenSourceItem?> showScreenSourcePickerModal(
@@ -313,18 +333,22 @@ class _ScreenSourcePickerModalState extends State<_ScreenSourcePickerModal> {
   }
 }
 
-class _CallWindowModal extends StatefulWidget {
-  const _CallWindowModal({required this.store});
+class CallWindowModal extends StatefulWidget {
+  const CallWindowModal({super.key, required this.store});
+
+  static final ValueNotifier<bool> isOpen = ValueNotifier<bool>(false);
+  static int _openCount = 0;
 
   final ChatStore store;
 
   @override
-  State<_CallWindowModal> createState() => _CallWindowModalState();
+  State<CallWindowModal> createState() => _CallWindowModalState();
 }
 
-class _CallWindowModalState extends State<_CallWindowModal>
-    with SingleTickerProviderStateMixin {
+class _CallWindowModalState extends State<CallWindowModal>
+    with TickerProviderStateMixin {
   late final AnimationController _pulseCtrl;
+  late final AnimationController _bgCtrl;
   Timer? _durationTimer;
   int _activeSeconds = 0;
   String _lastState = '';
@@ -340,25 +364,104 @@ class _CallWindowModalState extends State<_CallWindowModal>
   @override
   void initState() {
     super.initState();
+    CallWindowModal._openCount++;
+    scheduleMicrotask(() {
+      if (CallWindowModal._openCount > 0 && !CallWindowModal.isOpen.value) {
+        CallWindowModal.isOpen.value = true;
+      }
+    });
     _pulseCtrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1600),
     );
+    _bgCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 7),
+    )..repeat(reverse: true);
     final call = widget.store.callState;
     _volume = call.playbackVolume.clamp(0, 200).toDouble();
     _lastSentVolume = _volume.round();
     _noiseSuppression = call.noiseSuppression;
     _audioDucking = call.audioDucking;
+    widget.store.loadMediaDevices();
     widget.store.addListener(_onStoreChanged);
     _syncCallState(call);
   }
 
   @override
   void dispose() {
+    CallWindowModal._openCount = math.max(0, CallWindowModal._openCount - 1);
+    scheduleMicrotask(() {
+      if (CallWindowModal._openCount == 0 && CallWindowModal.isOpen.value) {
+        CallWindowModal.isOpen.value = false;
+      }
+    });
     widget.store.removeListener(_onStoreChanged);
     _durationTimer?.cancel();
+    _bgCtrl.dispose();
     _pulseCtrl.dispose();
     super.dispose();
+  }
+
+  String _deviceLabel(List<MediaDeviceItem> devices, String selectedId) {
+    if (selectedId.isNotEmpty) {
+      for (final d in devices) {
+        if (d.id == selectedId && d.name.isNotEmpty) {
+          return d.name;
+        }
+      }
+    }
+    return 'Default';
+  }
+
+  Future<void> _pickMediaDevice(
+    BuildContext anchorCtx, {
+    required String kind,
+    required List<MediaDeviceItem> devices,
+    required String selectedId,
+    required ExteraPalette p,
+    required ExteraConfig cfg,
+    required String? fontFamily,
+  }) async {
+    if (devices.isEmpty) {
+      widget.store.loadMediaDevices();
+      widget.store.showToast('No devices detected');
+      return;
+    }
+    final box = anchorCtx.findRenderObject() as RenderBox?;
+    final anchor = box != null
+        ? box.localToGlobal(Offset(box.size.width, box.size.height))
+        : const Offset(420, 360);
+    final options = <({String value, String label, bool selected, String? icon})>[
+      (
+        value: '',
+        label: 'System Default',
+        selected: selectedId.isEmpty,
+        icon: kind == 'camera' ? 'video' : (kind == 'capture' ? 'mic' : 'unmute'),
+      ),
+      for (final d in devices)
+        (
+          value: d.id,
+          label: d.name.isNotEmpty ? d.name : d.id,
+          selected: d.id == selectedId,
+          icon: kind == 'camera' ? 'video' : (kind == 'capture' ? 'mic' : 'unmute'),
+        ),
+    ];
+    final choice = await showExteraGlassMenu<String>(
+      context: anchorCtx,
+      anchorGlobal: anchor,
+      palette: p,
+      surfaceStyle: cfg.glassSurfaceStyle,
+      outlineStyle: cfg.glassOutlineStyle,
+      menuStyle: cfg.messageMenuStyle,
+      fontFamily: fontFamily,
+      width: 260,
+      options: options,
+    );
+    if (!mounted || choice == null) {
+      return;
+    }
+    widget.store.setMediaDevice(kind, choice);
   }
 
   void _onStoreChanged() {
@@ -713,382 +816,580 @@ class _CallWindowModalState extends State<_CallWindowModal>
         widget.store.streamFrameFor('call:out') != null;
     final ringColor =
         call.state == 'active' ? const Color(0xFF2EA44F) : p.accent;
+    final devices = widget.store.mediaDevices;
+    final activePlaybackId = devices.callPlaybackId.isNotEmpty
+        ? devices.callPlaybackId
+        : devices.playbackId;
+    final activeCaptureId = devices.callCaptureId.isNotEmpty
+        ? devices.callCaptureId
+        : devices.captureId;
+    final stageRadius = BorderRadius.circular(28);
+    final peerDisplayName = call.peerName.isNotEmpty ? call.peerName : 'Call';
+    final animationsEnabled = ExteraMotion.animationsEnabled(context);
+    if (animationsEnabled) {
+      if (!_bgCtrl.isAnimating) {
+        _bgCtrl.repeat(reverse: true);
+      }
+    } else if (_bgCtrl.isAnimating) {
+      _bgCtrl.stop();
+    }
 
-    return Dialog(
-      backgroundColor: Colors.transparent,
-      insetPadding: const EdgeInsets.all(20),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: hasVideoStage ? 620 : 410),
-        child: GlassSurface(
-          palette: p,
-          baseColor: p.settingsCard,
-          surfaceStyle: cfg.glassSurfaceStyle == GlassSurfaceStyle.solid
-              ? GlassSurfaceStyle.frosted
-              : cfg.glassSurfaceStyle,
-          outlineStyle: cfg.glassOutlineStyle,
-          borderRadius: BorderRadius.circular(26),
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Row(
-                  children: <Widget>[
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: p.isDark
-                            ? Colors.white.withValues(alpha: 0.06)
-                            : Colors.black.withValues(alpha: 0.05),
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: Row(
+    final Color glowPrimary = call.state == 'active'
+        ? const Color(0xFF1F7A4D)
+        : (call.state == 'busy'
+            ? const Color(0xFF9C4B3B)
+            : Color.lerp(p.accent, const Color(0xFF1B3A6B), 0.35)!);
+    final Color glowSecondary = call.state == 'active'
+        ? const Color(0xFF134B69)
+        : Color.lerp(p.accent, const Color(0xFF243B63), 0.58)!;
+
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Material(
+          type: MaterialType.transparency,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: hasVideoStage ? 620 : 420),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: stageRadius,
+                boxShadow: const <BoxShadow>[
+                  BoxShadow(
+                    color: Color(0x88000000),
+                    blurRadius: 38,
+                    offset: Offset(0, 16),
+                  ),
+                ],
+              ),
+              child: ClipRRect(
+                borderRadius: stageRadius,
+                child: AnimatedBuilder(
+                  animation: _bgCtrl,
+                  builder: (context, child) {
+                    final t = _bgCtrl.value;
+                    final beginAlign = Alignment(-0.9 + 0.55 * t, -1.0 + 0.35 * t);
+                    final endAlign = Alignment(0.9 - 0.55 * t, 1.0 - 0.25 * t);
+                    return Stack(
+                      children: <Widget>[
+                        Positioned.fill(
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: beginAlign,
+                                end: endAlign,
+                                colors: <Color>[
+                                  Color.lerp(
+                                    const Color(0xFF0E1522),
+                                    glowPrimary,
+                                    p.isDark ? 0.42 : 0.26,
+                                  )!,
+                                  const Color(0xFF0E131D),
+                                  Color.lerp(
+                                    const Color(0xFF0A0F18),
+                                    glowSecondary,
+                                    p.isDark ? 0.38 : 0.22,
+                                  )!,
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        Positioned.fill(
+                          child: IgnorePointer(
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                gradient: RadialGradient(
+                                  center: Alignment(
+                                    -0.35 + 0.7 * t,
+                                    -0.55 + 0.35 * t,
+                                  ),
+                                  radius: 1.05,
+                                  colors: <Color>[
+                                    ringColor.withValues(alpha: 0.24),
+                                    Colors.transparent,
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        child!,
+                      ],
+                    );
+                  },
+                  child: GlassSurface(
+                    palette: p.isDark ? p : ExteraPalette.night,
+                    baseColor: const Color(0x55121824),
+                    surfaceStyle:
+                        cfg.glassSurfaceStyle == GlassSurfaceStyle.solid
+                            ? GlassSurfaceStyle.frosted
+                            : cfg.glassSurfaceStyle,
+                    outlineStyle: cfg.glassOutlineStyle == GlassOutlineStyle.hidden
+                        ? GlassOutlineStyle.glare
+                        : cfg.glassOutlineStyle,
+                    borderRadius: stageRadius,
+                    padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+                    child: SingleChildScrollView(
+                      child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: <Widget>[
-                          SolarIcon(
-                            hasVideoStage ? 'video' : 'calls',
-                            size: 14,
-                            color: p.accent,
+                          Row(
+                            children: <Widget>[
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.08),
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: <Widget>[
+                                    SolarIcon(
+                                      hasVideoStage ? 'video' : 'calls',
+                                      size: 14,
+                                      color: p.accent,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      hasVideoStage ? 'Video Call' : 'Voice Call',
+                                      style: TextStyle(
+                                        color: Colors.white.withValues(alpha: 0.85),
+                                        fontSize: 12.0,
+                                        fontWeight: FontWeight.w500,
+                                        fontFamily: fontFamily,
+                                        fontFamilyFallback:
+                                            ExteraTypography.fallbackChain,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              CallSignalBars(bars: call.signalBars, palette: p.isDark ? p : ExteraPalette.night),
+                              const Spacer(),
+                              if (call.emojiFingerprint.isNotEmpty) ...<Widget>[
+                                CallFingerprintPill(
+                                  emojis: call.emojiFingerprint,
+                                  palette: p.isDark ? p : ExteraPalette.night,
+                                  expanded: _showFingerprintInfo,
+                                  onTap: () => setState(
+                                    () => _showFingerprintInfo =
+                                        !_showFingerprintInfo,
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                              ],
+                              _HeaderIconButton(
+                                palette: ExteraPalette.night,
+                                icon: 'settings_sounds',
+                                tooltip: 'Audio & Devices',
+                                onTap: () {
+                                  if (!_showAudioPrefs) {
+                                    widget.store.loadMediaDevices();
+                                  }
+                                  setState(
+                                    () => _showAudioPrefs = !_showAudioPrefs,
+                                  );
+                                },
+                              ),
+                              const SizedBox(width: 6),
+                              _HeaderIconButton(
+                                palette: ExteraPalette.night,
+                                icon: 'minimize',
+                                tooltip: 'Minimize',
+                                onTap: () => Navigator.of(context).pop(),
+                              ),
+                            ],
                           ),
-                          const SizedBox(width: 6),
-                          Text(
-                            hasVideoStage ? 'Video Call' : 'Voice Call',
-                            style: TextStyle(
-                              color: p.textSecondary,
-                              fontSize: 12.0,
-                              fontWeight: FontWeight.w500,
+                          if (_showFingerprintInfo &&
+                              call.emojiFingerprint.isNotEmpty) ...<Widget>[
+                            const SizedBox(height: 12),
+                            CallFingerprintBanner(
+                              emojis: call.emojiFingerprint,
+                              palette: ExteraPalette.night,
                               fontFamily: fontFamily,
-                              fontFamilyFallback:
-                                  ExteraTypography.fallbackChain,
+                              description:
+                                  'If these four emoji match on $peerDisplayName\'s screen, this call is end-to-end encrypted.',
                             ),
+                          ],
+                          const SizedBox(height: 16),
+                          if (hasVideoStage)
+                            _buildVideoStage(call, p, cfg, fontFamily, ringColor)
+                          else
+                            SizedBox(
+                              width: 146,
+                              height: 146,
+                              child: Stack(
+                                alignment: Alignment.center,
+                                children: <Widget>[
+                                  AnimatedBuilder(
+                                    animation: _pulseCtrl,
+                                    builder: (context, _) {
+                                      return CustomPaint(
+                                        size: const Size(146, 146),
+                                        painter: _CallPulsePainter(
+                                          progress: _pulseCtrl.value,
+                                          color: ringColor,
+                                          active: _pulseCtrl.isAnimating,
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                  PeerAvatar(
+                                    size: 96,
+                                    colorIndex: call.colorIndex,
+                                    initials: call.initials,
+                                    store: widget.store,
+                                    peerId: call.peerId,
+                                    avatarCorners: cfg.avatarCorners,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          const SizedBox(height: 12),
+                          Text.rich(
+                            TextSpan(
+                              children: buildAppleEmojiSpans(
+                                peerDisplayName,
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 19.0,
+                                  fontWeight: FontWeight.w600,
+                                  fontFamily: fontFamily,
+                                  fontFamilyFallback:
+                                      ExteraTypography.fallbackChain,
+                                ),
+                              ),
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                          ),
+                          const SizedBox(height: 4),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: <Widget>[
+                              Flexible(
+                                child: Text(
+                                  _statusLabel(call),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: call.state == 'active'
+                                        ? const Color(0xFF42D68A)
+                                        : Colors.white.withValues(alpha: 0.78),
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w500,
+                                    fontFamily: fontFamily,
+                                    fontFamilyFallback:
+                                        ExteraTypography.fallbackChain,
+                                  ),
+                                ),
+                              ),
+                              if (call.screenSharing && !hasVideoStage) ...<Widget>[
+                                const SizedBox(width: 8),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF2EA44F)
+                                        .withValues(alpha: 0.22),
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Text(
+                                    'Sharing Screen',
+                                    style: TextStyle(
+                                      color: const Color(0xFF63E6A1),
+                                      fontSize: 11.2,
+                                      fontWeight: FontWeight.w600,
+                                      fontFamily: fontFamily,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                          const SizedBox(height: 14),
+                          Container(
+                            padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.065),
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.08),
+                              ),
+                            ),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                Row(
+                                  children: <Widget>[
+                                    SolarIcon(
+                                      _volume <= 0.5 ? 'mute' : 'unmute',
+                                      size: 16,
+                                      color: Colors.white70,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        'Playback Volume',
+                                        style: TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 13.0,
+                                          fontWeight: FontWeight.w500,
+                                          fontFamily: fontFamily,
+                                          fontFamilyFallback:
+                                              ExteraTypography.fallbackChain,
+                                        ),
+                                      ),
+                                    ),
+                                    Text(
+                                      '${_volume.round()}%',
+                                      style: TextStyle(
+                                        color: p.accent,
+                                        fontSize: 12.8,
+                                        fontWeight: FontWeight.w600,
+                                        fontFamily: fontFamily,
+                                        fontFamilyFallback:
+                                            ExteraTypography.fallbackChain,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                ExteraM3Slider(
+                                  palette: ExteraPalette.night,
+                                  value: _volume,
+                                  min: 0.0,
+                                  max: 200.0,
+                                  md3: cfg.md3Controls,
+                                  onChanged: (v) {
+                                    final rounded = v.round().clamp(0, 200);
+                                    setState(
+                                      () => _volume = v.clamp(0.0, 200.0),
+                                    );
+                                    if (rounded != _lastSentVolume) {
+                                      _lastSentVolume = rounded;
+                                      widget.store.callSetVolume(rounded);
+                                    }
+                                  },
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (_showAudioPrefs) ...<Widget>[
+                            const SizedBox(height: 10),
+                            ExteraSectionCard(
+                              palette: ExteraPalette.night,
+                              margin: EdgeInsets.zero,
+                              radius: 16,
+                              dividerIndent: 54,
+                              children: <Widget>[
+                                Builder(
+                                  builder: (rowCtx) => ExteraSettingsRow(
+                                    palette: ExteraPalette.night,
+                                    fontFamily: fontFamily,
+                                    icon: 'unmute',
+                                    title: 'Output Device',
+                                    trailingText: _deviceLabel(
+                                      devices.playback,
+                                      activePlaybackId,
+                                    ),
+                                    onTap: () => _pickMediaDevice(
+                                      rowCtx,
+                                      kind: 'playback',
+                                      devices: devices.playback,
+                                      selectedId: activePlaybackId,
+                                      p: ExteraPalette.night,
+                                      cfg: cfg,
+                                      fontFamily: fontFamily,
+                                    ),
+                                  ),
+                                ),
+                                Builder(
+                                  builder: (rowCtx) => ExteraSettingsRow(
+                                    palette: ExteraPalette.night,
+                                    fontFamily: fontFamily,
+                                    icon: 'mic',
+                                    title: 'Microphone',
+                                    trailingText: _deviceLabel(
+                                      devices.capture,
+                                      activeCaptureId,
+                                    ),
+                                    onTap: () => _pickMediaDevice(
+                                      rowCtx,
+                                      kind: 'capture',
+                                      devices: devices.capture,
+                                      selectedId: activeCaptureId,
+                                      p: ExteraPalette.night,
+                                      cfg: cfg,
+                                      fontFamily: fontFamily,
+                                    ),
+                                  ),
+                                ),
+                                Builder(
+                                  builder: (rowCtx) => ExteraSettingsRow(
+                                    palette: ExteraPalette.night,
+                                    fontFamily: fontFamily,
+                                    icon: 'video',
+                                    title: 'Camera',
+                                    trailingText: _deviceLabel(
+                                      devices.camera,
+                                      devices.cameraId,
+                                    ),
+                                    onTap: () => _pickMediaDevice(
+                                      rowCtx,
+                                      kind: 'camera',
+                                      devices: devices.camera,
+                                      selectedId: devices.cameraId,
+                                      p: ExteraPalette.night,
+                                      cfg: cfg,
+                                      fontFamily: fontFamily,
+                                    ),
+                                  ),
+                                ),
+                                ExteraSettingsRow(
+                                  palette: ExteraPalette.night,
+                                  fontFamily: fontFamily,
+                                  icon: 'settings_sounds',
+                                  title: 'Noise Suppression',
+                                  subtitle:
+                                      'Reduce background microphone noise',
+                                  switchValue: _noiseSuppression,
+                                  md3Controls: cfg.md3Controls,
+                                  transitionMode: cfg.transitionMode,
+                                  onSwitchChanged: (v) =>
+                                      _updateAudioPrefs(noiseSuppression: v),
+                                ),
+                                ExteraSettingsRow(
+                                  palette: ExteraPalette.night,
+                                  fontFamily: fontFamily,
+                                  icon: 'settings_sounds',
+                                  title: 'Audio Ducking',
+                                  subtitle: 'Lower other audio while speaking',
+                                  switchValue: _audioDucking,
+                                  md3Controls: cfg.md3Controls,
+                                  transitionMode: cfg.transitionMode,
+                                  onSwitchChanged: (v) =>
+                                      _updateAudioPrefs(audioDucking: v),
+                                ),
+                              ],
+                            ),
+                          ],
+                          const SizedBox(height: 18),
+                          Wrap(
+                            alignment: WrapAlignment.spaceEvenly,
+                            spacing: 8,
+                            runSpacing: 10,
+                            children: <Widget>[
+                              if (isIncomingPending) ...<Widget>[
+                                _CallActionCircle(
+                                  palette: ExteraPalette.night,
+                                  fontFamily: fontFamily,
+                                  color: const Color(0xFF2EA44F),
+                                  iconColor: Colors.white,
+                                  icon: 'calls',
+                                  label: 'Answer',
+                                  onTap: () => widget.store.callAction('answer'),
+                                ),
+                                _CallActionCircle(
+                                  palette: ExteraPalette.night,
+                                  fontFamily: fontFamily,
+                                  color: Colors.white.withValues(alpha: 0.14),
+                                  iconColor: Colors.white,
+                                  icon: 'minimize',
+                                  label: 'Minimize',
+                                  onTap: () => Navigator.of(context).pop(),
+                                ),
+                                _CallActionCircle(
+                                  palette: ExteraPalette.night,
+                                  fontFamily: fontFamily,
+                                  color: const Color(0xFFE5484D),
+                                  iconColor: Colors.white,
+                                  iconWidget: const CallHangUpIcon(
+                                    size: 21,
+                                    color: Colors.white,
+                                  ),
+                                  label: 'Decline',
+                                  onTap: () => widget.store.callAction('hangup'),
+                                ),
+                              ] else ...<Widget>[
+                                _CallActionCircle(
+                                  palette: ExteraPalette.night,
+                                  fontFamily: fontFamily,
+                                  color: call.muted
+                                      ? p.accent
+                                      : Colors.white.withValues(alpha: 0.14),
+                                  iconColor:
+                                      call.muted ? p.onAccent : Colors.white,
+                                  icon: call.muted ? 'mute' : 'mic',
+                                  label: call.muted ? 'Unmute' : 'Mute',
+                                  onTap: () =>
+                                      widget.store.callAction('toggle_mute'),
+                                ),
+                                _CallActionCircle(
+                                  palette: ExteraPalette.night,
+                                  fontFamily: fontFamily,
+                                  color: call.cameraSharing
+                                      ? p.accent
+                                      : Colors.white.withValues(alpha: 0.14),
+                                  iconColor: call.cameraSharing
+                                      ? p.onAccent
+                                      : Colors.white,
+                                  icon: 'video',
+                                  label: call.cameraSharing
+                                      ? 'Camera On'
+                                      : 'Camera',
+                                  onTap: () => widget.store
+                                      .callToggleCamera(!call.cameraSharing),
+                                ),
+                                _CallActionCircle(
+                                  palette: ExteraPalette.night,
+                                  fontFamily: fontFamily,
+                                  color: call.screenSharing
+                                      ? const Color(0xFF2EA44F)
+                                      : Colors.white.withValues(alpha: 0.14),
+                                  iconColor: Colors.white,
+                                  icon: 'devices',
+                                  label: call.screenSharing
+                                      ? 'Stop Share'
+                                      : 'Share',
+                                  onTap: () => _onToggleScreenShare(call),
+                                ),
+                                _CallActionCircle(
+                                  palette: ExteraPalette.night,
+                                  fontFamily: fontFamily,
+                                  color: Colors.white.withValues(alpha: 0.14),
+                                  iconColor: Colors.white,
+                                  icon: 'minimize',
+                                  label: 'Minimize',
+                                  onTap: () => Navigator.of(context).pop(),
+                                ),
+                                _CallActionCircle(
+                                  palette: ExteraPalette.night,
+                                  fontFamily: fontFamily,
+                                  color: const Color(0xFFE5484D),
+                                  iconColor: Colors.white,
+                                  iconWidget: const CallHangUpIcon(
+                                    size: 21,
+                                    color: Colors.white,
+                                  ),
+                                  label: 'Hang Up',
+                                  onTap: () => widget.store.callAction('hangup'),
+                                ),
+                              ],
+                            ],
                           ),
                         ],
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    CallSignalBars(bars: call.signalBars, palette: p),
-                    const Spacer(),
-                    if (call.emojiFingerprint.isNotEmpty) ...<Widget>[
-                      CallFingerprintPill(
-                        emojis: call.emojiFingerprint,
-                        palette: p,
-                        expanded: _showFingerprintInfo,
-                        onTap: () => setState(
-                          () => _showFingerprintInfo = !_showFingerprintInfo,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                    ],
-                    _HeaderIconButton(
-                      palette: p,
-                      icon: 'settings_sounds',
-                      tooltip: 'Audio Preferences',
-                      onTap: () =>
-                          setState(() => _showAudioPrefs = !_showAudioPrefs),
-                    ),
-                    const SizedBox(width: 6),
-                    _HeaderIconButton(
-                      palette: p,
-                      icon: 'minimize',
-                      tooltip: 'Minimize',
-                      onTap: () => Navigator.of(context).pop(),
-                    ),
-                  ],
-                ),
-                if (_showFingerprintInfo &&
-                    call.emojiFingerprint.isNotEmpty) ...<Widget>[
-                  const SizedBox(height: 12),
-                  CallFingerprintBanner(
-                    emojis: call.emojiFingerprint,
-                    palette: p,
-                    fontFamily: fontFamily,
-                    description:
-                        'If these four emoji match on ${call.peerName.isNotEmpty ? call.peerName : "your peer"}\'s screen, this call is end-to-end encrypted.',
-                  ),
-                ],
-                const SizedBox(height: 16),
-                if (hasVideoStage)
-                  _buildVideoStage(call, p, cfg, fontFamily, ringColor)
-                else
-                  SizedBox(
-                    width: 146,
-                    height: 146,
-                    child: Stack(
-                      alignment: Alignment.center,
-                      children: <Widget>[
-                        AnimatedBuilder(
-                          animation: _pulseCtrl,
-                          builder: (context, _) {
-                            return CustomPaint(
-                              size: const Size(146, 146),
-                              painter: _CallPulsePainter(
-                                progress: _pulseCtrl.value,
-                                color: ringColor,
-                                active: _pulseCtrl.isAnimating,
-                              ),
-                            );
-                          },
-                        ),
-                        PeerAvatar(
-                          size: 96,
-                          colorIndex: call.colorIndex,
-                          initials: call.initials,
-                          store: widget.store,
-                          peerId: call.peerId,
-                          avatarCorners: cfg.avatarCorners,
-                        ),
-                      ],
-                    ),
-                  ),
-                const SizedBox(height: 12),
-                Text(
-                  call.peerName.isNotEmpty ? call.peerName : 'Call',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: p.textPrimary,
-                    fontSize: 19.0,
-                    fontWeight: FontWeight.w600,
-                    fontFamily: fontFamily,
-                    fontFamilyFallback: ExteraTypography.fallbackChain,
                   ),
                 ),
-                const SizedBox(height: 4),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: <Widget>[
-                    Flexible(
-                      child: Text(
-                        _statusLabel(call),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: call.state == 'active'
-                              ? const Color(0xFF2EA44F)
-                              : p.accent,
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w500,
-                          fontFamily: fontFamily,
-                          fontFamilyFallback: ExteraTypography.fallbackChain,
-                        ),
-                      ),
-                    ),
-                    if (call.screenSharing && !hasVideoStage) ...<Widget>[
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF2EA44F).withValues(alpha: 0.16),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Text(
-                          'Sharing Screen',
-                          style: TextStyle(
-                            color: const Color(0xFF2EA44F),
-                            fontSize: 11.2,
-                            fontWeight: FontWeight.w600,
-                            fontFamily: fontFamily,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-                const SizedBox(height: 14),
-                Container(
-                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
-                  decoration: BoxDecoration(
-                    color: p.isDark
-                        ? Colors.white.withValues(alpha: 0.045)
-                        : Colors.black.withValues(alpha: 0.04),
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      Row(
-                        children: <Widget>[
-                          SolarIcon(
-                            'settings_devices',
-                            size: 16,
-                            color: p.textSecondary,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              'Playback Volume',
-                              style: TextStyle(
-                                color: p.textPrimary,
-                                fontSize: 13.0,
-                                fontWeight: FontWeight.w500,
-                                fontFamily: fontFamily,
-                                fontFamilyFallback:
-                                    ExteraTypography.fallbackChain,
-                              ),
-                            ),
-                          ),
-                          Text(
-                            '${_volume.round()}%',
-                            style: TextStyle(
-                              color: p.accent,
-                              fontSize: 12.8,
-                              fontWeight: FontWeight.w600,
-                              fontFamily: fontFamily,
-                              fontFamilyFallback:
-                                  ExteraTypography.fallbackChain,
-                            ),
-                          ),
-                        ],
-                      ),
-                      ExteraM3Slider(
-                        palette: p,
-                        value: _volume,
-                        min: 0.0,
-                        max: 200.0,
-                        md3: cfg.md3Controls,
-                        onChanged: (v) {
-                          final rounded = v.round().clamp(0, 200);
-                          setState(() => _volume = v.clamp(0.0, 200.0));
-                          if (rounded != _lastSentVolume) {
-                            _lastSentVolume = rounded;
-                            widget.store.callSetVolume(rounded);
-                          }
-                        },
-                      ),
-                    ],
-                  ),
-                ),
-                if (_showAudioPrefs) ...<Widget>[
-                  const SizedBox(height: 10),
-                  ExteraSectionCard(
-                    palette: p,
-                    margin: EdgeInsets.zero,
-                    radius: 16,
-                    dividerIndent: 54,
-                    children: <Widget>[
-                      ExteraSettingsRow(
-                        palette: p,
-                        fontFamily: fontFamily,
-                        icon: 'mic',
-                        title: 'Noise Suppression',
-                        subtitle: 'Reduce background microphone noise',
-                        switchValue: _noiseSuppression,
-                        md3Controls: cfg.md3Controls,
-                        transitionMode: cfg.transitionMode,
-                        onSwitchChanged: (v) =>
-                            _updateAudioPrefs(noiseSuppression: v),
-                      ),
-                      ExteraSettingsRow(
-                        palette: p,
-                        fontFamily: fontFamily,
-                        icon: 'settings_sounds',
-                        title: 'Audio Ducking',
-                        subtitle: 'Lower other audio while speaking',
-                        switchValue: _audioDucking,
-                        md3Controls: cfg.md3Controls,
-                        transitionMode: cfg.transitionMode,
-                        onSwitchChanged: (v) =>
-                            _updateAudioPrefs(audioDucking: v),
-                      ),
-                    ],
-                  ),
-                ],
-                const SizedBox(height: 18),
-                Wrap(
-                  alignment: WrapAlignment.spaceEvenly,
-                  spacing: 8,
-                  runSpacing: 10,
-                  children: <Widget>[
-                    if (isIncomingPending) ...<Widget>[
-                      _CallActionCircle(
-                        palette: p,
-                        fontFamily: fontFamily,
-                        color: const Color(0xFF2EA44F),
-                        iconColor: Colors.white,
-                        icon: 'calls',
-                        label: 'Answer',
-                        onTap: () => widget.store.callAction('answer'),
-                      ),
-                      _CallActionCircle(
-                        palette: p,
-                        fontFamily: fontFamily,
-                        color: p.searchBg,
-                        iconColor: p.textPrimary,
-                        icon: 'minimize',
-                        label: 'Minimize',
-                        onTap: () => Navigator.of(context).pop(),
-                      ),
-                      _CallActionCircle(
-                        palette: p,
-                        fontFamily: fontFamily,
-                        color: const Color(0xFFE5484D),
-                        iconColor: Colors.white,
-                        icon: 'close',
-                        label: 'Decline',
-                        onTap: () => widget.store.callAction('hangup'),
-                      ),
-                    ] else ...<Widget>[
-                      _CallActionCircle(
-                        palette: p,
-                        fontFamily: fontFamily,
-                        color: call.muted ? p.accent : p.searchBg,
-                        iconColor: call.muted ? p.onAccent : p.textPrimary,
-                        icon: call.muted ? 'mute' : 'mic',
-                        label: call.muted ? 'Unmute' : 'Mute',
-                        onTap: () => widget.store.callAction('toggle_mute'),
-                      ),
-                      _CallActionCircle(
-                        palette: p,
-                        fontFamily: fontFamily,
-                        color: call.cameraSharing ? p.accent : p.searchBg,
-                        iconColor:
-                            call.cameraSharing ? p.onAccent : p.textPrimary,
-                        icon: 'video',
-                        label: call.cameraSharing ? 'Camera On' : 'Camera',
-                        onTap: () =>
-                            widget.store.callToggleCamera(!call.cameraSharing),
-                      ),
-                      _CallActionCircle(
-                        palette: p,
-                        fontFamily: fontFamily,
-                        color: call.screenSharing
-                            ? const Color(0xFF2EA44F)
-                            : p.searchBg,
-                        iconColor:
-                            call.screenSharing ? Colors.white : p.textPrimary,
-                        icon: 'devices',
-                        label: call.screenSharing ? 'Stop Share' : 'Share',
-                        onTap: () => _onToggleScreenShare(call),
-                      ),
-                      _CallActionCircle(
-                        palette: p,
-                        fontFamily: fontFamily,
-                        color: p.searchBg,
-                        iconColor: p.textPrimary,
-                        icon: 'minimize',
-                        label: 'Minimize',
-                        onTap: () => Navigator.of(context).pop(),
-                      ),
-                      _CallActionCircle(
-                        palette: p,
-                        fontFamily: fontFamily,
-                        color: const Color(0xFFE5484D),
-                        iconColor: Colors.white,
-                        icon: 'close',
-                        label: 'Hang Up',
-                        onTap: () => widget.store.callAction('hangup'),
-                      ),
-                    ],
-                  ],
-                ),
-              ],
+              ),
             ),
           ),
         ),
@@ -1206,7 +1507,8 @@ class _CallActionCircle extends StatefulWidget {
     required this.fontFamily,
     required this.color,
     required this.iconColor,
-    required this.icon,
+    this.icon,
+    this.iconWidget,
     required this.label,
     required this.onTap,
   });
@@ -1215,7 +1517,8 @@ class _CallActionCircle extends StatefulWidget {
   final String? fontFamily;
   final Color color;
   final Color iconColor;
-  final String icon;
+  final String? icon;
+  final Widget? iconWidget;
   final String label;
   final VoidCallback onTap;
 
@@ -1252,11 +1555,12 @@ class _CallActionCircleState extends State<_CallActionCircle> {
                 shape: BoxShape.circle,
               ),
               alignment: Alignment.center,
-              child: SolarIcon(
-                widget.icon,
-                size: 20,
-                color: widget.iconColor,
-              ),
+              child: widget.iconWidget ??
+                  SolarIcon(
+                    widget.icon ?? 'calls',
+                    size: 20,
+                    color: widget.iconColor,
+                  ),
             ),
             const SizedBox(height: 6),
             Text(

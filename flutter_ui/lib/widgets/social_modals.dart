@@ -1,12 +1,19 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
+import '../bridge/native_bridge.dart';
 import '../kit/extera_kit.dart';
+import '../models/chat_models.dart';
 import '../state/chat_store.dart';
 import '../state/extera_config.dart';
 import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
+import 'apple_emoji_atlas.dart';
 import 'peer_avatar.dart';
 import 'profile_modal.dart';
+import 'settings/settings_routes.dart';
 import 'solar_icon.dart';
 
 Future<void> showContactsModal(BuildContext context, ChatStore store) {
@@ -51,6 +58,221 @@ Future<void> showCallsModal(BuildContext context, ChatStore store) {
     barrierColor: Colors.black54,
     builder: (_) => _CallsDialog(store: store),
   );
+}
+
+void _uploadPhotoAfterChatCreated(ChatStore store, String photoPath) {
+  final trimmed = photoPath.trim();
+  if (trimmed.isEmpty) {
+    return;
+  }
+  StreamSubscription<BridgeJsonEvent>? sub;
+  Timer? timeout;
+  void cleanup() {
+    timeout?.cancel();
+    timeout = null;
+    sub?.cancel();
+    sub = null;
+  }
+
+  sub = store.bridge.jsonStream.listen((event) {
+    if (event.kind != 'chat_created') {
+      return;
+    }
+    cleanup();
+    final ok = event.payload['ok'] as bool? ?? false;
+    final peerId = parseUint64Id(event.payload['peerId']);
+    if (ok && peerId != 0) {
+      store.updateChatAdmin(
+        peerId,
+        'upload_photo',
+        extra: <String, dynamic>{'path': trimmed},
+      );
+    }
+  });
+  timeout = Timer(const Duration(seconds: 30), cleanup);
+}
+
+class _EmojiPeerRow extends StatefulWidget {
+  const _EmojiPeerRow({
+    required this.palette,
+    required this.fontFamily,
+    required this.leading,
+    required this.title,
+    this.subtitle,
+    this.subtitleColor,
+    this.trailing,
+    this.onTap,
+    this.minHeight = 56.0,
+    this.padding = const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+  });
+
+  final ExteraPalette palette;
+  final String? fontFamily;
+  final Widget leading;
+  final String title;
+  final String? subtitle;
+  final Color? subtitleColor;
+  final Widget? trailing;
+  final VoidCallback? onTap;
+  final double minHeight;
+  final EdgeInsetsGeometry padding;
+
+  @override
+  State<_EmojiPeerRow> createState() => _EmojiPeerRowState();
+}
+
+class _EmojiPeerRowState extends State<_EmojiPeerRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final titleStyle = TextStyle(
+      color: p.textPrimary,
+      fontSize: 14.2,
+      fontWeight: FontWeight.w500,
+      fontFamily: widget.fontFamily,
+      fontFamilyFallback: ExteraTypography.fallbackChain,
+    );
+    return MouseRegion(
+      cursor: widget.onTap != null
+          ? SystemMouseCursors.click
+          : SystemMouseCursors.basic,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 110),
+          color: _hovered ? p.hoverRow : Colors.transparent,
+          constraints: BoxConstraints(minHeight: widget.minHeight),
+          padding: widget.padding,
+          child: Row(
+            children: <Widget>[
+              widget.leading,
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text.rich(
+                      TextSpan(
+                        children: buildAppleEmojiSpans(
+                          widget.title,
+                          style: titleStyle,
+                        ),
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    if (widget.subtitle != null &&
+                        widget.subtitle!.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 2),
+                      Text(
+                        widget.subtitle!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: widget.subtitleColor ?? p.textSecondary,
+                          fontSize: 12.2,
+                          fontFamily: widget.fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              if (widget.trailing != null) ...<Widget>[
+                const SizedBox(width: 8),
+                widget.trailing!,
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PhotoPickerAvatar extends StatelessWidget {
+  const _PhotoPickerAvatar({
+    required this.palette,
+    required this.photoPath,
+    required this.onPick,
+    required this.onClear,
+    this.size = 56.0,
+  });
+
+  final ExteraPalette palette;
+  final String? photoPath;
+  final VoidCallback onPick;
+  final VoidCallback onClear;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    final hasFile =
+        photoPath != null && photoPath!.isNotEmpty && File(photoPath!).existsSync();
+    return Stack(
+      clipBehavior: Clip.none,
+      children: <Widget>[
+        MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: GestureDetector(
+            onTap: onPick,
+            child: Container(
+              width: size,
+              height: size,
+              decoration: BoxDecoration(
+                color: p.accentSoft,
+                shape: BoxShape.circle,
+              ),
+              clipBehavior: Clip.antiAlias,
+              alignment: Alignment.center,
+              child: hasFile
+                  ? Image.file(
+                      File(photoPath!),
+                      width: size,
+                      height: size,
+                      fit: BoxFit.cover,
+                    )
+                  : SolarIcon('camera', size: size * 0.42, color: p.accent),
+            ),
+          ),
+        ),
+        if (hasFile)
+          Positioned(
+            right: -2,
+            top: -2,
+            child: MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: GestureDetector(
+                onTap: onClear,
+                child: Container(
+                  width: 20,
+                  height: 20,
+                  decoration: BoxDecoration(
+                    color: p.danger,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: p.settingsCard, width: 1.5),
+                  ),
+                  alignment: Alignment.center,
+                  child: const SolarIcon(
+                    'close',
+                    size: 11,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
 }
 
 class _ModalListCard extends StatelessWidget {
@@ -229,6 +451,7 @@ class _ContactsDialogState extends State<_ContactsDialog> {
   final TextEditingController _lastName = TextEditingController();
 
   String _query = '';
+  String _sortMode = 'last_seen';
   bool _showAddForm = false;
   bool _submitting = false;
   String? _formError;
@@ -317,6 +540,26 @@ class _ContactsDialogState extends State<_ContactsDialog> {
       firstName: firstName,
       lastName: lastName,
     );
+  }
+
+  List<ContactPeerItem> _sortContacts(List<ContactPeerItem> input) {
+    final copy = List<ContactPeerItem>.from(input);
+    if (_sortMode == 'name') {
+      copy.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    } else {
+      copy.sort((a, b) {
+        if (a.isOnline != b.isOnline) {
+          return a.isOnline ? -1 : 1;
+        }
+        final aHasSeen = a.onlineText.isNotEmpty;
+        final bHasSeen = b.onlineText.isNotEmpty;
+        if (aHasSeen != bHasSeen) {
+          return aHasSeen ? -1 : 1;
+        }
+        return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+      });
+    }
+    return copy;
   }
 
   Widget _buildAddContactForm(
@@ -429,13 +672,14 @@ class _ContactsDialogState extends State<_ContactsDialog> {
         final config = store.config;
         final fontFamily = ExteraTypography.fontFamily(config.fontMode);
         final q = _query.trim().toLowerCase();
-        final items = store.contacts.where((c) {
+        final filtered = store.contacts.where((c) {
           if (q.isEmpty) {
             return true;
           }
           return c.name.toLowerCase().contains(q) ||
               c.username.toLowerCase().contains(q);
         }).toList(growable: false);
+        final items = _sortContacts(filtered);
 
         return ExteraDialogShell(
           palette: p,
@@ -443,19 +687,32 @@ class _ContactsDialogState extends State<_ContactsDialog> {
           title: _showAddForm ? 'Add Contact' : 'Contacts',
           fontFamily: fontFamily,
           width: 440,
-          maxHeight: _showAddForm ? 430 : 600,
+          maxHeight: _showAddForm ? 430 : 620,
           child: _showAddForm
               ? _buildAddContactForm(p, config, fontFamily)
               : Column(
                   children: <Widget>[
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(14, 6, 14, 10),
+                      padding: const EdgeInsets.fromLTRB(14, 6, 14, 8),
                       child: ExteraSearchBar(
                         controller: _search,
                         palette: p,
                         fontFamily: fontFamily,
                         hintText: 'Search contacts',
                         onChanged: (v) => setState(() => _query = v),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+                      child: ExteraPillSelector<String>(
+                        palette: p,
+                        fontFamily: fontFamily,
+                        options: const <({String value, String label})>[
+                          (value: 'last_seen', label: 'Sort: Last Seen'),
+                          (value: 'name', label: 'Sort: Name'),
+                        ],
+                        value: _sortMode,
+                        onChanged: (v) => setState(() => _sortMode = v),
                       ),
                     ),
                     Expanded(
@@ -479,14 +736,10 @@ class _ContactsDialogState extends State<_ContactsDialog> {
                                     : (c.username.isNotEmpty
                                         ? '@${c.username}'
                                         : null);
-                                return ExteraSettingsRow(
+                                return _EmojiPeerRow(
                                   palette: p,
                                   fontFamily: fontFamily,
                                   minHeight: 56,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 14,
-                                    vertical: 8,
-                                  ),
                                   leading: MouseRegion(
                                     cursor: SystemMouseCursors.click,
                                     child: GestureDetector(
@@ -560,16 +813,42 @@ class _CreateGroupDialog extends StatefulWidget {
 }
 
 class _CreateGroupDialogState extends State<_CreateGroupDialog> {
+  static int _photoSeq = 930000;
   final TextEditingController _title = TextEditingController();
   final TextEditingController _search = TextEditingController();
   final Set<int> _selectedIds = <int>{};
   String _query = '';
+  String? _photoPath;
+  StreamSubscription<BridgeJsonEvent>? _photoSub;
 
   @override
   void dispose() {
+    _photoSub?.cancel();
     _title.dispose();
     _search.dispose();
     super.dispose();
+  }
+
+  void _pickPhoto() {
+    _photoSub?.cancel();
+    final reqId = ++_photoSeq;
+    _photoSub = widget.store.bridge.jsonStream.listen((event) {
+      if (event.kind != 'file_picked') {
+        return;
+      }
+      if (((event.payload['requestId'] as num?)?.toInt() ?? 0) != reqId) {
+        return;
+      }
+      _photoSub?.cancel();
+      _photoSub = null;
+      final paths = (event.payload['paths'] as List<dynamic>? ?? const [])
+          .whereType<String>()
+          .toList(growable: false);
+      if (paths.isNotEmpty && mounted) {
+        setState(() => _photoPath = paths.first);
+      }
+    });
+    widget.store.bridge.pickFile(reqId, mediaOnly: true);
   }
 
   void _submit() {
@@ -577,6 +856,9 @@ class _CreateGroupDialogState extends State<_CreateGroupDialog> {
     if (name.isEmpty) {
       widget.store.showToast('Enter a group name');
       return;
+    }
+    if (_photoPath != null && _photoPath!.isNotEmpty) {
+      _uploadPhotoAfterChatCreated(widget.store, _photoPath!);
     }
     widget.store.createGroup(name, _selectedIds.toList());
     Navigator.of(context).pop();
@@ -599,14 +881,17 @@ class _CreateGroupDialogState extends State<_CreateGroupDialog> {
           return c.name.toLowerCase().contains(q) ||
               c.username.toLowerCase().contains(q);
         }).toList(growable: false);
+        final selectedMembers = store.contacts
+            .where((c) => _selectedIds.contains(c.peerId))
+            .toList(growable: false);
 
         return ExteraDialogShell(
           palette: p,
           config: config,
           title: 'New Group',
           fontFamily: fontFamily,
-          width: 440,
-          maxHeight: 620,
+          width: 450,
+          maxHeight: 650,
           child: Column(
             children: <Widget>[
               ExteraSectionCard(
@@ -616,23 +901,104 @@ class _CreateGroupDialogState extends State<_CreateGroupDialog> {
                 padding: const EdgeInsets.all(12),
                 showDividers: false,
                 children: <Widget>[
-                  ExteraTextField(
-                    controller: _title,
-                    palette: p,
-                    fontFamily: fontFamily,
-                    labelText: 'Group Name',
-                    hintText: 'Enter group name',
-                    prefixIcon: 'group',
-                    autofocus: true,
-                    onChanged: (_) => setState(() {}),
-                    onSubmitted: (_) {
-                      if (_title.text.trim().isNotEmpty) {
-                        _submit();
-                      }
-                    },
+                  Row(
+                    children: <Widget>[
+                      _PhotoPickerAvatar(
+                        palette: p,
+                        photoPath: _photoPath,
+                        onPick: _pickPhoto,
+                        onClear: () => setState(() => _photoPath = null),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: ExteraTextField(
+                          controller: _title,
+                          palette: p,
+                          fontFamily: fontFamily,
+                          labelText: 'Group Name',
+                          hintText: 'Enter group name',
+                          autofocus: true,
+                          onChanged: (_) => setState(() {}),
+                          onSubmitted: (_) {
+                            if (_title.text.trim().isNotEmpty) {
+                              _submit();
+                            }
+                          },
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
+              if (selectedMembers.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: selectedMembers.map((m) {
+                        return MouseRegion(
+                          cursor: SystemMouseCursors.click,
+                          child: GestureDetector(
+                            onTap: () =>
+                                setState(() => _selectedIds.remove(m.peerId)),
+                            child: Container(
+                              padding: const EdgeInsets.fromLTRB(5, 3, 7, 3),
+                              decoration: BoxDecoration(
+                                color: p.accentSoft,
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  PeerAvatar(
+                                    size: 20,
+                                    colorIndex: m.colorIndex,
+                                    initials: m.initials,
+                                    store: store,
+                                    peerId: m.peerId,
+                                    hasAvatar: m.hasAvatar,
+                                    avatarCorners: 10,
+                                  ),
+                                  const SizedBox(width: 5),
+                                  ConstrainedBox(
+                                    constraints:
+                                        const BoxConstraints(maxWidth: 110),
+                                    child: Text.rich(
+                                      TextSpan(
+                                        children: buildAppleEmojiSpans(
+                                          m.name,
+                                          style: TextStyle(
+                                            color: p.textPrimary,
+                                            fontSize: 11.8,
+                                            fontWeight: FontWeight.w500,
+                                            fontFamily: fontFamily,
+                                            fontFamilyFallback:
+                                                ExteraTypography.fallbackChain,
+                                          ),
+                                        ),
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  SolarIcon(
+                                    'close',
+                                    size: 12,
+                                    color: p.textSecondary,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      }).toList(growable: false),
+                    ),
+                  ),
+                ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
                 child: ExteraSearchBar(
@@ -664,14 +1030,10 @@ class _CreateGroupDialogState extends State<_CreateGroupDialog> {
                           final subtitle = c.username.isNotEmpty
                               ? '@${c.username}'
                               : (c.onlineText.isNotEmpty ? c.onlineText : null);
-                          return ExteraSettingsRow(
+                          return _EmojiPeerRow(
                             palette: p,
                             fontFamily: fontFamily,
                             minHeight: 54,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 8,
-                            ),
                             leading: PeerAvatar(
                               size: 38,
                               colorIndex: c.colorIndex,
@@ -724,16 +1086,42 @@ class _CreateChannelDialog extends StatefulWidget {
 }
 
 class _CreateChannelDialogState extends State<_CreateChannelDialog> {
+  static int _photoSeq = 935000;
   final TextEditingController _title = TextEditingController();
   final TextEditingController _about = TextEditingController();
   bool _isSupergroup = false;
   bool _isForum = false;
+  String? _photoPath;
+  StreamSubscription<BridgeJsonEvent>? _photoSub;
 
   @override
   void dispose() {
+    _photoSub?.cancel();
     _title.dispose();
     _about.dispose();
     super.dispose();
+  }
+
+  void _pickPhoto() {
+    _photoSub?.cancel();
+    final reqId = ++_photoSeq;
+    _photoSub = widget.store.bridge.jsonStream.listen((event) {
+      if (event.kind != 'file_picked') {
+        return;
+      }
+      if (((event.payload['requestId'] as num?)?.toInt() ?? 0) != reqId) {
+        return;
+      }
+      _photoSub?.cancel();
+      _photoSub = null;
+      final paths = (event.payload['paths'] as List<dynamic>? ?? const [])
+          .whereType<String>()
+          .toList(growable: false);
+      if (paths.isNotEmpty && mounted) {
+        setState(() => _photoPath = paths.first);
+      }
+    });
+    widget.store.bridge.pickFile(reqId, mediaOnly: true);
   }
 
   void _submit() {
@@ -741,6 +1129,9 @@ class _CreateChannelDialogState extends State<_CreateChannelDialog> {
     if (name.isEmpty) {
       widget.store.showToast('Enter a name');
       return;
+    }
+    if (_photoPath != null && _photoPath!.isNotEmpty) {
+      _uploadPhotoAfterChatCreated(widget.store, _photoPath!);
     }
     widget.store.createChannel(
       name,
@@ -757,14 +1148,15 @@ class _CreateChannelDialogState extends State<_CreateChannelDialog> {
     final p = store.palette;
     final config = store.config;
     final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final canCreate = _title.text.trim().isNotEmpty;
 
     return ExteraDialogShell(
       palette: p,
       config: config,
       title: _isSupergroup ? 'New Supergroup' : 'New Channel',
       fontFamily: fontFamily,
-      width: 430,
-      maxHeight: 500,
+      width: 440,
+      maxHeight: 520,
       child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(0, 6, 0, 16),
         child: Column(
@@ -777,15 +1169,33 @@ class _CreateChannelDialogState extends State<_CreateChannelDialog> {
               showDividers: false,
               padding: const EdgeInsets.all(14),
               children: <Widget>[
-                ExteraTextField(
-                  controller: _title,
-                  palette: p,
-                  fontFamily: fontFamily,
-                  labelText: 'Name',
-                  hintText: _isSupergroup ? 'Supergroup name' : 'Channel name',
-                  prefixIcon: _isSupergroup ? 'group' : 'channel',
-                  autofocus: true,
-                  onSubmitted: (_) => _submit(),
+                Row(
+                  children: <Widget>[
+                    _PhotoPickerAvatar(
+                      palette: p,
+                      photoPath: _photoPath,
+                      onPick: _pickPhoto,
+                      onClear: () => setState(() => _photoPath = null),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: ExteraTextField(
+                        controller: _title,
+                        palette: p,
+                        fontFamily: fontFamily,
+                        labelText: 'Name',
+                        hintText:
+                            _isSupergroup ? 'Supergroup name' : 'Channel name',
+                        autofocus: true,
+                        onChanged: (_) => setState(() {}),
+                        onSubmitted: (_) {
+                          if (_title.text.trim().isNotEmpty) {
+                            _submit();
+                          }
+                        },
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 10),
                 ExteraTextField(
@@ -832,7 +1242,7 @@ class _CreateChannelDialogState extends State<_CreateChannelDialog> {
                 fontFamily: fontFamily,
                 label: _isSupergroup ? 'Create Supergroup' : 'Create Channel',
                 icon: _isSupergroup ? 'group' : 'channel',
-                onTap: _submit,
+                onTap: canCreate ? _submit : null,
               ),
             ),
           ],
@@ -845,6 +1255,28 @@ class _CreateChannelDialogState extends State<_CreateChannelDialog> {
 class _AccountSwitcherDialog extends StatelessWidget {
   const _AccountSwitcherDialog({required this.store});
   final ChatStore store;
+
+  Future<void> _confirmLogOut(
+    BuildContext context,
+    ExteraPalette p,
+    ExteraConfig config,
+    String? fontFamily,
+  ) async {
+    final confirmed = await showExteraConfirmDialog(
+      context,
+      palette: p,
+      config: config,
+      fontFamily: fontFamily,
+      title: 'Log Out',
+      message: 'Log out of the active Telegram account on this device?',
+      confirmLabel: 'Log Out',
+      destructive: true,
+    );
+    if (confirmed && context.mounted) {
+      Navigator.of(context).pop();
+      store.logout();
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -862,7 +1294,7 @@ class _AccountSwitcherDialog extends StatelessWidget {
           title: 'Accounts',
           fontFamily: fontFamily,
           width: 420,
-          maxHeight: 440,
+          maxHeight: 480,
           child: Column(
             children: <Widget>[
               Expanded(
@@ -885,14 +1317,10 @@ class _AccountSwitcherDialog extends StatelessWidget {
                               : (!config.hidePhoneNumber && a.phone.isNotEmpty
                                   ? '+${a.phone}'
                                   : 'Signed in');
-                          return ExteraSettingsRow(
+                          return _EmojiPeerRow(
                             palette: p,
                             fontFamily: fontFamily,
                             minHeight: 58,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 8,
-                            ),
                             leading: PeerAvatar(
                               size: 40,
                               colorIndex: a.colorIndex,
@@ -904,9 +1332,41 @@ class _AccountSwitcherDialog extends StatelessWidget {
                             ),
                             title: a.name,
                             subtitle: subtitle,
-                            trailing: a.isActive
-                                ? SolarIcon('check', size: 18, color: p.accent)
-                                : null,
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                if (a.unreadCount > 0) ...<Widget>[
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 7,
+                                      vertical: 2.5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: a.isActive
+                                          ? p.accent
+                                          : p.textMuted.withValues(alpha: 0.25),
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    child: Text(
+                                      a.unreadCount > 999
+                                          ? '999+'
+                                          : '${a.unreadCount}',
+                                      style: TextStyle(
+                                        color: a.isActive
+                                            ? p.onAccent
+                                            : p.textPrimary,
+                                        fontSize: 11.0,
+                                        fontWeight: FontWeight.w600,
+                                        fontFamily: fontFamily,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                ],
+                                if (a.isActive)
+                                  SolarIcon('check', size: 18, color: p.accent),
+                              ],
+                            ),
                             onTap: () {
                               store.switchAccount(a.index);
                               Navigator.of(context).pop();
@@ -916,16 +1376,37 @@ class _AccountSwitcherDialog extends StatelessWidget {
                       ),
               ),
               Padding(
-                padding: const EdgeInsets.all(14),
-                child: ExteraTonalButton(
-                  palette: p,
-                  fontFamily: fontFamily,
-                  label: 'Add Account',
-                  icon: 'add',
-                  onTap: () {
-                    Navigator.of(context).pop();
-                    store.beginAddAccountFlow();
-                  },
+                padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+                child: Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: ExteraTonalButton(
+                        palette: p,
+                        fontFamily: fontFamily,
+                        label: 'Add Account',
+                        icon: 'add',
+                        onTap: () {
+                          Navigator.of(context).pop();
+                          store.beginAddAccountFlow();
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: ExteraDangerButton(
+                        palette: p,
+                        fontFamily: fontFamily,
+                        label: 'Log Out',
+                        icon: 'logout',
+                        onTap: () => _confirmLogOut(
+                          context,
+                          p,
+                          config,
+                          fontFamily,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -1014,14 +1495,10 @@ class _CallsDialogState extends State<_CallsDialog> {
                               : (c.username.isNotEmpty
                                   ? '@${c.username}'
                                   : null);
-                          return ExteraSettingsRow(
+                          return _EmojiPeerRow(
                             palette: p,
                             fontFamily: fontFamily,
                             minHeight: 56,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 8,
-                            ),
                             leading: MouseRegion(
                               cursor: SystemMouseCursors.click,
                               child: GestureDetector(

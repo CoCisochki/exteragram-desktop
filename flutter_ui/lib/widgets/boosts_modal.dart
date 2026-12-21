@@ -7,6 +7,7 @@ import '../state/chat_store.dart';
 import '../state/extera_config.dart';
 import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
+import 'extera_m3_controls.dart';
 import 'settings/settings_routes.dart';
 import 'solar_icon.dart';
 
@@ -23,6 +24,47 @@ const List<String> _kBoostMonths = <String>[
   'Oct',
   'Nov',
   'Dec',
+];
+
+const List<({int level, String icon, String title, String subtitle})>
+    _kBoostPerks =
+    <({int level, String icon, String title, String subtitle})>[
+  (
+    level: 1,
+    icon: 'play',
+    title: 'Publish Stories',
+    subtitle: 'Post daily stories directly as the channel or group',
+  ),
+  (
+    level: 2,
+    icon: 'reactions',
+    title: 'Custom Reactions',
+    subtitle: 'Unlock additional emoji reaction slots on posts',
+  ),
+  (
+    level: 3,
+    icon: 'palette',
+    title: 'Name & Quote Accent Colors',
+    subtitle: 'Style replies, links, and message headers with custom palettes',
+  ),
+  (
+    level: 4,
+    icon: 'photo',
+    title: 'Custom Chat Wallpaper',
+    subtitle: 'Set a shared background visible to all subscribers',
+  ),
+  (
+    level: 5,
+    icon: 'voice',
+    title: 'Voice-to-Text Transcription',
+    subtitle: 'Enable built-in speech transcription for voice messages',
+  ),
+  (
+    level: 6,
+    icon: 'emoji_custom',
+    title: 'Emoji Status & Stickers',
+    subtitle: 'Display custom emoji badges and group sticker packs',
+  ),
 ];
 
 String _formatBoostDate(int unixSeconds) {
@@ -78,6 +120,12 @@ class _BoostsDialog extends StatefulWidget {
 }
 
 class _BoostsDialogState extends State<_BoostsDialog> {
+  static const List<Color> _kBoostGradientColors = <Color>[
+    Color(0xFF8B5CF6),
+    Color(0xFFD946EF),
+    Color(0xFFEC4899),
+  ];
+
   @override
   void initState() {
     super.initState();
@@ -162,11 +210,15 @@ class _BoostsDialogState extends State<_BoostsDialog> {
               width: 44,
               height: 44,
               decoration: BoxDecoration(
-                color: p.accent.withValues(alpha: 0.14),
+                gradient: const LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: _kBoostGradientColors,
+                ),
                 borderRadius: BorderRadius.circular(13),
               ),
-              child: Center(
-                child: SolarIcon('premium', size: 23, color: p.accent),
+              child: const Center(
+                child: SolarIcon('premium', size: 23, color: Colors.white),
               ),
             ),
             const SizedBox(width: 12),
@@ -200,7 +252,8 @@ class _BoostsDialogState extends State<_BoostsDialog> {
                               vertical: 2,
                             ),
                             decoration: BoxDecoration(
-                              color: p.accent.withValues(alpha: 0.14),
+                              color: const Color(0xFFEC4899)
+                                  .withValues(alpha: 0.16),
                               borderRadius: BorderRadius.circular(6),
                             ),
                             child: Text(
@@ -210,9 +263,9 @@ class _BoostsDialogState extends State<_BoostsDialog> {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                color: p.accent,
+                                color: const Color(0xFFEC4899),
                                 fontSize: 11.2,
-                                fontWeight: FontWeight.w500,
+                                fontWeight: FontWeight.w600,
                                 fontFamily: fontFamily,
                                 fontFamilyFallback:
                                     ExteraTypography.fallbackChain,
@@ -243,22 +296,56 @@ class _BoostsDialogState extends State<_BoostsDialog> {
           ],
         ),
         const SizedBox(height: 14),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: <Widget>[
+            Text(
+              'Level ${bs.level}',
+              style: TextStyle(
+                color: p.textSecondary,
+                fontSize: 11.6,
+                fontWeight: FontWeight.w600,
+                fontFamily: fontFamily,
+              ),
+            ),
+            Text(
+              isMaxLevel ? 'Max' : 'Level ${bs.level + 1}',
+              style: TextStyle(
+                color: const Color(0xFFEC4899),
+                fontSize: 11.6,
+                fontWeight: FontWeight.w600,
+                fontFamily: fontFamily,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
         ClipRRect(
-          borderRadius: BorderRadius.circular(6),
+          borderRadius: BorderRadius.circular(8),
           child: Container(
-            height: 8,
+            height: 12,
             width: double.infinity,
             color: p.isDark
                 ? Colors.white.withValues(alpha: 0.08)
                 : Colors.black.withValues(alpha: 0.07),
             alignment: Alignment.centerLeft,
-            child: FractionallySizedBox(
-              widthFactor: progress,
-              heightFactor: 1.0,
-              child: Container(
+            child: TweenAnimationBuilder<double>(
+              tween: Tween<double>(begin: 0.0, end: progress),
+              duration: const Duration(milliseconds: 360),
+              curve: Curves.easeOutCubic,
+              builder: (_, value, child) => FractionallySizedBox(
+                widthFactor: value.clamp(0.0, 1.0),
+                heightFactor: 1.0,
+                child: child,
+              ),
+              child: DecoratedBox(
                 decoration: BoxDecoration(
-                  color: p.accent,
-                  borderRadius: BorderRadius.circular(6),
+                  gradient: const LinearGradient(
+                    begin: Alignment.centerLeft,
+                    end: Alignment.centerRight,
+                    colors: _kBoostGradientColors,
+                  ),
+                  borderRadius: BorderRadius.circular(8),
                 ),
               ),
             ),
@@ -287,6 +374,146 @@ class _BoostsDialogState extends State<_BoostsDialog> {
                 fontFamily: fontFamily,
                 fontFamilyFallback: ExteraTypography.fallbackChain,
               ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPerksSection(
+    BoostsState bs,
+    ExteraPalette p,
+    double cardRadius,
+    String fontFamily,
+  ) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        ExteraSectionHeader(
+          title: 'Level Perks',
+          palette: p,
+          fontFamily: fontFamily,
+          padding: const EdgeInsets.fromLTRB(22, 12, 22, 6),
+        ),
+        ExteraSectionCard(
+          palette: p,
+          radius: cardRadius,
+          dividerIndent: 57,
+          children: _kBoostPerks.map((perk) {
+            final unlocked = bs.level >= perk.level;
+            final tint = unlocked ? const Color(0xFFEC4899) : p.textMuted;
+            return Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+              child: Row(
+                children: <Widget>[
+                  Container(
+                    width: 32,
+                    height: 32,
+                    decoration: BoxDecoration(
+                      color: tint.withValues(alpha: unlocked ? 0.16 : 0.10),
+                      borderRadius: BorderRadius.circular(9),
+                    ),
+                    child: Center(
+                      child: SolarIcon(perk.icon, size: 17, color: tint),
+                    ),
+                  ),
+                  const SizedBox(width: 11),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Text(
+                          perk.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: unlocked ? p.textPrimary : p.textSecondary,
+                            fontSize: 13.4,
+                            fontWeight: FontWeight.w500,
+                            fontFamily: fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                        const SizedBox(height: 1),
+                        Text(
+                          perk.subtitle,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: p.textSecondary,
+                            fontSize: 11.8,
+                            fontFamily: fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: unlocked
+                          ? const Color(0xFF8B5CF6).withValues(alpha: 0.16)
+                          : (p.isDark
+                              ? Colors.white.withValues(alpha: 0.06)
+                              : Colors.black.withValues(alpha: 0.05)),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      unlocked ? 'Lv ${perk.level}' : 'Lv ${perk.level}+',
+                      style: TextStyle(
+                        color: unlocked
+                            ? const Color(0xFF8B5CF6)
+                            : p.textMuted,
+                        fontSize: 11.0,
+                        fontWeight: FontWeight.w600,
+                        fontFamily: fontFamily,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }).toList(growable: false),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildRecentBoostersSection(
+    ExteraPalette p,
+    double cardRadius,
+    String fontFamily,
+  ) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        ExteraSectionHeader(
+          title: 'Recent Boosters',
+          palette: p,
+          fontFamily: fontFamily,
+          padding: const EdgeInsets.fromLTRB(22, 12, 22, 6),
+        ),
+        ExteraSectionCard(
+          palette: p,
+          radius: cardRadius,
+          showDividers: false,
+          children: <Widget>[
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: fontFamily,
+              icon: 'group',
+              title: 'Booster list unavailable',
+              subtitle:
+                  'Recent booster entries are not yet emitted by the native bridge.',
             ),
           ],
         ),
@@ -392,22 +619,22 @@ class _BoostsDialogState extends State<_BoostsDialog> {
       subtitle = expiresLabel.isNotEmpty
           ? 'Boosting this chat · Expires $expiresLabel'
           : 'Boosting this chat';
-      iconColor = p.accent;
+      iconColor = const Color(0xFFEC4899);
       trailing = Container(
         padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4.5),
         decoration: BoxDecoration(
-          color: p.accent.withValues(alpha: 0.14),
+          color: const Color(0xFFEC4899).withValues(alpha: 0.14),
           borderRadius: BorderRadius.circular(8),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            SolarIcon('check', size: 13, color: p.accent),
+            const SolarIcon('check', size: 13, color: Color(0xFFEC4899)),
             const SizedBox(width: 4),
             Text(
               'Assigned here',
               style: TextStyle(
-                color: p.accent,
+                color: const Color(0xFFEC4899),
                 fontSize: 11.8,
                 fontWeight: FontWeight.w600,
                 fontFamily: fontFamily,
@@ -531,27 +758,21 @@ class _BoostsDialogState extends State<_BoostsDialog> {
         Widget body;
         if (bs == null) {
           body = Padding(
-            padding: const EdgeInsets.fromLTRB(24, 34, 24, 42),
+            padding: const EdgeInsets.fromLTRB(24, 38, 24, 46),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
-                Container(
-                  width: 52,
-                  height: 52,
-                  decoration: BoxDecoration(
-                    color: p.accent.withValues(alpha: 0.13),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Center(
-                    child: SolarIcon('premium', size: 26, color: p.accent),
-                  ),
+                ExteraM3Loader(
+                  color: const Color(0xFFEC4899),
+                  size: 32,
+                  enabled: cfg.newLoadingStyle,
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 14),
                 Text(
                   'Loading Boosts...',
                   style: TextStyle(
-                    color: p.textPrimary,
-                    fontSize: 14.5,
+                    color: p.textSecondary,
+                    fontSize: 13.8,
                     fontWeight: FontWeight.w500,
                     fontFamily: fontFamily,
                     fontFamilyFallback: ExteraTypography.fallbackChain,
@@ -612,14 +833,41 @@ class _BoostsDialogState extends State<_BoostsDialog> {
             ),
           );
         } else {
-          BoostSlotItem? foundFreeSlot;
+          final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+          BoostSlotItem? freeSlot;
+          BoostSlotItem? reassignableSlot;
           for (final slot in bs.slots) {
-            if (slot.isFree) {
-              foundFreeSlot = slot;
-              break;
+            if (freeSlot == null && slot.isFree) {
+              freeSlot = slot;
+            } else if (reassignableSlot == null &&
+                !slot.isFree &&
+                !slot.isHere &&
+                slot.cooldownUntil <= nowSec) {
+              reassignableSlot = slot;
             }
           }
-          final freeSlot = foundFreeSlot;
+
+          final String ctaLabel;
+          final VoidCallback? ctaOnTap;
+          if (freeSlot != null) {
+            ctaLabel = 'Boost This Chat';
+            ctaOnTap = () => widget.store.applyBoost(
+                  widget.peerId,
+                  <int>[freeSlot!.slot],
+                );
+          } else if (reassignableSlot != null) {
+            ctaLabel = 'Reassign Boost';
+            ctaOnTap = () => _confirmReassign(
+                  reassignableSlot!,
+                  bs.peerTitle,
+                  p,
+                  cfg,
+                  fontFamily,
+                );
+          } else {
+            ctaLabel = 'No Free Boost Slots';
+            ctaOnTap = null;
+          }
 
           body = Column(
             mainAxisSize: MainAxisSize.min,
@@ -634,6 +882,8 @@ class _BoostsDialogState extends State<_BoostsDialog> {
                     children: <Widget>[
                       _buildSummaryCard(bs, p, cardRadius, fontFamily),
                       _buildBoostUrlCard(bs, p, cardRadius, fontFamily),
+                      _buildPerksSection(bs, p, cardRadius, fontFamily),
+                      _buildRecentBoostersSection(p, cardRadius, fontFamily),
                       ExteraSectionHeader(
                         title: 'My Boost Slots',
                         palette: p,
@@ -683,15 +933,8 @@ class _BoostsDialogState extends State<_BoostsDialog> {
                   palette: p,
                   fontFamily: fontFamily,
                   icon: 'premium',
-                  label: freeSlot != null
-                      ? 'Boost This Chat'
-                      : 'No Free Boost Slots',
-                  onTap: freeSlot != null
-                      ? () => widget.store.applyBoost(
-                            widget.peerId,
-                            <int>[freeSlot.slot],
-                          )
-                      : null,
+                  label: ctaLabel,
+                  onTap: ctaOnTap,
                 ),
               ),
             ],
@@ -703,8 +946,8 @@ class _BoostsDialogState extends State<_BoostsDialog> {
           config: cfg,
           title: 'Boosts',
           fontFamily: fontFamily,
-          width: 440,
-          maxHeight: 620,
+          width: 450,
+          maxHeight: 650,
           child: body,
         );
       },

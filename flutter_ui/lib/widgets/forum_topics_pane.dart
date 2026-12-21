@@ -12,7 +12,6 @@ import '../theme/extera_theme.dart';
 import 'animated_custom_emoji.dart';
 import 'apple_emoji_atlas.dart';
 import 'extera_m3_controls.dart';
-import 'glass_surface.dart';
 import 'peer_avatar.dart';
 import 'settings/settings_routes.dart';
 import 'solar_icon.dart';

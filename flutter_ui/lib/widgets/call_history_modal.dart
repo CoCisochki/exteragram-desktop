@@ -5,14 +5,30 @@ import '../models/chat_models.dart';
 import '../state/chat_store.dart';
 import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
+import 'apple_emoji_atlas.dart';
 import 'extera_m3_controls.dart';
 import 'glass_surface.dart';
 import 'peer_avatar.dart';
 import 'profile_modal.dart';
+import 'settings/settings_routes.dart';
 import 'social_modals.dart';
 import 'solar_icon.dart';
 
 enum _CallFilterTab { all, missed }
+
+class _CallHistoryGroup {
+  const _CallHistoryGroup({
+    required this.latest,
+    required this.count,
+    required this.totalDuration,
+    required this.missed,
+  });
+
+  final CallHistoryItem latest;
+  final int count;
+  final int totalDuration;
+  final bool missed;
+}
 
 class CallHistoryModal extends StatefulWidget {
   const CallHistoryModal({
@@ -36,6 +52,7 @@ class CallHistoryModal extends StatefulWidget {
 
 class _CallHistoryModalState extends State<CallHistoryModal> {
   _CallFilterTab _tab = _CallFilterTab.all;
+  final Set<int> _hiddenMsgIds = <int>{};
 
   @override
   void initState() {
@@ -52,6 +69,68 @@ class _CallHistoryModalState extends State<CallHistoryModal> {
         s == 'busy' ||
         s == 'discarded' ||
         s == 'declined';
+  }
+
+  List<_CallHistoryGroup> _groupItems(List<CallHistoryItem> source) {
+    final groups = <_CallHistoryGroup>[];
+    for (final item in source) {
+      if (_hiddenMsgIds.contains(item.msgId)) {
+        continue;
+      }
+      final missed = _isMissed(item);
+      if (groups.isNotEmpty) {
+        final prev = groups.last;
+        final samePeer = item.peerId != 0 && prev.latest.peerId == item.peerId;
+        final sameMissed = prev.missed == missed;
+        if (samePeer && sameMissed) {
+          groups[groups.length - 1] = _CallHistoryGroup(
+            latest: prev.latest,
+            count: prev.count + 1,
+            totalDuration: prev.totalDuration + (item.duration > 0 ? item.duration : 0),
+            missed: prev.missed,
+          );
+          continue;
+        }
+      }
+      groups.add(
+        _CallHistoryGroup(
+          latest: item,
+          count: 1,
+          totalDuration: item.duration > 0 ? item.duration : 0,
+          missed: missed,
+        ),
+      );
+    }
+    return groups;
+  }
+
+  Future<void> _clearHistoryLocally(List<CallHistoryItem> allItems) async {
+    if (allItems.isEmpty) {
+      return;
+    }
+    final p = widget.store.palette;
+    final cfg = widget.store.config;
+    final fontFamily = ExteraTypography.fontFamily(cfg.fontMode);
+    final ok = await showExteraConfirmDialog(
+      context,
+      palette: p,
+      config: cfg,
+      title: 'Clear Call List',
+      message:
+          'Hide all loaded calls from this view? Server call history is unchanged.',
+      confirmLabel: 'Clear',
+      destructive: true,
+      fontFamily: fontFamily,
+    );
+    if (!ok || !mounted) {
+      return;
+    }
+    setState(() {
+      for (final item in allItems) {
+        _hiddenMsgIds.add(item.msgId);
+      }
+    });
+    widget.store.showToast('Call list cleared locally');
   }
 
   String _formatDate(int unixSec) {
@@ -106,12 +185,14 @@ class _CallHistoryModalState extends State<CallHistoryModal> {
     return '${s}s';
   }
 
-  String _statusSubtitle(CallHistoryItem item) {
+  String _statusSubtitle(_CallHistoryGroup group) {
+    final item = group.latest;
     final dateText = _formatDate(item.date);
-    final durText = _formatDuration(item.duration);
-    final missed = _isMissed(item);
-    final stateLabel = missed
-        ? 'Missed'
+    final durText = _formatDuration(
+      group.count > 1 ? group.totalDuration : item.duration,
+    );
+    final stateLabel = group.missed
+        ? (item.isOutgoing ? 'Cancelled' : 'Missed')
         : (item.isOutgoing ? 'Outgoing' : 'Incoming');
     final parts = <String>[
       stateLabel,
@@ -131,9 +212,45 @@ class _CallHistoryModalState extends State<CallHistoryModal> {
         final cfg = store.config;
         final fontFamily = ExteraTypography.fontFamily(cfg.fontMode);
         final allItems = store.callHistory;
-        final items = _tab == _CallFilterTab.missed
+        final filtered = _tab == _CallFilterTab.missed
             ? allItems.where(_isMissed).toList(growable: false)
             : allItems;
+        final groups = _groupItems(filtered);
+        final hasVisibleItems =
+            allItems.any((e) => !_hiddenMsgIds.contains(e.msgId));
+
+        Widget headerCircleBtn({
+          required String tooltip,
+          required String icon,
+          required Color color,
+          required VoidCallback onTap,
+        }) {
+          return Tooltip(
+            message: tooltip,
+            child: MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: onTap,
+                child: GlassSurface(
+                  palette: p,
+                  surfaceStyle: cfg.glassSurfaceStyle,
+                  outlineStyle: cfg.glassOutlineStyle,
+                  baseColor: p.isDark
+                      ? (Color.lerp(p.settingsCard, Colors.white, 0.09) ??
+                          p.settingsCard)
+                      : Colors.white,
+                  borderRadius: BorderRadius.circular(20),
+                  width: 40,
+                  height: 40,
+                  child: Center(
+                    child: SolarIcon(icon, size: 19, color: color),
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
 
         return ExteraDialogShell(
           palette: p,
@@ -143,33 +260,23 @@ class _CallHistoryModalState extends State<CallHistoryModal> {
           maxHeight: 640,
           fontFamily: fontFamily,
           headerActions: <Widget>[
-            Tooltip(
-              message: 'New Call',
-              child: MouseRegion(
-                cursor: SystemMouseCursors.click,
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () {
-                    Navigator.of(context).pop();
-                    showCallsModal(context, store);
-                  },
-                  child: GlassSurface(
-                    palette: p,
-                    surfaceStyle: cfg.glassSurfaceStyle,
-                    outlineStyle: cfg.glassOutlineStyle,
-                    baseColor: p.isDark
-                        ? (Color.lerp(p.settingsCard, Colors.white, 0.09) ??
-                            p.settingsCard)
-                        : Colors.white,
-                    borderRadius: BorderRadius.circular(20),
-                    width: 38,
-                    height: 38,
-                    child: Center(
-                      child: SolarIcon('calls', size: 17, color: p.accent),
-                    ),
-                  ),
-                ),
+            if (hasVisibleItems) ...<Widget>[
+              headerCircleBtn(
+                tooltip: 'Clear List Locally',
+                icon: 'delete',
+                color: p.danger,
+                onTap: () => _clearHistoryLocally(allItems),
               ),
+              const SizedBox(width: 8),
+            ],
+            headerCircleBtn(
+              tooltip: 'New Call',
+              icon: 'calls',
+              color: p.accent,
+              onTap: () {
+                Navigator.of(context).pop();
+                showCallsModal(context, store);
+              },
             ),
           ],
           child: Column(
@@ -196,7 +303,7 @@ class _CallHistoryModalState extends State<CallHistoryModal> {
                           enabled: cfg.newLoadingStyle,
                         ),
                       )
-                    : items.isEmpty
+                    : groups.isEmpty
                         ? Center(
                             child: Padding(
                               padding: const EdgeInsets.all(24),
@@ -234,28 +341,21 @@ class _CallHistoryModalState extends State<CallHistoryModal> {
                                 dividerIndent: 68,
                                 margin:
                                     const EdgeInsets.fromLTRB(14, 0, 14, 10),
-                                children: items.map((item) {
-                                  final missed = _isMissed(item);
-                                  final dirIcon = missed
-                                      ? 'close'
-                                      : (item.isOutgoing
-                                          ? 'external'
-                                          : 'arrow_down');
-                                  final dirColor = missed
+                                children: groups.map((group) {
+                                  final item = group.latest;
+                                  final dirColor = group.missed
                                       ? p.danger
                                       : (item.isOutgoing
                                           ? p.accent
                                           : const Color(0xFF2EA44F));
                                   return _CallHistoryRow(
-                                    item: item,
+                                    group: group,
                                     store: store,
                                     palette: p,
                                     avatarCorners: cfg.avatarCorners,
                                     fontFamily: fontFamily,
-                                    dirIcon: dirIcon,
                                     dirColor: dirColor,
-                                    subtitle: _statusSubtitle(item),
-                                    missed: missed,
+                                    subtitle: _statusSubtitle(group),
                                     onOpenChat: () {
                                       if (item.peerId != 0) {
                                         showPeerProfileModal(
@@ -318,28 +418,24 @@ class _CallHistoryModalState extends State<CallHistoryModal> {
 
 class _CallHistoryRow extends StatefulWidget {
   const _CallHistoryRow({
-    required this.item,
+    required this.group,
     required this.store,
     required this.palette,
     required this.avatarCorners,
     required this.fontFamily,
-    required this.dirIcon,
     required this.dirColor,
     required this.subtitle,
-    required this.missed,
     required this.onOpenChat,
     required this.onCallBack,
   });
 
-  final CallHistoryItem item;
+  final _CallHistoryGroup group;
   final ChatStore store;
   final ExteraPalette palette;
   final double avatarCorners;
   final String fontFamily;
-  final String dirIcon;
   final Color dirColor;
   final String subtitle;
-  final bool missed;
   final VoidCallback onOpenChat;
   final VoidCallback onCallBack;
 
@@ -353,7 +449,17 @@ class _CallHistoryRowState extends State<_CallHistoryRow> {
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
-    final item = widget.item;
+    final group = widget.group;
+    final item = group.latest;
+    final displayName = item.peerName.isNotEmpty ? item.peerName : 'Unknown';
+    final nameStyle = TextStyle(
+      color: group.missed ? p.danger : p.textPrimary,
+      fontSize: 14.2,
+      fontWeight: FontWeight.w500,
+      fontFamily: widget.fontFamily,
+      fontFamilyFallback: ExteraTypography.fallbackChain,
+    );
+
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
@@ -393,22 +499,31 @@ class _CallHistoryRowState extends State<_CallHistoryRow> {
                       Row(
                         children: <Widget>[
                           Flexible(
-                            child: Text(
-                              item.peerName.isNotEmpty
-                                  ? item.peerName
-                                  : 'Unknown',
+                            child: Text.rich(
+                              TextSpan(
+                                children: buildAppleEmojiSpans(
+                                  displayName,
+                                  style: nameStyle,
+                                ),
+                              ),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          if (group.count > 1) ...<Widget>[
+                            const SizedBox(width: 5),
+                            Text(
+                              '(${group.count})',
                               style: TextStyle(
-                                color: widget.missed ? p.danger : p.textPrimary,
-                                fontSize: 14.2,
+                                color: group.missed ? p.danger : p.textSecondary,
+                                fontSize: 13.0,
                                 fontWeight: FontWeight.w500,
                                 fontFamily: widget.fontFamily,
                                 fontFamilyFallback:
                                     ExteraTypography.fallbackChain,
                               ),
                             ),
-                          ),
+                          ],
                           if (item.isVideo) ...<Widget>[
                             const SizedBox(width: 6),
                             Container(
@@ -443,10 +558,11 @@ class _CallHistoryRowState extends State<_CallHistoryRow> {
                       const SizedBox(height: 3),
                       Row(
                         children: <Widget>[
-                          SolarIcon(
-                            widget.dirIcon,
-                            size: 13,
+                          _CallDirectionArrow(
+                            outgoing: item.isOutgoing,
+                            missed: group.missed,
                             color: widget.dirColor,
+                            size: 13,
                           ),
                           const SizedBox(width: 5),
                           Expanded(
@@ -499,5 +615,106 @@ class _CallHistoryRowState extends State<_CallHistoryRow> {
         ),
       ),
     );
+  }
+}
+
+class _CallDirectionArrow extends StatelessWidget {
+  const _CallDirectionArrow({
+    required this.outgoing,
+    required this.missed,
+    required this.color,
+    this.size = 13.0,
+  });
+
+  final bool outgoing;
+  final bool missed;
+  final Color color;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: size,
+      height: size,
+      child: CustomPaint(
+        painter: _CallDirectionArrowPainter(
+          outgoing: outgoing,
+          missed: missed,
+          color: color,
+        ),
+      ),
+    );
+  }
+}
+
+class _CallDirectionArrowPainter extends CustomPainter {
+  const _CallDirectionArrowPainter({
+    required this.outgoing,
+    required this.missed,
+    required this.color,
+  });
+
+  final bool outgoing;
+  final bool missed;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.65
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    if (outgoing) {
+      // Diagonal outgoing arrow (bottom-left -> top-right).
+      final start = Offset(w * 0.22, h * 0.78);
+      final tip = Offset(w * 0.78, h * 0.22);
+      canvas.drawLine(start, tip, paint);
+      final head = Path()
+        ..moveTo(w * 0.38, h * 0.22)
+        ..lineTo(tip.dx, tip.dy)
+        ..lineTo(w * 0.78, h * 0.62);
+      canvas.drawPath(head, paint);
+    } else if (missed) {
+      // Bounced missed call arrow (top-right -> bottom-left -> top-left).
+      final p0 = Offset(w * 0.80, h * 0.22);
+      final p1 = Offset(w * 0.44, h * 0.68);
+      final tip = Offset(w * 0.20, h * 0.36);
+      canvas.drawPath(
+        Path()
+          ..moveTo(p0.dx, p0.dy)
+          ..lineTo(p1.dx, p1.dy)
+          ..lineTo(tip.dx, tip.dy),
+        paint,
+      );
+      canvas.drawPath(
+        Path()
+          ..moveTo(w * 0.20, h * 0.62)
+          ..lineTo(tip.dx, tip.dy)
+          ..lineTo(w * 0.46, h * 0.36),
+        paint,
+      );
+    } else {
+      // Diagonal incoming arrow (top-right -> bottom-left).
+      final start = Offset(w * 0.78, h * 0.22);
+      final tip = Offset(w * 0.22, h * 0.78);
+      canvas.drawLine(start, tip, paint);
+      final head = Path()
+        ..moveTo(w * 0.22, h * 0.38)
+        ..lineTo(tip.dx, tip.dy)
+        ..lineTo(w * 0.62, h * 0.78);
+      canvas.drawPath(head, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _CallDirectionArrowPainter oldDelegate) {
+    return oldDelegate.outgoing != outgoing ||
+        oldDelegate.missed != missed ||
+        oldDelegate.color != color;
   }
 }

@@ -22,19 +22,17 @@ class _InlineBanner extends StatelessWidget {
     required this.palette,
     required this.text,
     this.fontFamily,
-    this.danger = true,
     this.onDismiss,
   });
 
   final ExteraPalette palette;
   final String text;
   final String? fontFamily;
-  final bool danger;
   final VoidCallback? onDismiss;
 
   @override
   Widget build(BuildContext context) {
-    final tint = danger ? palette.danger : palette.accent;
+    final tint = palette.danger;
     return Container(
       margin: const EdgeInsets.fromLTRB(14, 4, 14, 6),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),

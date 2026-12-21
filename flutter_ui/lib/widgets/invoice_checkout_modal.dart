@@ -11,6 +11,9 @@ import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import '../utils/url_launcher.dart';
 import 'extera_m3_controls.dart';
+import 'extera_settings_modal.dart';
+import 'peer_avatar.dart';
+import 'profile_modal.dart';
 import 'solar_icon.dart';
 
 const Color _kStarsGold = Color(0xFFF5A623);
@@ -79,6 +82,32 @@ String _formatCurrencyAmount(
   final number = '${_formatGroupedInt(whole)}.$cents';
   final signed = neg ? '-$number' : number;
   return symbol.isNotEmpty ? '$symbol$signed' : '$signed $cur';
+}
+
+String _formatSubscriptionPeriod(int seconds) {
+  if (seconds <= 0) {
+    return '';
+  }
+  final days = (seconds / 86400).round();
+  if (days >= 360 && days <= 370) {
+    return 'Yearly';
+  }
+  if (days >= 88 && days <= 93) {
+    return 'Quarterly';
+  }
+  if (days >= 28 && days <= 31) {
+    return 'Monthly';
+  }
+  if (days == 7) {
+    return 'Weekly';
+  }
+  if (days == 1) {
+    return 'Daily';
+  }
+  if (days > 0) {
+    return 'Every $days days';
+  }
+  return 'Recurring';
 }
 
 String _formatUnixDate(int unixSeconds) {
@@ -165,6 +194,7 @@ class _InvoiceCheckoutDialogState extends State<_InvoiceCheckoutDialog> {
   final TextEditingController _cityCtrl = TextEditingController();
   final TextEditingController _countryCtrl = TextEditingController();
   final TextEditingController _postCodeCtrl = TextEditingController();
+  final TextEditingController _customTipCtrl = TextEditingController();
 
   PaymentFormData? _initialSnapshot;
   bool _loading = true;
@@ -177,6 +207,7 @@ class _InvoiceCheckoutDialogState extends State<_InvoiceCheckoutDialog> {
   String _requestedInfoId = '';
   List<_ShippingOptionEntry> _shippingOptions = const <_ShippingOptionEntry>[];
   String _selectedShippingId = '';
+  int _tipAmount = 0;
   String _errorText = '';
   int _lastEconomySeq = 0;
 
@@ -204,6 +235,7 @@ class _InvoiceCheckoutDialogState extends State<_InvoiceCheckoutDialog> {
     _cityCtrl.dispose();
     _countryCtrl.dispose();
     _postCodeCtrl.dispose();
+    _customTipCtrl.dispose();
     super.dispose();
   }
 
@@ -381,6 +413,122 @@ class _InvoiceCheckoutDialogState extends State<_InvoiceCheckoutDialog> {
     });
   }
 
+  void _openBuyStars() {
+    final hostContext = Navigator.of(context).overlay?.context ?? context;
+    Navigator.of(context).pop();
+    showExteraSettingsModal(hostContext, widget.store, initialPage: 'stars');
+  }
+
+  int? _parseTipInput(String raw, PaymentFormData form) {
+    final normalized = raw.trim().replaceAll(',', '.');
+    if (normalized.isEmpty) {
+      return 0;
+    }
+    final cur = form.currency.trim().toUpperCase();
+    final zeroDecimal =
+        form.isStars || cur == 'XTR' || _kZeroDecimalCurrencies.contains(cur);
+    if (zeroDecimal) {
+      final parsed = int.tryParse(normalized);
+      if (parsed == null || parsed < 0) {
+        return null;
+      }
+      return parsed;
+    }
+    final val = double.tryParse(normalized);
+    if (val == null || val < 0 || val.isNaN || val.isInfinite) {
+      return null;
+    }
+    return (val * 100.0).round();
+  }
+
+  String _formatTipInput(int amount, PaymentFormData form) {
+    if (amount <= 0) {
+      return '';
+    }
+    final cur = form.currency.trim().toUpperCase();
+    final zeroDecimal =
+        form.isStars || cur == 'XTR' || _kZeroDecimalCurrencies.contains(cur);
+    if (zeroDecimal) {
+      return '$amount';
+    }
+    final whole = amount ~/ 100;
+    final cents = (amount % 100).toString().padLeft(2, '0');
+    return '$whole.$cents';
+  }
+
+  ChatMessage? _findInvoiceMessage() {
+    if (widget.peerId == 0 || widget.msgId == 0) {
+      return null;
+    }
+    for (final m in widget.store.messages) {
+      if (m.peerId == widget.peerId && m.msgId == widget.msgId) {
+        return m;
+      }
+    }
+    return null;
+  }
+
+  Widget _buildProductThumbnail(ExteraPalette p, PaymentFormData form) {
+    final fallback = Container(
+      width: 52,
+      height: 52,
+      decoration: BoxDecoration(
+        color: (form.isStars ? _kStarsGold : p.accent).withValues(alpha: 0.15),
+        borderRadius: BorderRadius.circular(13),
+      ),
+      child: Center(
+        child: SolarIcon(
+          form.isStars ? 'settings_stars' : 'filter_money',
+          size: 24,
+          color: form.isStars ? _kStarsGold : p.accent,
+        ),
+      ),
+    );
+    final msg = _findInvoiceMessage();
+    if (msg == null) {
+      return fallback;
+    }
+    final docThumb = widget.store.docThumbFor(msg.peerId, msg.msgId);
+    final photoBytes = widget.store.photoFor(msg.peerId, msg.msgId);
+    final bytes = photoBytes ?? docThumb;
+    if (bytes != null && bytes.isNotEmpty) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(13),
+        child: Image.memory(
+          bytes,
+          width: 52,
+          height: 52,
+          fit: BoxFit.cover,
+          gaplessPlayback: true,
+          errorBuilder: (_, __, ___) => fallback,
+        ),
+      );
+    }
+    if (msg.webPageThumbDocId != 0) {
+      return ValueListenableBuilder<int>(
+        valueListenable: widget.store.docThumbByIdNotifier(msg.webPageThumbDocId),
+        builder: (_, __, ___) {
+          final thumb = widget.store.docThumbById(msg.webPageThumbDocId);
+          if (thumb == null || thumb.isEmpty) {
+            return fallback;
+          }
+          return ClipRRect(
+            borderRadius: BorderRadius.circular(13),
+            child: Image.memory(
+              thumb,
+              width: 52,
+              height: 52,
+              fit: BoxFit.cover,
+              gaplessPlayback: true,
+              errorBuilder: (_, __, ___) => fallback,
+            ),
+          );
+        },
+      );
+    }
+    return fallback;
+  }
+
   void _sendPayment(PaymentFormData form, {required bool isStars}) {
     if (_needsInfo(form) && _requestedInfoId.isEmpty) {
       _validateInfo(form, payAfter: true, isStars: isStars);
@@ -410,6 +558,7 @@ class _InvoiceCheckoutDialogState extends State<_InvoiceCheckoutDialog> {
         if (_requestedInfoId.isNotEmpty) 'requestedInfoId': _requestedInfoId,
         if (_selectedShippingId.isNotEmpty)
           'shippingOptionId': _selectedShippingId,
+        if (_tipAmount > 0) 'tipAmount': _tipAmount,
         'credentialsId': form.savedCredentialsId,
       });
       return;
@@ -549,13 +698,22 @@ class _InvoiceCheckoutDialogState extends State<_InvoiceCheckoutDialog> {
     final selectedShipping = _shippingOptions
         .where((s) => s.id == _selectedShippingId)
         .firstOrNull;
+    final tipSuggestions = form.suggestedTips
+        .where((v) => v > 0 && (form.maxTipAmount <= 0 || v <= form.maxTipAmount))
+        .toList(growable: false);
+    final hasTips =
+        !form.isStars && (tipSuggestions.isNotEmpty || form.maxTipAmount > 0);
+    final effectiveTip = hasTips ? _tipAmount : 0;
     final totalWithShipping =
-        form.totalAmount + (selectedShipping?.amount ?? 0);
+        form.totalAmount + (selectedShipping?.amount ?? 0) + effectiveTip;
     final totalLabel = _formatCurrencyAmount(
       totalWithShipping,
       form.currency,
       isStars: form.isStars,
     );
+    final recurringLabel = form.isRecurring
+        ? _formatSubscriptionPeriod(form.subscriptionPeriod)
+        : '';
     final insufficientStars = form.isStars &&
         widget.store.premiumStars.loaded &&
         totalWithShipping > widget.store.premiumStars.starsBalance;
@@ -575,22 +733,7 @@ class _InvoiceCheckoutDialogState extends State<_InvoiceCheckoutDialog> {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  Container(
-                    width: 44,
-                    height: 44,
-                    decoration: BoxDecoration(
-                      color: (form.isStars ? _kStarsGold : p.accent)
-                          .withValues(alpha: 0.15),
-                      borderRadius: BorderRadius.circular(13),
-                    ),
-                    child: Center(
-                      child: SolarIcon(
-                        form.isStars ? 'settings_stars' : 'filter_money',
-                        size: 22,
-                        color: form.isStars ? _kStarsGold : p.accent,
-                      ),
-                    ),
-                  ),
+                  _buildProductThumbnail(p, form),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
@@ -613,7 +756,30 @@ class _InvoiceCheckoutDialogState extends State<_InvoiceCheckoutDialog> {
                                 ),
                               ),
                             ),
-                            if (form.isTest)
+                            if (recurringLabel.isNotEmpty) ...<Widget>[
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: p.accentSoft,
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  recurringLabel.toUpperCase(),
+                                  style: TextStyle(
+                                    color: p.accent,
+                                    fontSize: 10.0,
+                                    fontWeight: FontWeight.w700,
+                                    fontFamily: fontFamily,
+                                  ),
+                                ),
+                              ),
+                            ],
+                            if (form.isTest) ...<Widget>[
+                              const SizedBox(width: 6),
                               Container(
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 7,
@@ -633,6 +799,7 @@ class _InvoiceCheckoutDialogState extends State<_InvoiceCheckoutDialog> {
                                   ),
                                 ),
                               ),
+                            ],
                           ],
                         ),
                         if (form.description.isNotEmpty) ...<Widget>[
@@ -691,6 +858,24 @@ class _InvoiceCheckoutDialogState extends State<_InvoiceCheckoutDialog> {
                   ),
                   fontFamily: fontFamily,
                 ),
+              if (effectiveTip > 0)
+                _KeyValueRow(
+                  palette: p,
+                  label: 'Tip',
+                  value: _formatCurrencyAmount(
+                    effectiveTip,
+                    form.currency,
+                    isStars: form.isStars,
+                  ),
+                  fontFamily: fontFamily,
+                ),
+              if (form.isRecurring && recurringLabel.isNotEmpty)
+                _KeyValueRow(
+                  palette: p,
+                  label: 'Billing Cycle',
+                  value: recurringLabel,
+                  fontFamily: fontFamily,
+                ),
               _KeyValueRow(
                 palette: p,
                 label: 'Total',
@@ -701,6 +886,76 @@ class _InvoiceCheckoutDialogState extends State<_InvoiceCheckoutDialog> {
               ),
             ],
           ),
+          if (hasTips) ...<Widget>[
+            ExteraSectionHeader(
+              title: form.maxTipAmount > 0
+                  ? 'Add a Tip (up to ${_formatCurrencyAmount(form.maxTipAmount, form.currency, isStars: form.isStars)})'
+                  : 'Add a Tip',
+              palette: p,
+              fontFamily: fontFamily,
+              padding: const EdgeInsets.fromLTRB(4, 14, 4, 6),
+            ),
+            Wrap(
+              spacing: 7,
+              runSpacing: 7,
+              children: <Widget>[
+                _TipOptionPill(
+                  palette: p,
+                  label: 'No tip',
+                  selected: _tipAmount == 0,
+                  fontFamily: fontFamily,
+                  onTap: () => setState(() {
+                    _tipAmount = 0;
+                    _customTipCtrl.clear();
+                    _errorText = '';
+                  }),
+                ),
+                for (final tip in tipSuggestions)
+                  _TipOptionPill(
+                    palette: p,
+                    label: _formatCurrencyAmount(
+                      tip,
+                      form.currency,
+                      isStars: form.isStars,
+                    ),
+                    selected: _tipAmount == tip,
+                    fontFamily: fontFamily,
+                    onTap: () => setState(() {
+                      _tipAmount = tip;
+                      _customTipCtrl.text = _formatTipInput(tip, form);
+                      _errorText = '';
+                    }),
+                  ),
+              ],
+            ),
+            if (form.maxTipAmount > 0) ...<Widget>[
+              const SizedBox(height: 8),
+              ExteraTextField(
+                controller: _customTipCtrl,
+                palette: p,
+                fontFamily: fontFamily,
+                labelText: 'Custom Tip (${form.currency.toUpperCase()})',
+                hintText: '0.00',
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                onChanged: (raw) {
+                  final parsed = _parseTipInput(raw, form);
+                  setState(() {
+                    if (parsed == null) {
+                      _errorText = 'Enter a valid tip amount';
+                    } else if (parsed > form.maxTipAmount) {
+                      _tipAmount = form.maxTipAmount;
+                      _errorText =
+                          'Maximum tip is ${_formatCurrencyAmount(form.maxTipAmount, form.currency, isStars: form.isStars)}';
+                    } else {
+                      _tipAmount = parsed;
+                      _errorText = '';
+                    }
+                  });
+                },
+              ),
+            ],
+          ],
           if (_needsInfo(form)) ...<Widget>[
             ExteraSectionHeader(
               title: 'Order Information',
@@ -921,15 +1176,23 @@ class _InvoiceCheckoutDialogState extends State<_InvoiceCheckoutDialog> {
           ],
           const SizedBox(height: 14),
           if (form.isStars)
-            ExteraPrimaryButton(
-              palette: p,
-              fontFamily: fontFamily,
-              icon: _submitting ? null : 'star',
-              label: _submitting ? 'Processing...' : 'Pay $totalLabel',
-              onTap: (_submitting || insufficientStars)
-                  ? null
-                  : () => _sendPayment(form, isStars: true),
-            )
+            insufficientStars
+                ? ExteraPrimaryButton(
+                    palette: p,
+                    fontFamily: fontFamily,
+                    icon: 'star',
+                    label: 'Buy Stars',
+                    onTap: _openBuyStars,
+                  )
+                : ExteraPrimaryButton(
+                    palette: p,
+                    fontFamily: fontFamily,
+                    icon: _submitting ? null : 'star',
+                    label: _submitting ? 'Processing...' : 'Pay $totalLabel',
+                    onTap: _submitting
+                        ? null
+                        : () => _sendPayment(form, isStars: true),
+                  )
           else ...<Widget>[
             if (form.savedCredentialsId.isNotEmpty)
               ExteraPrimaryButton(
@@ -1620,6 +1883,61 @@ class _GiveawayInfoDialogState extends State<_GiveawayInfoDialog> {
                 ),
             ],
           ),
+          if (info.channelIds.isNotEmpty) ...<Widget>[
+            ExteraSectionHeader(
+              title: 'Participating Channels',
+              palette: p,
+              fontFamily: fontFamily,
+              padding: const EdgeInsets.fromLTRB(4, 14, 4, 6),
+            ),
+            ExteraSectionCard(
+              palette: p,
+              margin: EdgeInsets.zero,
+              radius: widget.store.config.sectionRadius,
+              dividerIndent: 58,
+              children: info.channelIds.map((channelId) {
+                DialogItem? channel;
+                for (final d in widget.store.dialogs) {
+                  if (d.peerId == channelId) {
+                    channel = d;
+                    break;
+                  }
+                }
+                final title = (channel != null && channel.title.trim().isNotEmpty)
+                    ? channel.title.trim()
+                    : 'Channel $channelId';
+                final initials = channel?.initials ?? '#';
+                final colorIndex = channel?.colorIndex ?? 0;
+                final hasAvatar = channel?.hasAvatar ?? false;
+                return ExteraSettingsRow(
+                  palette: p,
+                  fontFamily: fontFamily,
+                  leading: PeerAvatar(
+                    size: 34,
+                    colorIndex: colorIndex,
+                    initials: initials,
+                    avatarCorners: cfg.avatarCorners,
+                    store: widget.store,
+                    peerId: channelId,
+                    hasAvatar: hasAvatar,
+                  ),
+                  title: title,
+                  subtitle: 'View channel',
+                  showChevron: true,
+                  onTap: () {
+                    final hostContext =
+                        Navigator.of(context).overlay?.context ?? context;
+                    Navigator.of(context).pop();
+                    showPeerProfileModal(
+                      hostContext,
+                      widget.store,
+                      peerId: channelId,
+                    );
+                  },
+                );
+              }).toList(growable: false),
+            ),
+          ],
           if (info.isWinner && info.giftCodeSlug.isNotEmpty) ...<Widget>[
             const SizedBox(height: 14),
             if (_applyError.isNotEmpty) ...<Widget>[
@@ -1658,6 +1976,67 @@ class _GiveawayInfoDialogState extends State<_GiveawayInfoDialog> {
             ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+class _TipOptionPill extends StatefulWidget {
+  const _TipOptionPill({
+    required this.palette,
+    required this.label,
+    required this.selected,
+    required this.fontFamily,
+    required this.onTap,
+  });
+
+  final ExteraPalette palette;
+  final String label;
+  final bool selected;
+  final String fontFamily;
+  final VoidCallback onTap;
+
+  @override
+  State<_TipOptionPill> createState() => _TipOptionPillState();
+}
+
+class _TipOptionPillState extends State<_TipOptionPill> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final bg = widget.selected
+        ? p.accent
+        : (_hovered
+            ? p.accent.withValues(alpha: 0.16)
+            : p.settingsCard);
+    final fg = widget.selected ? Colors.white : p.textPrimary;
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 110),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(11),
+          ),
+          child: Text(
+            widget.label,
+            style: TextStyle(
+              color: fg,
+              fontSize: 12.6,
+              fontWeight: FontWeight.w600,
+              fontFamily: widget.fontFamily,
+              fontFamilyFallback: ExteraTypography.fallbackChain,
+            ),
+          ),
+        ),
       ),
     );
   }

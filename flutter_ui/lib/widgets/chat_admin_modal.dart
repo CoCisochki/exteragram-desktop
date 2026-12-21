@@ -13,8 +13,10 @@ import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import 'apple_emoji_atlas.dart';
 import 'channel_stats_modal.dart';
+import 'extera_m3_controls.dart';
 import 'peer_avatar.dart';
 import 'profile_modal.dart';
+import 'qr_code_modal.dart';
 import 'settings/settings_routes.dart';
 import 'solar_icon.dart';
 
@@ -215,7 +217,10 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
   List<String> _selectedReactionEmojis = <String>[];
 
   int _logFilterMask = 0;
-  int _photoPickSeq = 910000;
+  bool _adminLogHasMore = false;
+  bool _adminLogLoading = false;
+  StreamSubscription<BridgeJsonEvent>? _adminLogSub;
+  static int _photoPickSeq = 910000;
   StreamSubscription<BridgeJsonEvent>? _photoPickSub;
 
   Timer? _searchDebounce;
@@ -226,6 +231,27 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
     super.initState();
     _tab = widget.initialTab.clamp(0, _kAdminTabs.length - 1);
     widget.store.addListener(_onStoreChanged);
+    _adminLogSub = widget.store.bridge.jsonStream.listen((event) {
+      if (event.kind != 'admin_log') {
+        return;
+      }
+      final evPeerId = parseUint64Id(event.payload['peerId']);
+      if (evPeerId != 0 && evPeerId != widget.peerId) {
+        return;
+      }
+      final raw = event.payload['events'] as List<dynamic>? ??
+          event.payload['items'] as List<dynamic>? ??
+          const [];
+      final explicitHasMore = event.payload['hasMore'];
+      if (mounted) {
+        setState(() {
+          _adminLogLoading = false;
+          _adminLogHasMore = explicitHasMore is bool
+              ? explicitHasMore
+              : raw.length >= 50;
+        });
+      }
+    });
     widget.store.loadChatAdmin(widget.peerId);
     final current = widget.store.chatAdmin;
     if (current != null && current.peerId == widget.peerId) {
@@ -237,6 +263,7 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
   @override
   void dispose() {
     widget.store.removeListener(_onStoreChanged);
+    _adminLogSub?.cancel();
     _photoPickSub?.cancel();
     _searchDebounce?.cancel();
     _reloadTimer?.cancel();
@@ -373,6 +400,12 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
     } else if (tab == 6) {
       widget.store.loadJoinRequests(widget.peerId, query: '');
     } else if (tab == 7) {
+      if (mounted) {
+        setState(() {
+          _adminLogLoading = true;
+          _adminLogHasMore = false;
+        });
+      }
       widget.store.loadAdminLog(
         widget.peerId,
         query: '',
@@ -1010,6 +1043,83 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
     return trimmed.characters.first.toUpperCase();
   }
 
+  bool _resolvedHasAvatar() {
+    final info = widget.store.peerInfo;
+    if (info != null && info.peerId == widget.peerId) {
+      return info.hasAvatar;
+    }
+    for (final d in widget.store.dialogs) {
+      if (d.peerId == widget.peerId) {
+        return d.hasAvatar;
+      }
+    }
+    return false;
+  }
+
+  Future<void> _confirmDeleteChat(ChatAdminState admin) async {
+    final p = widget.store.palette;
+    final config = widget.store.config;
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final name = admin.title.isNotEmpty ? admin.title : 'this chat';
+    final ok = await showExteraConfirmDialog(
+      context,
+      palette: p,
+      config: config,
+      fontFamily: fontFamily,
+      title: 'Delete Chat',
+      message: 'Delete or leave "$name"? This action cannot be undone.',
+      confirmLabel: 'Delete',
+      destructive: true,
+    );
+    if (ok && mounted) {
+      Navigator.of(context).pop();
+      widget.store.deleteOrLeaveChat(widget.peerId, revoke: true);
+    }
+  }
+
+  Future<void> _openParticipantActionPicker(
+    ChatAdminState admin,
+    String filter,
+  ) async {
+    if (filter == 'recent') {
+      widget.store.showToast(
+        'Direct member adding is not yet supported by the native bridge; share an invite link instead.',
+      );
+      return;
+    }
+    widget.store.loadContacts();
+    final p = widget.store.palette;
+    final config = widget.store.config;
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final picked = await showExteraDialog<ContactPeerItem>(
+      context: context,
+      barrierColor: Colors.black54,
+      builder: (dialogCtx) => _ContactPickDialog(
+        store: widget.store,
+        palette: p,
+        config: config,
+        fontFamily: fontFamily,
+        title: filter == 'admins' ? 'Select Admin' : 'Select User to Ban',
+      ),
+    );
+    if (picked == null || !mounted) {
+      return;
+    }
+    final participant = ChatParticipantItem(
+      peerId: picked.peerId,
+      name: picked.name,
+      username: picked.username,
+      initials: picked.initials,
+      colorIndex: picked.colorIndex,
+      hasAvatar: picked.hasAvatar,
+    );
+    if (filter == 'admins') {
+      await _promoteOrEditAdmin(participant, admin, isAlreadyAdmin: false);
+    } else if (filter == 'banned') {
+      await _banMember(participant);
+    }
+  }
+
   Widget _buildInfoTab(
     ChatAdminState admin,
     ExteraPalette p,
@@ -1017,6 +1127,7 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
   ) {
     final config = widget.store.config;
     final canEdit = admin.canEditInfo;
+    final hasAvatar = _resolvedHasAvatar();
     final nextUsername = _normalizeUsername(_usernameCtrl.text);
     final hasDirty = _titleCtrl.text.trim() != admin.title ||
         _aboutCtrl.text != admin.about ||
@@ -1041,7 +1152,7 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
                     avatarCorners: config.avatarCorners,
                     store: widget.store,
                     peerId: widget.peerId,
-                    hasAvatar: true,
+                    hasAvatar: hasAvatar,
                   ),
                   const SizedBox(width: 12),
                   Expanded(
@@ -1089,17 +1200,19 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
                         onTap: _pickChatPhoto,
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: ExteraDangerButton(
-                        palette: p,
-                        fontFamily: fontFamily,
-                        height: 36,
-                        label: 'Remove Photo',
-                        icon: 'delete',
-                        onTap: _clearChatPhoto,
+                    if (hasAvatar) ...<Widget>[
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: ExteraDangerButton(
+                          palette: p,
+                          fontFamily: fontFamily,
+                          height: 36,
+                          label: 'Remove Photo',
+                          icon: 'delete',
+                          onTap: _clearChatPhoto,
+                        ),
                       ),
-                    ),
+                    ],
                   ],
                 ),
               ],
@@ -1508,6 +1621,56 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
               ],
             ),
           ],
+          ExteraSectionHeader(
+            title: 'Privacy & History',
+            palette: p,
+            fontFamily: fontFamily,
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 6),
+          ),
+          ExteraSectionCard(
+            palette: p,
+            children: <Widget>[
+              if (!admin.isChannel)
+                ExteraSettingsRow(
+                  palette: p,
+                  fontFamily: fontFamily,
+                  icon: 'history',
+                  title: 'Chat History for New Members',
+                  subtitle:
+                      'Requires native bridge flag support (read-only preview)',
+                  switchValue: true,
+                  md3Controls: config.md3Controls,
+                  transitionMode: config.transitionMode,
+                  onSwitchChanged: (_) => widget.store.showToast(
+                    'Chat history visibility is not yet supported by the native bridge.',
+                  ),
+                ),
+              ExteraSettingsRow(
+                palette: p,
+                fontFamily: fontFamily,
+                icon: 'privacy',
+                title: 'Restrict Saving Content',
+                subtitle:
+                    'Prevent forwarding and saving media (bridge flag pending)',
+                switchValue: false,
+                md3Controls: config.md3Controls,
+                transitionMode: config.transitionMode,
+                onSwitchChanged: (_) => widget.store.showToast(
+                  'Restrict saving content (NoForwards) is not yet supported by the native bridge.',
+                ),
+              ),
+            ],
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 14, 14, 4),
+            child: ExteraDangerButton(
+              palette: p,
+              fontFamily: fontFamily,
+              icon: 'delete',
+              label: 'Delete Chat',
+              onTap: () => _confirmDeleteChat(admin),
+            ),
+          ),
         ],
       ),
     );
@@ -1649,21 +1812,51 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
       _ => 'No members found.',
     };
 
+    final canAddAction = switch (filter) {
+      'admins' => admin.canManageAdmins,
+      'banned' => admin.canBanUsers && !admin.isBasicGroup,
+      _ => admin.canInvite,
+    };
+    final addActionLabel = switch (filter) {
+      'admins' => 'Add Admin',
+      'banned' => 'Ban User',
+      _ => 'Add Member',
+    };
+
     return Column(
       children: <Widget>[
         Padding(
           padding: const EdgeInsets.fromLTRB(14, 6, 14, 8),
-          child: ExteraSearchBar(
-            controller: _searchCtrl,
-            palette: p,
-            fontFamily: fontFamily,
-            hintText: switch (filter) {
-              'admins' => 'Search admins',
-              'banned' => 'Search banned users',
-              _ => 'Search members',
-            },
-            onChanged: _onSearchChanged,
-            onClear: () => _onSearchChanged(''),
+          child: Row(
+            children: <Widget>[
+              Expanded(
+                child: ExteraSearchBar(
+                  controller: _searchCtrl,
+                  palette: p,
+                  fontFamily: fontFamily,
+                  hintText: switch (filter) {
+                    'admins' => 'Search admins',
+                    'banned' => 'Search banned users',
+                    _ => 'Search members',
+                  },
+                  onChanged: _onSearchChanged,
+                  onClear: () => _onSearchChanged(''),
+                ),
+              ),
+              if (canAddAction) ...<Widget>[
+                const SizedBox(width: 8),
+                ExteraTonalButton(
+                  palette: p,
+                  fontFamily: fontFamily,
+                  label: addActionLabel,
+                  icon: 'add',
+                  height: 38,
+                  radius: 12,
+                  expanded: false,
+                  onTap: () => _openParticipantActionPicker(admin, filter),
+                ),
+              ],
+            ],
           ),
         ),
         Expanded(
@@ -1777,6 +1970,19 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
                       palette: p,
                       fontFamily: fontFamily,
                       onCopy: () => _copyInviteLink(link.link),
+                      onQr: () => showProfileQrModal(
+                        context,
+                        widget.store,
+                        title: link.label.isNotEmpty
+                            ? link.label
+                            : (admin.title.isNotEmpty
+                                ? admin.title
+                                : 'Invite Link'),
+                        url: link.link,
+                        subtitle: 'Scan to join this chat',
+                        peerId: widget.peerId,
+                        colorIndex: (widget.peerId.abs()) % 7,
+                      ),
                       onEdit: (!link.revoked && !link.permanent)
                           ? () => _createOrEditInviteLink(existing: link)
                           : null,
@@ -1949,7 +2155,11 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
                   if (_logFilterMask == f.mask) {
                     return;
                   }
-                  setState(() => _logFilterMask = f.mask);
+                  setState(() {
+                    _logFilterMask = f.mask;
+                    _adminLogLoading = true;
+                    _adminLogHasMore = false;
+                  });
                   widget.store.loadAdminLog(
                     widget.peerId,
                     query: _searchCtrl.text.trim(),
@@ -1962,48 +2172,84 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
         ),
         const SizedBox(height: 8),
         Expanded(
-          child: filtered.isEmpty
-              ? _AdminEmptyState(
-                  palette: p,
-                  icon: 'history',
-                  message: 'No recent admin actions.',
-                  fontFamily: fontFamily,
+          child: _adminLogLoading && filtered.isEmpty
+              ? Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      ExteraM3Loader(
+                        color: p.accent,
+                        size: 30,
+                        enabled: widget.store.config.newLoadingStyle,
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        'Loading admin log…',
+                        style: TextStyle(
+                          color: p.textSecondary,
+                          fontSize: 13.0,
+                          fontFamily: fontFamily,
+                        ),
+                      ),
+                    ],
+                  ),
                 )
-              : ListView.separated(
-                  padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
-                  itemCount: filtered.length + 1,
-                  separatorBuilder: (_, __) => const SizedBox(height: 6),
-                  itemBuilder: (context, index) {
-                    if (index == filtered.length) {
-                      final lastId =
-                          events.isNotEmpty ? events.last.id : 0;
-                      if (lastId == 0) {
-                        return const SizedBox.shrink();
-                      }
-                      return Padding(
-                        padding: const EdgeInsets.only(top: 6),
-                        child: ExteraTonalButton(
+              : filtered.isEmpty
+                  ? _AdminEmptyState(
+                      palette: p,
+                      icon: 'history',
+                      message: 'No recent admin actions.',
+                      fontFamily: fontFamily,
+                    )
+                  : ListView.separated(
+                      padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+                      itemCount: filtered.length + (_adminLogHasMore ? 1 : 0),
+                      separatorBuilder: (_, __) => const SizedBox(height: 6),
+                      itemBuilder: (context, index) {
+                        if (index == filtered.length) {
+                          final lastId = events.isNotEmpty ? events.last.id : 0;
+                          if (lastId == 0 || !_adminLogHasMore) {
+                            return const SizedBox.shrink();
+                          }
+                          if (_adminLogLoading) {
+                            return Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 10),
+                              child: Center(
+                                child: ExteraM3Loader(
+                                  color: p.accent,
+                                  size: 24,
+                                  enabled: widget.store.config.newLoadingStyle,
+                                ),
+                              ),
+                            );
+                          }
+                          return Padding(
+                            padding: const EdgeInsets.only(top: 6),
+                            child: ExteraTonalButton(
+                              palette: p,
+                              fontFamily: fontFamily,
+                              height: 38,
+                              label: 'Load Older Actions',
+                              icon: 'history',
+                              onTap: () {
+                                setState(() => _adminLogLoading = true);
+                                widget.store.loadAdminLog(
+                                  widget.peerId,
+                                  query: _searchCtrl.text.trim(),
+                                  filterMask: _logFilterMask,
+                                  maxId: lastId,
+                                );
+                              },
+                            ),
+                          );
+                        }
+                        return _AdminLogRow(
+                          event: filtered[index],
                           palette: p,
                           fontFamily: fontFamily,
-                          height: 38,
-                          label: 'Load Older Actions',
-                          icon: 'history',
-                          onTap: () => widget.store.loadAdminLog(
-                            widget.peerId,
-                            query: _searchCtrl.text.trim(),
-                            filterMask: _logFilterMask,
-                            maxId: lastId,
-                          ),
-                        ),
-                      );
-                    }
-                    return _AdminLogRow(
-                      event: filtered[index],
-                      palette: p,
-                      fontFamily: fontFamily,
-                    );
-                  },
-                ),
+                        );
+                      },
+                    ),
         ),
       ],
     );
@@ -2051,23 +2297,64 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
           ),
           Expanded(
             child: admin == null
-                ? _AdminEmptyState(
-                    palette: p,
-                    icon: 'info',
-                    message: 'Loading chat management…',
-                    fontFamily: fontFamily,
+                ? Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        ExteraM3Loader(
+                          color: p.accent,
+                          size: 30,
+                          enabled: config.newLoadingStyle,
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          'Loading chat management…',
+                          style: TextStyle(
+                            color: p.textSecondary,
+                            fontSize: 13.2,
+                            fontFamily: fontFamily,
+                          ),
+                        ),
+                      ],
+                    ),
                   )
-                : switch (_tab) {
-                    0 => _buildInfoTab(admin, p, fontFamily),
-                    1 => _buildPermissionsTab(admin, p, fontFamily),
-                    2 => _buildParticipantsTab(admin, 'recent', p, fontFamily),
-                    3 => _buildParticipantsTab(admin, 'admins', p, fontFamily),
-                    4 => _buildParticipantsTab(admin, 'banned', p, fontFamily),
-                    5 => _buildInvitesTab(admin, p, fontFamily),
-                    6 => _buildJoinRequestsTab(admin, p, fontFamily),
-                    7 => _buildAdminLogTab(admin, p, fontFamily),
-                    _ => const SizedBox.shrink(),
-                  },
+                : AnimatedSwitcher(
+                    duration: ExteraMotion.duration(
+                      context,
+                      const Duration(milliseconds: 200),
+                    ),
+                    switchInCurve: Curves.easeOutCubic,
+                    switchOutCurve: Curves.easeInCubic,
+                    child: KeyedSubtree(
+                      key: ValueKey<int>(_tab),
+                      child: switch (_tab) {
+                        0 => _buildInfoTab(admin, p, fontFamily),
+                        1 => _buildPermissionsTab(admin, p, fontFamily),
+                        2 => _buildParticipantsTab(
+                            admin,
+                            'recent',
+                            p,
+                            fontFamily,
+                          ),
+                        3 => _buildParticipantsTab(
+                            admin,
+                            'admins',
+                            p,
+                            fontFamily,
+                          ),
+                        4 => _buildParticipantsTab(
+                            admin,
+                            'banned',
+                            p,
+                            fontFamily,
+                          ),
+                        5 => _buildInvitesTab(admin, p, fontFamily),
+                        6 => _buildJoinRequestsTab(admin, p, fontFamily),
+                        7 => _buildAdminLogTab(admin, p, fontFamily),
+                        _ => const SizedBox.shrink(),
+                      },
+                    ),
+                  ),
           ),
         ],
       ),
@@ -3541,12 +3828,119 @@ class _AdminLogRow extends StatelessWidget {
   }
 }
 
+class _ContactPickDialog extends StatefulWidget {
+  const _ContactPickDialog({
+    required this.store,
+    required this.palette,
+    required this.config,
+    required this.fontFamily,
+    required this.title,
+  });
+
+  final ChatStore store;
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final String? fontFamily;
+  final String title;
+
+  @override
+  State<_ContactPickDialog> createState() => _ContactPickDialogState();
+}
+
+class _ContactPickDialogState extends State<_ContactPickDialog> {
+  final TextEditingController _search = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    return ListenableBuilder(
+      listenable: widget.store,
+      builder: (context, _) {
+        final q = _query.trim().toLowerCase();
+        final contacts = widget.store.contacts.where((c) {
+          if (q.isEmpty) return true;
+          return c.name.toLowerCase().contains(q) ||
+              c.username.toLowerCase().contains(q);
+        }).toList(growable: false);
+        return ExteraDialogShell(
+          palette: p,
+          config: widget.config,
+          title: widget.title,
+          fontFamily: widget.fontFamily,
+          width: 420,
+          maxHeight: 520,
+          child: Column(
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 6, 14, 10),
+                child: ExteraSearchBar(
+                  controller: _search,
+                  palette: p,
+                  fontFamily: widget.fontFamily,
+                  hintText: 'Search contacts',
+                  onChanged: (v) => setState(() => _query = v),
+                ),
+              ),
+              Expanded(
+                child: contacts.isEmpty
+                    ? _AdminEmptyState(
+                        palette: p,
+                        icon: 'contacts',
+                        message: 'No matching contacts.',
+                        fontFamily: widget.fontFamily,
+                      )
+                    : ListView.separated(
+                        padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+                        itemCount: contacts.length,
+                        separatorBuilder: (_, __) => const SizedBox(height: 6),
+                        itemBuilder: (context, index) {
+                          final c = contacts[index];
+                          return ExteraSettingsRow(
+                            palette: p,
+                            fontFamily: widget.fontFamily,
+                            minHeight: 54,
+                            leading: PeerAvatar(
+                              size: 36,
+                              colorIndex: c.colorIndex,
+                              initials: c.initials,
+                              avatarCorners: widget.config.avatarCorners,
+                              store: widget.store,
+                              peerId: c.peerId,
+                              hasAvatar: c.hasAvatar,
+                            ),
+                            title: c.name,
+                            subtitle: c.username.isNotEmpty
+                                ? '@${c.username}'
+                                : (c.onlineText.isNotEmpty
+                                    ? c.onlineText
+                                    : null),
+                            onTap: () => Navigator.of(context).pop(c),
+                          );
+                        },
+                      ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
 class _InviteLinkCard extends StatelessWidget {
   const _InviteLinkCard({
     required this.item,
     required this.palette,
     required this.fontFamily,
     required this.onCopy,
+    this.onQr,
     this.onEdit,
     this.onRevoke,
     this.onDelete,
@@ -3556,6 +3950,7 @@ class _InviteLinkCard extends StatelessWidget {
   final ExteraPalette palette;
   final String? fontFamily;
   final VoidCallback onCopy;
+  final VoidCallback? onQr;
   final VoidCallback? onEdit;
   final VoidCallback? onRevoke;
   final VoidCallback? onDelete;
@@ -3671,6 +4066,16 @@ class _InviteLinkCard extends StatelessWidget {
                 fontFamily: fontFamily,
                 onTap: onCopy,
               ),
+              if (onQr != null) ...<Widget>[
+                const SizedBox(width: 6),
+                _CompactActionPill(
+                  palette: p,
+                  label: 'QR',
+                  icon: 'qr',
+                  fontFamily: fontFamily,
+                  onTap: onQr!,
+                ),
+              ],
               if (onEdit != null) ...<Widget>[
                 const SizedBox(width: 6),
                 _CompactActionPill(

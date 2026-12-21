@@ -228,20 +228,24 @@ class _ActiveCallOverlayState extends State<ActiveCallOverlay>
                           mainAxisSize: MainAxisSize.min,
                           children: <Widget>[
                             Flexible(
-                              child: Text(
-                                call.peerName.isNotEmpty
-                                    ? call.peerName
-                                    : 'Call',
+                              child: Text.rich(
+                                TextSpan(
+                                  children: buildAppleEmojiSpans(
+                                    call.peerName.isNotEmpty
+                                        ? call.peerName
+                                        : 'Call',
+                                    style: TextStyle(
+                                      color: p.textPrimary,
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w600,
+                                      fontFamily: fontFamily,
+                                      fontFamilyFallback:
+                                          ExteraTypography.fallbackChain,
+                                    ),
+                                  ),
+                                ),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: p.textPrimary,
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w600,
-                                  fontFamily: fontFamily,
-                                  fontFamilyFallback:
-                                      ExteraTypography.fallbackChain,
-                                ),
                               ),
                             ),
                             if (call.screenSharing) ...<Widget>[
@@ -349,7 +353,7 @@ class _ActiveCallOverlayState extends State<ActiveCallOverlay>
           ],
           _CallRoundBtn(
             color: const Color(0xFFE5484D),
-            icon: 'close',
+            iconWidget: const CallHangUpIcon(size: 16, color: Colors.white),
             tooltip: 'Hang Up',
             onTap: () => widget.store.callAction('hangup'),
           ),
@@ -450,18 +454,22 @@ class _ActiveCallOverlayState extends State<ActiveCallOverlay>
                           mainAxisSize: MainAxisSize.min,
                           children: <Widget>[
                             Flexible(
-                              child: Text(
-                                title,
+                              child: Text.rich(
+                                TextSpan(
+                                  children: buildAppleEmojiSpans(
+                                    title,
+                                    style: TextStyle(
+                                      color: p.textPrimary,
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w600,
+                                      fontFamily: fontFamily,
+                                      fontFamilyFallback:
+                                          ExteraTypography.fallbackChain,
+                                    ),
+                                  ),
+                                ),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: p.textPrimary,
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w600,
-                                  fontFamily: fontFamily,
-                                  fontFamilyFallback:
-                                      ExteraTypography.fallbackChain,
-                                ),
                               ),
                             ),
                             if (gc.screenSharing) ...<Widget>[
@@ -504,7 +512,7 @@ class _ActiveCallOverlayState extends State<ActiveCallOverlay>
           const SizedBox(width: 8),
           _CallRoundBtn(
             color: const Color(0xFFE5484D),
-            icon: 'close',
+            iconWidget: const CallHangUpIcon(size: 16, color: Colors.white),
             tooltip: 'Leave',
             onTap: () => widget.store.groupCallAction('hangup'),
           ),
@@ -647,34 +655,41 @@ class _ActiveCallOverlayState extends State<ActiveCallOverlay>
     final p = widget.store.palette;
     final config = widget.store.config;
     final fontFamily = ExteraTypography.fontFamily(config.fontMode);
-    final showFloatingPip = call.active &&
+    final hasVideoPip = call.active &&
         (call.remoteVideoActive || call.cameraSharing || call.screenSharing);
 
     return Positioned.fill(
-      child: LayoutBuilder(
-        builder: (context, bounds) {
-          return Stack(
-            children: <Widget>[
-              Positioned(
-                top: 14,
-                left: 0,
-                right: 0,
-                child: Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      if (call.active)
-                        _buildDirectCallPill(context, call, p, fontFamily),
-                      if (call.active && gc.active) const SizedBox(height: 8),
-                      if (gc.active)
-                        _buildGroupCallPill(context, gc, p, fontFamily),
-                    ],
+      child: ValueListenableBuilder<bool>(
+        valueListenable: CallWindowModal.isOpen,
+        builder: (context, modalOpen, _) {
+          final showFloatingPip = hasVideoPip && !modalOpen;
+          return LayoutBuilder(
+            builder: (context, bounds) {
+              return Stack(
+                children: <Widget>[
+                  Positioned(
+                    top: 14,
+                    left: 0,
+                    right: 0,
+                    child: Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          if (call.active && !modalOpen)
+                            _buildDirectCallPill(context, call, p, fontFamily),
+                          if (call.active && !modalOpen && gc.active)
+                            const SizedBox(height: 8),
+                          if (gc.active)
+                            _buildGroupCallPill(context, gc, p, fontFamily),
+                        ],
+                      ),
+                    ),
                   ),
-                ),
-              ),
-              if (showFloatingPip)
-                _buildFloatingVideoPip(context, call, p, bounds),
-            ],
+                  if (showFloatingPip)
+                    _buildFloatingVideoPip(context, call, p, bounds),
+                ],
+              );
+            },
           );
         },
       ),
@@ -685,14 +700,16 @@ class _ActiveCallOverlayState extends State<ActiveCallOverlay>
 class _CallRoundBtn extends StatelessWidget {
   const _CallRoundBtn({
     required this.color,
-    required this.icon,
+    this.icon,
+    this.iconWidget,
     required this.tooltip,
     required this.onTap,
     this.iconColor = Colors.white,
   });
 
   final Color color;
-  final String icon;
+  final String? icon;
+  final Widget? iconWidget;
   final String tooltip;
   final VoidCallback onTap;
   final Color iconColor;
@@ -712,7 +729,7 @@ class _CallRoundBtn extends StatelessWidget {
             shape: BoxShape.circle,
           ),
           alignment: Alignment.center,
-          child: SolarIcon(icon, size: 16, color: iconColor),
+          child: iconWidget ?? SolarIcon(icon ?? 'calls', size: 16, color: iconColor),
         ),
       ),
     );
