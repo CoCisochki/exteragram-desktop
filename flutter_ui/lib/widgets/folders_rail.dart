@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/chat_models.dart';
 import '../state/chat_store.dart';
 import '../state/extera_config.dart';
+import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import 'csd_window_frame.dart';
 import 'extera_m3_controls.dart';
@@ -56,6 +57,36 @@ class FoldersRail extends StatelessWidget {
     final p = store.palette;
     final config = store.config;
     final visibleFolders = _buildVisibleFolders(config);
+    final itemHeight = switch (config.tabIcons) {
+      TabIconsMode.iconsAndTitles => 62.0,
+      TabIconsMode.iconsOnly => 52.0,
+      TabIconsMode.titlesOnly => 46.0,
+    };
+    const verticalGap = 2.0;
+    final rowStride = itemHeight + verticalGap * 2;
+    int activeIndex = -1;
+    for (var i = 0; i < visibleFolders.length; i++) {
+      final f = visibleFolders[i];
+      final effectiveFilterId = f.kind == 1 ? 0 : f.filterId;
+      if (f.kind == store.activeFolderKind &&
+          effectiveFilterId == store.activeFilterId) {
+        activeIndex = i;
+        break;
+      }
+    }
+    Color? activePillColor;
+    if (activeIndex >= 0) {
+      final activeFolder = visibleFolders[activeIndex];
+      final tagColor = activeFolder.colorIndex >= 0
+          ? ExteraTokens.peerColor(activeFolder.colorIndex)
+          : null;
+      activePillColor = tagColor != null
+          ? Color.alphaBlend(
+              tagColor.withValues(alpha: p.isDark ? 0.18 : 0.14),
+              p.railActiveBg,
+            )
+          : p.railActiveBg;
+    }
 
     return SelectionContainer.disabled(
       child: Container(
@@ -83,39 +114,65 @@ class FoldersRail extends StatelessWidget {
               ),
             ),
             Expanded(
-              child: ListView.builder(
+              child: SingleChildScrollView(
                 padding: const EdgeInsets.only(top: 2, bottom: 10),
-                itemCount: visibleFolders.length + 1,
-                itemBuilder: (context, index) {
-                  if (index == visibleFolders.length) {
-                    return _EditFoldersButton(
-                      palette: p,
-                      config: config,
-                      onTap: () => showExteraSettingsModal(
-                        context,
-                        store,
-                        initialPage: 'folders',
+                child: Stack(
+                  children: <Widget>[
+                    if (activeIndex >= 0 && activePillColor != null)
+                      AnimatedPositioned(
+                        duration: ExteraMotion.duration(
+                          context,
+                          const Duration(milliseconds: 240),
+                        ),
+                        curve: ExteraSprings.snappy,
+                        top: activeIndex * rowStride + verticalGap,
+                        left: 6.0,
+                        right: 6.0,
+                        height: itemHeight,
+                        child: AnimatedContainer(
+                          duration: ExteraMotion.duration(
+                            context,
+                            const Duration(milliseconds: 180),
+                          ),
+                          curve: ExteraSprings.snappy,
+                          decoration: BoxDecoration(
+                            color: activePillColor,
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
                       ),
-                    );
-                  }
-                  final folder = visibleFolders[index];
-                  final isArchive = folder.kind == 1;
-                  final effectiveFilterId = isArchive ? 0 : folder.filterId;
-                  final active = folder.kind == store.activeFolderKind &&
-                      effectiveFilterId == store.activeFilterId;
-                  return _FolderItemButton(
-                    key: ValueKey<String>('${folder.kind}:$effectiveFilterId'),
-                    store: store,
-                    palette: p,
-                    config: config,
-                    folder: folder,
-                    active: active,
-                    onTap: () => store.selectFolder(
-                      folder.kind,
-                      effectiveFilterId,
+                    Column(
+                      children: <Widget>[
+                        for (var i = 0; i < visibleFolders.length; i++)
+                          _FolderItemButton(
+                            key: ValueKey<String>(
+                              '${visibleFolders[i].kind}:${visibleFolders[i].kind == 1 ? 0 : visibleFolders[i].filterId}',
+                            ),
+                            store: store,
+                            palette: p,
+                            config: config,
+                            folder: visibleFolders[i],
+                            active: i == activeIndex,
+                            onTap: () => store.selectFolder(
+                              visibleFolders[i].kind,
+                              visibleFolders[i].kind == 1
+                                  ? 0
+                                  : visibleFolders[i].filterId,
+                            ),
+                          ),
+                        _EditFoldersButton(
+                          palette: p,
+                          config: config,
+                          onTap: () => showExteraSettingsModal(
+                            context,
+                            store,
+                            initialPage: 'folders',
+                          ),
+                        ),
+                      ],
                     ),
-                  );
-                },
+                  ],
+                ),
               ),
             ),
           ],
@@ -142,16 +199,13 @@ class _MenuHamburgerButton extends StatefulWidget {
 
 class _MenuHamburgerButtonState extends State<_MenuHamburgerButton> {
   bool _hovered = false;
-  bool _pressed = false;
 
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
-    final curve = Material3Tokens.curveFor(widget.config.transitionMode);
-    final duration = Material3Tokens.durationFor(
-      widget.config.transitionMode,
-      springMs: 160,
-      standardMs: 120,
+    final duration = ExteraMotion.duration(
+      context,
+      const Duration(milliseconds: 160),
     );
 
     return MouseRegion(
@@ -160,31 +214,23 @@ class _MenuHamburgerButtonState extends State<_MenuHamburgerButton> {
       onExit: (_) => setState(() => _hovered = false),
       child: Tooltip(
         message: 'Menu',
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTapDown: (_) => setState(() => _pressed = true),
-          onTapUp: (_) => setState(() => _pressed = false),
-          onTapCancel: () => setState(() => _pressed = false),
+        child: ExteraSpringTap(
+          pressScale: 0.92,
           onTap: widget.onTap,
-          child: AnimatedScale(
-            scale: _pressed ? 0.92 : 1.0,
-            duration: const Duration(milliseconds: 100),
-            curve: curve,
-            child: AnimatedContainer(
-              duration: duration,
-              curve: curve,
-              width: 44,
-              height: 40,
-              decoration: BoxDecoration(
-                color: _hovered ? p.hoverRow : Colors.transparent,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              alignment: Alignment.center,
-              child: SolarIcon(
-                'menu',
-                size: 22,
-                color: _hovered ? p.iconPrimary : p.iconSecondary,
-              ),
+          child: AnimatedContainer(
+            duration: duration,
+            curve: ExteraSprings.snappy,
+            width: 44,
+            height: 40,
+            decoration: BoxDecoration(
+              color: _hovered ? p.hoverRow : Colors.transparent,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            alignment: Alignment.center,
+            child: SolarIcon(
+              'menu',
+              size: 22,
+              color: _hovered ? p.iconPrimary : p.iconSecondary,
             ),
           ),
         ),
@@ -217,7 +263,6 @@ class _FolderItemButton extends StatefulWidget {
 
 class _FolderItemButtonState extends State<_FolderItemButton> {
   bool _hovered = false;
-  bool _pressed = false;
 
   Future<void> _openContextMenu(BuildContext context, Offset globalPos) async {
     final p = widget.palette;
@@ -464,18 +509,22 @@ class _FolderItemButtonState extends State<_FolderItemButton> {
         ? ExteraTokens.peerColor(widget.folder.colorIndex)
         : null;
     final fg = active ? p.accent : (_hovered ? p.iconPrimary : p.iconSecondary);
-    final baseBg = active
-        ? p.railActiveBg
-        : (_hovered ? p.hoverRow : Colors.transparent);
-    final bg = tagColor != null
+    final baseBg = _hovered && !active ? p.hoverRow : Colors.transparent;
+    final bg = tagColor != null && !active
         ? Color.alphaBlend(
-            tagColor.withValues(
-              alpha: active ? (p.isDark ? 0.18 : 0.14) : (_hovered ? 0.08 : 0.04),
-            ),
+            tagColor.withValues(alpha: _hovered ? 0.08 : 0.04),
             baseBg,
           )
         : baseBg;
-    final cutoutColor = Color.alphaBlend(bg, p.railBg);
+    final cutoutBase = active
+        ? (tagColor != null
+            ? Color.alphaBlend(
+                tagColor.withValues(alpha: p.isDark ? 0.18 : 0.14),
+                p.railActiveBg,
+              )
+            : p.railActiveBg)
+        : bg;
+    final cutoutColor = Color.alphaBlend(cutoutBase, p.railBg);
     final iconName = _resolveIconName(active);
     final badge = _resolveBadge(p);
     final fontFamily = ExteraTypography.fontFamily(config.fontMode);
@@ -538,50 +587,45 @@ class _FolderItemButtonState extends State<_FolderItemButton> {
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTapDown: (_) => setState(() => _pressed = true),
-        onTapUp: (_) => setState(() => _pressed = false),
-        onTapCancel: () => setState(() => _pressed = false),
-        onTap: widget.onTap,
-        onSecondaryTapDown: (details) =>
-            _openContextMenu(context, details.globalPosition),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-          child: AnimatedScale(
-            scale: _pressed ? 0.94 : 1.0,
-            duration: const Duration(milliseconds: 100),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        child: ExteraSpringTap(
+          pressScale: 0.94,
+          onTap: widget.onTap,
+          onSecondaryTapUp: (details) =>
+              _openContextMenu(context, details.globalPosition),
+          child: AnimatedContainer(
+            duration: duration,
             curve: curve,
-            child: AnimatedContainer(
-              duration: duration,
-              curve: curve,
-              width: double.infinity,
-              height: _itemHeight(tabMode),
-              decoration: BoxDecoration(
-                color: bg,
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: <Widget>[
-                  Center(child: content),
-                  if (tagColor != null)
-                    Positioned(
-                      top: 6,
-                      left: 6,
-                      child: Container(
-                        width: 6,
-                        height: 6,
-                        decoration: BoxDecoration(
-                          color: tagColor,
-                          shape: BoxShape.circle,
-                        ),
+            width: double.infinity,
+            height: _itemHeight(tabMode),
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: <Widget>[
+                Center(child: content),
+                if (tagColor != null)
+                  Positioned(
+                    top: 6,
+                    left: 6,
+                    child: Container(
+                      width: 6,
+                      height: 6,
+                      decoration: BoxDecoration(
+                        color: tagColor,
+                        shape: BoxShape.circle,
                       ),
                     ),
-                  if (badge.count > 0)
-                    Positioned(
-                      top: tabMode == TabIconsMode.titlesOnly ? 2 : 3,
-                      right: 2,
+                  ),
+                if (badge.count > 0)
+                  Positioned(
+                    top: tabMode == TabIconsMode.titlesOnly ? 2 : 3,
+                    right: 2,
+                    child: ExteraBouncePop(
+                      triggerKey: badge.count,
                       child: _buildBadgePill(
                         count: badge.count,
                         badgeColor: badge.color,
@@ -590,8 +634,8 @@ class _FolderItemButtonState extends State<_FolderItemButton> {
                         compact: tabMode == TabIconsMode.titlesOnly,
                       ),
                     ),
-                ],
-              ),
+                  ),
+              ],
             ),
           ),
         ),
@@ -626,18 +670,16 @@ class _EditFoldersButton extends StatefulWidget {
 
 class _EditFoldersButtonState extends State<_EditFoldersButton> {
   bool _hovered = false;
-  bool _pressed = false;
 
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
     final config = widget.config;
     final tabMode = config.tabIcons;
-    final curve = Material3Tokens.curveFor(config.transitionMode);
-    final duration = Material3Tokens.durationFor(
-      config.transitionMode,
-      springMs: 180,
-      standardMs: 130,
+    final curve = ExteraSprings.snappy;
+    final duration = ExteraMotion.duration(
+      context,
+      const Duration(milliseconds: 180),
     );
     final fg = _hovered ? p.iconPrimary : p.iconSecondary;
     final fontFamily = ExteraTypography.fontFamily(config.fontMode);
@@ -685,28 +727,20 @@ class _EditFoldersButtonState extends State<_EditFoldersButton> {
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTapDown: (_) => setState(() => _pressed = true),
-        onTapUp: (_) => setState(() => _pressed = false),
-        onTapCancel: () => setState(() => _pressed = false),
-        onTap: widget.onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-          child: AnimatedScale(
-            scale: _pressed ? 0.94 : 1.0,
-            duration: const Duration(milliseconds: 100),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        child: ExteraSpringTap(
+          pressScale: 0.94,
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: duration,
             curve: curve,
-            child: AnimatedContainer(
-              duration: duration,
-              curve: curve,
-              height: height,
-              decoration: BoxDecoration(
-                color: _hovered ? p.hoverRow : Colors.transparent,
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: Center(child: inner),
+            height: height,
+            decoration: BoxDecoration(
+              color: _hovered ? p.hoverRow : Colors.transparent,
+              borderRadius: BorderRadius.circular(14),
             ),
+            child: Center(child: inner),
           ),
         ),
       ),

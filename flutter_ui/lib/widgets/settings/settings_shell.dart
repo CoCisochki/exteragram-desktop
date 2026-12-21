@@ -9,6 +9,7 @@ import '../../bridge/native_bridge.dart';
 import '../../kit/extera_kit.dart';
 import '../../state/chat_store.dart';
 import '../../state/extera_config.dart';
+import '../../theme/extera_motion.dart';
 import '../../theme/extera_theme.dart';
 import '../extera_m3_controls.dart';
 import '../glass_surface.dart';
@@ -1592,10 +1593,9 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
         final page = _currentPage;
         final isRoot = page == SettingsPageId.root;
 
-        final duration = Material3Tokens.durationFor(
-          config.transitionMode,
-          springMs: 250,
-          standardMs: 160,
+        final duration = ExteraMotion.duration(
+          context,
+          const Duration(milliseconds: 240),
         );
 
         return Dialog(
@@ -1638,30 +1638,62 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
                       },
                       child: AnimatedSwitcher(
                         duration: duration,
-                        switchInCurve: Curves.easeOutCubic,
-                        switchOutCurve: Curves.easeInCubic,
+                        switchInCurve: ExteraSprings.smooth,
+                        switchOutCurve: ExteraSprings.smooth,
                         layoutBuilder: (currentChild, previousChildren) {
                           return Stack(
                             fit: StackFit.expand,
-                            children: <Widget>[
-                              ...previousChildren,
-                              if (currentChild != null) currentChild,
-                            ],
+                            children: _navForward
+                                ? <Widget>[
+                                    ...previousChildren,
+                                    if (currentChild != null) currentChild,
+                                  ]
+                                : <Widget>[
+                                    if (currentChild != null) currentChild,
+                                    ...previousChildren,
+                                  ],
                           );
                         },
                         transitionBuilder: (child, animation) {
                           final isIncoming =
                               child.key == ValueKey<SettingsPageId>(page);
-                          final beginOffset = isIncoming
-                              ? Offset(_navForward ? 0.30 : -0.30, 0.0)
-                              : Offset(_navForward ? -0.18 : 0.18, 0.0);
+                          final isForeground =
+                              _navForward ? isIncoming : !isIncoming;
+                          if (isForeground) {
+                            return SlideTransition(
+                              position: Tween<Offset>(
+                                begin: const Offset(1.0, 0.0),
+                                end: Offset.zero,
+                              ).animate(animation),
+                              child: child,
+                            );
+                          }
                           return SlideTransition(
                             position: Tween<Offset>(
-                              begin: beginOffset,
+                              begin: const Offset(-0.22, 0.0),
                               end: Offset.zero,
                             ).animate(animation),
-                            child: FadeTransition(
-                              opacity: animation,
+                            child: AnimatedBuilder(
+                              animation: animation,
+                              builder: (context, inner) {
+                                final scrimAlpha =
+                                    (1.0 - animation.value).clamp(0.0, 1.0) *
+                                        0.18;
+                                return Stack(
+                                  fit: StackFit.expand,
+                                  children: <Widget>[
+                                    if (inner != null) inner,
+                                    if (scrimAlpha > 0.001)
+                                      IgnorePointer(
+                                        child: ColoredBox(
+                                          color: Colors.black.withValues(
+                                            alpha: scrimAlpha,
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                );
+                              },
                               child: child,
                             ),
                           );

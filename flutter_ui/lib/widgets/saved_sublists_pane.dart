@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/chat_models.dart';
 import '../state/chat_store.dart';
 import '../state/extera_config.dart';
+import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import 'peer_avatar.dart';
 import 'solar_icon.dart';
@@ -23,15 +24,44 @@ class SavedSublistsPane extends StatefulWidget {
   State<SavedSublistsPane> createState() => _SavedSublistsPaneState();
 }
 
-class _SavedSublistsPaneState extends State<SavedSublistsPane> {
+class _SavedSublistsPaneState extends State<SavedSublistsPane>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _enterController;
+  late final CurvedAnimation _enterCurve;
+
   @override
   void initState() {
     super.initState();
+    _enterController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 180),
+    );
+    _enterCurve = CurvedAnimation(
+      parent: _enterController,
+      curve: ExteraSprings.smooth,
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
+        final duration = ExteraMotion.duration(
+          context,
+          const Duration(milliseconds: 180),
+        );
+        _enterController.duration = duration;
+        if (duration == Duration.zero) {
+          _enterController.value = 1.0;
+        } else {
+          _enterController.forward();
+        }
         widget.store.loadSavedSublists();
       }
     });
+  }
+
+  @override
+  void dispose() {
+    _enterCurve.dispose();
+    _enterController.dispose();
+    super.dispose();
   }
 
   String _formatDate(int unixSec) {
@@ -77,7 +107,19 @@ class _SavedSublistsPaneState extends State<SavedSublistsPane> {
         final fontFamily = ExteraTypography.fontFamily(cfg.fontMode);
         final sublists = store.savedSublists;
 
-        return SelectionContainer.disabled(
+        return AnimatedBuilder(
+          animation: _enterCurve,
+          builder: (context, child) {
+            final t = _enterCurve.value;
+            return Opacity(
+              opacity: t.clamp(0.0, 1.0),
+              child: Transform.translate(
+                offset: Offset((1.0 - t) * 10.0, 0),
+                child: child,
+              ),
+            );
+          },
+          child: SelectionContainer.disabled(
           child: Container(
             color: p.windowBg,
             child: Column(
@@ -223,6 +265,7 @@ class _SavedSublistsPaneState extends State<SavedSublistsPane> {
               ],
             ),
           ),
+        ),
         );
       },
     );
@@ -258,8 +301,8 @@ class _HeaderActionButtonState extends State<_HeaderActionButton> {
         cursor: SystemMouseCursors.click,
         onEnter: (_) => setState(() => _hovered = true),
         onExit: (_) => setState(() => _hovered = false),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
+        child: ExteraSpringTap(
+          pressScale: 0.92,
           onTap: widget.onTap,
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 110),
@@ -307,8 +350,8 @@ class _ViewAsMessagesBarState extends State<_ViewAsMessagesBar> {
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
+      child: ExteraSpringTap(
+        pressScale: 0.985,
         onTap: widget.onTap,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 110),
@@ -417,8 +460,8 @@ class _SavedSublistRowState extends State<_SavedSublistRow> {
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
+      child: ExteraSpringTap(
+        pressScale: 0.985,
         onTap: widget.onTap,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 100),
@@ -508,27 +551,30 @@ class _SavedSublistRowState extends State<_SavedSublistRow> {
                         ),
                         if (item.count > 0) ...<Widget>[
                           const SizedBox(width: 6),
-                          Container(
-                            height: 18,
-                            constraints: const BoxConstraints(minWidth: 18),
-                            padding:
-                                const EdgeInsets.symmetric(horizontal: 5.5),
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: selectedSolid
-                                  ? Colors.white.withValues(alpha: 0.24)
-                                  : p.mutedBadge.withValues(alpha: 0.72),
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Text(
-                              '${item.count}',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w500,
-                                fontFamily: widget.fontFamily,
-                                fontFamilyFallback:
-                                    ExteraTypography.fallbackChain,
+                          ExteraBouncePop(
+                            triggerKey: item.count,
+                            child: Container(
+                              height: 18,
+                              constraints: const BoxConstraints(minWidth: 18),
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 5.5),
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: selectedSolid
+                                    ? Colors.white.withValues(alpha: 0.24)
+                                    : p.mutedBadge.withValues(alpha: 0.72),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                '${item.count}',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w500,
+                                  fontFamily: widget.fontFamily,
+                                  fontFamilyFallback:
+                                      ExteraTypography.fallbackChain,
+                                ),
                               ),
                             ),
                           ),

@@ -8,6 +8,7 @@ import '../../kit/extera_kit.dart';
 import '../../models/chat_models.dart';
 import '../../state/chat_store.dart';
 import '../../state/extera_config.dart';
+import '../../theme/extera_motion.dart';
 import '../../theme/extera_theme.dart';
 import '../../utils/url_launcher.dart';
 import '../extera_m3_controls.dart';
@@ -305,7 +306,7 @@ class _TelegramPremiumPageState extends State<TelegramPremiumPage> {
   }
 
   void _openGiftPremiumModal() {
-    showDialog<void>(
+    showExteraDialog<void>(
       context: context,
       barrierColor: Colors.black54,
       builder: (_) => _GiftPremiumDialog(store: widget.store),
@@ -313,7 +314,7 @@ class _TelegramPremiumPageState extends State<TelegramPremiumPage> {
   }
 
   void _openRedeemCodeModal() {
-    showDialog<void>(
+    showExteraDialog<void>(
       context: context,
       barrierColor: Colors.black54,
       builder: (_) => _RedeemGiftCodeDialog(store: widget.store),
@@ -1741,7 +1742,7 @@ Future<void> showPeerStarGiftsModal(
   int peerId,
   String peerTitle,
 ) {
-  return showDialog<void>(
+  return showExteraDialog<void>(
     context: context,
     barrierColor: Colors.black54,
     builder: (_) => _PeerStarGiftsDialog(
@@ -1955,7 +1956,7 @@ class _TelegramStarsPageState extends State<TelegramStarsPage> {
   }
 
   void _openTopupModal() {
-    showDialog<void>(
+    showExteraDialog<void>(
       context: context,
       barrierColor: Colors.black54,
       builder: (_) => _StarsTopupDialog(store: widget.store),
@@ -1963,7 +1964,7 @@ class _TelegramStarsPageState extends State<TelegramStarsPage> {
   }
 
   void _openGiftStarsModal() {
-    showDialog<void>(
+    showExteraDialog<void>(
       context: context,
       barrierColor: Colors.black54,
       builder: (_) => _GiftStarsDialog(store: widget.store),
@@ -1971,7 +1972,7 @@ class _TelegramStarsPageState extends State<TelegramStarsPage> {
   }
 
   void _openWithdrawSheet(StarsRevenueStatsData stats) {
-    showDialog<void>(
+    showExteraDialog<void>(
       context: context,
       barrierColor: Colors.black54,
       builder: (_) => _WithdrawRevenueDialog(

@@ -9,6 +9,7 @@ import 'bridge/native_bridge.dart';
 import 'models/chat_models.dart';
 import 'state/chat_store.dart';
 import 'state/extera_config.dart';
+import 'theme/extera_motion.dart';
 import 'theme/extera_theme.dart';
 import 'utils/desktop_shortcuts.dart';
 import 'widgets/auth_gate_view.dart';
@@ -378,7 +379,7 @@ class _ExteraGramAppState extends State<ExteraGramApp> {
           config.glassSurfaceStyle == GlassSurfaceStyle.solid
               ? GlassSurfaceStyle.frosted
               : config.glassSurfaceStyle;
-      showDialog<void>(
+      showExteraDialog<void>(
         context: ctx,
         barrierColor: Colors.black54,
         builder: (dialogCtx) => Dialog(
@@ -670,7 +671,12 @@ class _ExteraGramAppState extends State<ExteraGramApp> {
         return Listener(
           behavior: HitTestBehavior.translucent,
           onPointerDown: _handlePointerDown,
-          child: MaterialApp(
+          child: ExteraMotionScope(
+            animationsEnabled: _store.coreSettings.isAnimationEnabled(
+              PowerSavingBits.animations,
+            ),
+            transitionMode: config.transitionMode,
+            child: MaterialApp(
             navigatorKey: _navKey,
             debugShowCheckedModeBanner: false,
             title: 'exteraGram',
@@ -776,81 +782,110 @@ class _ExteraGramAppState extends State<ExteraGramApp> {
                                   if (narrowSinglePane) {
                                     final showingChat =
                                         _store.activePeerId != 0;
-                                    return Row(
-                                      children: <Widget>[
-                                        if (!showingChat && showRail)
-                                          RepaintBoundary(
-                                            child: ListenableBuilder(
-                                              listenable: _store.dialogsTick,
-                                              builder: (_, __) =>
-                                                  FoldersRail(store: _store),
-                                            ),
-                                          ),
-                                        if (!showingChat)
-                                          Expanded(
-                                            child: RepaintBoundary(
-                                              child: ListenableBuilder(
-                                                listenable: _store.dialogsTick,
-                                                builder: (_, __) =>
-                                                    DialogsColumn(
-                                                  store: _store,
-                                                  width: w,
-                                                  showMenuButton: !showRail,
-                                                ),
-                                              ),
-                                            ),
-                                          )
-                                        else
-                                          Expanded(
-                                            child: Stack(
-                                              children: <Widget>[
+                                    final Widget paneChild = !showingChat
+                                        ? Row(
+                                            key: const ValueKey<bool>(false),
+                                            children: <Widget>[
+                                              if (showRail)
                                                 RepaintBoundary(
                                                   child: ListenableBuilder(
                                                     listenable:
-                                                        _store.messagesTick,
+                                                        _store.dialogsTick,
                                                     builder: (_, __) =>
-                                                        ChatView(store: _store),
-                                                  ),
-                                                ),
-                                                Positioned(
-                                                  top: 10,
-                                                  left: 10,
-                                                  child: MouseRegion(
-                                                    cursor: SystemMouseCursors
-                                                        .click,
-                                                    child: GestureDetector(
-                                                      onTap: _store
-                                                          .closeActiveChat,
-                                                      child: Container(
-                                                        width: 32,
-                                                        height: 32,
-                                                        decoration:
-                                                            BoxDecoration(
-                                                          color: p.headerBg
-                                                              .withValues(
-                                                            alpha: 0.9,
-                                                          ),
-                                                          shape:
-                                                              BoxShape.circle,
-                                                          border: Border.all(
-                                                            color: p.divider,
-                                                          ),
-                                                        ),
-                                                        alignment:
-                                                            Alignment.center,
-                                                        child: SolarIcon(
-                                                          'back',
-                                                          size: 16,
-                                                          color: p.iconPrimary,
-                                                        ),
-                                                      ),
+                                                        FoldersRail(
+                                                      store: _store,
                                                     ),
                                                   ),
                                                 ),
-                                              ],
-                                            ),
-                                          ),
-                                      ],
+                                              Expanded(
+                                                child: RepaintBoundary(
+                                                  child: ListenableBuilder(
+                                                    listenable:
+                                                        _store.dialogsTick,
+                                                    builder: (_, __) =>
+                                                        DialogsColumn(
+                                                      store: _store,
+                                                      width: w,
+                                                      showMenuButton: !showRail,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          )
+                                        : Stack(
+                                            key: const ValueKey<bool>(true),
+                                            children: <Widget>[
+                                              RepaintBoundary(
+                                                child: ListenableBuilder(
+                                                  listenable:
+                                                      _store.messagesTick,
+                                                  builder: (_, __) =>
+                                                      _ChatPaneTransition(
+                                                    peerId: _store.activePeerId,
+                                                    child:
+                                                        ChatView(store: _store),
+                                                  ),
+                                                ),
+                                              ),
+                                              Positioned(
+                                                top: 10,
+                                                left: 10,
+                                                child: ExteraSpringTap(
+                                                  pressScale: 0.92,
+                                                  onTap: _store.closeActiveChat,
+                                                  child: Container(
+                                                    width: 32,
+                                                    height: 32,
+                                                    decoration: BoxDecoration(
+                                                      color: p.headerBg
+                                                          .withValues(
+                                                        alpha: 0.9,
+                                                      ),
+                                                      shape: BoxShape.circle,
+                                                      border: Border.all(
+                                                        color: p.divider,
+                                                      ),
+                                                    ),
+                                                    alignment: Alignment.center,
+                                                    child: SolarIcon(
+                                                      'back',
+                                                      size: 16,
+                                                      color: p.iconPrimary,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          );
+                                    return AnimatedSwitcher(
+                                      duration: ExteraMotion.duration(
+                                        context,
+                                        const Duration(milliseconds: 180),
+                                      ),
+                                      switchInCurve: ExteraSprings.smooth,
+                                      switchOutCurve: ExteraSprings.smooth,
+                                      transitionBuilder: (child, animation) {
+                                        final isChat = child.key ==
+                                            const ValueKey<bool>(true);
+                                        return AnimatedBuilder(
+                                          animation: animation,
+                                          builder: (_, inner) {
+                                            final t = animation.value;
+                                            final dx = (1.0 - t) *
+                                                (isChat ? 10.0 : -10.0);
+                                            return Opacity(
+                                              opacity: t.clamp(0.0, 1.0),
+                                              child: Transform.translate(
+                                                offset: Offset(dx, 0),
+                                                child: inner,
+                                              ),
+                                            );
+                                          },
+                                          child: child,
+                                        );
+                                      },
+                                      child: paneChild,
                                     );
                                   }
 
@@ -905,7 +940,10 @@ class _ExteraGramAppState extends State<ExteraGramApp> {
                                           child: ListenableBuilder(
                                             listenable: _store.messagesTick,
                                             builder: (_, __) =>
-                                                ChatView(store: _store),
+                                                _ChatPaneTransition(
+                                              peerId: _store.activePeerId,
+                                              child: ChatView(store: _store),
+                                            ),
                                           ),
                                         ),
                                       ),
@@ -993,8 +1031,84 @@ class _ExteraGramAppState extends State<ExteraGramApp> {
             ),
           ),
         ),
+        ),
         );
       },
+    );
+  }
+}
+
+class _ChatPaneTransition extends StatefulWidget {
+  const _ChatPaneTransition({
+    required this.peerId,
+    required this.child,
+  });
+
+  final int peerId;
+  final Widget child;
+
+  @override
+  State<_ChatPaneTransition> createState() => _ChatPaneTransitionState();
+}
+
+class _ChatPaneTransitionState extends State<_ChatPaneTransition>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  late final CurvedAnimation _curve;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 180),
+      value: 1.0,
+    );
+    _curve = CurvedAnimation(parent: _controller, curve: ExteraSprings.smooth);
+  }
+
+  @override
+  void didUpdateWidget(covariant _ChatPaneTransition oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.peerId != widget.peerId) {
+      final duration = ExteraMotion.duration(
+        context,
+        const Duration(milliseconds: 180),
+      );
+      _controller.duration = duration;
+      if (duration == Duration.zero) {
+        _controller.value = 1.0;
+      } else {
+        _controller.forward(from: 0.0);
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _curve.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _curve,
+      builder: (context, child) {
+        final t = _curve.value;
+        if (t >= 0.999) {
+          return child!;
+        }
+        return Opacity(
+          opacity: (0.72 + 0.28 * t).clamp(0.0, 1.0),
+          child: Transform.translate(
+            offset: Offset((1.0 - t) * 10.0, 0.0),
+            child: child,
+          ),
+        );
+      },
+      child: widget.child,
     );
   }
 }

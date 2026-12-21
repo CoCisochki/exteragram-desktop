@@ -10,6 +10,7 @@ import '../kit/extera_kit.dart';
 import '../models/chat_models.dart';
 import '../state/chat_store.dart';
 import '../state/extera_config.dart';
+import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import '../utils/url_launcher.dart';
 import 'animated_media_frame.dart';
@@ -31,13 +32,11 @@ Future<void> showPeerProfileModal(
   ChatStore store, {
   required int peerId,
 }) {
-  final config = store.config;
-  final duration = Material3Tokens.durationFor(
-    config.transitionMode,
-    springMs: 230,
-    standardMs: 160,
+  final duration = ExteraMotion.duration(
+    context,
+    const Duration(milliseconds: 240),
   );
-  final curve = Material3Tokens.curveFor(config.transitionMode);
+  final curve = ExteraSprings.smooth;
 
   return showGeneralDialog<void>(
     context: context,
@@ -502,7 +501,7 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
     double avatarCorners,
     String fontFamily,
   ) async {
-    await showDialog<void>(
+    await showExteraDialog<void>(
       context: context,
       barrierColor: const Color(0xDC000000),
       builder: (ctx) => GestureDetector(
@@ -584,7 +583,7 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
     final selectedSavedIds = <String>{};
     int? editingCollectionId;
 
-    await showDialog<void>(
+    await showExteraDialog<void>(
       context: context,
       barrierColor: Colors.black54,
       builder: (ctx) => StatefulBuilder(
@@ -1617,34 +1616,44 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
                             Padding(
                               padding:
                                   const EdgeInsets.fromLTRB(10, 10, 10, 8),
-                              child: SingleChildScrollView(
-                                scrollDirection: Axis.horizontal,
-                                child: Row(
-                                  children: <Widget>[
-                                    for (final item in tabs) ...<Widget>[
-                                      _TabPill(
-                                        label: item.label,
-                                        selected: _activeTab == item.tab,
-                                        palette: p,
-                                        fontFamily: fontFamily,
-                                        onTap: () => _selectTab(item.tab),
-                                      ),
-                                      const SizedBox(width: 6),
-                                    ],
-                                  ],
-                                ),
+                              child: _SlidingProfileTabBar(
+                                tabs: tabs,
+                                activeTab: _activeTab,
+                                palette: p,
+                                fontFamily: fontFamily,
+                                onSelectTab: _selectTab,
                               ),
                             ),
-                            _buildTabBody(
-                              context,
-                              store,
-                              pid,
-                              p,
-                              config,
-                              fontFamily,
-                              gifts,
-                              commonGroups,
-                              isSelf: data.isSelf,
+                            AnimatedSwitcher(
+                              duration: ExteraMotion.duration(
+                                context,
+                                const Duration(milliseconds: 180),
+                              ),
+                              switchInCurve: ExteraSprings.smooth,
+                              switchOutCurve: ExteraSprings.smooth,
+                              transitionBuilder: (child, animation) =>
+                                  AnimatedBuilder(
+                                animation: animation,
+                                builder: (_, inner) => Opacity(
+                                  opacity: animation.value.clamp(0.0, 1.0),
+                                  child: inner,
+                                ),
+                                child: child,
+                              ),
+                              child: KeyedSubtree(
+                                key: ValueKey<_ProfileTab>(_activeTab),
+                                child: _buildTabBody(
+                                  context,
+                                  store,
+                                  pid,
+                                  p,
+                                  config,
+                                  fontFamily,
+                                  gifts,
+                                  commonGroups,
+                                  isSelf: data.isSelf,
+                                ),
+                              ),
                             ),
                           ],
                         ),
@@ -2514,16 +2523,14 @@ class _ProfileActionPill extends StatefulWidget {
 
 class _ProfileActionPillState extends State<_ProfileActionPill> {
   bool _hovered = false;
-  bool _pressed = false;
 
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
-    final curve = Material3Tokens.curveFor(widget.transitionMode);
-    final duration = Material3Tokens.durationFor(
-      widget.transitionMode,
-      springMs: 180,
-      standardMs: 120,
+    final curve = ExteraSprings.snappy;
+    final duration = ExteraMotion.duration(
+      context,
+      const Duration(milliseconds: 180),
     );
     final Color bg;
     final Color fg;
@@ -2550,44 +2557,36 @@ class _ProfileActionPillState extends State<_ProfileActionPill> {
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTapDown: (_) => setState(() => _pressed = true),
-        onTapUp: (_) => setState(() => _pressed = false),
-        onTapCancel: () => setState(() => _pressed = false),
+      child: ExteraSpringTap(
+        pressScale: 0.94,
         onTap: widget.onTap,
-        child: AnimatedScale(
-          scale: _pressed ? 0.94 : 1.0,
+        child: AnimatedContainer(
           duration: duration,
           curve: curve,
-          child: AnimatedContainer(
-            duration: duration,
-            curve: curve,
-            height: 54,
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            decoration: BoxDecoration(
-              color: bg,
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: <Widget>[
-                SolarIcon(widget.icon, size: 18, color: fg),
-                const SizedBox(height: 4),
-                Text(
-                  widget.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: labelColor,
-                    fontSize: 11.2,
-                    fontWeight: FontWeight.w500,
-                    fontFamily: widget.fontFamily,
-                    fontFamilyFallback: ExteraTypography.fallbackChain,
-                  ),
+          height: 54,
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: <Widget>[
+              SolarIcon(widget.icon, size: 18, color: fg),
+              const SizedBox(height: 4),
+              Text(
+                widget.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: labelColor,
+                  fontSize: 11.2,
+                  fontWeight: FontWeight.w500,
+                  fontFamily: widget.fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),
@@ -2595,10 +2594,128 @@ class _ProfileActionPillState extends State<_ProfileActionPill> {
   }
 }
 
+class _SlidingProfileTabBar extends StatefulWidget {
+  const _SlidingProfileTabBar({
+    required this.tabs,
+    required this.activeTab,
+    required this.palette,
+    required this.fontFamily,
+    required this.onSelectTab,
+  });
+
+  final List<({ _ProfileTab tab, String label })> tabs;
+  final _ProfileTab activeTab;
+  final ExteraPalette palette;
+  final String fontFamily;
+  final ValueChanged<_ProfileTab> onSelectTab;
+
+  @override
+  State<_SlidingProfileTabBar> createState() => _SlidingProfileTabBarState();
+}
+
+class _SlidingProfileTabBarState extends State<_SlidingProfileTabBar> {
+  final GlobalKey _rowKey = GlobalKey();
+  final Map<_ProfileTab, GlobalKey> _tabKeys = <_ProfileTab, GlobalKey>{};
+  double _pillLeft = 0.0;
+  double _pillWidth = 0.0;
+
+  GlobalKey _keyFor(_ProfileTab tab) =>
+      _tabKeys.putIfAbsent(tab, GlobalKey.new);
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncPill());
+  }
+
+  @override
+  void didUpdateWidget(covariant _SlidingProfileTabBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.activeTab != widget.activeTab ||
+        oldWidget.tabs.length != widget.tabs.length ||
+        oldWidget.fontFamily != widget.fontFamily) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _syncPill());
+    }
+  }
+
+  void _syncPill() {
+    if (!mounted) {
+      return;
+    }
+    final rowCtx = _rowKey.currentContext;
+    final tabCtx = _keyFor(widget.activeTab).currentContext;
+    if (rowCtx == null || tabCtx == null) {
+      return;
+    }
+    final rowBox = rowCtx.findRenderObject() as RenderBox?;
+    final tabBox = tabCtx.findRenderObject() as RenderBox?;
+    if (rowBox == null || tabBox == null || !rowBox.hasSize || !tabBox.hasSize) {
+      return;
+    }
+    final dx = tabBox.localToGlobal(Offset.zero, ancestor: rowBox).dx;
+    final w = tabBox.size.width;
+    if ((dx - _pillLeft).abs() > 0.25 || (w - _pillWidth).abs() > 0.25) {
+      setState(() {
+        _pillLeft = dx;
+        _pillWidth = w;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Stack(
+        children: <Widget>[
+          if (_pillWidth > 0.0)
+            AnimatedPositioned(
+              duration: ExteraMotion.duration(
+                context,
+                const Duration(milliseconds: 240),
+              ),
+              curve: ExteraSprings.snappy,
+              left: _pillLeft,
+              top: 0,
+              bottom: 0,
+              width: _pillWidth,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: p.accentSoft,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+              ),
+            ),
+          Row(
+            key: _rowKey,
+            children: <Widget>[
+              for (var i = 0; i < widget.tabs.length; i++) ...<Widget>[
+                if (i > 0) const SizedBox(width: 6),
+                _TabPill(
+                  key: _keyFor(widget.tabs[i].tab),
+                  label: widget.tabs[i].label,
+                  selected: widget.activeTab == widget.tabs[i].tab,
+                  hasSlidingPill: _pillWidth > 0.0,
+                  palette: p,
+                  fontFamily: widget.fontFamily,
+                  onTap: () => widget.onSelectTab(widget.tabs[i].tab),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _TabPill extends StatefulWidget {
   const _TabPill({
+    super.key,
     required this.label,
     required this.selected,
+    this.hasSlidingPill = false,
     required this.palette,
     required this.fontFamily,
     required this.onTap,
@@ -2606,6 +2723,7 @@ class _TabPill extends StatefulWidget {
 
   final String label;
   final bool selected;
+  final bool hasSlidingPill;
   final ExteraPalette palette;
   final String fontFamily;
   final VoidCallback onTap;
@@ -2620,19 +2738,25 @@ class _TabPillState extends State<_TabPill> {
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
+    final bgColor = widget.selected
+        ? (widget.hasSlidingPill ? Colors.transparent : p.accentSoft)
+        : (_hovered ? p.hoverRow : Colors.transparent);
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
+      child: ExteraSpringTap(
+        pressScale: 0.96,
         onTap: widget.onTap,
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
+          duration: ExteraMotion.duration(
+            context,
+            const Duration(milliseconds: 160),
+          ),
+          curve: ExteraSprings.snappy,
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
           decoration: BoxDecoration(
-            color: widget.selected
-                ? p.accentSoft
-                : (_hovered ? p.hoverRow : Colors.transparent),
+            color: bgColor,
             borderRadius: BorderRadius.circular(999),
           ),
           child: Text(

@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import '../models/chat_models.dart';
 import '../state/chat_store.dart';
 import '../state/extera_config.dart';
+import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import 'animated_custom_emoji.dart';
 import 'apple_emoji_atlas.dart';
@@ -924,7 +925,7 @@ class _ComposerBarState extends State<ComposerBar> {
 
   Future<void> _openSendOptionsMenu(
     BuildContext context,
-    TapDownDetails details,
+    Offset globalPosition,
   ) async {
     final hasText = widget.controller.text.trim().isNotEmpty;
     if (!hasText || widget.editingMessage != null) {
@@ -933,7 +934,7 @@ class _ComposerBarState extends State<ComposerBar> {
     final p = widget.palette;
     final config = widget.config;
     final fontFamily = ExteraTypography.fontFamily(config.fontMode);
-    final anchor = Offset(details.globalPosition.dx + 8, details.globalPosition.dy - 140);
+    final anchor = Offset(globalPosition.dx + 8, globalPosition.dy - 140);
 
     final choice = await showExteraGlassMenu<String>(
       context: context,
@@ -1210,6 +1211,23 @@ class _ComposerBarState extends State<ComposerBar> {
     );
   }
 
+  Widget _buildSendMicMorphTransition(Widget child, Animation<double> animation) {
+    return FadeTransition(
+      opacity: CurvedAnimation(
+        parent: animation,
+        curve: Curves.easeOutCubic,
+        reverseCurve: Curves.easeIn,
+      ),
+      child: ScaleTransition(
+        scale: Tween<double>(begin: 0.72, end: 1.0).animate(animation),
+        child: RotationTransition(
+          turns: Tween<double>(begin: -0.25, end: 0.0).animate(animation),
+          child: child,
+        ),
+      ),
+    );
+  }
+
   Widget _buildClassic(
     BuildContext context,
     ExteraPalette p,
@@ -1221,10 +1239,19 @@ class _ComposerBarState extends State<ComposerBar> {
     final hasTopStrip =
         widget.editingMessage != null || widget.replyingTo != null;
     final isEditing = widget.editingMessage != null;
+    final dockDuration = ExteraMotion.duration(
+      context,
+      ExteraSprings.smoothDuration,
+    );
 
-    Widget topStripChild = const SizedBox(width: double.infinity, height: 0);
+    Widget topStripChild = const SizedBox(
+      key: ValueKey<String>('classic_dock_empty'),
+      width: double.infinity,
+      height: 0,
+    );
     if (widget.editingMessage != null) {
       topStripChild = _EditDockStrip(
+        key: ValueKey<String>('classic_edit_${widget.editingMessage!.msgId}'),
         palette: p,
         config: config,
         message: widget.editingMessage!,
@@ -1233,6 +1260,7 @@ class _ComposerBarState extends State<ComposerBar> {
       );
     } else if (widget.replyingTo != null) {
       topStripChild = _ReplyDockStrip(
+        key: ValueKey<String>('classic_reply_${widget.replyingTo!.msgId}'),
         palette: p,
         config: config,
         store: widget.store,
@@ -1269,10 +1297,19 @@ class _ComposerBarState extends State<ComposerBar> {
                   ),
           ),
           AnimatedSize(
-            duration: animDuration,
-            curve: animCurve,
+            duration: dockDuration,
+            curve: ExteraSprings.smooth,
             alignment: Alignment.bottomCenter,
-            child: topStripChild,
+            child: AnimatedSwitcher(
+              duration: dockDuration,
+              reverseDuration: ExteraMotion.duration(
+                context,
+                ExteraSprings.dismissDuration,
+              ),
+              switchInCurve: ExteraSprings.smooth,
+              switchOutCurve: Curves.easeIn,
+              child: topStripChild,
+            ),
           ),
           _buildStagedCustomEmojiStrip(p, floating: false),
           Container(
@@ -1343,18 +1380,17 @@ class _ComposerBarState extends State<ComposerBar> {
                       height: ExteraTokens.classicComposerHeight,
                       child: Center(
                         child: AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 160),
-                          switchInCurve: Curves.easeOutBack,
+                          duration: ExteraMotion.duration(
+                            context,
+                            const Duration(milliseconds: 240),
+                          ),
+                          reverseDuration: ExteraMotion.duration(
+                            context,
+                            const Duration(milliseconds: 180),
+                          ),
+                          switchInCurve: ExteraSprings.bouncy,
                           switchOutCurve: Curves.easeIn,
-                          transitionBuilder: (child, animation) {
-                            return FadeTransition(
-                              opacity: animation,
-                              child: ScaleTransition(
-                                scale: animation,
-                                child: child,
-                              ),
-                            );
-                          },
+                          transitionBuilder: _buildSendMicMorphTransition,
                           child: showSend
                               ? _ClassicSendButton(
                                   key: ValueKey<String>(
@@ -1370,8 +1406,11 @@ class _ComposerBarState extends State<ComposerBar> {
                                   onTap: (_slowmodeRemaining > 0 && !isEditing)
                                       ? null
                                       : _handleSend,
-                                  onSecondaryTapDown: hasText && !isEditing
-                                      ? (d) => _openSendOptionsMenu(ctx, d)
+                                  onSecondaryTapUp: hasText && !isEditing
+                                      ? (d) => _openSendOptionsMenu(
+                                            ctx,
+                                            d.globalPosition,
+                                          )
                                       : null,
                                 )
                               : _ComposerIconButton(
@@ -1427,22 +1466,44 @@ class _ComposerBarState extends State<ComposerBar> {
                   : _buildPendingStrip(p, floating: true),
             ),
             AnimatedSize(
-              duration: animDuration,
-              curve: animCurve,
+              duration: ExteraMotion.duration(
+                context,
+                ExteraSprings.smoothDuration,
+              ),
+              curve: ExteraSprings.smooth,
               alignment: Alignment.bottomCenter,
-              child: widget.replyingTo == null || isEditing
-                  ? const SizedBox(width: double.infinity, height: 0)
-                  : _ReplyDockStrip(
-                      palette: p,
-                      config: config,
-                      store: widget.store,
-                      message: widget.replyingTo!,
-                      replyThumb: widget.replyThumb,
-                      replyQuote: widget.replyQuote,
-                      onClearQuote: widget.onClearReplyQuote,
-                      floating: true,
-                      onCancel: widget.onCancelReply,
-                    ),
+              child: AnimatedSwitcher(
+                duration: ExteraMotion.duration(
+                  context,
+                  ExteraSprings.smoothDuration,
+                ),
+                reverseDuration: ExteraMotion.duration(
+                  context,
+                  ExteraSprings.dismissDuration,
+                ),
+                switchInCurve: ExteraSprings.smooth,
+                switchOutCurve: Curves.easeIn,
+                child: widget.replyingTo == null || isEditing
+                    ? const SizedBox(
+                        key: ValueKey<String>('float_reply_empty'),
+                        width: double.infinity,
+                        height: 0,
+                      )
+                    : _ReplyDockStrip(
+                        key: ValueKey<String>(
+                          'float_reply_${widget.replyingTo!.msgId}',
+                        ),
+                        palette: p,
+                        config: config,
+                        store: widget.store,
+                        message: widget.replyingTo!,
+                        replyThumb: widget.replyThumb,
+                        replyQuote: widget.replyQuote,
+                        onClearQuote: widget.onClearReplyQuote,
+                        floating: true,
+                        onCancel: widget.onCancelReply,
+                      ),
+              ),
             ),
             Row(
               crossAxisAlignment: CrossAxisAlignment.end,
@@ -1463,20 +1524,39 @@ class _ComposerBarState extends State<ComposerBar> {
                         mainAxisSize: MainAxisSize.min,
                         children: <Widget>[
                           AnimatedSize(
-                            duration: animDuration,
-                            curve: animCurve,
+                            duration: ExteraMotion.duration(
+                              context,
+                              ExteraSprings.smoothDuration,
+                            ),
+                            curve: ExteraSprings.smooth,
                             alignment: Alignment.bottomCenter,
-                            child: widget.editingMessage == null
-                                ? const SizedBox(
-                                    width: double.infinity,
-                                    height: 0,
-                                  )
-                                : _IntegratedEditBanner(
-                                    palette: p,
-                                    config: config,
-                                    message: widget.editingMessage!,
-                                    onCancel: widget.onCancelEdit,
-                                  ),
+                            child: AnimatedSwitcher(
+                              duration: ExteraMotion.duration(
+                                context,
+                                ExteraSprings.smoothDuration,
+                              ),
+                              reverseDuration: ExteraMotion.duration(
+                                context,
+                                ExteraSprings.dismissDuration,
+                              ),
+                              switchInCurve: ExteraSprings.smooth,
+                              switchOutCurve: Curves.easeIn,
+                              child: widget.editingMessage == null
+                                  ? const SizedBox(
+                                      key: ValueKey<String>('float_edit_empty'),
+                                      width: double.infinity,
+                                      height: 0,
+                                    )
+                                  : _IntegratedEditBanner(
+                                      key: ValueKey<String>(
+                                        'float_edit_${widget.editingMessage!.msgId}',
+                                      ),
+                                      palette: p,
+                                      config: config,
+                                      message: widget.editingMessage!,
+                                      onCancel: widget.onCancelEdit,
+                                    ),
+                            ),
                           ),
                           _buildStagedCustomEmojiStrip(p, floating: true),
                           Padding(
@@ -1549,18 +1629,17 @@ class _ComposerBarState extends State<ComposerBar> {
                         width: 44,
                         height: 44,
                         child: AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 170),
-                          switchInCurve: Curves.easeOutBack,
+                          duration: ExteraMotion.duration(
+                            context,
+                            const Duration(milliseconds: 240),
+                          ),
+                          reverseDuration: ExteraMotion.duration(
+                            context,
+                            const Duration(milliseconds: 180),
+                          ),
+                          switchInCurve: ExteraSprings.bouncy,
                           switchOutCurve: Curves.easeIn,
-                          transitionBuilder: (child, animation) {
-                            return FadeTransition(
-                              opacity: animation,
-                              child: ScaleTransition(
-                                scale: animation,
-                                child: child,
-                              ),
-                            );
-                          },
+                          transitionBuilder: _buildSendMicMorphTransition,
                           child: showSend
                               ? _FloatingSendCircle(
                                   key: ValueKey<String>(
@@ -1576,8 +1655,11 @@ class _ComposerBarState extends State<ComposerBar> {
                                   onTap: (_slowmodeRemaining > 0 && !isEditing)
                                       ? null
                                       : _handleSend,
-                                  onSecondaryTapDown: hasText && !isEditing
-                                      ? (d) => _openSendOptionsMenu(ctx, d)
+                                  onSecondaryTapUp: hasText && !isEditing
+                                      ? (d) => _openSendOptionsMenu(
+                                            ctx,
+                                            d.globalPosition,
+                                          )
                                       : null,
                                 )
                               : _FloatingMicCircle(
@@ -1618,9 +1700,14 @@ class _ComposerBarState extends State<ComposerBar> {
             : 0.0);
     final isSpring = config.transitionMode == TransitionMode.spring;
 
-    Widget bannerChild = const SizedBox(width: double.infinity, height: 0);
+    Widget bannerChild = const SizedBox(
+      key: ValueKey<String>('blur_dock_empty'),
+      width: double.infinity,
+      height: 0,
+    );
     if (widget.editingMessage != null) {
       bannerChild = _IntegratedEditBanner(
+        key: ValueKey<String>('blur_edit_${widget.editingMessage!.msgId}'),
         palette: p,
         config: config,
         message: widget.editingMessage!,
@@ -1628,6 +1715,7 @@ class _ComposerBarState extends State<ComposerBar> {
       );
     } else if (widget.replyingTo != null) {
       bannerChild = _IntegratedReplyBanner(
+        key: ValueKey<String>('blur_reply_${widget.replyingTo!.msgId}'),
         palette: p,
         config: config,
         store: widget.store,
@@ -1687,10 +1775,25 @@ class _ComposerBarState extends State<ComposerBar> {
                             mainAxisSize: MainAxisSize.min,
                             children: <Widget>[
                               AnimatedSize(
-                                duration: animDuration,
-                                curve: animCurve,
+                                duration: ExteraMotion.duration(
+                                  context,
+                                  ExteraSprings.smoothDuration,
+                                ),
+                                curve: ExteraSprings.smooth,
                                 alignment: Alignment.bottomCenter,
-                                child: bannerChild,
+                                child: AnimatedSwitcher(
+                                  duration: ExteraMotion.duration(
+                                    context,
+                                    ExteraSprings.smoothDuration,
+                                  ),
+                                  reverseDuration: ExteraMotion.duration(
+                                    context,
+                                    ExteraSprings.dismissDuration,
+                                  ),
+                                  switchInCurve: ExteraSprings.smooth,
+                                  switchOutCurve: Curves.easeIn,
+                                  child: bannerChild,
+                                ),
                               ),
                               _buildStagedCustomEmojiStrip(p, floating: true),
                               Padding(
@@ -1767,20 +1870,17 @@ class _ComposerBarState extends State<ComposerBar> {
                             width: 44,
                             height: 44,
                             child: AnimatedSwitcher(
-                              duration: animDuration,
-                              switchInCurve: isSpring
-                                  ? Curves.easeOutBack
-                                  : Curves.easeOut,
+                              duration: ExteraMotion.duration(
+                                context,
+                                const Duration(milliseconds: 240),
+                              ),
+                              reverseDuration: ExteraMotion.duration(
+                                context,
+                                const Duration(milliseconds: 180),
+                              ),
+                              switchInCurve: ExteraSprings.bouncy,
                               switchOutCurve: Curves.easeIn,
-                              transitionBuilder: (child, animation) {
-                                return FadeTransition(
-                                  opacity: animation,
-                                  child: ScaleTransition(
-                                    scale: animation,
-                                    child: child,
-                                  ),
-                                );
-                              },
+                              transitionBuilder: _buildSendMicMorphTransition,
                               child: showSend
                                   ? _GlassActionCircle(
                                       key: ValueKey<String>(
@@ -1801,8 +1901,11 @@ class _ComposerBarState extends State<ComposerBar> {
                                               !isEditing)
                                           ? null
                                           : _handleSend,
-                                      onSecondaryTapDown: hasText && !isEditing
-                                          ? (d) => _openSendOptionsMenu(ctx, d)
+                                      onSecondaryTapUp: hasText && !isEditing
+                                          ? (d) => _openSendOptionsMenu(
+                                                ctx,
+                                                d.globalPosition,
+                                              )
                                           : null,
                                     )
                                   : _GlassActionCircle(
@@ -1928,51 +2031,72 @@ class _ComposerBarState extends State<ComposerBar> {
       builder: (context, value, child) {
         final store = widget.store;
         final inlineMatch = _kInlineBotPattern.firstMatch(value.text);
-        if (store != null &&
+        final inlineState = store?.inlineBotResults;
+        final showInlinePopup = store != null &&
             inlineMatch != null &&
-            widget.editingMessage == null) {
-          final inlineState = store.inlineBotResults;
-          if (inlineState.loading ||
-              inlineState.results.isNotEmpty ||
-              inlineState.botUsername.isNotEmpty) {
-            return Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                _InlineBotPopup(
-                  palette: p,
-                  config: config,
-                  store: store,
-                  state: inlineState,
-                  onPick: (item) {
-                    final peerId = widget.peerInfo?.peerId ?? store.activePeerId;
-                    store.sendInlineResult(
-                      peerId,
-                      inlineState.botId,
-                      inlineState.queryId,
-                      item.id,
-                    );
-                    widget.controller.clear();
-                    widget.focusNode.requestFocus();
-                  },
-                  onLoadMore: inlineState.nextOffset.isNotEmpty
-                      ? () {
-                          final peerId =
-                              widget.peerInfo?.peerId ?? store.activePeerId;
-                          store.queryInlineBot(
-                            peerId,
-                            inlineState.botUsername,
-                            inlineState.query,
-                            offset: inlineState.nextOffset,
-                          );
-                        }
-                      : null,
-                  onClose: () => store.clearInlineBotResults(),
+            widget.editingMessage == null &&
+            inlineState != null &&
+            (inlineState.loading ||
+                inlineState.results.isNotEmpty ||
+                inlineState.botUsername.isNotEmpty);
+        if (showInlinePopup) {
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              AnimatedSize(
+                duration: ExteraMotion.duration(
+                  context,
+                  ExteraSprings.smoothDuration,
                 ),
-                child!,
-              ],
-            );
-          }
+                curve: ExteraSprings.smooth,
+                alignment: Alignment.bottomCenter,
+                child: AnimatedSwitcher(
+                  duration: ExteraMotion.duration(
+                    context,
+                    ExteraSprings.smoothDuration,
+                  ),
+                  switchInCurve: ExteraSprings.smooth,
+                  switchOutCurve: Curves.easeIn,
+                  child: _InlineBotPopup(
+                    key: ValueKey<String>(
+                      'inline_bot_${inlineState.botUsername}',
+                    ),
+                    palette: p,
+                    config: config,
+                    store: store,
+                    state: inlineState,
+                    onPick: (item) {
+                      final peerId =
+                          widget.peerInfo?.peerId ?? store.activePeerId;
+                      store.sendInlineResult(
+                        peerId,
+                        inlineState.botId,
+                        inlineState.queryId,
+                        item.id,
+                      );
+                      widget.controller.clear();
+                      widget.focusNode.requestFocus();
+                    },
+                    onLoadMore: inlineState.nextOffset.isNotEmpty
+                        ? () {
+                            final peerId =
+                                widget.peerInfo?.peerId ?? store.activePeerId;
+                            store.queryInlineBot(
+                              peerId,
+                              inlineState.botUsername,
+                              inlineState.query,
+                              offset: inlineState.nextOffset,
+                            );
+                          }
+                        : null,
+                    onClose: () => store.clearInlineBotResults(),
+                  ),
+                ),
+              ),
+              child!,
+            ],
+          );
         }
 
         final tok = _ComposerAutocompleteHelper.match(
@@ -2483,6 +2607,7 @@ class _BannerCloseButtonState extends State<_BannerCloseButton> {
 
 class _IntegratedEditBanner extends StatelessWidget {
   const _IntegratedEditBanner({
+    super.key,
     required this.palette,
     required this.config,
     required this.message,
@@ -2580,6 +2705,7 @@ class _IntegratedEditBanner extends StatelessWidget {
 
 class _EditDockStrip extends StatelessWidget {
   const _EditDockStrip({
+    super.key,
     required this.palette,
     required this.config,
     required this.message,
@@ -2674,6 +2800,7 @@ class _EditDockStrip extends StatelessWidget {
 
 class _IntegratedReplyBanner extends StatelessWidget {
   const _IntegratedReplyBanner({
+    super.key,
     required this.palette,
     required this.config,
     required this.message,
@@ -2884,6 +3011,7 @@ class _ReactiveReplyThumb extends StatelessWidget {
 
 class _ReplyDockStrip extends StatelessWidget {
   const _ReplyDockStrip({
+    super.key,
     required this.palette,
     required this.config,
     required this.message,
@@ -3049,7 +3177,7 @@ class _GlassActionCircle extends StatefulWidget {
     required this.tooltip,
     required this.accentTinted,
     required this.onTap,
-    this.onSecondaryTapDown,
+    this.onSecondaryTapUp,
   });
 
   final ExteraPalette palette;
@@ -3058,7 +3186,7 @@ class _GlassActionCircle extends StatefulWidget {
   final String tooltip;
   final bool accentTinted;
   final VoidCallback? onTap;
-  final GestureTapDownCallback? onSecondaryTapDown;
+  final GestureTapUpCallback? onSecondaryTapUp;
 
   @override
   State<_GlassActionCircle> createState() => _GlassActionCircleState();
@@ -3081,34 +3209,33 @@ class _GlassActionCircleState extends State<_GlassActionCircle> {
             ? p.textPrimary
             : Color.lerp(p.textPrimary, p.textSecondary, 0.32)!);
 
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: Tooltip(
-        message: widget.tooltip,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: widget.onTap,
-          onSecondaryTapDown: widget.onSecondaryTapDown,
-          child: AnimatedScale(
-            scale: _hovered ? 1.06 : 1.0,
-            duration: const Duration(milliseconds: 140),
-            curve: Curves.easeOutCubic,
-            child: GlassSurface(
-              palette: p,
-              baseColor: baseBg,
-              surfaceStyle: widget.config.glassSurfaceStyle,
-              outlineStyle: widget.config.glassOutlineStyle,
-              borderRadius: BorderRadius.circular(22),
-              width: 44,
-              height: 44,
-              child: Center(
-                child: SolarIcon(
-                  widget.icon,
-                  size: 20,
-                  color: iconColor,
-                ),
+    return Tooltip(
+      message: widget.tooltip,
+      child: ExteraSpringTap(
+        pressScale: 0.92,
+        onTap: widget.onTap,
+        onSecondaryTapUp: widget.onSecondaryTapUp,
+        onHoverChanged: (hovered) => setState(() => _hovered = hovered),
+        child: AnimatedScale(
+          scale: _hovered ? 1.06 : 1.0,
+          duration: ExteraMotion.duration(
+            context,
+            const Duration(milliseconds: 140),
+          ),
+          curve: ExteraSprings.snappy,
+          child: GlassSurface(
+            palette: p,
+            baseColor: baseBg,
+            surfaceStyle: widget.config.glassSurfaceStyle,
+            outlineStyle: widget.config.glassOutlineStyle,
+            borderRadius: BorderRadius.circular(22),
+            width: 44,
+            height: 44,
+            child: Center(
+              child: SolarIcon(
+                widget.icon,
+                size: 20,
+                color: iconColor,
               ),
             ),
           ),
@@ -3157,34 +3284,33 @@ class _ComposerIconButtonState extends State<_ComposerIconButton> {
             ? p.textPrimary
             : Color.lerp(p.textPrimary, p.textSecondary, 0.32)!);
 
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: Tooltip(
-        message: widget.tooltip,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: widget.onTap,
-          child: SizedBox(
-            width: 38,
-            height: widget.height,
-            child: Center(
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 130),
-                curve: Curves.easeOutCubic,
-                width: 34,
-                height: 34,
-                decoration: BoxDecoration(
-                  color: bgColor,
-                  shape: BoxShape.circle,
-                ),
-                alignment: Alignment.center,
-                child: SolarIcon(
-                  widget.icon,
-                  size: widget.iconSize,
-                  color: iconColor,
-                ),
+    return Tooltip(
+      message: widget.tooltip,
+      child: ExteraSpringTap(
+        pressScale: 0.90,
+        onTap: widget.onTap,
+        onHoverChanged: (hovered) => setState(() => _hovered = hovered),
+        child: SizedBox(
+          width: 38,
+          height: widget.height,
+          child: Center(
+            child: AnimatedContainer(
+              duration: ExteraMotion.duration(
+                context,
+                const Duration(milliseconds: 130),
+              ),
+              curve: Curves.easeOutCubic,
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                color: bgColor,
+                shape: BoxShape.circle,
+              ),
+              alignment: Alignment.center,
+              child: SolarIcon(
+                widget.icon,
+                size: widget.iconSize,
+                color: iconColor,
               ),
             ),
           ),
@@ -3199,14 +3325,14 @@ class _ClassicSendButton extends StatefulWidget {
     super.key,
     required this.palette,
     required this.onTap,
-    this.onSecondaryTapDown,
+    this.onSecondaryTapUp,
     this.icon = 'send',
     this.tooltip = 'Send',
   });
 
   final ExteraPalette palette;
   final VoidCallback? onTap;
-  final GestureTapDownCallback? onSecondaryTapDown;
+  final GestureTapUpCallback? onSecondaryTapUp;
   final String icon;
   final String tooltip;
 
@@ -3221,31 +3347,33 @@ class _ClassicSendButtonState extends State<_ClassicSendButton> {
   Widget build(BuildContext context) {
     final p = widget.palette;
     final enabled = widget.onTap != null;
-    return MouseRegion(
-      cursor: enabled ? SystemMouseCursors.click : MouseCursor.defer,
-      onEnter: enabled ? (_) => setState(() => _hovered = true) : null,
-      onExit: enabled ? (_) => setState(() => _hovered = false) : null,
-      child: Tooltip(
-        message: widget.tooltip,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: widget.onTap,
-          onSecondaryTapDown: widget.onSecondaryTapDown,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 130),
-            curve: Curves.easeOutCubic,
-            width: 34,
-            height: 34,
-            decoration: BoxDecoration(
-              color: enabled && _hovered ? p.accentSoft : Colors.transparent,
-              shape: BoxShape.circle,
-            ),
-            alignment: Alignment.center,
-            child: SolarIcon(
-              widget.icon,
-              size: 20,
-              color: enabled ? p.accent : p.textMuted.withValues(alpha: 0.45),
-            ),
+    return Tooltip(
+      message: widget.tooltip,
+      child: ExteraSpringTap(
+        enabled: enabled,
+        pressScale: 0.90,
+        onTap: widget.onTap,
+        onSecondaryTapUp: widget.onSecondaryTapUp,
+        onHoverChanged: enabled
+            ? (hovered) => setState(() => _hovered = hovered)
+            : null,
+        child: AnimatedContainer(
+          duration: ExteraMotion.duration(
+            context,
+            const Duration(milliseconds: 130),
+          ),
+          curve: Curves.easeOutCubic,
+          width: 34,
+          height: 34,
+          decoration: BoxDecoration(
+            color: enabled && _hovered ? p.accentSoft : Colors.transparent,
+            shape: BoxShape.circle,
+          ),
+          alignment: Alignment.center,
+          child: SolarIcon(
+            widget.icon,
+            size: 20,
+            color: enabled ? p.accent : p.textMuted.withValues(alpha: 0.45),
           ),
         ),
       ),
@@ -3277,24 +3405,27 @@ class _FloatingMicCircleState extends State<_FloatingMicCircle> {
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: Tooltip(
-        message: 'Record voice message',
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: widget.onTap,
-          child: AnimatedScale(
+    return Tooltip(
+      message: 'Record voice message',
+      child: ExteraSpringTap(
+        pressScale: 0.92,
+        onTap: widget.onTap,
+        onHoverChanged: (hovered) => setState(() => _hovered = hovered),
+        child: AnimatedScale(
           scale: _hovered ? 1.04 : 1.0,
-          duration: const Duration(milliseconds: 140),
-          curve: Curves.easeOutCubic,
+          duration: ExteraMotion.duration(
+            context,
+            const Duration(milliseconds: 140),
+          ),
+          curve: ExteraSprings.snappy,
           child: ClipOval(
             child: BackdropFilter(
               filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
               child: AnimatedContainer(
-                duration: const Duration(milliseconds: 140),
+                duration: ExteraMotion.duration(
+                  context,
+                  const Duration(milliseconds: 140),
+                ),
                 curve: Curves.easeOutCubic,
                 width: 44,
                 height: 44,
@@ -3318,7 +3449,6 @@ class _FloatingMicCircleState extends State<_FloatingMicCircle> {
           ),
         ),
       ),
-      ),
     );
   }
 }
@@ -3328,14 +3458,14 @@ class _FloatingSendCircle extends StatefulWidget {
     super.key,
     required this.accentColor,
     required this.onTap,
-    this.onSecondaryTapDown,
+    this.onSecondaryTapUp,
     this.icon = 'send',
     this.tooltip = 'Send',
   });
 
   final Color accentColor;
   final VoidCallback? onTap;
-  final GestureTapDownCallback? onSecondaryTapDown;
+  final GestureTapUpCallback? onSecondaryTapUp;
   final String icon;
   final String tooltip;
 
@@ -3354,35 +3484,40 @@ class _FloatingSendCircleState extends State<_FloatingSendCircle> {
             ? Color.lerp(widget.accentColor, Colors.white, 0.12)!
             : widget.accentColor)
         : widget.accentColor.withValues(alpha: 0.42);
-    return MouseRegion(
-      cursor: enabled ? SystemMouseCursors.click : MouseCursor.defer,
-      onEnter: enabled ? (_) => setState(() => _hovered = true) : null,
-      onExit: enabled ? (_) => setState(() => _hovered = false) : null,
-      child: Tooltip(
-        message: widget.tooltip,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: widget.onTap,
-          onSecondaryTapDown: widget.onSecondaryTapDown,
-          child: AnimatedScale(
-            scale: enabled && _hovered ? 1.06 : 1.0,
-            duration: const Duration(milliseconds: 140),
+    return Tooltip(
+      message: widget.tooltip,
+      child: ExteraSpringTap(
+        enabled: enabled,
+        pressScale: 0.92,
+        onTap: widget.onTap,
+        onSecondaryTapUp: widget.onSecondaryTapUp,
+        onHoverChanged: enabled
+            ? (hovered) => setState(() => _hovered = hovered)
+            : null,
+        child: AnimatedScale(
+          scale: enabled && _hovered ? 1.06 : 1.0,
+          duration: ExteraMotion.duration(
+            context,
+            const Duration(milliseconds: 140),
+          ),
+          curve: ExteraSprings.snappy,
+          child: AnimatedContainer(
+            duration: ExteraMotion.duration(
+              context,
+              const Duration(milliseconds: 140),
+            ),
             curve: Curves.easeOutCubic,
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 140),
-              curve: Curves.easeOutCubic,
-              width: 44,
-              height: 44,
-              decoration: BoxDecoration(
-                color: bg,
-                shape: BoxShape.circle,
-              ),
-              alignment: Alignment.center,
-              child: SolarIcon(
-                widget.icon,
-                size: 19,
-                color: Colors.white.withValues(alpha: enabled ? 1.0 : 0.65),
-              ),
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: bg,
+              shape: BoxShape.circle,
+            ),
+            alignment: Alignment.center,
+            child: SolarIcon(
+              widget.icon,
+              size: 19,
+              color: Colors.white.withValues(alpha: enabled ? 1.0 : 0.65),
             ),
           ),
         ),
@@ -4709,6 +4844,7 @@ class _StatusModifierChip extends StatelessWidget {
 
 class _InlineBotPopup extends StatelessWidget {
   const _InlineBotPopup({
+    super.key,
     required this.palette,
     required this.config,
     required this.store,

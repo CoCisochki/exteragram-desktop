@@ -5,6 +5,7 @@ import '../kit/extera_kit.dart';
 import '../models/chat_models.dart';
 import '../state/chat_store.dart';
 import '../state/extera_config.dart';
+import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import 'extera_m3_controls.dart';
 import 'glass_surface.dart';
@@ -18,38 +19,17 @@ Future<void> showForwardPickerDialog(
   List<ChatMessage>? extraMessages,
   VoidCallback? onForwarded,
 }) {
-  final config = store.config;
-  final duration = Material3Tokens.durationFor(
-    config.transitionMode,
-    springMs: 220,
-    standardMs: 150,
-  );
-  final curve = Material3Tokens.curveFor(config.transitionMode);
-
-  return showGeneralDialog<void>(
+  return showExteraDialog<void>(
     context: context,
     barrierDismissible: true,
     barrierLabel: 'Close forward dialog',
     barrierColor: Colors.black54,
-    transitionDuration: duration,
-    pageBuilder: (dialogCtx, _, __) {
-      return _ForwardPickerDialog(
-        store: store,
-        message: message,
-        extraMessages: extraMessages,
-        onForwarded: onForwarded,
-      );
-    },
-    transitionBuilder: (_, animation, __, child) {
-      final curved = CurvedAnimation(parent: animation, curve: curve);
-      return FadeTransition(
-        opacity: curved,
-        child: ScaleTransition(
-          scale: Tween<double>(begin: 0.95, end: 1.0).animate(curved),
-          child: child,
-        ),
-      );
-    },
+    builder: (dialogCtx) => _ForwardPickerDialog(
+      store: store,
+      message: message,
+      extraMessages: extraMessages,
+      onForwarded: onForwarded,
+    ),
   );
 }
 

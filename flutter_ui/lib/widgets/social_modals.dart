@@ -3,13 +3,14 @@ import 'package:flutter/material.dart';
 import '../kit/extera_kit.dart';
 import '../state/chat_store.dart';
 import '../state/extera_config.dart';
+import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import 'peer_avatar.dart';
 import 'solar_icon.dart';
 
 Future<void> showContactsModal(BuildContext context, ChatStore store) {
   store.loadContacts();
-  return showDialog<void>(
+  return showExteraDialog<void>(
     context: context,
     barrierColor: Colors.black54,
     builder: (_) => _ContactsDialog(store: store),
@@ -18,7 +19,7 @@ Future<void> showContactsModal(BuildContext context, ChatStore store) {
 
 Future<void> showCreateGroupModal(BuildContext context, ChatStore store) {
   store.loadContacts();
-  return showDialog<void>(
+  return showExteraDialog<void>(
     context: context,
     barrierColor: Colors.black54,
     builder: (_) => _CreateGroupDialog(store: store),
@@ -26,7 +27,7 @@ Future<void> showCreateGroupModal(BuildContext context, ChatStore store) {
 }
 
 Future<void> showCreateChannelModal(BuildContext context, ChatStore store) {
-  return showDialog<void>(
+  return showExteraDialog<void>(
     context: context,
     barrierColor: Colors.black54,
     builder: (_) => _CreateChannelDialog(store: store),
@@ -35,7 +36,7 @@ Future<void> showCreateChannelModal(BuildContext context, ChatStore store) {
 
 Future<void> showAccountSwitcherModal(BuildContext context, ChatStore store) {
   store.loadAccounts();
-  return showDialog<void>(
+  return showExteraDialog<void>(
     context: context,
     barrierColor: Colors.black54,
     builder: (_) => _AccountSwitcherDialog(store: store),
@@ -44,7 +45,7 @@ Future<void> showAccountSwitcherModal(BuildContext context, ChatStore store) {
 
 Future<void> showCallsModal(BuildContext context, ChatStore store) {
   store.loadContacts();
-  return showDialog<void>(
+  return showExteraDialog<void>(
     context: context,
     barrierColor: Colors.black54,
     builder: (_) => _CallsDialog(store: store),

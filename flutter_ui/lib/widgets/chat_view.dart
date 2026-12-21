@@ -12,6 +12,7 @@ import '../kit/extera_kit.dart';
 import '../models/chat_models.dart';
 import '../state/chat_store.dart';
 import '../state/extera_config.dart';
+import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import 'animated_custom_emoji.dart';
 import 'apple_emoji_atlas.dart';
@@ -2125,21 +2126,52 @@ class _ChatViewState extends State<ChatView> {
       );
     }
 
-    final Widget? fabOverlay = _showScrollToBottom
-        ? Positioned(
-            right: 18,
-            bottom: fabBottomOffset,
-            child: SelectionContainer.disabled(
-              child: _ScrollToBottomButton(
-                palette: p,
-                config: config,
-                unreadCount: activeUnreadCount,
-                isMuted: isMuted,
-                onTap: _scrollToBottom,
+    final Widget fabOverlay = Positioned(
+      right: 18,
+      bottom: fabBottomOffset,
+      child: IgnorePointer(
+        ignoring: !_showScrollToBottom,
+        child: AnimatedSwitcher(
+          duration: ExteraMotion.duration(
+            context,
+            ExteraSprings.snappyDuration,
+          ),
+          reverseDuration: ExteraMotion.duration(
+            context,
+            ExteraSprings.dismissDuration,
+          ),
+          switchInCurve: ExteraSprings.snappy,
+          switchOutCurve: Curves.easeIn,
+          transitionBuilder: (child, animation) {
+            return FadeTransition(
+              opacity: CurvedAnimation(
+                parent: animation,
+                curve: Curves.easeOutCubic,
+                reverseCurve: Curves.easeIn,
               ),
-            ),
-          )
-        : null;
+              child: ScaleTransition(
+                scale: Tween<double>(begin: 0.72, end: 1.0).animate(animation),
+                child: child,
+              ),
+            );
+          },
+          child: _showScrollToBottom
+              ? SelectionContainer.disabled(
+                  key: const ValueKey<String>('scroll_fab_visible'),
+                  child: _ScrollToBottomButton(
+                    palette: p,
+                    config: config,
+                    unreadCount: activeUnreadCount,
+                    isMuted: isMuted,
+                    onTap: _scrollToBottom,
+                  ),
+                )
+              : const SizedBox.shrink(
+                  key: ValueKey<String>('scroll_fab_hidden'),
+                ),
+        ),
+      ),
+    );
 
     final double topStackOffset = isHeaderSolid
         ? 8.0
@@ -2208,63 +2240,162 @@ class _ChatViewState extends State<ChatView> {
                           right: 0,
                           child: topChrome,
                         ),
-                      if (showTranslationBar || store.audioPlayerState.active)
-                        Positioned(
-                          top: topStackOffset,
-                          left: 0,
-                          right: 0,
+                      Positioned(
+                        top: topStackOffset,
+                        left: 0,
+                        right: 0,
+                        child: IgnorePointer(
+                          ignoring: !showTranslationBar &&
+                              !store.audioPlayerState.active,
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: <Widget>[
-                              if (showTranslationBar)
-                                _ChatTranslationBar(
-                                  palette: p,
-                                  config: config,
-                                  enabled: translationEnabled,
-                                  targetLang: store.currentLanguageId.isNotEmpty
-                                      ? store.currentLanguageId
-                                      : 'en',
-                                  onToggle: () {
-                                    final lang =
-                                        store.currentLanguageId.isNotEmpty
-                                            ? store.currentLanguageId
-                                            : 'en';
-                                    store.translateChat(
-                                      store.activePeerId,
-                                      lang,
-                                      !translationEnabled,
-                                    );
-                                  },
-                                  onDismiss: () {
-                                    if (translationEnabled) {
-                                      final lang =
-                                          store.currentLanguageId.isNotEmpty
-                                              ? store.currentLanguageId
-                                              : 'en';
-                                      store.translateChat(
-                                        store.activePeerId,
-                                        lang,
-                                        false,
-                                      );
-                                    }
-                                    setState(
-                                      () => _translationBarDismissedPeers
-                                          .add(store.activePeerId),
-                                    );
-                                  },
+                              AnimatedSize(
+                                duration: ExteraMotion.duration(
+                                  context,
+                                  ExteraSprings.smoothDuration,
                                 ),
-                              if (showTranslationBar &&
-                                  store.audioPlayerState.active)
-                                const SizedBox(height: 6),
-                              AudioPlayerBar(
-                                store: store,
-                                palette: p,
-                                config: config,
+                                curve: ExteraSprings.smooth,
+                                alignment: Alignment.topCenter,
+                                child: AnimatedSwitcher(
+                                  duration: ExteraMotion.duration(
+                                    context,
+                                    ExteraSprings.smoothDuration,
+                                  ),
+                                  reverseDuration: ExteraMotion.duration(
+                                    context,
+                                    ExteraSprings.dismissDuration,
+                                  ),
+                                  switchInCurve: ExteraSprings.smooth,
+                                  switchOutCurve: Curves.easeIn,
+                                  transitionBuilder: (child, animation) {
+                                    return FadeTransition(
+                                      opacity: animation,
+                                      child: SlideTransition(
+                                        position: Tween<Offset>(
+                                          begin: const Offset(0, -0.18),
+                                          end: Offset.zero,
+                                        ).animate(animation),
+                                        child: child,
+                                      ),
+                                    );
+                                  },
+                                  child: showTranslationBar
+                                      ? _ChatTranslationBar(
+                                          key: const ValueKey<String>(
+                                            'chat_translation_bar',
+                                          ),
+                                          palette: p,
+                                          config: config,
+                                          enabled: translationEnabled,
+                                          targetLang:
+                                              store.currentLanguageId.isNotEmpty
+                                                  ? store.currentLanguageId
+                                                  : 'en',
+                                          onToggle: () {
+                                            final lang =
+                                                store.currentLanguageId.isNotEmpty
+                                                    ? store.currentLanguageId
+                                                    : 'en';
+                                            store.translateChat(
+                                              store.activePeerId,
+                                              lang,
+                                              !translationEnabled,
+                                            );
+                                          },
+                                          onDismiss: () {
+                                            if (translationEnabled) {
+                                              final lang = store
+                                                      .currentLanguageId
+                                                      .isNotEmpty
+                                                  ? store.currentLanguageId
+                                                  : 'en';
+                                              store.translateChat(
+                                                store.activePeerId,
+                                                lang,
+                                                false,
+                                              );
+                                            }
+                                            setState(
+                                              () => _translationBarDismissedPeers
+                                                  .add(store.activePeerId),
+                                            );
+                                          },
+                                        )
+                                      : const SizedBox(
+                                          key: ValueKey<String>(
+                                            'chat_translation_bar_empty',
+                                          ),
+                                          width: double.infinity,
+                                          height: 0,
+                                        ),
+                                ),
+                              ),
+                              AnimatedSize(
+                                duration: ExteraMotion.duration(
+                                  context,
+                                  ExteraSprings.smoothDuration,
+                                ),
+                                curve: ExteraSprings.smooth,
+                                alignment: Alignment.topCenter,
+                                child: (showTranslationBar &&
+                                        store.audioPlayerState.active)
+                                    ? const SizedBox(height: 6)
+                                    : const SizedBox.shrink(),
+                              ),
+                              AnimatedSize(
+                                duration: ExteraMotion.duration(
+                                  context,
+                                  ExteraSprings.smoothDuration,
+                                ),
+                                curve: ExteraSprings.smooth,
+                                alignment: Alignment.topCenter,
+                                child: AnimatedSwitcher(
+                                  duration: ExteraMotion.duration(
+                                    context,
+                                    ExteraSprings.smoothDuration,
+                                  ),
+                                  reverseDuration: ExteraMotion.duration(
+                                    context,
+                                    ExteraSprings.dismissDuration,
+                                  ),
+                                  switchInCurve: ExteraSprings.smooth,
+                                  switchOutCurve: Curves.easeIn,
+                                  transitionBuilder: (child, animation) {
+                                    return FadeTransition(
+                                      opacity: animation,
+                                      child: SlideTransition(
+                                        position: Tween<Offset>(
+                                          begin: const Offset(0, -0.18),
+                                          end: Offset.zero,
+                                        ).animate(animation),
+                                        child: child,
+                                      ),
+                                    );
+                                  },
+                                  child: store.audioPlayerState.active
+                                      ? AudioPlayerBar(
+                                          key: const ValueKey<String>(
+                                            'chat_audio_player_bar',
+                                          ),
+                                          store: store,
+                                          palette: p,
+                                          config: config,
+                                        )
+                                      : const SizedBox(
+                                          key: ValueKey<String>(
+                                            'chat_audio_player_bar_empty',
+                                          ),
+                                          width: double.infinity,
+                                          height: 0,
+                                        ),
+                                ),
                               ),
                             ],
                           ),
                         ),
+                      ),
                       if (hasFilterPill)
                         _FilteredMessagesPillOverlay(
                           hiddenCount: hiddenCount,
@@ -2300,7 +2431,7 @@ class _ChatViewState extends State<ChatView> {
                         config: config,
                         topOffset: toastTopOffset,
                       ),
-                      if (fabOverlay != null) fabOverlay,
+                      fabOverlay,
                       if (_emojiPickerOpen && !_selectionMode)
                         Positioned(
                           right: 20,
@@ -2654,10 +2785,10 @@ class _ChatHeaderChrome extends StatelessWidget {
   final VoidCallback? onToggleSavedSublists;
   final VoidCallback? onToggleTranslateBar;
 
-  ({String text, bool isAccent}) _resolveSubtitle(PeerInfo info) {
+  ({String text, bool isAccent, bool isTyping}) _resolveSubtitle(PeerInfo info) {
     final typing = store.typingFor(info.peerId);
     if (typing.isNotEmpty) {
-      return (text: typing, isAccent: true);
+      return (text: typing, isAccent: true, isTyping: true);
     }
     final onlineText = store.onlineTextFor(info.peerId);
     final isOnline = store.isPeerOnline(
@@ -2677,7 +2808,7 @@ class _ChatHeaderChrome extends StatelessWidget {
         : resolved;
     final isAccent = displayText.toLowerCase() == 'online' ||
         (isOnline && info.peerKind == 'user');
-    return (text: displayText, isAccent: isAccent);
+    return (text: displayText, isAccent: isAccent, isTyping: false);
   }
 
   Widget _buildGhostBadge() {
@@ -3026,17 +3157,35 @@ class _ChatHeaderChrome extends StatelessWidget {
                       }
                       return Padding(
                         padding: const EdgeInsets.only(top: 1),
-                        child: Text(
-                          sub.text,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: sub.isAccent ? p.accent : p.textSecondary,
-                            fontSize: 12,
-                            height: 1.15,
-                            fontFamily: fontFamily,
-                            fontFamilyFallback: ExteraTypography.fallbackChain,
-                          ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            if (sub.isTyping) ...<Widget>[
+                              ExteraTypingDots(
+                                color: p.accent,
+                                size: 3.6,
+                                spacing: 2.2,
+                              ),
+                              const SizedBox(width: 5),
+                            ],
+                            Flexible(
+                              child: Text(
+                                sub.text,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: sub.isAccent
+                                      ? p.accent
+                                      : p.textSecondary,
+                                  fontSize: 12,
+                                  height: 1.15,
+                                  fontFamily: fontFamily,
+                                  fontFamilyFallback:
+                                      ExteraTypography.fallbackChain,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       );
                     },
@@ -3195,23 +3344,61 @@ class _ChatHeaderChrome extends StatelessWidget {
                 ],
               ),
             ),
-            if (pinnedMessage != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
-                child: _PinnedMessageBar(
-                  store: store,
-                  palette: p,
-                  config: config,
-                  message: pinnedMessage!,
-                  activeIndex: pinnedIndex,
-                  totalCount: pinnedTotal,
-                  thumbBytes: pinnedThumb,
-                  floating: true,
-                  borderless: false,
-                  onTap: onTapPinned,
-                  onUnpin: onUnpinPinned,
-                ),
+            AnimatedSize(
+              duration: ExteraMotion.duration(
+                context,
+                ExteraSprings.smoothDuration,
               ),
+              curve: ExteraSprings.smooth,
+              alignment: Alignment.topCenter,
+              child: AnimatedSwitcher(
+                duration: ExteraMotion.duration(
+                  context,
+                  ExteraSprings.smoothDuration,
+                ),
+                reverseDuration: ExteraMotion.duration(
+                  context,
+                  ExteraSprings.dismissDuration,
+                ),
+                switchInCurve: ExteraSprings.smooth,
+                switchOutCurve: Curves.easeIn,
+                transitionBuilder: (child, animation) {
+                  return FadeTransition(
+                    opacity: animation,
+                    child: SlideTransition(
+                      position: Tween<Offset>(
+                        begin: const Offset(0, -0.15),
+                        end: Offset.zero,
+                      ).animate(animation),
+                      child: child,
+                    ),
+                  );
+                },
+                child: pinnedMessage != null
+                    ? Padding(
+                        key: const ValueKey<String>('pinned_floating'),
+                        padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+                        child: _PinnedMessageBar(
+                          store: store,
+                          palette: p,
+                          config: config,
+                          message: pinnedMessage!,
+                          activeIndex: pinnedIndex,
+                          totalCount: pinnedTotal,
+                          thumbBytes: pinnedThumb,
+                          floating: true,
+                          borderless: false,
+                          onTap: onTapPinned,
+                          onUnpin: onUnpinPinned,
+                        ),
+                      )
+                    : const SizedBox(
+                        key: ValueKey<String>('pinned_floating_empty'),
+                        width: double.infinity,
+                        height: 0,
+                      ),
+              ),
+            ),
             if (store.inChatSearchOpen)
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
@@ -3330,23 +3517,61 @@ class _ChatHeaderChrome extends StatelessWidget {
                 ],
               ),
             ),
-            if (pinnedMessage != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
-                child: _PinnedMessageBar(
-                  store: store,
-                  palette: p,
-                  config: config,
-                  message: pinnedMessage!,
-                  activeIndex: pinnedIndex,
-                  totalCount: pinnedTotal,
-                  thumbBytes: pinnedThumb,
-                  floating: true,
-                  borderless: true,
-                  onTap: onTapPinned,
-                  onUnpin: onUnpinPinned,
-                ),
+            AnimatedSize(
+              duration: ExteraMotion.duration(
+                context,
+                ExteraSprings.smoothDuration,
               ),
+              curve: ExteraSprings.smooth,
+              alignment: Alignment.topCenter,
+              child: AnimatedSwitcher(
+                duration: ExteraMotion.duration(
+                  context,
+                  ExteraSprings.smoothDuration,
+                ),
+                reverseDuration: ExteraMotion.duration(
+                  context,
+                  ExteraSprings.dismissDuration,
+                ),
+                switchInCurve: ExteraSprings.smooth,
+                switchOutCurve: Curves.easeIn,
+                transitionBuilder: (child, animation) {
+                  return FadeTransition(
+                    opacity: animation,
+                    child: SlideTransition(
+                      position: Tween<Offset>(
+                        begin: const Offset(0, -0.15),
+                        end: Offset.zero,
+                      ).animate(animation),
+                      child: child,
+                    ),
+                  );
+                },
+                child: pinnedMessage != null
+                    ? Padding(
+                        key: const ValueKey<String>('pinned_m3'),
+                        padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+                        child: _PinnedMessageBar(
+                          store: store,
+                          palette: p,
+                          config: config,
+                          message: pinnedMessage!,
+                          activeIndex: pinnedIndex,
+                          totalCount: pinnedTotal,
+                          thumbBytes: pinnedThumb,
+                          floating: true,
+                          borderless: true,
+                          onTap: onTapPinned,
+                          onUnpin: onUnpinPinned,
+                        ),
+                      )
+                    : const SizedBox(
+                        key: ValueKey<String>('pinned_m3_empty'),
+                        width: double.infinity,
+                        height: 0,
+                      ),
+              ),
+            ),
             if (store.inChatSearchOpen)
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
@@ -3497,20 +3722,36 @@ class _ChatHeaderChrome extends StatelessWidget {
                                           return Padding(
                                             padding:
                                                 const EdgeInsets.only(top: 1),
-                                            child: Text(
-                                              sub.text,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                color: sub.isAccent
-                                                    ? p.accent
-                                                    : p.textSecondary,
-                                                fontSize: 12,
-                                                fontFamily: fontFamily,
-                                                fontFamilyFallback:
-                                                    ExteraTypography
-                                                        .fallbackChain,
-                                              ),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: <Widget>[
+                                                if (sub.isTyping) ...<Widget>[
+                                                  ExteraTypingDots(
+                                                    color: p.accent,
+                                                    size: 3.6,
+                                                    spacing: 2.2,
+                                                  ),
+                                                  const SizedBox(width: 5),
+                                                ],
+                                                Flexible(
+                                                  child: Text(
+                                                    sub.text,
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: TextStyle(
+                                                      color: sub.isAccent
+                                                          ? p.accent
+                                                          : p.textSecondary,
+                                                      fontSize: 12,
+                                                      fontFamily: fontFamily,
+                                                      fontFamilyFallback:
+                                                          ExteraTypography
+                                                              .fallbackChain,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
                                             ),
                                           );
                                         },
@@ -3558,20 +3799,58 @@ class _ChatHeaderChrome extends StatelessWidget {
                 dividerStyle: config.dividerStyle,
                 child: rowContent,
               ),
-        if (pinnedMessage != null)
-          _PinnedMessageBar(
-            store: store,
-            palette: p,
-            config: config,
-            message: pinnedMessage!,
-            activeIndex: pinnedIndex,
-            totalCount: pinnedTotal,
-            thumbBytes: pinnedThumb,
-            floating: false,
-            borderless: false,
-            onTap: onTapPinned,
-            onUnpin: onUnpinPinned,
+        AnimatedSize(
+          duration: ExteraMotion.duration(
+            context,
+            ExteraSprings.smoothDuration,
           ),
+          curve: ExteraSprings.smooth,
+          alignment: Alignment.topCenter,
+          child: AnimatedSwitcher(
+            duration: ExteraMotion.duration(
+              context,
+              ExteraSprings.smoothDuration,
+            ),
+            reverseDuration: ExteraMotion.duration(
+              context,
+              ExteraSprings.dismissDuration,
+            ),
+            switchInCurve: ExteraSprings.smooth,
+            switchOutCurve: Curves.easeIn,
+            transitionBuilder: (child, animation) {
+              return FadeTransition(
+                opacity: animation,
+                child: SlideTransition(
+                  position: Tween<Offset>(
+                    begin: const Offset(0, -0.15),
+                    end: Offset.zero,
+                  ).animate(animation),
+                  child: child,
+                ),
+              );
+            },
+            child: pinnedMessage != null
+                ? _PinnedMessageBar(
+                    key: const ValueKey<String>('pinned_classic'),
+                    store: store,
+                    palette: p,
+                    config: config,
+                    message: pinnedMessage!,
+                    activeIndex: pinnedIndex,
+                    totalCount: pinnedTotal,
+                    thumbBytes: pinnedThumb,
+                    floating: false,
+                    borderless: false,
+                    onTap: onTapPinned,
+                    onUnpin: onUnpinPinned,
+                  )
+                : const SizedBox(
+                    key: ValueKey<String>('pinned_classic_empty'),
+                    width: double.infinity,
+                    height: 0,
+                  ),
+          ),
+        ),
         if (store.inChatSearchOpen)
           _InChatSearchBar(
             palette: p,
@@ -3683,6 +3962,7 @@ class _ReactivePinnedThumb extends StatelessWidget {
 
 class _PinnedMessageBar extends StatefulWidget {
   const _PinnedMessageBar({
+    super.key,
     required this.store,
     required this.palette,
     required this.config,
@@ -4332,42 +4612,44 @@ class _ScrollToBottomButtonState extends State<_ScrollToBottomButton> {
         ? (p.isDark ? const Color(0xFF4F5A66) : const Color(0xFF9EA7B3))
         : p.accent;
 
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: Tooltip(
-        message: 'Scroll to bottom',
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: widget.onTap,
-          child: AnimatedScale(
-            scale: _hovered ? 1.06 : 1.0,
-            duration: const Duration(milliseconds: 140),
-            curve: Curves.easeOutCubic,
-            child: Stack(
-              clipBehavior: Clip.none,
-              alignment: Alignment.topCenter,
-              children: <Widget>[
-                GlassSurface(
-                  palette: p,
-                  baseColor: baseColor,
-                  surfaceStyle: widget.config.glassSurfaceStyle,
-                  outlineStyle: widget.config.glassOutlineStyle,
-                  borderRadius: BorderRadius.circular(radius),
-                  width: 44,
-                  height: 44,
-                  child: Center(
-                    child: SolarIcon(
-                      'arrow_down',
-                      size: 20,
-                      color: p.textPrimary,
-                    ),
+    return Tooltip(
+      message: 'Scroll to bottom',
+      child: ExteraSpringTap(
+        pressScale: 0.93,
+        onTap: widget.onTap,
+        onHoverChanged: (hovered) => setState(() => _hovered = hovered),
+        child: AnimatedScale(
+          scale: _hovered ? 1.06 : 1.0,
+          duration: ExteraMotion.duration(
+            context,
+            const Duration(milliseconds: 140),
+          ),
+          curve: ExteraSprings.snappy,
+          child: Stack(
+            clipBehavior: Clip.none,
+            alignment: Alignment.topCenter,
+            children: <Widget>[
+              GlassSurface(
+                palette: p,
+                baseColor: baseColor,
+                surfaceStyle: widget.config.glassSurfaceStyle,
+                outlineStyle: widget.config.glassOutlineStyle,
+                borderRadius: BorderRadius.circular(radius),
+                width: 44,
+                height: 44,
+                child: Center(
+                  child: SolarIcon(
+                    'arrow_down',
+                    size: 20,
+                    color: p.textPrimary,
                   ),
                 ),
-                if (widget.unreadCount > 0)
-                  Positioned(
-                    top: -11,
+              ),
+              if (widget.unreadCount > 0)
+                Positioned(
+                  top: -11,
+                  child: ExteraBouncePop(
+                    triggerKey: widget.unreadCount,
                     child: Container(
                       height: 21,
                       constraints: const BoxConstraints(minWidth: 22),
@@ -4400,8 +4682,8 @@ class _ScrollToBottomButtonState extends State<_ScrollToBottomButton> {
                       ),
                     ),
                   ),
-              ],
-            ),
+                ),
+            ],
           ),
         ),
       ),
@@ -5922,6 +6204,7 @@ class _UnreadMessagesDivider extends StatelessWidget {
 
 class _ChatTranslationBar extends StatelessWidget {
   const _ChatTranslationBar({
+    super.key,
     required this.palette,
     required this.config,
     required this.enabled,
@@ -6137,7 +6420,7 @@ Future<({int id, String name})?> _showSearchSenderPickerDialog(
   final p = store.palette;
   final config = store.config;
   final fontFamily = ExteraTypography.fontFamily(config.fontMode);
-  return showDialog<({int id, String name})>(
+  return showExteraDialog<({int id, String name})>(
     context: context,
     barrierColor: Colors.black54,
     builder: (dialogCtx) {
@@ -6271,7 +6554,7 @@ Future<({int minDate, int maxDate, String label})?> _showSearchDatePickerDialog(
     );
   }
 
-  return showDialog<({int minDate, int maxDate, String label})>(
+  return showExteraDialog<({int minDate, int maxDate, String label})>(
     context: context,
     barrierColor: Colors.black54,
     builder: (dialogCtx) {
@@ -6504,7 +6787,7 @@ Future<void> _showPerChatWallpaperDialog(
   int peerId,
   String peerTitle,
 ) {
-  return showDialog<void>(
+  return showExteraDialog<void>(
     context: context,
     barrierColor: Colors.black54,
     builder: (dialogCtx) => _PerChatWallpaperDialog(

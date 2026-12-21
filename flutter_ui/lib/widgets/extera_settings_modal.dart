@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../state/chat_store.dart';
+import '../theme/extera_motion.dart';
 import 'settings/settings_routes.dart';
 import 'settings/settings_shell.dart';
 
@@ -10,7 +11,7 @@ Future<void> showExteraSettingsModal(
   String? initialPage,
   String? initialPrivacyRuleKey,
 }) {
-  return showDialog<void>(
+  return showExteraDialog<void>(
     context: context,
     barrierColor: Colors.black54,
     builder: (_) => ExteraSettingsShell(

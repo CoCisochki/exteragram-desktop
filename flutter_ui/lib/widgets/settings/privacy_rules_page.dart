@@ -4,6 +4,7 @@ import '../../kit/extera_kit.dart';
 import '../../models/chat_models.dart';
 import '../../state/chat_store.dart';
 import '../../state/extera_config.dart';
+import '../../theme/extera_motion.dart';
 import '../../theme/extera_theme.dart';
 import '../peer_avatar.dart';
 import '../solar_icon.dart';
@@ -252,7 +253,7 @@ class _PrivacyRuleEditorPageState extends State<PrivacyRuleEditorPage> {
           i < initialNames.length ? initialNames[i] : '';
     }
 
-    final result = await showDialog<List<({int peerId, String name})>>(
+    final result = await showExteraDialog<List<({int peerId, String name})>>(
       context: context,
       barrierColor: Colors.black54,
       builder: (_) => _PrivacyPeerPickerDialog(

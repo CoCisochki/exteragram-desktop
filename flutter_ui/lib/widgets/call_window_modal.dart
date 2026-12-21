@@ -7,6 +7,7 @@ import '../kit/extera_kit.dart';
 import '../models/chat_models.dart';
 import '../state/chat_store.dart';
 import '../state/extera_config.dart';
+import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import 'apple_emoji_atlas.dart';
 import 'extera_m3_controls.dart';
@@ -18,7 +19,7 @@ Future<void> showCallWindowModal(BuildContext context, ChatStore store) {
   if (!store.callState.active) {
     return Future<void>.value();
   }
-  return showDialog<void>(
+  return showExteraDialog<void>(
     context: context,
     barrierColor: Colors.black54,
     builder: (ctx) => _CallWindowModal(store: store),
@@ -30,7 +31,7 @@ Future<ScreenSourceItem?> showScreenSourcePickerModal(
   ChatStore store,
 ) {
   store.loadScreenSources();
-  return showDialog<ScreenSourceItem>(
+  return showExteraDialog<ScreenSourceItem>(
     context: context,
     barrierColor: Colors.black54,
     builder: (ctx) => _ScreenSourcePickerModal(store: store),
@@ -396,7 +397,10 @@ class _CallWindowModalState extends State<_CallWindowModal>
   }
 
   void _syncCallState(CallStateInfo call) {
-    final shouldPulse = call.active &&
+    final animationsEnabled =
+        mounted ? ExteraMotion.animationsEnabled(context) : true;
+    final shouldPulse = animationsEnabled &&
+        call.active &&
         (call.state == 'calling' ||
             call.state == 'ringing' ||
             call.state == 'incoming' ||
@@ -1111,8 +1115,8 @@ class _CallPulsePainter extends CustomPainter {
     final baseR = size.width * 0.33;
     final maxR = math.min(size.width, size.height) * 0.5;
 
-    for (var i = 0; i < 2; i++) {
-      final t = (progress + i * 0.5) % 1.0;
+    for (var i = 0; i < 3; i++) {
+      final t = (progress + i / 3.0) % 1.0;
       final eased = Curves.easeOut.transform(t);
       final r = baseR + (maxR - baseR) * eased;
       final alpha = (1.0 - eased) * 0.34;
@@ -1167,28 +1171,27 @@ class _HeaderIconButtonState extends State<_HeaderIconButton> {
     final p = widget.palette;
     return Tooltip(
       message: widget.tooltip,
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() => _hovered = false),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: widget.onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 110),
-            width: 34,
-            height: 34,
-            decoration: BoxDecoration(
-              color: _hovered
-                  ? p.hoverRow
-                  : (p.isDark
-                      ? Colors.white.withValues(alpha: 0.06)
-                      : Colors.black.withValues(alpha: 0.05)),
-              shape: BoxShape.circle,
-            ),
-            alignment: Alignment.center,
-            child: SolarIcon(widget.icon, size: 17, color: p.textPrimary),
+      child: ExteraSpringTap(
+        pressScale: 0.93,
+        onTap: widget.onTap,
+        onHoverChanged: (hovered) => setState(() => _hovered = hovered),
+        child: AnimatedContainer(
+          duration: ExteraMotion.duration(
+            context,
+            const Duration(milliseconds: 110),
           ),
+          width: 34,
+          height: 34,
+          decoration: BoxDecoration(
+            color: _hovered
+                ? p.hoverRow
+                : (p.isDark
+                    ? Colors.white.withValues(alpha: 0.06)
+                    : Colors.black.withValues(alpha: 0.05)),
+            shape: BoxShape.circle,
+          ),
+          alignment: Alignment.center,
+          child: SolarIcon(widget.icon, size: 17, color: p.textPrimary),
         ),
       ),
     );
@@ -1220,63 +1223,54 @@ class _CallActionCircle extends StatefulWidget {
 
 class _CallActionCircleState extends State<_CallActionCircle> {
   bool _hovered = false;
-  bool _pressed = false;
 
   @override
   Widget build(BuildContext context) {
     final bg = _hovered
         ? (Color.lerp(widget.color, Colors.white, 0.10) ?? widget.color)
         : widget.color;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTapDown: (_) => setState(() => _pressed = true),
-        onTapUp: (_) => setState(() => _pressed = false),
-        onTapCancel: () => setState(() => _pressed = false),
-        onTap: widget.onTap,
-        child: SizedBox(
-          width: 68,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              AnimatedScale(
-                scale: _pressed ? 0.93 : 1.0,
-                duration: const Duration(milliseconds: 90),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 110),
-                  width: 48,
-                  height: 48,
-                  decoration: BoxDecoration(
-                    color: bg,
-                    shape: BoxShape.circle,
-                  ),
-                  alignment: Alignment.center,
-                  child: SolarIcon(
-                    widget.icon,
-                    size: 20,
-                    color: widget.iconColor,
-                  ),
-                ),
+    return ExteraSpringTap(
+      pressScale: 0.93,
+      onTap: widget.onTap,
+      onHoverChanged: (hovered) => setState(() => _hovered = hovered),
+      child: SizedBox(
+        width: 68,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            AnimatedContainer(
+              duration: ExteraMotion.duration(
+                context,
+                const Duration(milliseconds: 110),
               ),
-              const SizedBox(height: 6),
-              Text(
-                widget.label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: widget.palette.textSecondary,
-                  fontSize: 11.4,
-                  fontWeight: FontWeight.w500,
-                  fontFamily: widget.fontFamily,
-                  fontFamilyFallback: ExteraTypography.fallbackChain,
-                ),
+              width: 48,
+              height: 48,
+              decoration: BoxDecoration(
+                color: bg,
+                shape: BoxShape.circle,
               ),
-            ],
-          ),
+              alignment: Alignment.center,
+              child: SolarIcon(
+                widget.icon,
+                size: 20,
+                color: widget.iconColor,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              widget.label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: widget.palette.textSecondary,
+                fontSize: 11.4,
+                fontWeight: FontWeight.w500,
+                fontFamily: widget.fontFamily,
+                fontFamilyFallback: ExteraTypography.fallbackChain,
+              ),
+            ),
+          ],
         ),
       ),
     );

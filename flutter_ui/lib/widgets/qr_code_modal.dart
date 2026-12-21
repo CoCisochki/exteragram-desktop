@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../kit/extera_kit.dart';
 import '../state/chat_store.dart';
+import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import '../utils/url_launcher.dart';
 import 'extera_m3_controls.dart';
@@ -20,40 +21,19 @@ Future<void> showProfileQrModal(
   int? peerId,
   int colorIndex = 0,
 }) {
-  final config = store.config;
-  final duration = Material3Tokens.durationFor(
-    config.transitionMode,
-    springMs: 220,
-    standardMs: 150,
-  );
-  final curve = Material3Tokens.curveFor(config.transitionMode);
-
-  return showGeneralDialog<void>(
+  return showExteraDialog<void>(
     context: context,
     barrierDismissible: true,
     barrierLabel: 'Close QR modal',
     barrierColor: Colors.black.withValues(alpha: 0.54),
-    transitionDuration: duration,
-    pageBuilder: (dialogCtx, _, __) {
-      return _ProfileQrDialog(
-        store: store,
-        title: title,
-        url: url,
-        subtitle: subtitle,
-        peerId: peerId,
-        colorIndex: colorIndex,
-      );
-    },
-    transitionBuilder: (_, animation, __, child) {
-      final curved = CurvedAnimation(parent: animation, curve: curve);
-      return FadeTransition(
-        opacity: curved,
-        child: ScaleTransition(
-          scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
-          child: child,
-        ),
-      );
-    },
+    builder: (dialogCtx) => _ProfileQrDialog(
+      store: store,
+      title: title,
+      url: url,
+      subtitle: subtitle,
+      peerId: peerId,
+      colorIndex: colorIndex,
+    ),
   );
 }
 

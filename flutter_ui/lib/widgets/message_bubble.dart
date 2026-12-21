@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 
 import '../data/apple_emoji_catalog.dart';
@@ -11,6 +12,7 @@ import '../kit/extera_kit.dart';
 import '../models/chat_models.dart';
 import '../state/chat_store.dart';
 import '../state/extera_config.dart';
+import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import '../utils/url_launcher.dart';
 import 'addlist_dialog.dart';
@@ -187,8 +189,15 @@ class _CodeBlockSegment extends _MessageSegment {
   final String language;
 }
 
-class _MessageBubbleState extends State<MessageBubble> {
+class _MessageBubbleState extends State<MessageBubble>
+    with TickerProviderStateMixin {
   static const double _kInnerGroupedRadius = 5.0;
+  static const int _kMaxSeenMessageKeys = 2400;
+  static const int _kMaxTrackedPeers = 64;
+  static final LinkedHashSet<String> _seenMessageKeys =
+      LinkedHashSet<String>();
+  static final LinkedHashMap<int, int> _peerNewestMsgId =
+      LinkedHashMap<int, int>();
 
   final GlobalKey _bubbleKey = GlobalKey();
   final Set<int> _revealedSpoilers = <int>{};
@@ -200,9 +209,11 @@ class _MessageBubbleState extends State<MessageBubble> {
   int? _hoveredLinkEntityIndex;
   int _spoilerGeneration = 0;
   String _selectedText = '';
+  double _swipeRawDx = 0.0;
   double _swipeOffset = 0.0;
-  bool _swipeDragging = false;
   bool _swipeThresholdHit = false;
+  late final AnimationController _enterCtrl;
+  late final AnimationController _swipeCtrl;
 
   static final LinkedHashMap<Object, double> _metaReserveCache =
       LinkedHashMap<Object, double>();
@@ -217,6 +228,87 @@ class _MessageBubbleState extends State<MessageBubble> {
   Object? _spanCacheKey;
   final Map<String, TextSpan> _cachedSliceSpans = <String, TextSpan>{};
 
+  static void _recordSeenKey(String key) {
+    if (_seenMessageKeys.contains(key)) {
+      return;
+    }
+    while (_seenMessageKeys.length >= _kMaxSeenMessageKeys) {
+      _seenMessageKeys.remove(_seenMessageKeys.first);
+    }
+    _seenMessageKeys.add(key);
+  }
+
+  static void _recordPeerNewest(int peerId, int msgId) {
+    if (msgId <= 0) {
+      return;
+    }
+    final prev = _peerNewestMsgId[peerId];
+    if (prev == null || msgId > prev) {
+      _peerNewestMsgId.remove(peerId);
+      while (_peerNewestMsgId.length >= _kMaxTrackedPeers) {
+        _peerNewestMsgId.remove(_peerNewestMsgId.keys.first);
+      }
+      _peerNewestMsgId[peerId] = msgId;
+    }
+  }
+
+  void _evaluateEntranceAnimation({required bool initial}) {
+    final msg = widget.message;
+    final key = '${msg.peerId}:${msg.msgId}';
+    if (!_peerNewestMsgId.containsKey(msg.peerId)) {
+      final loaded = widget.store.messages;
+      final isInitialBatch = loaded.length > 1 ||
+          (loaded.length == 1 && msg.msgId > 0 && !msg.isOut);
+      if (isInitialBatch) {
+        for (final m in loaded) {
+          _recordSeenKey('${m.peerId}:${m.msgId}');
+          _recordPeerNewest(m.peerId, m.msgId);
+        }
+      }
+    }
+
+    final alreadySeen = _seenMessageKeys.contains(key);
+    final newest = _peerNewestMsgId[msg.peerId];
+    final shouldAnimate = !alreadySeen &&
+        (msg.msgId < 0 || newest == null || msg.msgId > newest);
+
+    _recordSeenKey(key);
+    _recordPeerNewest(msg.peerId, msg.msgId);
+
+    if (shouldAnimate) {
+      _enterCtrl.value = 0.0;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) {
+          return;
+        }
+        if (ExteraMotion.animationsEnabled(context)) {
+          _enterCtrl.forward(from: 0.0);
+        } else {
+          _enterCtrl.value = 1.0;
+        }
+      });
+    } else if (initial || _enterCtrl.value < 1.0) {
+      _enterCtrl.value = 1.0;
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _enterCtrl = AnimationController(
+      vsync: this,
+      duration: ExteraSprings.snappyDuration,
+      value: 1.0,
+    );
+    _swipeCtrl = AnimationController.unbounded(vsync: this)
+      ..addListener(() {
+        if (mounted) {
+          setState(() => _swipeOffset = _swipeCtrl.value);
+        }
+      });
+    _evaluateEntranceAnimation(initial: true);
+  }
+
   @override
   void didUpdateWidget(covariant MessageBubble oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -229,6 +321,11 @@ class _MessageBubbleState extends State<MessageBubble> {
       _copiedCodeBlocks.clear();
       _cancelCopyTimers();
       _invalidateSpanCache();
+      _swipeCtrl.stop();
+      _swipeRawDx = 0.0;
+      _swipeOffset = 0.0;
+      _swipeThresholdHit = false;
+      _evaluateEntranceAnimation(initial: false);
     }
   }
 
@@ -240,6 +337,8 @@ class _MessageBubbleState extends State<MessageBubble> {
 
   @override
   void dispose() {
+    _enterCtrl.dispose();
+    _swipeCtrl.dispose();
     _cachedSliceSpans.clear();
     _disposeRecognizers();
     _cancelCopyTimers();
@@ -722,6 +821,37 @@ class _MessageBubbleState extends State<MessageBubble> {
     );
   }
 
+  Widget _wrapEntranceAnimation(Widget child, {required bool isOut}) {
+    if (_enterCtrl.value >= 1.0 || !ExteraMotion.animationsEnabled(context)) {
+      return child;
+    }
+    final curved = CurvedAnimation(
+      parent: _enterCtrl,
+      curve: ExteraSprings.snappy,
+    );
+    return AnimatedBuilder(
+      animation: _enterCtrl,
+      builder: (context, animChild) {
+        final t = curved.value;
+        final opacity = (_enterCtrl.value * 1.35).clamp(0.0, 1.0);
+        final dy = (1.0 - t) * 14.0;
+        final scale = 0.96 + 0.04 * t;
+        return Opacity(
+          opacity: opacity,
+          child: Transform.translate(
+            offset: Offset(0, dy),
+            child: Transform.scale(
+              scale: scale,
+              alignment: isOut ? Alignment.bottomRight : Alignment.bottomLeft,
+              child: animChild,
+            ),
+          ),
+        );
+      },
+      child: child,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final msg = widget.message;
@@ -729,41 +859,47 @@ class _MessageBubbleState extends State<MessageBubble> {
     final config = widget.store.config;
 
     if (msg.mediaType == 'gift' && msg.gift != null) {
-      return _wrapDeletedOpacity(
-        msg,
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          child: Center(
-            child: KeyedSubtree(
-              key: _bubbleKey,
-              child: Listener(
-                behavior: HitTestBehavior.translucent,
-                onPointerDown: (event) {
-                  if (event.kind == PointerDeviceKind.mouse &&
-                      (event.buttons & kSecondaryMouseButton) != 0) {
-                    _openContextMenuAt(event.position, config);
-                  }
-                },
-                child: GestureDetector(
-                  onTap: widget.selectionMode ? widget.onToggleSelect : null,
-                  child: BubbleGiftCard(
-                    message: msg,
-                    gift: msg.gift!,
-                    palette: p,
-                    config: config,
-                    store: widget.store,
-                    forPreview: false,
+      return _wrapEntranceAnimation(
+        _wrapDeletedOpacity(
+          msg,
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Center(
+              child: KeyedSubtree(
+                key: _bubbleKey,
+                child: Listener(
+                  behavior: HitTestBehavior.translucent,
+                  onPointerDown: (event) {
+                    if (event.kind == PointerDeviceKind.mouse &&
+                        (event.buttons & kSecondaryMouseButton) != 0) {
+                      _openContextMenuAt(event.position, config);
+                    }
+                  },
+                  child: GestureDetector(
+                    onTap: widget.selectionMode ? widget.onToggleSelect : null,
+                    child: BubbleGiftCard(
+                      message: msg,
+                      gift: msg.gift!,
+                      palette: p,
+                      config: config,
+                      store: widget.store,
+                      forPreview: false,
+                    ),
                   ),
                 ),
               ),
             ),
           ),
         ),
+        isOut: msg.isOut,
       );
     }
 
     if (msg.isService && msg.giftOfferSlug.isEmpty) {
-      return _buildServicePill(msg, p, config);
+      return _wrapEntranceAnimation(
+        _buildServicePill(msg, p, config),
+        isOut: msg.isOut,
+      );
     }
 
     final isOut = msg.isOut;
@@ -902,9 +1038,12 @@ class _MessageBubbleState extends State<MessageBubble> {
     );
 
     if (!widget.selected && !widget.selectionMode) {
-      return Padding(
-        padding: EdgeInsets.only(top: topPadding, bottom: bottomPadding),
-        child: contentWithSwipe,
+      return _wrapEntranceAnimation(
+        Padding(
+          padding: EdgeInsets.only(top: topPadding, bottom: bottomPadding),
+          child: contentWithSwipe,
+        ),
+        isOut: isOut,
       );
     }
 
@@ -914,32 +1053,52 @@ class _MessageBubbleState extends State<MessageBubble> {
       standardMs: 120,
     );
 
-    return GestureDetector(
-      behavior: HitTestBehavior.translucent,
-      onTap: widget.selectionMode ? widget.onToggleSelect : null,
-      child: AnimatedContainer(
-        duration: animDuration,
-        curve: Material3Tokens.curveFor(config.transitionMode),
-        padding: EdgeInsets.fromLTRB(6, topPadding, 6, bottomPadding),
-        decoration: BoxDecoration(
-          color: widget.selected
-              ? p.accent.withValues(alpha: p.isDark ? 0.16 : 0.12)
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: <Widget>[
-            _buildSelectionIndicator(p, config),
-            Expanded(child: alignedContent),
-          ],
+    return _wrapEntranceAnimation(
+      GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onTap: widget.selectionMode ? widget.onToggleSelect : null,
+        child: AnimatedContainer(
+          duration: animDuration,
+          curve: Material3Tokens.curveFor(config.transitionMode),
+          padding: EdgeInsets.fromLTRB(6, topPadding, 6, bottomPadding),
+          decoration: BoxDecoration(
+            color: widget.selected
+                ? p.accent.withValues(alpha: p.isDark ? 0.16 : 0.12)
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: <Widget>[
+              _buildSelectionIndicator(p, config),
+              Expanded(child: alignedContent),
+            ],
+          ),
         ),
       ),
+      isOut: isOut,
     );
   }
 
   static const double _kSwipeTriggerThreshold = 46.0;
   static const double _kSwipeMaxOffset = 72.0;
+
+  void _snapBackSwipe([double velocityX = 0.0]) {
+    _swipeRawDx = 0.0;
+    _swipeThresholdHit = false;
+    if (!ExteraMotion.animationsEnabled(context)) {
+      _swipeCtrl.stop();
+      setState(() => _swipeOffset = 0.0);
+      return;
+    }
+    final sim = SpringSimulation(
+      const SpringDescription(mass: 1.0, stiffness: 420.0, damping: 28.0),
+      _swipeOffset,
+      0.0,
+      velocityX,
+    );
+    _swipeCtrl.animateWith(sim);
+  }
 
   Widget _wrapSwipeAction({
     required ExteraConfig config,
@@ -958,11 +1117,13 @@ class _MessageBubbleState extends State<MessageBubble> {
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
       onHorizontalDragStart: (_) {
-        setState(() => _swipeDragging = true);
+        _swipeCtrl.stop();
+        _swipeRawDx = _swipeOffset;
       },
       onHorizontalDragUpdate: (details) {
-        final next = (_swipeOffset + details.delta.dx * 0.85)
-            .clamp(-_kSwipeMaxOffset, 0.0);
+        _swipeRawDx = math.min(0.0, _swipeRawDx + details.delta.dx);
+        final absDx = _swipeRawDx.abs();
+        final next = -_kSwipeMaxOffset * (1.0 - math.exp(-absDx / _kSwipeMaxOffset));
         if (next != _swipeOffset) {
           final hit = next.abs() >= _kSwipeTriggerThreshold;
           setState(() {
@@ -971,14 +1132,10 @@ class _MessageBubbleState extends State<MessageBubble> {
           });
         }
       },
-      onHorizontalDragEnd: (_) {
+      onHorizontalDragEnd: (details) {
         final shouldFire =
             _swipeThresholdHit || _swipeOffset.abs() >= _kSwipeTriggerThreshold;
-        setState(() {
-          _swipeDragging = false;
-          _swipeOffset = 0.0;
-          _swipeThresholdHit = false;
-        });
+        _snapBackSwipe(details.velocity.pixelsPerSecond.dx);
         if (shouldFire) {
           if (isForward) {
             showForwardPickerDialog(context, widget.store, msg);
@@ -987,13 +1144,7 @@ class _MessageBubbleState extends State<MessageBubble> {
           }
         }
       },
-      onHorizontalDragCancel: () {
-        setState(() {
-          _swipeDragging = false;
-          _swipeOffset = 0.0;
-          _swipeThresholdHit = false;
-        });
-      },
+      onHorizontalDragCancel: () => _snapBackSwipe(),
       child: Stack(
         alignment: Alignment.centerRight,
         children: <Widget>[
@@ -1002,31 +1153,31 @@ class _MessageBubbleState extends State<MessageBubble> {
               right: 8,
               child: Opacity(
                 opacity: progress,
-                child: Transform.scale(
-                  scale: 0.65 + 0.35 * progress,
-                  child: Container(
-                    width: 32,
-                    height: 32,
-                    decoration: BoxDecoration(
-                      color: triggered ? p.accent : p.serviceBg,
-                      shape: BoxShape.circle,
-                    ),
-                    alignment: Alignment.center,
-                    child: SolarIcon(
-                      isForward ? 'forward' : 'reply',
-                      size: 16,
-                      color: triggered ? p.onAccent : p.serviceText,
+                child: ExteraBouncePop(
+                  triggerKey: triggered,
+                  peakScale: 1.24,
+                  child: Transform.scale(
+                    scale: 0.65 + 0.35 * progress,
+                    child: Container(
+                      width: 32,
+                      height: 32,
+                      decoration: BoxDecoration(
+                        color: triggered ? p.accent : p.serviceBg,
+                        shape: BoxShape.circle,
+                      ),
+                      alignment: Alignment.center,
+                      child: SolarIcon(
+                        isForward ? 'forward' : 'reply',
+                        size: 16,
+                        color: triggered ? p.onAccent : p.serviceText,
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
-          AnimatedContainer(
-            duration: _swipeDragging
-                ? Duration.zero
-                : const Duration(milliseconds: 180),
-            curve: Curves.easeOutCubic,
-            transform: Matrix4.translationValues(_swipeOffset, 0, 0),
+          Transform.translate(
+            offset: Offset(_swipeOffset, 0),
             child: child,
           ),
         ],
@@ -1535,53 +1686,64 @@ class _MessageBubbleState extends State<MessageBubble> {
                   ),
                 ),
               if (hasText)
-                Padding(
-                  padding: isVisualMedia
-                      ? EdgeInsets.fromLTRB(
-                          10,
-                          6,
-                          10,
-                          (hasTranslation || hasWebpage || hasAnyReactions)
-                              ? 5
-                              : 6,
-                        )
-                      : EdgeInsets.fromLTRB(
-                          10,
-                          (hasHeaderAbove || hasOtherMedia || hasPaidMedia || hasInvoice || hasGiveaway || hasGiftOffer || hasTodo) ? 0 : 7,
-                          10,
-                          (hasTranslation || hasWebpage || hasAnyReactions)
-                              ? 5
-                              : 6,
-                        ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      for (var i = 0; i < segments.length; i++) ...<Widget>[
-                        if (i > 0) const SizedBox(height: 5),
-                        _buildSegmentWidget(
-                          msg: msg,
-                          segment: segments[i],
-                          p: p,
-                          config: config,
-                          textColor: textColor,
-                          isOut: isOut,
-                          maxInnerWidth: maxInnerWidth,
-                          inlineMeta: (embedMetaInLastText &&
-                                  i == segments.length - 1 &&
-                                  segments[i] is _TextSegment)
-                              ? inlineMetaWidget
-                              : null,
-                          forPreview: forPreview,
-                        ),
+                AnimatedSize(
+                  duration: ExteraMotion.duration(
+                    context,
+                    const Duration(milliseconds: 180),
+                  ),
+                  curve: ExteraSprings.smooth,
+                  alignment: Alignment.topLeft,
+                  child: Padding(
+                    padding: isVisualMedia
+                        ? EdgeInsets.fromLTRB(
+                            10,
+                            6,
+                            10,
+                            (hasTranslation || hasWebpage || hasAnyReactions)
+                                ? 5
+                                : 6,
+                          )
+                        : EdgeInsets.fromLTRB(
+                            10,
+                            (hasHeaderAbove || hasOtherMedia || hasPaidMedia || hasInvoice || hasGiveaway || hasGiftOffer || hasTodo) ? 0 : 7,
+                            10,
+                            (hasTranslation || hasWebpage || hasAnyReactions)
+                                ? 5
+                                : 6,
+                          ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        for (var i = 0; i < segments.length; i++) ...<Widget>[
+                          if (i > 0) const SizedBox(height: 5),
+                          _buildSegmentWidget(
+                            msg: msg,
+                            segment: segments[i],
+                            p: p,
+                            config: config,
+                            textColor: textColor,
+                            isOut: isOut,
+                            maxInnerWidth: maxInnerWidth,
+                            inlineMeta: (embedMetaInLastText &&
+                                    i == segments.length - 1 &&
+                                    segments[i] is _TextSegment)
+                                ? inlineMetaWidget
+                                : null,
+                            forPreview: forPreview,
+                          ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
                 ),
               if (hasTranslation)
                 AnimatedSize(
-                  duration: const Duration(milliseconds: 180),
-                  curve: Curves.easeOutCubic,
+                  duration: ExteraMotion.duration(
+                    context,
+                    const Duration(milliseconds: 180),
+                  ),
+                  curve: ExteraSprings.smooth,
                   alignment: Alignment.topCenter,
                   child: Padding(
                     padding: EdgeInsets.fromLTRB(
@@ -1745,7 +1907,7 @@ class _MessageBubbleState extends State<MessageBubble> {
                 TickerMode(
                   enabled: widget.store.coreSettings
                       .isAnimationEnabled(PowerSavingBits.emojiReactions),
-                  child: BubbleReactionsRow(
+                  child: _AnimatedBubbleReactionsRow(
                     message: msg,
                     palette: p,
                     config: config,
@@ -2558,7 +2720,7 @@ class _MessageBubbleState extends State<MessageBubble> {
                   color: isOut ? p.outBubble : p.inBubble,
                   borderRadius: BorderRadius.circular(14),
                 ),
-                child: BubbleReactionsRow(
+                child: _AnimatedBubbleReactionsRow(
                   message: msg,
                   palette: p,
                   config: config,
@@ -2646,7 +2808,7 @@ class _MessageBubbleState extends State<MessageBubble> {
                   color: isOut ? p.outBubble : p.inBubble,
                   borderRadius: BorderRadius.circular(14),
                 ),
-                child: BubbleReactionsRow(
+                child: _AnimatedBubbleReactionsRow(
                   message: msg,
                   palette: p,
                   config: config,
@@ -2716,7 +2878,7 @@ class _MessageBubbleState extends State<MessageBubble> {
                   color: isOut ? p.outBubble : p.inBubble,
                   borderRadius: BorderRadius.circular(14),
                 ),
-                child: BubbleReactionsRow(
+                child: _AnimatedBubbleReactionsRow(
                   message: msg,
                   palette: p,
                   config: config,
@@ -3567,7 +3729,7 @@ Future<void> _showStickerInfoDialog(
   final isAnimated =
       msg.mediaType == 'sticker_tgs' || msg.mediaType == 'sticker_webm';
 
-  return showDialog<void>(
+  return showExteraDialog<void>(
     context: context,
     barrierColor: Colors.black54,
     builder: (dialogCtx) {
@@ -3698,4 +3860,143 @@ Future<void> _showStickerInfoDialog(
       );
     },
   );
+}
+
+class _AnimatedBubbleReactionsRow extends StatelessWidget {
+  const _AnimatedBubbleReactionsRow({
+    required this.message,
+    required this.palette,
+    required this.config,
+    required this.store,
+    required this.textColor,
+    required this.isOut,
+    required this.isVisualOnly,
+    required this.metaReserveWidth,
+    required this.forPreview,
+    this.padding,
+  });
+
+  final ChatMessage message;
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final ChatStore store;
+  final Color textColor;
+  final bool isOut;
+  final bool isVisualOnly;
+  final double metaReserveWidth;
+  final bool forPreview;
+  final EdgeInsetsGeometry? padding;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final animateCe = !forPreview &&
+        store.coreSettings.isAnimationEnabled(PowerSavingBits.emojiChat);
+
+    return SelectionContainer.disabled(
+      child: Padding(
+        padding: padding ??
+            EdgeInsets.fromLTRB(
+              10,
+              isVisualOnly ? 6 : 4,
+              isVisualOnly ? 10 : metaReserveWidth + 10,
+              6,
+            ),
+        child: Wrap(
+          spacing: 5,
+          runSpacing: 4,
+          children: <Widget>[
+            for (final r in message.reactions)
+              ExteraBouncePop(
+                key: ValueKey<String>(
+                  'rxn:${r.customId != 0 ? r.customId : r.emoji}',
+                ),
+                triggerKey: '${r.chosen}:${r.count}',
+                child: ExteraSpringTap(
+                  enabled: !forPreview,
+                  pressScale: 0.93,
+                  onTap: forPreview
+                      ? null
+                      : () => store.toggleReaction(
+                            message,
+                            r.customId != 0 ? 'custom:${r.customId}' : r.emoji,
+                          ),
+                  child: Container(
+                    height: 26,
+                    padding: const EdgeInsets.symmetric(horizontal: 7),
+                    decoration: BoxDecoration(
+                      color: r.chosen
+                          ? (isOut
+                              ? Colors.white.withValues(alpha: 0.25)
+                              : p.accentSoft)
+                          : textColor.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(13),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        if (r.customId != 0) ...<Widget>[
+                          AnimatedCustomEmoji(
+                            store: store,
+                            docId: r.customId,
+                            fallbackEmoji:
+                                (r.emoji.isNotEmpty && r.emoji != '*')
+                                    ? r.emoji
+                                    : '',
+                            size: 18,
+                            animate: animateCe,
+                            fallbackStyle: TextStyle(
+                              color: textColor,
+                              fontSize: 13,
+                              fontFamily: fontFamily,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                        ] else if (r.emoji == '*' || r.emoji.isEmpty) ...<Widget>[
+                          SolarIcon(
+                            'star',
+                            size: 14.5,
+                            color: r.chosen
+                                ? (isOut
+                                    ? Colors.white
+                                    : const Color(0xFFFFB74D))
+                                : const Color(0xFFFFB74D),
+                          ),
+                          const SizedBox(width: 3.5),
+                        ] else ...<Widget>[
+                          AppleEmojiGlyph(
+                            emoji: r.emoji,
+                            size: 18,
+                            style: TextStyle(
+                              color: textColor,
+                              fontFamily: fontFamily,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                        ],
+                        Text(
+                          '${r.count}',
+                          style: TextStyle(
+                            color: textColor,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            fontFamily: fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 }

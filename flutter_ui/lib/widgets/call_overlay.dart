@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../models/chat_models.dart';
 import '../state/chat_store.dart';
+import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import 'apple_emoji_atlas.dart';
 import 'call_window_modal.dart';
@@ -25,7 +26,9 @@ class ActiveCallOverlay extends StatefulWidget {
   State<ActiveCallOverlay> createState() => _ActiveCallOverlayState();
 }
 
-class _ActiveCallOverlayState extends State<ActiveCallOverlay> {
+class _ActiveCallOverlayState extends State<ActiveCallOverlay>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulseCtrl;
   Timer? _timer;
   int _activeSeconds = 0;
   String _lastState = '';
@@ -40,7 +43,29 @@ class _ActiveCallOverlayState extends State<ActiveCallOverlay> {
   @override
   void initState() {
     super.initState();
+    _pulseCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1600),
+    );
     _syncTimer();
+  }
+
+  void _syncPulse(CallStateInfo call, bool enabled) {
+    final shouldPulse = enabled &&
+        call.active &&
+        (call.state == 'calling' ||
+            call.state == 'ringing' ||
+            call.state == 'incoming' ||
+            call.state == 'exchanging_keys' ||
+            call.state == 'connecting' ||
+            call.state == 'active');
+    if (shouldPulse) {
+      if (!_pulseCtrl.isAnimating) {
+        _pulseCtrl.repeat();
+      }
+    } else if (_pulseCtrl.isAnimating) {
+      _pulseCtrl.stop();
+    }
   }
 
   void _syncTimer() {
@@ -69,6 +94,7 @@ class _ActiveCallOverlayState extends State<ActiveCallOverlay> {
   @override
   void dispose() {
     _timer?.cancel();
+    _pulseCtrl.dispose();
     super.dispose();
   }
 
@@ -135,6 +161,11 @@ class _ActiveCallOverlayState extends State<ActiveCallOverlay> {
   ) {
     final config = widget.store.config;
     final fingerprint = call.emojiFingerprint.take(4).toList(growable: false);
+    final animationsEnabled = ExteraMotion.animationsEnabled(context);
+    _syncPulse(call, animationsEnabled);
+    final ringColor = call.state == 'active'
+        ? const Color(0xFF2EA44F)
+        : p.accent;
     return GlassSurface(
       palette: p,
       baseColor: p.elevatedBg,
@@ -155,13 +186,36 @@ class _ActiveCallOverlayState extends State<ActiveCallOverlay> {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
-                  PeerAvatar(
-                    size: 36,
-                    colorIndex: call.colorIndex,
-                    initials: call.initials,
-                    store: widget.store,
-                    peerId: call.peerId,
-                    avatarCorners: config.avatarCorners,
+                  SizedBox(
+                    width: 46,
+                    height: 46,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: <Widget>[
+                        if (animationsEnabled)
+                          AnimatedBuilder(
+                            animation: _pulseCtrl,
+                            builder: (context, _) {
+                              return CustomPaint(
+                                size: const Size(46, 46),
+                                painter: _MiniPulseRingsPainter(
+                                  progress: _pulseCtrl.value,
+                                  color: ringColor,
+                                  active: _pulseCtrl.isAnimating,
+                                ),
+                              );
+                            },
+                          ),
+                        PeerAvatar(
+                          size: 36,
+                          colorIndex: call.colorIndex,
+                          initials: call.initials,
+                          store: widget.store,
+                          peerId: call.peerId,
+                          avatarCorners: config.avatarCorners,
+                        ),
+                      ],
+                    ),
                   ),
                   const SizedBox(width: 10),
                   ConstrainedBox(
@@ -647,23 +701,63 @@ class _CallRoundBtn extends StatelessWidget {
   Widget build(BuildContext context) {
     return Tooltip(
       message: tooltip,
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: onTap,
-          child: Container(
-            width: 34,
-            height: 34,
-            decoration: BoxDecoration(
-              color: color,
-              shape: BoxShape.circle,
-            ),
-            alignment: Alignment.center,
-            child: SolarIcon(icon, size: 16, color: iconColor),
+      child: ExteraSpringTap(
+        pressScale: 0.93,
+        onTap: onTap,
+        child: Container(
+          width: 34,
+          height: 34,
+          decoration: BoxDecoration(
+            color: color,
+            shape: BoxShape.circle,
           ),
+          alignment: Alignment.center,
+          child: SolarIcon(icon, size: 16, color: iconColor),
         ),
       ),
     );
+  }
+}
+
+class _MiniPulseRingsPainter extends CustomPainter {
+  const _MiniPulseRingsPainter({
+    required this.progress,
+    required this.color,
+    required this.active,
+  });
+
+  final double progress;
+  final Color color;
+  final bool active;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (!active) {
+      return;
+    }
+    final center = Offset(size.width * 0.5, size.height * 0.5);
+    final baseR = size.width * 0.36;
+    final maxR = math.min(size.width, size.height) * 0.5;
+    for (var i = 0; i < 2; i++) {
+      final t = (progress + i * 0.5) % 1.0;
+      final eased = Curves.easeOut.transform(t);
+      final r = baseR + (maxR - baseR) * eased;
+      final alpha = (1.0 - eased) * 0.42;
+      canvas.drawCircle(
+        center,
+        r,
+        Paint()
+          ..color = color.withValues(alpha: alpha)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _MiniPulseRingsPainter oldDelegate) {
+    return oldDelegate.progress != progress ||
+        oldDelegate.color != color ||
+        oldDelegate.active != active;
   }
 }

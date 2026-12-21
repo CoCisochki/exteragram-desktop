@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../models/chat_models.dart';
 import '../state/chat_store.dart';
+import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import 'extera_m3_controls.dart';
 import 'glass_surface.dart';
@@ -14,7 +15,7 @@ Future<void> showEditHistoryModal(
   ChatMessage message,
 ) {
   store.requestEditHistory(message.peerId, message.msgId);
-  return showDialog<void>(
+  return showExteraDialog<void>(
     context: context,
     barrierColor: Colors.black54,
     builder: (ctx) => _EditHistoryModal(

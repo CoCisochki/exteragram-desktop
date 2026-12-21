@@ -10,6 +10,7 @@ import '../kit/extera_kit.dart';
 import '../models/chat_models.dart';
 import '../state/chat_store.dart';
 import '../state/extera_config.dart';
+import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import 'animated_custom_emoji.dart';
 import 'apple_emoji_atlas.dart';
@@ -406,12 +407,18 @@ class _MessageContextMenuOverlayState extends State<_MessageContextMenuOverlay>
     super.initState();
     _entryController = AnimationController(
       vsync: this,
-      duration: Material3Tokens.durationFor(
-        widget.transitionMode,
-        springMs: 260,
-        standardMs: 160,
-      ),
-    )..forward();
+      duration: const Duration(milliseconds: 300),
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) {
+        return;
+      }
+      if (ExteraMotion.animationsEnabled(context)) {
+        _entryController.forward();
+      } else {
+        _entryController.value = 1.0;
+      }
+    });
   }
 
   @override
@@ -664,20 +671,61 @@ class _MessageContextMenuOverlayState extends State<_MessageContextMenuOverlay>
             );
     }
 
-    final curve = Material3Tokens.curveFor(widget.transitionMode);
-    final capsuleAnim = CurvedAnimation(
+    final animationsEnabled = ExteraMotion.animationsEnabled(context);
+    final curve = ExteraMotion.curve(context);
+    final reactionOpacityAnim = CurvedAnimation(
       parent: _entryController,
-      curve: Interval(0.0, 0.72, curve: curve),
+      curve: Interval(
+        0.0,
+        0.55,
+        curve: animationsEnabled ? Curves.easeOutCubic : Curves.linear,
+      ),
+    );
+    final reactionAnim = CurvedAnimation(
+      parent: _entryController,
+      curve: Interval(
+        0.0,
+        0.78,
+        curve: animationsEnabled ? ExteraSprings.bouncy : Curves.linear,
+      ),
+    );
+    final menuOpacityAnim = CurvedAnimation(
+      parent: _entryController,
+      curve: Interval(
+        0.0,
+        0.55,
+        curve: animationsEnabled ? Curves.easeOutCubic : Curves.linear,
+      ),
     );
     final menuAnim = CurvedAnimation(
       parent: _entryController,
-      curve: Interval(0.06, 0.88, curve: curve),
+      curve: Interval(
+        0.0,
+        0.80,
+        curve: animationsEnabled ? ExteraSprings.snappy : Curves.linear,
+      ),
     );
+    final Alignment menuOriginAlignment;
+    if (widget.isElevated) {
+      menuOriginAlignment =
+          widget.message.isOut ? Alignment.topRight : Alignment.topLeft;
+    } else {
+      final relX =
+          ((widget.globalPosition.dx - popupLeft) / _menuWidth * 2.0 - 1.0)
+              .clamp(-1.0, 1.0);
+      final menuTop = popupTop + reactionAreaHeight + _capsuleGap;
+      final relY = ((widget.globalPosition.dy - menuTop) /
+                  math.max(1.0, menuHeight) *
+                  2.0 -
+              1.0)
+          .clamp(-1.0, 1.0);
+      menuOriginAlignment = Alignment(relX, relY);
+    }
 
     final reactionCapsule = FadeTransition(
-      opacity: capsuleAnim,
+      opacity: reactionOpacityAnim,
       child: ScaleTransition(
-        scale: Tween<double>(begin: 0.86, end: 1.0).animate(capsuleAnim),
+        scale: Tween<double>(begin: 0.84, end: 1.0).animate(reactionAnim),
         alignment:
             widget.message.isOut ? Alignment.bottomRight : Alignment.bottomLeft,
         child: _buildReactionCapsule(),
@@ -685,11 +733,10 @@ class _MessageContextMenuOverlayState extends State<_MessageContextMenuOverlay>
     );
 
     final menuCard = FadeTransition(
-      opacity: menuAnim,
+      opacity: menuOpacityAnim,
       child: ScaleTransition(
-        scale: Tween<double>(begin: 0.90, end: 1.0).animate(menuAnim),
-        alignment:
-            widget.message.isOut ? Alignment.topRight : Alignment.topLeft,
+        scale: Tween<double>(begin: 0.88, end: 1.0).animate(menuAnim),
+        alignment: menuOriginAlignment,
         child: _buildMenuCard(
           primarySpecs,
           destructiveSpecs,
@@ -1170,9 +1217,10 @@ class _CascadeMenuItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final step = totalCount > 1 ? 0.36 / totalCount : 0.0;
-    final start = (0.08 + index * step).clamp(0.0, 0.72);
-    final end = (start + 0.48).clamp(start + 0.05, 1.0);
+    final delayMs = math.min(index * 12, 96);
+    const totalMs = 300.0;
+    final start = (delayMs / totalMs).clamp(0.0, 0.72);
+    final end = ((delayMs + 190.0) / totalMs).clamp(start + 0.05, 1.0);
     final span = math.max(0.01, end - start);
     return AnimatedBuilder(
       animation: controller,
@@ -1416,41 +1464,37 @@ class _MenuActionRowState extends State<_MenuActionRow> {
 
   @override
   Widget build(BuildContext context) {
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: Container(
-          height: 38,
-          margin: const EdgeInsets.symmetric(horizontal: 5),
-          padding: const EdgeInsets.symmetric(horizontal: 11),
-          decoration: BoxDecoration(
-            color: _hovered ? widget.hoverColor : Colors.transparent,
-            borderRadius: BorderRadius.circular(100),
-          ),
-          child: Row(
-            children: <Widget>[
-              SolarIcon(widget.icon, size: 20, color: widget.color),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  widget.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: widget.color,
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w500,
-                    fontFamily: widget.fontFamily,
-                    fontFamilyFallback: ExteraTypography.fallbackChain,
-                  ),
+    return ExteraSpringTap(
+      pressScale: 0.97,
+      onTap: widget.onTap,
+      onHoverChanged: (hovered) => setState(() => _hovered = hovered),
+      child: Container(
+        height: 38,
+        margin: const EdgeInsets.symmetric(horizontal: 5),
+        padding: const EdgeInsets.symmetric(horizontal: 11),
+        decoration: BoxDecoration(
+          color: _hovered ? widget.hoverColor : Colors.transparent,
+          borderRadius: BorderRadius.circular(100),
+        ),
+        child: Row(
+          children: <Widget>[
+            SolarIcon(widget.icon, size: 20, color: widget.color),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                widget.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: widget.color,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w500,
+                  fontFamily: widget.fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
                 ),
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -1525,7 +1569,7 @@ Future<void> _showMessageDetailsDialog(
       (label: 'Local Path', value: msg.localFilePath),
   ];
 
-  return showDialog<void>(
+  return showExteraDialog<void>(
     context: context,
     barrierColor: Colors.black54,
     builder: (dialogCtx) {
@@ -1633,7 +1677,7 @@ Future<void> _showReportMessageDialog(
   var selectedReason = reasons.first;
   final noteCtrl = TextEditingController();
 
-  return showDialog<void>(
+  return showExteraDialog<void>(
     context: context,
     barrierColor: Colors.black54,
     builder: (dialogCtx) {
@@ -1770,7 +1814,7 @@ Future<void> showDeleteMessageConfirmDialog(
   var revoke = canRevoke ? (initialRevoke ?? canRevoke) : false;
   final snippet = message.text.replaceAll('\n', ' ').trim();
 
-  return showDialog<void>(
+  return showExteraDialog<void>(
     context: context,
     barrierColor: Colors.black54,
     builder: (dialogCtx) {

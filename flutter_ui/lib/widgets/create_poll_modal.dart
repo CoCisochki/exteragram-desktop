@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../kit/extera_kit.dart';
 import '../state/chat_store.dart';
+import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import 'solar_icon.dart';
 
@@ -11,7 +12,7 @@ Future<void> showCreatePollModal(
   int peerId, {
   int topicRootId = 0,
 }) {
-  return showDialog<void>(
+  return showExteraDialog<void>(
     context: context,
     barrierColor: Colors.black54,
     builder: (_) => _CreatePollDialog(

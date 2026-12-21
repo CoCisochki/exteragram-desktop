@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import '../kit/extera_kit.dart';
 import '../models/chat_models.dart';
 import '../state/chat_store.dart';
+import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import '../utils/url_launcher.dart';
 import 'animated_custom_emoji.dart';
@@ -24,32 +25,36 @@ Future<void> showStoryViewerDialog(
   ChatStore store,
   int peerId,
 ) {
-  final config = store.config;
-  final duration = Material3Tokens.durationFor(
-    config.transitionMode,
-    springMs: 220,
-    standardMs: 150,
-  );
-  final curve = Material3Tokens.curveFor(config.transitionMode);
+  final enabled = ExteraMotion.animationsEnabled(context);
 
-  return showGeneralDialog<void>(
+  return showExteraDialog<void>(
     context: context,
     barrierDismissible: true,
     barrierLabel: 'Close story viewer',
     barrierColor: const Color(0xA605070B),
-    transitionDuration: duration,
-    pageBuilder: (dialogCtx, _, __) {
-      return _StoryViewerDialog(
-        store: store,
-        initialPeerId: peerId,
-      );
-    },
+    transitionDuration: enabled ? ExteraSprings.snappyDuration : Duration.zero,
+    reverseTransitionDuration:
+        enabled ? ExteraSprings.dismissDuration : Duration.zero,
+    builder: (_) => _StoryViewerDialog(
+      store: store,
+      initialPeerId: peerId,
+    ),
     transitionBuilder: (_, animation, __, child) {
-      final curved = CurvedAnimation(parent: animation, curve: curve);
+      if (!enabled) {
+        return child;
+      }
+      final isClosing = animation.status == AnimationStatus.reverse;
+      final curved = CurvedAnimation(
+        parent: animation,
+        curve: isClosing ? Curves.easeIn : ExteraSprings.snappy,
+      );
       return FadeTransition(
-        opacity: curved,
+        opacity: CurvedAnimation(
+          parent: animation,
+          curve: isClosing ? Curves.easeIn : Curves.easeOutCubic,
+        ),
         child: ScaleTransition(
-          scale: Tween<double>(begin: 0.96, end: 1.0).animate(curved),
+          scale: Tween<double>(begin: 0.90, end: 1.0).animate(curved),
           child: child,
         ),
       );
@@ -89,6 +94,7 @@ class _StoryViewerDialogState extends State<_StoryViewerDialog>
   late int _currentPeerId;
   int _initializedPeerId = 0;
   int _index = 0;
+  int _storyTransitionDir = 1;
   String _activeStoryKey = '';
   bool _manualPaused = false;
   bool _holdPaused = false;
@@ -301,6 +307,7 @@ class _StoryViewerDialogState extends State<_StoryViewerDialog>
     final nextIndex = _index + delta;
     if (nextIndex >= 0 && nextIndex < stories.length) {
       setState(() {
+        _storyTransitionDir = delta >= 0 ? 1 : -1;
         _index = nextIndex;
         _activeStoryKey = '';
       });
@@ -308,6 +315,7 @@ class _StoryViewerDialogState extends State<_StoryViewerDialog>
       return;
     }
 
+    _storyTransitionDir = delta >= 0 ? 1 : -1;
     if (nextIndex >= stories.length) {
       _switchPeerBy(1, closeAtEnd: true);
     } else {
@@ -739,6 +747,7 @@ class _StoryViewerDialogState extends State<_StoryViewerDialog>
                             stories: stories,
                             currentIndex: safeIndex,
                             currentStory: currentStory,
+                            transitionDirection: _storyTransitionDir,
                             progressListenable: _progressCtrl,
                             videoFraction: videoFraction,
                             videoState: activeVideoState,
@@ -866,6 +875,7 @@ class _StoryStageCard extends StatelessWidget {
     required this.stories,
     required this.currentIndex,
     required this.currentStory,
+    required this.transitionDirection,
     required this.progressListenable,
     required this.videoFraction,
     required this.videoState,
@@ -908,6 +918,7 @@ class _StoryStageCard extends StatelessWidget {
   final List<StoryItem> stories;
   final int currentIndex;
   final StoryItem? currentStory;
+  final int transitionDirection;
   final Animation<double> progressListenable;
   final double? videoFraction;
   final StoryVideoState? videoState;
@@ -963,7 +974,36 @@ class _StoryStageCard extends StatelessWidget {
                   fit: StackFit.expand,
                   children: <Widget>[
                     Positioned.fill(
-                      child: _buildMediaBody(story),
+                      child: AnimatedSwitcher(
+                        duration: ExteraMotion.duration(
+                          context,
+                          ExteraSprings.snappyDuration,
+                        ),
+                        switchInCurve: ExteraSprings.snappy,
+                        switchOutCurve: Curves.easeIn,
+                        transitionBuilder: (child, animation) {
+                          final activeKey =
+                              ValueKey<String>('$peerId:${story?.id ?? 0}');
+                          final isIncoming = child.key == activeKey;
+                          final beginOffset = isIncoming
+                              ? Offset(0.10 * transitionDirection, 0)
+                              : Offset(-0.10 * transitionDirection, 0);
+                          return FadeTransition(
+                            opacity: animation,
+                            child: SlideTransition(
+                              position: Tween<Offset>(
+                                begin: beginOffset,
+                                end: Offset.zero,
+                              ).animate(animation),
+                              child: child,
+                            ),
+                          );
+                        },
+                        child: KeyedSubtree(
+                          key: ValueKey<String>('$peerId:${story?.id ?? 0}'),
+                          child: _buildMediaBody(story),
+                        ),
+                      ),
                     ),
 
                     Positioned.fill(
@@ -1046,6 +1086,8 @@ class _StoryStageCard extends StatelessWidget {
                             currentIndex: currentIndex,
                             progress: progressListenable,
                             overrideFraction: videoFraction,
+                            videoDurationMs: videoState?.durationMs ?? 0,
+                            videoPlaying: videoState?.playing ?? false,
                           ),
                           const SizedBox(height: 12),
                           Row(
@@ -1708,7 +1750,7 @@ class _StoryViewsDialog extends StatefulWidget {
     required int storyId,
     required VoidCallback onCloseParentViewer,
   }) {
-    return showDialog<void>(
+    return showExteraDialog<void>(
       context: context,
       barrierColor: Colors.black54,
       builder: (_) => _StoryViewsDialog(
@@ -1947,34 +1989,100 @@ class _StatChip extends StatelessWidget {
   }
 }
 
-class _SegmentedStoryProgressBar extends StatelessWidget {
+class _SegmentedStoryProgressBar extends StatefulWidget {
   const _SegmentedStoryProgressBar({
     required this.segmentCount,
     required this.currentIndex,
     required this.progress,
     this.overrideFraction,
+    this.videoDurationMs = 0,
+    this.videoPlaying = false,
   });
 
   final int segmentCount;
   final int currentIndex;
   final Animation<double> progress;
   final double? overrideFraction;
+  final int videoDurationMs;
+  final bool videoPlaying;
+
+  @override
+  State<_SegmentedStoryProgressBar> createState() =>
+      _SegmentedStoryProgressBarState();
+}
+
+class _SegmentedStoryProgressBarState extends State<_SegmentedStoryProgressBar>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _videoSmoothCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _videoSmoothCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 5),
+    );
+    _syncVideoController();
+  }
+
+  @override
+  void didUpdateWidget(covariant _SegmentedStoryProgressBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.currentIndex != widget.currentIndex) {
+      _videoSmoothCtrl.stop();
+      _videoSmoothCtrl.value = 0.0;
+    }
+    _syncVideoController();
+  }
+
+  void _syncVideoController() {
+    final override = widget.overrideFraction;
+    if (override == null) {
+      if (_videoSmoothCtrl.isAnimating) {
+        _videoSmoothCtrl.stop();
+      }
+      return;
+    }
+    final durMs = widget.videoDurationMs > 0 ? widget.videoDurationMs : 5000;
+    _videoSmoothCtrl.duration = Duration(milliseconds: durMs);
+    if ((_videoSmoothCtrl.value - override).abs() > 0.04 ||
+        !widget.videoPlaying) {
+      _videoSmoothCtrl.value = override.clamp(0.0, 1.0);
+    }
+    if (widget.videoPlaying && override < 1.0) {
+      if (!_videoSmoothCtrl.isAnimating) {
+        _videoSmoothCtrl.forward(from: _videoSmoothCtrl.value);
+      }
+    } else if (_videoSmoothCtrl.isAnimating) {
+      _videoSmoothCtrl.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _videoSmoothCtrl.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
+    final Animation<double> effectiveAnim = widget.overrideFraction != null
+        ? _videoSmoothCtrl
+        : widget.progress;
     return AnimatedBuilder(
-      animation: progress,
+      animation: effectiveAnim,
       builder: (context, _) {
-        final currentVal =
-            (overrideFraction ?? progress.value).clamp(0.0, 1.0);
+        final currentVal = effectiveAnim.value.clamp(0.0, 1.0);
         return Row(
-          children: List<Widget>.generate(segmentCount, (i) {
-            final fill = i < currentIndex
+          children: List<Widget>.generate(widget.segmentCount, (i) {
+            final fill = i < widget.currentIndex
                 ? 1.0
-                : (i == currentIndex ? currentVal : 0.0);
+                : (i == widget.currentIndex ? currentVal : 0.0);
             return Expanded(
               child: Padding(
-                padding: EdgeInsets.only(right: i == segmentCount - 1 ? 0 : 4),
+                padding: EdgeInsets.only(
+                  right: i == widget.segmentCount - 1 ? 0 : 4,
+                ),
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(2),
                   child: SizedBox(
@@ -2161,19 +2269,25 @@ class _ReactionPillButtonState extends State<_ReactionPillButton> {
 
   @override
   Widget build(BuildContext context) {
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
+    return ExteraBouncePop(
+      triggerKey: '${widget.emoji}:${widget.selected}',
+      peakScale: 1.24,
+      child: ExteraSpringTap(
+        pressScale: 0.90,
         onTap: widget.onTap,
+        onHoverChanged: (hovered) => setState(() => _hovered = hovered),
         child: AnimatedScale(
           scale: _hovered ? 1.16 : 1.0,
-          duration: const Duration(milliseconds: 110),
-          curve: Curves.easeOutCubic,
+          duration: ExteraMotion.duration(
+            context,
+            const Duration(milliseconds: 110),
+          ),
+          curve: ExteraSprings.snappy,
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 130),
+            duration: ExteraMotion.duration(
+              context,
+              const Duration(milliseconds: 130),
+            ),
             width: 30,
             height: 28,
             margin: const EdgeInsets.symmetric(horizontal: 1),

@@ -4,6 +4,7 @@ import '../../kit/extera_kit.dart';
 import '../../models/chat_models.dart';
 import '../../state/chat_store.dart';
 import '../../state/extera_config.dart';
+import '../../theme/extera_motion.dart';
 import '../../theme/extera_theme.dart';
 import '../solar_icon.dart';
 import 'settings_routes.dart';
@@ -63,7 +64,7 @@ class _ProxyPageState extends State<ProxyPage> {
   }
 
   Future<void> _openAddProxyDialog() async {
-    await showDialog<void>(
+    await showExteraDialog<void>(
       context: context,
       barrierColor: Colors.black54,
       builder: (_) => _AddProxyDialog(

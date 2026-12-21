@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../kit/extera_kit.dart';
 import '../models/chat_models.dart';
 import '../state/chat_store.dart';
+import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import 'extera_m3_controls.dart';
 import 'glass_surface.dart';
@@ -21,7 +22,7 @@ class CallHistoryModal extends StatefulWidget {
   final ChatStore store;
 
   static Future<void> show(BuildContext context, ChatStore store) {
-    return showDialog<void>(
+    return showExteraDialog<void>(
       context: context,
       barrierColor: Colors.black54,
       builder: (_) => CallHistoryModal(store: store),

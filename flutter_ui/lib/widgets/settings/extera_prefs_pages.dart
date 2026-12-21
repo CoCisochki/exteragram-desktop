@@ -9,6 +9,7 @@ import '../../kit/extera_kit.dart';
 import '../../state/chat_store.dart';
 import '../../state/extera_config.dart';
 import '../../theme/attheme_codec.dart';
+import '../../theme/extera_motion.dart';
 import '../../theme/extera_theme.dart';
 import '../chat_wallpaper.dart';
 import '../extera_m3_controls.dart';
@@ -467,7 +468,7 @@ class _ExteraAppearancePageState extends State<ExteraAppearancePage> {
     final p = widget.palette;
     final cfg = widget.config;
     final ff = widget.fontFamily;
-    final picked = await showDialog<FontMode>(
+    final picked = await showExteraDialog<FontMode>(
       context: context,
       barrierColor: Colors.black54,
       builder: (ctx) {
@@ -3397,7 +3398,7 @@ class _ThemeEditorPageState extends State<ThemeEditorPage> {
   }
 
   Future<void> _pickTokenColor(String key, Color initial) async {
-    final chosen = await showDialog<int?>(
+    final chosen = await showExteraDialog<int?>(
       context: context,
       barrierColor: Colors.black54,
       builder: (_) => _ColorTokenPickerDialog(

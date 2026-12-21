@@ -8,6 +8,7 @@ import '../kit/extera_kit.dart';
 import '../models/chat_models.dart';
 import '../state/chat_store.dart';
 import '../state/extera_config.dart';
+import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import 'animated_custom_emoji.dart';
 import 'apple_emoji_atlas.dart';
@@ -275,13 +276,40 @@ class _DialogsColumnState extends State<DialogsColumn> {
               ? Border(right: BorderSide(color: p.divider))
               : null,
         ),
-        child: store.activeForumPeerId != 0
-            ? ForumTopicsPane(
-                store: store,
-                forumPeerId: store.activeForumPeerId,
-              )
-            : Column(
-          children: <Widget>[
+        child: AnimatedSwitcher(
+          duration: ExteraMotion.duration(
+            context,
+            const Duration(milliseconds: 180),
+          ),
+          switchInCurve: ExteraSprings.smooth,
+          switchOutCurve: ExteraSprings.smooth,
+          transitionBuilder: (child, animation) {
+            final isForum = child.key is ValueKey<int>;
+            return AnimatedBuilder(
+              animation: animation,
+              builder: (_, inner) {
+                final t = animation.value;
+                final dx = (1.0 - t) * (isForum ? 10.0 : -10.0);
+                return Opacity(
+                  opacity: t.clamp(0.0, 1.0),
+                  child: Transform.translate(
+                    offset: Offset(dx, 0),
+                    child: inner,
+                  ),
+                );
+              },
+              child: child,
+            );
+          },
+          child: store.activeForumPeerId != 0
+              ? ForumTopicsPane(
+                  key: ValueKey<int>(store.activeForumPeerId),
+                  store: store,
+                  forumPeerId: store.activeForumPeerId,
+                )
+              : Column(
+                  key: const ValueKey<String>('dialogs_root'),
+                  children: <Widget>[
             if (!config.hideDialogsSearchBar || widget.showMenuButton)
               WindowDragArea(
                 bridge: store.bridge,
@@ -396,6 +424,7 @@ class _DialogsColumnState extends State<DialogsColumn> {
                     ),
             ),
           ],
+        ),
         ),
       ),
     );
@@ -1218,8 +1247,8 @@ class _ArchiveShortcutRowState extends State<_ArchiveShortcutRow> {
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
+      child: ExteraSpringTap(
+        pressScale: 0.988,
         onTap: widget.onTap,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 100),
@@ -1272,27 +1301,30 @@ class _ArchiveShortcutRowState extends State<_ArchiveShortcutRow> {
               ),
               if (badgeCount > 0) ...<Widget>[
                 const SizedBox(width: 8),
-                Container(
-                  height: 20,
-                  constraints: const BoxConstraints(minWidth: 20),
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: badgeColor,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Text(
-                    _formatUnreadCount(badgeCount, c.disableNumberRounding),
-                    textHeightBehavior: const TextHeightBehavior(
-                      applyHeightToFirstAscent: false,
-                      applyHeightToLastDescent: false,
+                ExteraBouncePop(
+                  triggerKey: badgeCount,
+                  child: Container(
+                    height: 20,
+                    constraints: const BoxConstraints(minWidth: 20),
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: badgeColor,
+                      borderRadius: BorderRadius.circular(10),
                     ),
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w500,
-                      fontFamily: widget.fontFamily,
-                      fontFamilyFallback: ExteraTypography.fallbackChain,
+                    child: Text(
+                      _formatUnreadCount(badgeCount, c.disableNumberRounding),
+                      textHeightBehavior: const TextHeightBehavior(
+                        applyHeightToFirstAscent: false,
+                        applyHeightToLastDescent: false,
+                      ),
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w500,
+                        fontFamily: widget.fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
                     ),
                   ),
                 ),
@@ -1502,7 +1534,7 @@ String _formatPeerIdForCopy(int peerId, ShowIdMode mode) {
   return '$bare';
 }
 
-class _LiveTypingPreview extends StatefulWidget {
+class _LiveTypingPreview extends StatelessWidget {
   const _LiveTypingPreview({
     required this.text,
     required this.color,
@@ -1514,71 +1546,29 @@ class _LiveTypingPreview extends StatefulWidget {
   final String fontFamily;
 
   @override
-  State<_LiveTypingPreview> createState() => _LiveTypingPreviewState();
-}
-
-class _LiveTypingPreviewState extends State<_LiveTypingPreview>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1050),
-  )..repeat();
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final cleaned = widget.text.endsWith('...')
-        ? widget.text.substring(0, widget.text.length - 3)
-        : widget.text;
+    final cleaned = text.endsWith('...')
+        ? text.substring(0, text.length - 3)
+        : text;
     return Row(
       children: <Widget>[
-        RepaintBoundary(
-          child: AnimatedBuilder(
-            animation: _controller,
-            builder: (context, _) {
-              final t = _controller.value;
-              return Row(
-                mainAxisSize: MainAxisSize.min,
-                children: List<Widget>.generate(3, (i) {
-                  final phase = ((t - i * 0.18) % 1.0 + 1.0) % 1.0;
-                  final pulse = phase < 0.5
-                      ? Curves.easeOut.transform(phase * 2.0)
-                      : Curves.easeIn.transform((1.0 - phase) * 2.0);
-                  final opacity = 0.35 + 0.65 * pulse;
-                  final scale = 0.78 + 0.28 * pulse;
-                  return Padding(
-                    padding: EdgeInsets.only(right: i < 2 ? 2.5 : 5.5),
-                    child: Transform.scale(
-                      scale: scale,
-                      child: Container(
-                        width: 4.5,
-                        height: 4.5,
-                        decoration: BoxDecoration(
-                          color: widget.color.withValues(alpha: opacity),
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                    ),
-                  );
-                }),
-              );
-            },
+        Padding(
+          padding: const EdgeInsets.only(right: 5.5),
+          child: ExteraTypingDots(
+            color: color,
+            size: 4.0,
+            spacing: 2.5,
           ),
         ),
         Expanded(
           child: Builder(
             builder: (_) {
               final typingStyle = TextStyle(
-                color: widget.color,
+                color: color,
                 fontSize: 13.2,
                 fontWeight: FontWeight.w500,
                 height: 1.26,
-                fontFamily: widget.fontFamily,
+                fontFamily: fontFamily,
                 fontFamilyFallback: ExteraTypography.fallbackChain,
               );
               return Text.rich(
@@ -1625,6 +1615,7 @@ class _DialogRow extends StatefulWidget {
 
 class _DialogRowState extends State<_DialogRow> {
   bool _hovered = false;
+  double _rawSwipeDx = 0.0;
   double _swipeOffset = 0.0;
   bool _swipeDragging = false;
   bool _swipeThresholdHit = false;
@@ -2208,37 +2199,40 @@ class _DialogRowState extends State<_DialogRow> {
                         ],
                         if (d.unreadCount > 0) ...<Widget>[
                           const SizedBox(width: 6),
-                          Container(
-                            height: 20,
-                            constraints: const BoxConstraints(minWidth: 20),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6.5,
-                            ),
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: selectedSolid
-                                  ? Colors.white
-                                  : (d.isMuted ? p.mutedBadge : p.unreadBadge),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Text(
-                              _formatUnreadCount(
-                                d.unreadCount,
-                                c.disableNumberRounding,
+                          ExteraBouncePop(
+                            triggerKey: d.unreadCount,
+                            child: Container(
+                              height: 20,
+                              constraints: const BoxConstraints(minWidth: 20),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6.5,
                               ),
-                              textHeightBehavior: const TextHeightBehavior(
-                                applyHeightToFirstAscent: false,
-                                applyHeightToLastDescent: false,
-                              ),
-                              style: TextStyle(
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
                                 color: selectedSolid
-                                    ? p.selectedRowSolid
-                                    : Colors.white,
-                                fontSize: 11.8,
-                                fontWeight: FontWeight.w500,
-                                fontFamily: widget.fontFamily,
-                                fontFamilyFallback:
-                                    ExteraTypography.fallbackChain,
+                                    ? Colors.white
+                                    : (d.isMuted ? p.mutedBadge : p.unreadBadge),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Text(
+                                _formatUnreadCount(
+                                  d.unreadCount,
+                                  c.disableNumberRounding,
+                                ),
+                                textHeightBehavior: const TextHeightBehavior(
+                                  applyHeightToFirstAscent: false,
+                                  applyHeightToLastDescent: false,
+                                ),
+                                style: TextStyle(
+                                  color: selectedSolid
+                                      ? p.selectedRowSolid
+                                      : Colors.white,
+                                  fontSize: 11.8,
+                                  fontWeight: FontWeight.w500,
+                                  fontFamily: widget.fontFamily,
+                                  fontFamilyFallback:
+                                      ExteraTypography.fallbackChain,
+                                ),
                               ),
                             ),
                           ),
@@ -2258,10 +2252,10 @@ class _DialogRowState extends State<_DialogRow> {
       onExit: (_) => setState(() => _hovered = false),
       child: _wrapChatSwipe(
         context,
-        GestureDetector(
-          behavior: HitTestBehavior.opaque,
+        ExteraSpringTap(
+          pressScale: 0.988,
           onTap: widget.onTap,
-          onSecondaryTapDown: (details) =>
+          onSecondaryTapUp: (details) =>
               _openContextMenu(context, details.globalPosition),
           child: rowCard,
         ),
@@ -2270,7 +2264,6 @@ class _DialogRowState extends State<_DialogRow> {
   }
 
   static const double _kSwipeTrigger = 56.0;
-  static const double _kSwipeMax = 88.0;
 
   Widget _wrapChatSwipe(BuildContext context, Widget child) {
     final action = widget.config.swipeChatAction;
@@ -2304,15 +2297,15 @@ class _DialogRowState extends State<_DialogRow> {
         ),
     };
 
-    final progress = (_swipeOffset.abs() / _kSwipeTrigger).clamp(0.0, 1.0);
-    final triggered = _swipeOffset.abs() >= _kSwipeTrigger;
-
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
-      onHorizontalDragStart: (_) => setState(() => _swipeDragging = true),
+      onHorizontalDragStart: (_) => setState(() {
+        _swipeDragging = true;
+        _rawSwipeDx = 0.0;
+      }),
       onHorizontalDragUpdate: (details) {
-        final next =
-            (_swipeOffset + details.delta.dx * 0.85).clamp(-_kSwipeMax, 0.0);
+        _rawSwipeDx = (_rawSwipeDx + details.delta.dx).clamp(-260.0, 0.0);
+        final next = _rawSwipeDx / (1.0 + _rawSwipeDx.abs() / 90.0);
         if (next != _swipeOffset) {
           setState(() {
             _swipeOffset = next;
@@ -2325,6 +2318,7 @@ class _DialogRowState extends State<_DialogRow> {
             _swipeThresholdHit || _swipeOffset.abs() >= _kSwipeTrigger;
         setState(() {
           _swipeDragging = false;
+          _rawSwipeDx = 0.0;
           _swipeOffset = 0.0;
           _swipeThresholdHit = false;
         });
@@ -2360,59 +2354,71 @@ class _DialogRowState extends State<_DialogRow> {
       },
       onHorizontalDragCancel: () => setState(() {
         _swipeDragging = false;
+        _rawSwipeDx = 0.0;
         _swipeOffset = 0.0;
         _swipeThresholdHit = false;
       }),
-      child: Stack(
-        alignment: Alignment.centerRight,
-        children: <Widget>[
-          if (_swipeOffset < -2.0)
-            Positioned.fill(
-              child: Container(
-                margin: widget.config.selectedRowStyle ==
-                        SelectedRowStyle.telegramSolid
-                    ? EdgeInsets.zero
-                    : const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                padding: const EdgeInsets.only(right: 16),
-                decoration: BoxDecoration(
-                  color: color.withValues(alpha: triggered ? 0.24 : 0.12),
-                  borderRadius: widget.config.selectedRowStyle ==
-                          SelectedRowStyle.telegramSolid
-                      ? BorderRadius.zero
-                      : BorderRadius.circular(12),
-                ),
-                alignment: Alignment.centerRight,
-                child: Opacity(
-                  opacity: progress,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      Text(
-                        label,
-                        style: TextStyle(
-                          color: color,
-                          fontSize: 11.8,
-                          fontWeight: FontWeight.w600,
-                          fontFamily: widget.fontFamily,
-                          fontFamilyFallback: ExteraTypography.fallbackChain,
-                        ),
+      child: TweenAnimationBuilder<double>(
+        tween: Tween<double>(end: _swipeOffset),
+        duration: _swipeDragging
+            ? Duration.zero
+            : ExteraMotion.duration(
+                context,
+                const Duration(milliseconds: 240),
+              ),
+        curve: ExteraSprings.snappy,
+        builder: (context, offset, animatedChild) {
+          final progress = (offset.abs() / _kSwipeTrigger).clamp(0.0, 1.0);
+          final triggered = offset.abs() >= _kSwipeTrigger;
+          return Stack(
+            alignment: Alignment.centerRight,
+            children: <Widget>[
+              if (offset < -2.0)
+                Positioned.fill(
+                  child: Container(
+                    margin: widget.config.selectedRowStyle ==
+                            SelectedRowStyle.telegramSolid
+                        ? EdgeInsets.zero
+                        : const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                    padding: const EdgeInsets.only(right: 16),
+                    decoration: BoxDecoration(
+                      color: color.withValues(alpha: triggered ? 0.24 : 0.12),
+                      borderRadius: widget.config.selectedRowStyle ==
+                              SelectedRowStyle.telegramSolid
+                          ? BorderRadius.zero
+                          : BorderRadius.circular(12),
+                    ),
+                    alignment: Alignment.centerRight,
+                    child: Opacity(
+                      opacity: progress,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Text(
+                            label,
+                            style: TextStyle(
+                              color: color,
+                              fontSize: 11.8,
+                              fontWeight: FontWeight.w600,
+                              fontFamily: widget.fontFamily,
+                              fontFamilyFallback: ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          SolarIcon(icon, size: 16, color: color),
+                        ],
                       ),
-                      const SizedBox(width: 6),
-                      SolarIcon(icon, size: 16, color: color),
-                    ],
+                    ),
                   ),
                 ),
+              Transform.translate(
+                offset: Offset(offset, 0),
+                child: animatedChild,
               ),
-            ),
-          AnimatedContainer(
-            duration: _swipeDragging
-                ? Duration.zero
-                : const Duration(milliseconds: 180),
-            curve: Curves.easeOutCubic,
-            transform: Matrix4.translationValues(_swipeOffset, 0, 0),
-            child: child,
-          ),
-        ],
+            ],
+          );
+        },
+        child: child,
       ),
     );
   }
@@ -2428,7 +2434,7 @@ Future<void> _showRenameLocallyDialog(
   String ff,
 ) async {
   final controller = TextEditingController(text: currentTitle);
-  await showDialog<void>(
+  await showExteraDialog<void>(
     context: context,
     barrierColor: Colors.black54,
     builder: (dialogCtx) => ExteraDialogShell(
@@ -2979,8 +2985,8 @@ class _CompactDialogTileState extends State<_CompactDialogTile> {
         cursor: SystemMouseCursors.click,
         onEnter: (_) => setState(() => _hovered = true),
         onExit: (_) => setState(() => _hovered = false),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
+        child: ExteraSpringTap(
+          pressScale: 0.96,
           onTap: widget.onTap,
           child: Container(
             height: 58,
@@ -3006,25 +3012,28 @@ class _CompactDialogTileState extends State<_CompactDialogTile> {
                   Positioned(
                     right: -4,
                     top: -2,
-                    child: Container(
-                      height: 17,
-                      constraints: const BoxConstraints(minWidth: 17),
-                      padding: const EdgeInsets.symmetric(horizontal: 4.5),
-                      decoration: BoxDecoration(
-                        color: badgeColor,
-                        borderRadius: BorderRadius.circular(8.5),
-                        border: Border.all(color: p.windowBg, width: 1.5),
-                      ),
-                      alignment: Alignment.center,
-                      child: Text(
-                        badgeText,
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 9.5,
-                          fontWeight: FontWeight.w500,
-                          height: 1.0,
-                          fontFamily: widget.fontFamily,
-                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                    child: ExteraBouncePop(
+                      triggerKey: badgeCount,
+                      child: Container(
+                        height: 17,
+                        constraints: const BoxConstraints(minWidth: 17),
+                        padding: const EdgeInsets.symmetric(horizontal: 4.5),
+                        decoration: BoxDecoration(
+                          color: badgeColor,
+                          borderRadius: BorderRadius.circular(8.5),
+                          border: Border.all(color: p.windowBg, width: 1.5),
+                        ),
+                        alignment: Alignment.center,
+                        child: Text(
+                          badgeText,
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w500,
+                            height: 1.0,
+                            fontFamily: widget.fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
                         ),
                       ),
                     ),
@@ -3231,7 +3240,7 @@ Future<void> _showAddToFolderDialog(
   final cfg = store.config;
   final ff = ExteraTypography.fontFamily(cfg.fontMode);
 
-  return showDialog<void>(
+  return showExteraDialog<void>(
     context: context,
     barrierColor: Colors.black54,
     builder: (dialogCtx) {

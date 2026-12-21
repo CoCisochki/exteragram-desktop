@@ -6,6 +6,7 @@ import '../kit/extera_kit.dart';
 import '../models/chat_models.dart';
 import '../state/chat_store.dart';
 import '../state/extera_config.dart';
+import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import 'call_window_modal.dart';
 import 'extera_m3_controls.dart';
@@ -18,7 +19,7 @@ Future<void> showGroupCallModal(BuildContext context, ChatStore store) {
   if (!store.groupCallState.active) {
     return Future<void>.value();
   }
-  return showDialog<void>(
+  return showExteraDialog<void>(
     context: context,
     barrierColor: Colors.black54,
     builder: (ctx) => _GroupCallModal(store: store),
@@ -34,7 +35,9 @@ class _GroupCallModal extends StatefulWidget {
   State<_GroupCallModal> createState() => _GroupCallModalState();
 }
 
-class _GroupCallModalState extends State<_GroupCallModal> {
+class _GroupCallModalState extends State<_GroupCallModal>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulseCtrl;
   bool _closing = false;
   bool _showFingerprintInfo = false;
   int _expandedPeerId = 0;
@@ -42,12 +45,17 @@ class _GroupCallModalState extends State<_GroupCallModal> {
   @override
   void initState() {
     super.initState();
+    _pulseCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1600),
+    );
     widget.store.addListener(_onStoreChanged);
   }
 
   @override
   void dispose() {
     widget.store.removeListener(_onStoreChanged);
+    _pulseCtrl.dispose();
     super.dispose();
   }
 
@@ -281,6 +289,16 @@ class _GroupCallModalState extends State<_GroupCallModal> {
       if (listeners.isNotEmpty) (label: 'Listeners', items: listeners),
     ];
 
+    final anySpeaking = gc.participants.any((part) => part.speaking && !part.mutedByMe);
+    final animationsEnabled = ExteraMotion.animationsEnabled(context);
+    if (animationsEnabled && anySpeaking) {
+      if (!_pulseCtrl.isAnimating) {
+        _pulseCtrl.repeat();
+      }
+    } else if (_pulseCtrl.isAnimating) {
+      _pulseCtrl.stop();
+    }
+
     final widgets = <Widget>[];
     for (final section in sections) {
       widgets.add(
@@ -311,6 +329,7 @@ class _GroupCallModalState extends State<_GroupCallModal> {
               avatarCorners: cfg.avatarCorners,
               fontFamily: fontFamily,
               canManage: gc.canManage,
+              pulseAnimation: _pulseCtrl,
               onToggleExpand: () {
                 setState(() {
                   _expandedPeerId =
@@ -888,24 +907,22 @@ class _HeaderGlassPillBtn extends StatelessWidget {
   Widget build(BuildContext context) {
     return Tooltip(
       message: tooltip,
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        child: GestureDetector(
-          onTap: onTap,
-          child: GlassSurface(
-            palette: palette,
-            surfaceStyle: config.glassSurfaceStyle,
-            outlineStyle: config.glassOutlineStyle,
-            baseColor: palette.isDark
-                ? (Color.lerp(palette.settingsCard, Colors.white, 0.09) ??
-                    palette.settingsCard)
-                : Colors.white,
-            borderRadius: BorderRadius.circular(20),
-            width: 36,
-            height: 36,
-            child: Center(
-              child: SolarIcon(icon, size: 17, color: palette.textPrimary),
-            ),
+      child: ExteraSpringTap(
+        pressScale: 0.93,
+        onTap: onTap,
+        child: GlassSurface(
+          palette: palette,
+          surfaceStyle: config.glassSurfaceStyle,
+          outlineStyle: config.glassOutlineStyle,
+          baseColor: palette.isDark
+              ? (Color.lerp(palette.settingsCard, Colors.white, 0.09) ??
+                  palette.settingsCard)
+              : Colors.white,
+          borderRadius: BorderRadius.circular(20),
+          width: 36,
+          height: 36,
+          child: Center(
+            child: SolarIcon(icon, size: 17, color: palette.textPrimary),
           ),
         ),
       ),
@@ -925,6 +942,7 @@ class _ParticipantRow extends StatefulWidget {
     required this.avatarCorners,
     required this.fontFamily,
     required this.canManage,
+    required this.pulseAnimation,
     required this.onToggleExpand,
     required this.onAllowSpeak,
     required this.onToggleMute,
@@ -943,6 +961,7 @@ class _ParticipantRow extends StatefulWidget {
   final double avatarCorners;
   final String fontFamily;
   final bool canManage;
+  final Animation<double> pulseAnimation;
   final VoidCallback onToggleExpand;
   final VoidCallback onAllowSpeak;
   final VoidCallback onToggleMute;
@@ -1022,26 +1041,55 @@ class _ParticipantRowState extends State<_ParticipantRow> {
                     const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                 child: Row(
                   children: <Widget>[
-                    AnimatedContainer(
-                      duration: const Duration(milliseconds: 160),
-                      padding: const EdgeInsets.all(2),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(outerRadius),
-                        border: Border.all(
-                          color: part.speaking && !part.mutedByMe
-                              ? speakingColor
-                              : Colors.transparent,
-                          width: 2.0,
-                        ),
-                      ),
-                      child: PeerAvatar(
-                        size: 38,
-                        colorIndex: part.colorIndex,
-                        initials: part.initials,
-                        store: widget.store,
-                        peerId: part.peerId,
-                        hasAvatar: part.hasAvatar,
-                        avatarCorners: widget.avatarCorners,
+                    SizedBox(
+                      width: 48,
+                      height: 48,
+                      child: Stack(
+                        alignment: Alignment.center,
+                        children: <Widget>[
+                          if (part.speaking && !part.mutedByMe)
+                            AnimatedBuilder(
+                              animation: widget.pulseAnimation,
+                              builder: (context, _) {
+                                return CustomPaint(
+                                  size: const Size(48, 48),
+                                  painter: _GroupSpeakingRingsPainter(
+                                    progress: widget.pulseAnimation.value,
+                                    color: speakingColor,
+                                    active: ExteraMotion.animationsEnabled(
+                                      context,
+                                    ),
+                                    cornerRadius: outerRadius,
+                                  ),
+                                );
+                              },
+                            ),
+                          AnimatedContainer(
+                            duration: ExteraMotion.duration(
+                              context,
+                              const Duration(milliseconds: 160),
+                            ),
+                            padding: const EdgeInsets.all(2),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(outerRadius),
+                              border: Border.all(
+                                color: part.speaking && !part.mutedByMe
+                                    ? speakingColor
+                                    : Colors.transparent,
+                                width: 2.0,
+                              ),
+                            ),
+                            child: PeerAvatar(
+                              size: 38,
+                              colorIndex: part.colorIndex,
+                              initials: part.initials,
+                              store: widget.store,
+                              peerId: part.peerId,
+                              hasAvatar: part.hasAvatar,
+                              avatarCorners: widget.avatarCorners,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                     const SizedBox(width: 12),
@@ -1248,18 +1296,15 @@ class _SmallRoundIconBtn extends StatelessWidget {
   Widget build(BuildContext context) {
     return Tooltip(
       message: tooltip,
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: onTap,
-          child: Container(
-            width: 32,
-            height: 32,
-            decoration: BoxDecoration(color: bg, shape: BoxShape.circle),
-            alignment: Alignment.center,
-            child: SolarIcon(icon, size: 15, color: fg),
-          ),
+      child: ExteraSpringTap(
+        pressScale: 0.93,
+        onTap: onTap,
+        child: Container(
+          width: 32,
+          height: 32,
+          decoration: BoxDecoration(color: bg, shape: BoxShape.circle),
+          alignment: Alignment.center,
+          child: SolarIcon(icon, size: 15, color: fg),
         ),
       ),
     );
@@ -1346,65 +1391,107 @@ class _GroupControlButton extends StatefulWidget {
 
 class _GroupControlButtonState extends State<_GroupControlButton> {
   bool _hovered = false;
-  bool _pressed = false;
 
   @override
   Widget build(BuildContext context) {
     final bg = _hovered
         ? (Color.lerp(widget.color, Colors.white, 0.10) ?? widget.color)
         : widget.color;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTapDown: (_) => setState(() => _pressed = true),
-        onTapUp: (_) => setState(() => _pressed = false),
-        onTapCancel: () => setState(() => _pressed = false),
-        onTap: widget.onTap,
-        child: SizedBox(
-          width: 78,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              AnimatedScale(
-                scale: _pressed ? 0.93 : 1.0,
-                duration: const Duration(milliseconds: 90),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 110),
-                  width: widget.size,
-                  height: widget.size,
-                  decoration: BoxDecoration(
-                    color: bg,
-                    shape: BoxShape.circle,
-                  ),
-                  alignment: Alignment.center,
-                  child: SolarIcon(
-                    widget.icon,
-                    size: widget.iconSize,
-                    color: widget.iconColor,
-                  ),
-                ),
+    return ExteraSpringTap(
+      pressScale: 0.93,
+      onTap: widget.onTap,
+      onHoverChanged: (hovered) => setState(() => _hovered = hovered),
+      child: SizedBox(
+        width: 78,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            AnimatedContainer(
+              duration: ExteraMotion.duration(
+                context,
+                const Duration(milliseconds: 110),
               ),
-              const SizedBox(height: 6),
-              Text(
-                widget.label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: widget.palette.textSecondary,
-                  fontSize: 11.4,
-                  fontWeight: FontWeight.w500,
-                  fontFamily: widget.fontFamily,
-                  fontFamilyFallback: ExteraTypography.fallbackChain,
-                ),
+              width: widget.size,
+              height: widget.size,
+              decoration: BoxDecoration(
+                color: bg,
+                shape: BoxShape.circle,
               ),
-            ],
-          ),
+              alignment: Alignment.center,
+              child: SolarIcon(
+                widget.icon,
+                size: widget.iconSize,
+                color: widget.iconColor,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              widget.label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: widget.palette.textSecondary,
+                fontSize: 11.4,
+                fontWeight: FontWeight.w500,
+                fontFamily: widget.fontFamily,
+                fontFamilyFallback: ExteraTypography.fallbackChain,
+              ),
+            ),
+          ],
         ),
       ),
     );
+  }
+}
+
+class _GroupSpeakingRingsPainter extends CustomPainter {
+  const _GroupSpeakingRingsPainter({
+    required this.progress,
+    required this.color,
+    required this.active,
+    required this.cornerRadius,
+  });
+
+  final double progress;
+  final Color color;
+  final bool active;
+  final double cornerRadius;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (!active) {
+      return;
+    }
+    final center = Offset(size.width * 0.5, size.height * 0.5);
+    final baseHalf = 21.0;
+    final maxHalf = math.min(size.width, size.height) * 0.5;
+    for (var i = 0; i < 2; i++) {
+      final t = (progress + i * 0.5) % 1.0;
+      final eased = Curves.easeOut.transform(t);
+      final half = baseHalf + (maxHalf - baseHalf) * eased;
+      final alpha = (1.0 - eased) * 0.48;
+      final rect = Rect.fromCenter(
+        center: center,
+        width: half * 2,
+        height: half * 2,
+      );
+      final r = (cornerRadius + (half - baseHalf)).clamp(0.0, half);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, Radius.circular(r)),
+        Paint()
+          ..color = color.withValues(alpha: alpha)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.6,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _GroupSpeakingRingsPainter oldDelegate) {
+    return oldDelegate.progress != progress ||
+        oldDelegate.color != color ||
+        oldDelegate.active != active ||
+        oldDelegate.cornerRadius != cornerRadius;
   }
 }

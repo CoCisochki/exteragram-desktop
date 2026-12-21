@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../kit/extera_kit.dart';
 import '../models/chat_models.dart';
 import '../state/chat_store.dart';
+import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import 'extera_m3_controls.dart';
 import 'peer_avatar.dart';
@@ -19,7 +20,7 @@ class ChannelStatsModal {
     ChatStore store,
     int peerId,
   ) {
-    return showDialog<void>(
+    return showExteraDialog<void>(
       context: context,
       barrierColor: Colors.black54,
       builder: (_) => _ChannelStatsDialog(store: store, peerId: peerId),

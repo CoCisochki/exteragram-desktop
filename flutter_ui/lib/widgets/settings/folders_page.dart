@@ -7,6 +7,7 @@ import '../../kit/extera_kit.dart';
 import '../../models/chat_models.dart';
 import '../../state/chat_store.dart';
 import '../../state/extera_config.dart';
+import '../../theme/extera_motion.dart';
 import '../../theme/extera_theme.dart';
 import '../peer_avatar.dart';
 import '../solar_icon.dart';
@@ -270,7 +271,7 @@ class _FoldersPageState extends State<FoldersPage> {
     BuildContext context, {
     ChatFolderDetail? existing,
   }) {
-    return showDialog<void>(
+    return showExteraDialog<void>(
       context: context,
       barrierColor: Colors.black54,
       builder: (_) => _FolderEditorDialog(

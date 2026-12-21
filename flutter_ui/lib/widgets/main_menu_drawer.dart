@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../models/chat_models.dart';
 import '../state/chat_store.dart';
 import '../state/extera_config.dart';
+import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import 'apple_emoji_atlas.dart';
 import 'call_history_modal.dart';
@@ -301,11 +302,10 @@ class _MainMenuDrawerState extends State<MainMenuDrawer> {
       _accountsExpanded = false;
     }
 
-    final curve = Material3Tokens.curveFor(config.transitionMode);
-    final duration = Material3Tokens.durationFor(
-      config.transitionMode,
-      springMs: 240,
-      standardMs: 170,
+    final curve = ExteraMotion.curve(context, smooth: true);
+    final duration = ExteraMotion.duration(
+      context,
+      const Duration(milliseconds: 240),
     );
     final fontFamily = ExteraTypography.fontFamily(config.fontMode);
 
@@ -563,7 +563,7 @@ class _MainMenuDrawerState extends State<MainMenuDrawer> {
                 child: AnimatedOpacity(
                   opacity: open ? 1.0 : 0.0,
                   duration: duration,
-                  curve: curve,
+                  curve: Curves.easeOutCubic,
                   child: ColoredBox(
                     color: Colors.black.withValues(alpha: 0.45),
                   ),
@@ -941,11 +941,11 @@ class _InlineAccountRowState extends State<_InlineAccountRow> {
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 1),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 1),
+        child: ExteraSpringTap(
+          pressScale: 0.985,
+          onTap: widget.onTap,
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 110),
             height: 44,
@@ -1098,8 +1098,8 @@ class _AddAccountRowState extends State<_AddAccountRow> {
               cursor: SystemMouseCursors.click,
               onEnter: (_) => setState(() => _hovered = true),
               onExit: (_) => setState(() => _hovered = false),
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
+              child: ExteraSpringTap(
+                pressScale: 0.985,
                 onTap: widget.onAdd,
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 110),
@@ -1157,8 +1157,8 @@ class _AddAccountRowState extends State<_AddAccountRow> {
             cursor: SystemMouseCursors.click,
             onEnter: (_) => setState(() => _manageHovered = true),
             onExit: (_) => setState(() => _manageHovered = false),
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
+            child: ExteraSpringTap(
+              pressScale: 0.94,
               onTap: widget.onManage,
               child: Tooltip(
                 message: 'Manage accounts',
@@ -1213,16 +1213,14 @@ class _DrawerRow extends StatefulWidget {
 
 class _DrawerRowState extends State<_DrawerRow> {
   bool _hovered = false;
-  bool _pressed = false;
 
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
-    final curve = Material3Tokens.curveFor(widget.config.transitionMode);
-    final duration = Material3Tokens.durationFor(
-      widget.config.transitionMode,
-      springMs: 150,
-      standardMs: 110,
+    final curve = ExteraSprings.snappy;
+    final duration = ExteraMotion.duration(
+      context,
+      const Duration(milliseconds: 150),
     );
     final fontFamily = ExteraTypography.fontFamily(widget.config.fontMode);
     final iconColor = widget.active
@@ -1233,27 +1231,20 @@ class _DrawerRowState extends State<_DrawerRow> {
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTapDown: (_) => setState(() => _pressed = true),
-        onTapUp: (_) => setState(() => _pressed = false),
-        onTapCancel: () => setState(() => _pressed = false),
-        onTap: widget.onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 1),
-          child: AnimatedScale(
-            scale: _pressed ? 0.985 : 1.0,
-            duration: const Duration(milliseconds: 90),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 1),
+        child: ExteraSpringTap(
+          pressScale: 0.985,
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: duration,
             curve: curve,
-            child: AnimatedContainer(
-              duration: duration,
-              curve: curve,
-              height: 44,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              decoration: BoxDecoration(
-                color: _hovered ? p.hoverRow : Colors.transparent,
-                borderRadius: BorderRadius.circular(12),
-              ),
+            height: 44,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            decoration: BoxDecoration(
+              color: _hovered ? p.hoverRow : Colors.transparent,
+              borderRadius: BorderRadius.circular(12),
+            ),
               child: Row(
                 children: <Widget>[
                   widget.leading != null
@@ -1287,7 +1278,6 @@ class _DrawerRowState extends State<_DrawerRow> {
                     widget.trailing!,
                   ],
                 ],
-              ),
             ),
           ),
         ),

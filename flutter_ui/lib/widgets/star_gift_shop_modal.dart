@@ -8,6 +8,7 @@ import '../kit/extera_kit.dart';
 import '../models/chat_models.dart';
 import '../state/chat_store.dart';
 import '../state/extera_config.dart';
+import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import 'animated_media_frame.dart';
 import 'apple_emoji_atlas.dart';
@@ -27,37 +28,16 @@ Future<void> showSendStarGiftModal(
   required int peerId,
   String? peerTitle,
 }) {
-  final config = store.config;
-  final duration = Material3Tokens.durationFor(
-    config.transitionMode,
-    springMs: 230,
-    standardMs: 160,
-  );
-  final curve = Material3Tokens.curveFor(config.transitionMode);
-
-  return showGeneralDialog<void>(
+  return showExteraDialog<void>(
     context: context,
     barrierDismissible: true,
     barrierLabel: 'Close Star Gifts shop',
     barrierColor: Colors.black.withValues(alpha: 0.62),
-    transitionDuration: duration,
-    pageBuilder: (dialogCtx, _, __) {
-      return _StarGiftShopModal(
-        store: store,
-        peerId: peerId,
-        peerTitle: peerTitle,
-      );
-    },
-    transitionBuilder: (_, animation, __, child) {
-      final curved = CurvedAnimation(parent: animation, curve: curve);
-      return FadeTransition(
-        opacity: curved,
-        child: ScaleTransition(
-          scale: Tween<double>(begin: 0.95, end: 1.0).animate(curved),
-          child: child,
-        ),
-      );
-    },
+    builder: (dialogCtx) => _StarGiftShopModal(
+      store: store,
+      peerId: peerId,
+      peerTitle: peerTitle,
+    ),
   );
 }
 
@@ -2157,7 +2137,8 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
                     final selected = g.savedId.isNotEmpty &&
                         _craftSelectedIds.contains(g.savedId);
                     final numVal = g.num > 0 ? g.num : g.number;
-                    return GestureDetector(
+                    return ExteraSpringTap(
+                      enabled: g.savedId.isNotEmpty,
                       onTap: g.savedId.isEmpty
                           ? null
                           : () {
@@ -2357,69 +2338,65 @@ class _ResaleGiftTileState extends State<_ResaleGiftTile> {
         ? '${_StarGiftShopModalState._formatTon(item.resaleNanoTon)} TON'
         : '${_StarGiftShopModalState._formatCount(item.resaleStars)} Stars';
 
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: AnimatedScale(
-          scale: _hovered ? 1.03 : 1.0,
-          duration: const Duration(milliseconds: 120),
-          child: Container(
-            padding: const EdgeInsets.all(8),
-            decoration: _uniqueDecoration(item, p, radius: 16),
-            child: Column(
-              children: <Widget>[
-                Expanded(
-                  child: Center(
-                    child: _CatalogStickerPreview(
-                      store: widget.store,
-                      docId: item.docId,
-                      size: 64,
-                      animate: widget.animate,
-                    ),
+    return ExteraSpringTap(
+      onTap: widget.onTap,
+      onHoverChanged: (hovered) => setState(() => _hovered = hovered),
+      child: AnimatedScale(
+        scale: _hovered ? 1.03 : 1.0,
+        duration: const Duration(milliseconds: 120),
+        child: Container(
+          padding: const EdgeInsets.all(8),
+          decoration: _uniqueDecoration(item, p, radius: 16),
+          child: Column(
+            children: <Widget>[
+              Expanded(
+                child: Center(
+                  child: _CatalogStickerPreview(
+                    store: widget.store,
+                    docId: item.docId,
+                    size: 64,
+                    animate: widget.animate,
                   ),
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  numVal > 0 ? '#$numVal' : item.title,
+              ),
+              const SizedBox(height: 4),
+              Text(
+                numVal > 0 ? '#$numVal' : item.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: hasBackdrop ? Colors.white : p.textPrimary,
+                  fontSize: 11.2,
+                  fontWeight: FontWeight.w600,
+                  fontFamily: widget.fontFamily,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 7,
+                  vertical: 3,
+                ),
+                decoration: BoxDecoration(
+                  color: (item.resaleTonOnly ? _kTonBlue : _kStarGold)
+                      .withValues(alpha: hasBackdrop ? 0.35 : 0.16),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  priceLabel,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    color: hasBackdrop ? Colors.white : p.textPrimary,
-                    fontSize: 11.2,
-                    fontWeight: FontWeight.w600,
+                    color: hasBackdrop
+                        ? Colors.white
+                        : (item.resaleTonOnly ? _kTonBlue : _kStarGold),
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
                     fontFamily: widget.fontFamily,
                   ),
                 ),
-                const SizedBox(height: 4),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 7,
-                    vertical: 3,
-                  ),
-                  decoration: BoxDecoration(
-                    color: (item.resaleTonOnly ? _kTonBlue : _kStarGold)
-                        .withValues(alpha: hasBackdrop ? 0.35 : 0.16),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    priceLabel,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: hasBackdrop
-                          ? Colors.white
-                          : (item.resaleTonOnly ? _kTonBlue : _kStarGold),
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w700,
-                      fontFamily: widget.fontFamily,
-                    ),
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),
@@ -2571,109 +2548,106 @@ class _GiftCatalogTileState extends State<_GiftCatalogTile> {
 
     final clickable = !soldOut || item.resellCount > 0 || item.isAuction;
 
-    return MouseRegion(
-      cursor: clickable ? SystemMouseCursors.click : SystemMouseCursors.basic,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTap: clickable ? widget.onTap : null,
-        child: AnimatedScale(
-          scale: (clickable && _hovered) ? 1.03 : 1.0,
-          duration: const Duration(milliseconds: 120),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(16),
-            child: Container(
-              decoration: BoxDecoration(
-                color: _hovered && clickable
-                    ? (Color.lerp(
-                          p.settingsCard,
-                          p.isDark ? Colors.white : Colors.black,
-                          0.04,
-                        ) ??
-                        p.settingsCard)
-                    : p.settingsCard,
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Stack(
-                children: <Widget>[
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(8, 12, 8, 10),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: <Widget>[
-                        Expanded(
-                          child: Center(
-                            child: Opacity(
-                              opacity: soldOut && item.resellCount == 0
-                                  ? 0.55
-                                  : 1.0,
-                              child: _CatalogStickerPreview(
-                                store: widget.store,
-                                docId: item.docId,
-                                size: 72,
-                                animate: widget.animate && !soldOut,
-                              ),
+    return ExteraSpringTap(
+      enabled: clickable,
+      onTap: clickable ? widget.onTap : null,
+      onHoverChanged: (hovered) => setState(() => _hovered = hovered),
+      child: AnimatedScale(
+        scale: (clickable && _hovered) ? 1.03 : 1.0,
+        duration: const Duration(milliseconds: 120),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(16),
+          child: Container(
+            decoration: BoxDecoration(
+              color: _hovered && clickable
+                  ? (Color.lerp(
+                        p.settingsCard,
+                        p.isDark ? Colors.white : Colors.black,
+                        0.04,
+                      ) ??
+                      p.settingsCard)
+                  : p.settingsCard,
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Stack(
+              children: <Widget>[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 12, 8, 10),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: <Widget>[
+                      Expanded(
+                        child: Center(
+                          child: Opacity(
+                            opacity: soldOut && item.resellCount == 0
+                                ? 0.55
+                                : 1.0,
+                            child: _CatalogStickerPreview(
+                              store: widget.store,
+                              docId: item.docId,
+                              size: 72,
+                              animate: widget.animate && !soldOut,
                             ),
                           ),
                         ),
-                        const SizedBox(height: 6),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: soldOut && item.resellCount == 0
-                                ? p.textMuted.withValues(alpha: 0.16)
-                                : (p.isDark
-                                    ? _kStarPillDark
-                                    : _kStarGold.withValues(alpha: 0.16)),
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: soldOut && item.resellCount == 0
-                              ? Text(
-                                  'Sold out',
-                                  style: TextStyle(
-                                    color: p.textSecondary,
-                                    fontSize: 11.2,
-                                    fontWeight: FontWeight.w600,
-                                    fontFamily: widget.fontFamily,
-                                  ),
-                                )
-                              : Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: <Widget>[
-                                    const SolarIcon(
-                                      'star',
-                                      size: 12.5,
-                                      color: _kStarGold,
-                                    ),
-                                    const SizedBox(width: 4),
-                                    Text(
-                                      _StarGiftShopModalState._formatCount(
-                                        item.stars,
-                                      ),
-                                      style: TextStyle(
-                                        color: _kStarGold,
-                                        fontSize: 12.0,
-                                        fontWeight: FontWeight.w700,
-                                        fontFamily: widget.fontFamily,
-                                      ),
-                                    ),
-                                  ],
-                                ),
+                      ),
+                      const SizedBox(height: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
                         ),
-                      ],
-                    ),
+                        decoration: BoxDecoration(
+                          color: soldOut && item.resellCount == 0
+                              ? p.textMuted.withValues(alpha: 0.16)
+                              : (p.isDark
+                                  ? _kStarPillDark
+                                  : _kStarGold.withValues(alpha: 0.16)),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: soldOut && item.resellCount == 0
+                            ? Text(
+                                'Sold out',
+                                style: TextStyle(
+                                  color: p.textSecondary,
+                                  fontSize: 11.2,
+                                  fontWeight: FontWeight.w600,
+                                  fontFamily: widget.fontFamily,
+                                ),
+                              )
+                            : Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  const SolarIcon(
+                                    'star',
+                                    size: 12.5,
+                                    color: _kStarGold,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    _StarGiftShopModalState._formatCount(
+                                      item.stars,
+                                    ),
+                                    style: TextStyle(
+                                      color: _kStarGold,
+                                      fontSize: 12.0,
+                                      fontWeight: FontWeight.w700,
+                                      fontFamily: widget.fontFamily,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                      ),
+                    ],
                   ),
-                  if (ribbonText != null && ribbonColor != null)
-                    _DiagonalCornerRibbon(
-                      label: ribbonText,
-                      color: ribbonColor,
-                      fontFamily: widget.fontFamily,
-                    ),
-                ],
-              ),
+                ),
+                if (ribbonText != null && ribbonColor != null)
+                  _DiagonalCornerRibbon(
+                    label: ribbonText,
+                    color: ribbonColor,
+                    fontFamily: widget.fontFamily,
+                  ),
+              ],
             ),
           ),
         ),
@@ -2739,51 +2713,31 @@ class _ShopSegmentedPillBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = palette;
-    const tabs = <({_ShopTab value, String label})>[
-      (value: _ShopTab.catalog, label: 'All Gifts'),
-      (value: _ShopTab.marketplace, label: 'Collectibles'),
-      (value: _ShopTab.auctions, label: 'Auctions'),
-      (value: _ShopTab.craft, label: 'Craft'),
+    const tabs = <ExteraPillTabItem<_ShopTab>>[
+      ExteraPillTabItem<_ShopTab>(value: _ShopTab.catalog, label: 'All Gifts'),
+      ExteraPillTabItem<_ShopTab>(
+        value: _ShopTab.marketplace,
+        label: 'Collectibles',
+      ),
+      ExteraPillTabItem<_ShopTab>(value: _ShopTab.auctions, label: 'Auctions'),
+      ExteraPillTabItem<_ShopTab>(value: _ShopTab.craft, label: 'Craft'),
     ];
 
-    return Container(
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: p.settingsCard,
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: tabs.map((opt) {
-          final selected = opt.value == activeTab;
-          return GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () => onChanged(opt.value),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 160),
-              curve: Curves.easeOutCubic,
-              padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 8),
-              decoration: BoxDecoration(
-                color: selected
-                    ? (p.isDark
-                        ? Colors.white.withValues(alpha: 0.13)
-                        : Colors.black.withValues(alpha: 0.08))
-                    : Colors.transparent,
-                borderRadius: BorderRadius.circular(999),
-              ),
-              child: Text(
-                opt.label,
-                style: TextStyle(
-                  color: selected ? p.textPrimary : p.textSecondary,
-                  fontSize: 13.0,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                  fontFamily: fontFamily,
-                  fontFamilyFallback: ExteraTypography.fallbackChain,
-                ),
-              ),
-            ),
-          );
-        }).toList(growable: false),
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 440),
+      child: ExteraSlidingPillBar<_ShopTab>(
+        items: tabs,
+        selected: activeTab,
+        onSelected: onChanged,
+        pillColor: p.isDark
+            ? Colors.white.withValues(alpha: 0.13)
+            : Colors.black.withValues(alpha: 0.08),
+        backgroundColor: p.settingsCard,
+        activeTextColor: p.textPrimary,
+        inactiveTextColor: p.textSecondary,
+        height: 40,
+        padding: const EdgeInsets.all(4),
+        fontFamily: fontFamily,
       ),
     );
   }

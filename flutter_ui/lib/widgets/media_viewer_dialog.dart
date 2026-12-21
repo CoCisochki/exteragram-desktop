@@ -4,11 +4,13 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 
 import '../kit/extera_kit.dart';
 import '../models/chat_models.dart';
 import '../state/chat_store.dart';
+import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import 'animated_media_frame.dart';
 import 'bubbles/bubble_media.dart';
@@ -25,33 +27,37 @@ Future<void> showMediaViewerDialog(
   required ChatMessage initialMessage,
   List<ChatMessage>? galleryMessages,
 }) {
-  final config = store.config;
-  final duration = Material3Tokens.durationFor(
-    config.transitionMode,
-    springMs: 220,
-    standardMs: 150,
-  );
-  final curve = Material3Tokens.curveFor(config.transitionMode);
+  final enabled = ExteraMotion.animationsEnabled(context);
 
-  return showGeneralDialog<void>(
+  return showExteraDialog<void>(
     context: context,
     barrierDismissible: true,
     barrierLabel: 'Close media viewer',
-    barrierColor: const Color(0xE8000000),
-    transitionDuration: duration,
-    pageBuilder: (dialogCtx, _, __) {
-      return _MediaViewerDialog(
-        store: store,
-        initialMessage: initialMessage,
-        galleryMessages: galleryMessages,
-      );
-    },
+    barrierColor: Colors.transparent,
+    transitionDuration: enabled ? ExteraSprings.snappyDuration : Duration.zero,
+    reverseTransitionDuration:
+        enabled ? ExteraSprings.dismissDuration : Duration.zero,
+    builder: (_) => _MediaViewerDialog(
+      store: store,
+      initialMessage: initialMessage,
+      galleryMessages: galleryMessages,
+    ),
     transitionBuilder: (_, animation, __, child) {
-      final curved = CurvedAnimation(parent: animation, curve: curve);
+      if (!enabled) {
+        return child;
+      }
+      final isClosing = animation.status == AnimationStatus.reverse;
+      final curved = CurvedAnimation(
+        parent: animation,
+        curve: isClosing ? Curves.easeIn : ExteraSprings.snappy,
+      );
       return FadeTransition(
-        opacity: curved,
+        opacity: CurvedAnimation(
+          parent: animation,
+          curve: isClosing ? Curves.easeIn : Curves.easeOutCubic,
+        ),
         child: ScaleTransition(
-          scale: Tween<double>(begin: 0.96, end: 1.0).animate(curved),
+          scale: Tween<double>(begin: 0.90, end: 1.0).animate(curved),
           child: child,
         ),
       );
@@ -74,14 +80,20 @@ class _MediaViewerDialog extends StatefulWidget {
   State<_MediaViewerDialog> createState() => _MediaViewerDialogState();
 }
 
-class _MediaViewerDialogState extends State<_MediaViewerDialog> {
+class _MediaViewerDialogState extends State<_MediaViewerDialog>
+    with TickerProviderStateMixin {
   final TransformationController _transformCtrl = TransformationController();
   final FocusNode _focusNode = FocusNode();
   final GlobalKey _deleteBtnKey = GlobalKey();
+  late final AnimationController _zoomCtrl;
+  late final AnimationController _swipeReturnCtrl;
+  Animation<Matrix4>? _zoomAnim;
 
   late List<ChatMessage> _items;
   late int _index;
   int _quarterTurns = 0;
+  int _slideDirection = 1;
+  double _dismissDragY = 0.0;
   Size _viewportSize = Size.zero;
   bool _vviewOpen = false;
   double _lastNonZeroVolume = 1.0;
@@ -105,6 +117,21 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog> {
   @override
   void initState() {
     super.initState();
+    _zoomCtrl = AnimationController(
+      vsync: this,
+      duration: ExteraSprings.snappyDuration,
+    )..addListener(() {
+        final anim = _zoomAnim;
+        if (anim != null) {
+          _transformCtrl.value = anim.value;
+        }
+      });
+    _swipeReturnCtrl = AnimationController.unbounded(vsync: this)
+      ..addListener(() {
+        if (mounted) {
+          setState(() => _dismissDragY = _swipeReturnCtrl.value);
+        }
+      });
     _items = _resolveGallery();
     _index = _items.indexWhere(
       (m) =>
@@ -126,6 +153,8 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog> {
   @override
   void dispose() {
     _closeVideoViewerIfNeeded();
+    _zoomCtrl.dispose();
+    _swipeReturnCtrl.dispose();
     _transformCtrl.dispose();
     _focusNode.dispose();
     super.dispose();
@@ -205,7 +234,12 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog> {
     if (clamped == _index) {
       return;
     }
+    final dir = clamped > _index ? 1 : -1;
+    _zoomCtrl.stop();
+    _swipeReturnCtrl.stop();
     setState(() {
+      _slideDirection = dir;
+      _dismissDragY = 0.0;
       _index = clamped;
       _quarterTurns = 0;
       _transformCtrl.value = Matrix4.identity();
@@ -430,19 +464,86 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog> {
     );
   }
 
+  void _animateTransformTo(Matrix4 target) {
+    if (!ExteraMotion.animationsEnabled(context)) {
+      _zoomCtrl.stop();
+      _transformCtrl.value = target;
+      return;
+    }
+    _zoomAnim = Matrix4Tween(
+      begin: _transformCtrl.value.clone(),
+      end: target,
+    ).animate(
+      CurvedAnimation(
+        parent: _zoomCtrl,
+        curve: ExteraSprings.snappy,
+      ),
+    );
+    _zoomCtrl
+      ..reset()
+      ..forward();
+  }
+
   void _toggleDoubleTapZoom() {
     final currentScale = _transformCtrl.value.getMaxScaleOnAxis();
     if (currentScale > 1.05) {
-      _transformCtrl.value = Matrix4.identity();
+      _animateTransformTo(Matrix4.identity());
       return;
     }
     final focal = _doubleTapPos ??
         Offset(_viewportSize.width * 0.5, _viewportSize.height * 0.5);
-    _zoomAt(2.0 / currentScale, focal);
+    const targetScale = 2.5;
+    final factor = targetScale / currentScale;
+    final toFocal = Matrix4.translationValues(
+      focal.dx,
+      focal.dy,
+      0.0,
+    );
+    final scaleMat = Matrix4.diagonal3Values(factor, factor, 1.0);
+    final fromFocal = Matrix4.translationValues(
+      -focal.dx,
+      -focal.dy,
+      0.0,
+    );
+    _animateTransformTo(toFocal * scaleMat * fromFocal * _transformCtrl.value);
   }
 
   void _resetZoom() {
-    _transformCtrl.value = Matrix4.identity();
+    _animateTransformTo(Matrix4.identity());
+  }
+
+  void _onVerticalSwipeStart() {
+    _swipeReturnCtrl.stop();
+  }
+
+  void _onVerticalSwipeUpdate(DragUpdateDetails details) {
+    if (_transformCtrl.value.getMaxScaleOnAxis() > 1.05) {
+      return;
+    }
+    final raw = _dismissDragY + details.delta.dy;
+    final absRaw = raw.abs();
+    final resisted =
+        raw.sign * 220.0 * (1.0 - math.exp(-absRaw / 220.0));
+    setState(() => _dismissDragY = resisted);
+  }
+
+  void _onVerticalSwipeEnd(DragEndDetails details) {
+    final velocityY = details.velocity.pixelsPerSecond.dy;
+    if (_dismissDragY.abs() >= 110.0 || velocityY.abs() >= 650.0) {
+      Navigator.of(context).pop();
+      return;
+    }
+    if (!ExteraMotion.animationsEnabled(context)) {
+      setState(() => _dismissDragY = 0.0);
+      return;
+    }
+    final sim = SpringSimulation(
+      const SpringDescription(mass: 1.0, stiffness: 360.0, damping: 28.0),
+      _dismissDragY,
+      0.0,
+      velocityY,
+    );
+    _swipeReturnCtrl.animateWith(sim);
   }
 
   double _nextSpeed(double speed) {
@@ -594,9 +695,19 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog> {
                 final bottomPadding = (isVideoMsg ? 62.0 : 0.0) +
                     (hasStrip ? 64.0 : 0.0) +
                     (msg.text.isNotEmpty ? 72.0 : 0.0);
+                final backdropOpacity =
+                    (1.0 - (_dismissDragY.abs() / 320.0)).clamp(0.18, 1.0);
+                final dragScale =
+                    (1.0 - (_dismissDragY.abs() / 920.0)).clamp(0.86, 1.0);
                 return Stack(
                   fit: StackFit.expand,
                   children: <Widget>[
+                    Positioned.fill(
+                      child: ColoredBox(
+                        color: const Color(0xE8000000)
+                            .withValues(alpha: 0.91 * backdropOpacity),
+                      ),
+                    ),
                     Positioned.fill(
                       child: Listener(
                         onPointerSignal: (signal) {
@@ -627,24 +738,77 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog> {
                                   ),
                                 ),
                                 Center(
-                                  child: Padding(
-                                    padding: EdgeInsets.fromLTRB(
-                                      76,
-                                      80,
-                                      76,
-                                      math.max(84.0, 28.0 + bottomPadding),
-                                    ),
-                                    child: GestureDetector(
-                                      behavior: HitTestBehavior.opaque,
-                                      onTap: isVideoMsg
-                                          ? () => store
-                                              .videoViewerControl('toggle')
-                                          : () {},
-                                      onDoubleTapDown: (d) =>
-                                          _doubleTapPos = d.localPosition,
-                                      onDoubleTap: _toggleDoubleTapZoom,
-                                      child: RotatedBox(
-                                        quarterTurns: _quarterTurns,
+                                  child: Transform.translate(
+                                    offset: Offset(0, _dismissDragY),
+                                    child: Transform.scale(
+                                      scale: dragScale,
+                                      child: Padding(
+                                        padding: EdgeInsets.fromLTRB(
+                                          76,
+                                          80,
+                                          76,
+                                          math.max(84.0, 28.0 + bottomPadding),
+                                        ),
+                                        child: GestureDetector(
+                                          behavior: HitTestBehavior.opaque,
+                                          onTap: isVideoMsg
+                                              ? () => store
+                                                  .videoViewerControl('toggle')
+                                              : () {},
+                                          onDoubleTapDown: (d) =>
+                                              _doubleTapPos = d.localPosition,
+                                          onDoubleTap: _toggleDoubleTapZoom,
+                                          onVerticalDragStart: (_) =>
+                                              _onVerticalSwipeStart(),
+                                          onVerticalDragUpdate:
+                                              _onVerticalSwipeUpdate,
+                                          onVerticalDragEnd:
+                                              _onVerticalSwipeEnd,
+                                          onVerticalDragCancel: () {
+                                            if (mounted) {
+                                              setState(
+                                                  () => _dismissDragY = 0.0);
+                                            }
+                                          },
+                                          child: AnimatedSwitcher(
+                                            duration: ExteraMotion.duration(
+                                              context,
+                                              ExteraSprings.snappyDuration,
+                                            ),
+                                            switchInCurve: ExteraSprings.snappy,
+                                            switchOutCurve: Curves.easeIn,
+                                            transitionBuilder:
+                                                (child, animation) {
+                                              final isIncoming = child.key ==
+                                                  ValueKey<String>(
+                                                    '${msg.peerId}:${msg.msgId}',
+                                                  );
+                                              final offsetBegin = isIncoming
+                                                  ? Offset(
+                                                      0.16 * _slideDirection,
+                                                      0,
+                                                    )
+                                                  : Offset(
+                                                      -0.16 * _slideDirection,
+                                                      0,
+                                                    );
+                                              return FadeTransition(
+                                                opacity: animation,
+                                                child: SlideTransition(
+                                                  position: Tween<Offset>(
+                                                    begin: offsetBegin,
+                                                    end: Offset.zero,
+                                                  ).animate(animation),
+                                                  child: child,
+                                                ),
+                                              );
+                                            },
+                                            child: KeyedSubtree(
+                                              key: ValueKey<String>(
+                                                '${msg.peerId}:${msg.msgId}',
+                                              ),
+                                              child: RotatedBox(
+                                                quarterTurns: _quarterTurns,
                                         child: ValueListenableBuilder<int>(
                                   valueListenable: mediaKey,
                                   builder: (context, _, __) {
@@ -869,16 +1033,20 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog> {
                                     ],
                                   );
                                 },
+                                              ),
+                                            ),
+                                          ),
+                                        ),
                                       ),
                                     ),
                                   ),
                                 ),
-                              ),
-                            ],
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ),
-                    ),
                     ),
                     Positioned(
                       top: 16,

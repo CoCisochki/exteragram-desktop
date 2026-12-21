@@ -4,6 +4,7 @@ import '../kit/extera_kit.dart';
 import '../models/chat_models.dart';
 import '../state/chat_store.dart';
 import '../state/extera_config.dart';
+import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import 'settings/settings_routes.dart';
 import 'solar_icon.dart';
@@ -60,7 +61,7 @@ Future<void> showScheduledMessagesModal(
   ChatStore store,
   int peerId,
 ) {
-  return showDialog<void>(
+  return showExteraDialog<void>(
     context: context,
     barrierColor: Colors.black54,
     builder: (_) => _ScheduledMessagesDialog(store: store, peerId: peerId),
@@ -356,7 +357,7 @@ Future<int?> showScheduleDatePicker(
   bool allowWhenOnline = false,
   String? fontFamily,
 }) {
-  return showDialog<int>(
+  return showExteraDialog<int>(
     context: context,
     barrierColor: Colors.black54,
     builder: (_) => _ScheduleDatePickerDialog(

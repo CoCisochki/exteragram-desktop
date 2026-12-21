@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../../kit/extera_kit.dart';
 import '../../state/chat_store.dart';
 import '../../state/extera_config.dart';
+import '../../theme/extera_motion.dart';
 import '../../theme/extera_theme.dart';
 import '../../utils/url_launcher.dart';
 import '../apple_emoji_atlas.dart';
@@ -163,7 +164,7 @@ class SettingsRootPage extends StatelessWidget {
   }
 
   Future<void> _openSendGiftModal(BuildContext context) {
-    return showDialog<void>(
+    return showExteraDialog<void>(
       context: context,
       barrierColor: Colors.black54,
       builder: (_) => _SendGiftRecipientDialog(

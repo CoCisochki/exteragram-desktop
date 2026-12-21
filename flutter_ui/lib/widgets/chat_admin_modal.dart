@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,6 +9,7 @@ import '../kit/extera_kit.dart';
 import '../models/chat_models.dart';
 import '../state/chat_store.dart';
 import '../state/extera_config.dart';
+import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import 'apple_emoji_atlas.dart';
 import 'channel_stats_modal.dart';
@@ -22,7 +24,7 @@ Future<void> showChatAdminModal(
   int peerId, {
   int initialTab = 0,
 }) {
-  return showDialog<void>(
+  return showExteraDialog<void>(
     context: context,
     barrierColor: Colors.black54,
     builder: (_) => _ChatAdminDialog(
@@ -594,7 +596,7 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
         .where((d) => d.peerKind == 'group' && d.peerId != widget.peerId)
         .toList(growable: false);
 
-    final selected = await showDialog<int>(
+    final selected = await showExteraDialog<int>(
       context: context,
       barrierColor: Colors.black54,
       builder: (_) => _DiscussionGroupPickerDialog(
@@ -651,7 +653,7 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
         ? _kDefaultChannelAdminRightsMask
         : _kDefaultGroupAdminRightsMask;
 
-    final res = await showDialog<({int rightsMask, String rank, bool demote})>(
+    final res = await showExteraDialog<({int rightsMask, String rank, bool demote})>(
       context: context,
       barrierColor: Colors.black54,
       builder: (_) => _AdminRightsDialog(
@@ -702,7 +704,7 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
     final p = widget.store.palette;
     final config = widget.store.config;
     final fontFamily = ExteraTypography.fontFamily(config.fontMode);
-    final res = await showDialog<({int rightsMask, int untilDate})>(
+    final res = await showExteraDialog<({int rightsMask, int untilDate})>(
       context: context,
       barrierColor: Colors.black54,
       builder: (_) => _MemberRestrictionsDialog(
@@ -835,7 +837,7 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
     final p = widget.store.palette;
     final config = widget.store.config;
     final fontFamily = ExteraTypography.fontFamily(config.fontMode);
-    final res = await showDialog<
+    final res = await showExteraDialog<
         ({
           String label,
           int expireDate,
@@ -2090,80 +2092,41 @@ class _AdminTabStrip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = palette;
-    return Container(
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: p.isDark
-            ? Colors.white.withValues(alpha: 0.05)
-            : Colors.black.withValues(alpha: 0.05),
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          children: _kAdminTabs.map((tab) {
-            final selected = tab.value == selectedTab;
-            final showBadge = tab.value == 6 && pendingRequestsCount > 0;
-            return MouseRegion(
-              cursor: SystemMouseCursors.click,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => onSelect(tab.value),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 160),
-                  curve: Curves.easeOutCubic,
-                  height: 32,
-                  padding: const EdgeInsets.symmetric(horizontal: 11),
-                  decoration: BoxDecoration(
-                    color: selected ? p.accent : Colors.transparent,
-                    borderRadius: BorderRadius.circular(11),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      Text(
-                        tab.label,
-                        style: TextStyle(
-                          color: selected ? p.onAccent : p.textSecondary,
-                          fontSize: 12.6,
-                          fontWeight:
-                              selected ? FontWeight.w500 : FontWeight.w400,
-                          fontFamily: fontFamily,
-                          fontFamilyFallback: ExteraTypography.fallbackChain,
-                        ),
-                      ),
-                      if (showBadge) ...<Widget>[
-                        const SizedBox(width: 5),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 5,
-                            vertical: 1,
-                          ),
-                          decoration: BoxDecoration(
-                            color: selected
-                                ? p.onAccent.withValues(alpha: 0.22)
-                                : p.accent,
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: Text(
-                            '$pendingRequestsCount',
-                            style: TextStyle(
-                              color: p.onAccent,
-                              fontSize: 10.2,
-                              fontWeight: FontWeight.w600,
-                              fontFamily: fontFamily,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-            );
-          }).toList(growable: false),
-        ),
-      ),
+    final items = _kAdminTabs
+        .map(
+          (tab) => ExteraPillTabItem<int>(
+            value: tab.value,
+            label: tab.label,
+            badgeCount: tab.value == 6 ? pendingRequestsCount : 0,
+          ),
+        )
+        .toList(growable: false);
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final stripWidth = math.max(constraints.maxWidth, items.length * 88.0);
+        return SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: SizedBox(
+            width: stripWidth,
+            child: ExteraSlidingPillBar<int>(
+              items: items,
+              selected: selectedTab,
+              onSelected: onSelect,
+              pillColor: p.accent,
+              backgroundColor: p.isDark
+                  ? Colors.white.withValues(alpha: 0.05)
+                  : Colors.black.withValues(alpha: 0.05),
+              activeTextColor: p.onAccent,
+              inactiveTextColor: p.textSecondary,
+              height: 38,
+              padding: const EdgeInsets.all(3),
+              borderRadius: 14,
+              fontFamily: fontFamily,
+            ),
+          ),
+        );
+      },
     );
   }
 }

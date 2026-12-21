@@ -7,6 +7,7 @@ import '../kit/extera_kit.dart';
 import '../models/chat_models.dart';
 import '../state/chat_store.dart';
 import '../state/extera_config.dart';
+import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import '../utils/url_launcher.dart';
 import 'extera_m3_controls.dart';
@@ -114,7 +115,7 @@ class InvoiceCheckoutModal {
     int msgId = 0,
     String slug = '',
   }) {
-    return showDialog<void>(
+    return showExteraDialog<void>(
       context: context,
       barrierColor: Colors.black54,
       builder: (_) => _InvoiceCheckoutDialog(
@@ -997,7 +998,7 @@ class PaymentReceiptModal {
     required int peerId,
     required int msgId,
   }) {
-    return showDialog<void>(
+    return showExteraDialog<void>(
       context: context,
       barrierColor: Colors.black54,
       builder: (_) => _PaymentReceiptDialog(
@@ -1310,7 +1311,7 @@ class GiveawayInfoModal {
     required int peerId,
     required int msgId,
   }) {
-    return showDialog<void>(
+    return showExteraDialog<void>(
       context: context,
       barrierColor: Colors.black54,
       builder: (_) => _GiveawayInfoDialog(

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../kit/extera_kit.dart';
 import '../../state/extera_config.dart';
+import '../../theme/extera_motion.dart';
 import '../../theme/extera_theme.dart';
 import '../extera_m3_controls.dart';
 import '../glass_surface.dart';
@@ -577,7 +578,7 @@ Future<String?> showExteraTextInputDialog(
   String? fontFamily,
   int maxLines = 1,
 }) {
-  return showDialog<String>(
+  return showExteraDialog<String>(
     context: context,
     barrierColor: Colors.black54,
     builder: (ctx) => _ExteraTextInputDialogBody(
@@ -723,7 +724,7 @@ Future<bool> showExteraConfirmDialog(
   bool destructive = false,
   String? fontFamily,
 }) async {
-  final res = await showDialog<bool>(
+  final res = await showExteraDialog<bool>(
     context: context,
     barrierColor: Colors.black54,
     builder: (ctx) => ExteraDialogShell(

@@ -8,6 +8,7 @@ import '../kit/extera_kit.dart';
 import '../models/chat_models.dart';
 import '../state/chat_store.dart';
 import '../state/extera_config.dart';
+import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import '../utils/url_launcher.dart';
 import 'animated_media_frame.dart';
@@ -38,38 +39,17 @@ class StarGiftDetailModal {
     required int peerId,
     bool isOwner = false,
   }) {
-    final config = store.config;
-    final duration = Material3Tokens.durationFor(
-      config.transitionMode,
-      springMs: 230,
-      standardMs: 160,
-    );
-    final curve = Material3Tokens.curveFor(config.transitionMode);
-
-    return showGeneralDialog<void>(
+    return showExteraDialog<void>(
       context: context,
       barrierDismissible: true,
       barrierLabel: 'Close Star Gift details',
       barrierColor: Colors.black54,
-      transitionDuration: duration,
-      pageBuilder: (_, __, ___) {
-        return _StarGiftDetailDialog(
-          store: store,
-          initialGift: gift,
-          peerId: peerId,
-          isOwner: isOwner,
-        );
-      },
-      transitionBuilder: (_, animation, __, child) {
-        final curved = CurvedAnimation(parent: animation, curve: curve);
-        return FadeTransition(
-          opacity: curved,
-          child: ScaleTransition(
-            scale: Tween<double>(begin: 0.95, end: 1.0).animate(curved),
-            child: child,
-          ),
-        );
-      },
+      builder: (_) => _StarGiftDetailDialog(
+        store: store,
+        initialGift: gift,
+        peerId: peerId,
+        isOwner: isOwner,
+      ),
     );
   }
 }

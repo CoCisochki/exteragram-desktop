@@ -8,6 +8,7 @@ import '../kit/extera_kit.dart';
 import '../models/chat_models.dart';
 import '../state/chat_store.dart';
 import '../state/extera_config.dart';
+import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import '../utils/url_launcher.dart';
 import 'animated_media_frame.dart';
@@ -23,33 +24,12 @@ const Color _kStakingGreen = Color(0xFF1EC455);
 const Color _kIncomeGreen = Color(0xFF2ECC71);
 
 Future<void> showWalletModal(BuildContext context, ChatStore store) {
-  final config = store.config;
-  final duration = Material3Tokens.durationFor(
-    config.transitionMode,
-    springMs: 230,
-    standardMs: 160,
-  );
-  final curve = Material3Tokens.curveFor(config.transitionMode);
-
-  return showGeneralDialog<void>(
+  return showExteraDialog<void>(
     context: context,
     barrierDismissible: true,
     barrierLabel: 'Close TON Wallet',
     barrierColor: Colors.black.withValues(alpha: 0.62),
-    transitionDuration: duration,
-    pageBuilder: (dialogCtx, _, __) {
-      return _WalletModal(store: store);
-    },
-    transitionBuilder: (_, animation, __, child) {
-      final curved = CurvedAnimation(parent: animation, curve: curve);
-      return FadeTransition(
-        opacity: curved,
-        child: ScaleTransition(
-          scale: Tween<double>(begin: 0.95, end: 1.0).animate(curved),
-          child: child,
-        ),
-      );
-    },
+    builder: (dialogCtx) => _WalletModal(store: store),
   );
 }
 
@@ -3489,29 +3469,25 @@ class _SolidBluePillButtonState extends State<_SolidBluePillButton> {
 
   @override
   Widget build(BuildContext context) {
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 110),
-          height: 46,
-          decoration: BoxDecoration(
-            color: _hovered ? const Color(0xFF339CF7) : _kActionBlue,
-            borderRadius: BorderRadius.circular(23),
-          ),
-          alignment: Alignment.center,
-          child: Text(
-            widget.label,
-            style: TextStyle(
-              color: Colors.white,
-              fontSize: 15.0,
-              fontWeight: FontWeight.w600,
-              letterSpacing: -0.1,
-              fontFamily: widget.fontFamily,
-            ),
+    return ExteraSpringTap(
+      onTap: widget.onTap,
+      onHoverChanged: (hovered) => setState(() => _hovered = hovered),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 110),
+        height: 46,
+        decoration: BoxDecoration(
+          color: _hovered ? const Color(0xFF339CF7) : _kActionBlue,
+          borderRadius: BorderRadius.circular(23),
+        ),
+        alignment: Alignment.center,
+        child: Text(
+          widget.label,
+          style: TextStyle(
+            color: Colors.white,
+            fontSize: 15.0,
+            fontWeight: FontWeight.w600,
+            letterSpacing: -0.1,
+            fontFamily: widget.fontFamily,
           ),
         ),
       ),
@@ -3544,15 +3520,13 @@ class _StakingBannerCardState extends State<_StakingBannerCard> {
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 110),
-          padding: const EdgeInsets.fromLTRB(14, 13, 14, 13),
+    return ExteraSpringTap(
+      pressScale: 0.985,
+      onTap: widget.onTap,
+      onHoverChanged: (hovered) => setState(() => _hovered = hovered),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 110),
+        padding: const EdgeInsets.fromLTRB(14, 13, 14, 13),
           decoration: BoxDecoration(
             color: _hovered
                 ? Color.lerp(p.settingsCard, Colors.white, p.isDark ? 0.04 : 0.0)
@@ -3609,7 +3583,6 @@ class _StakingBannerCardState extends State<_StakingBannerCard> {
             ],
           ),
         ),
-      ),
     );
   }
 }
@@ -3692,108 +3665,39 @@ class _SecondaryTabPills extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = palette;
-    final items = <({_WalletTab tab, String label, int badge})>[
-      (tab: _WalletTab.activity, label: 'Activity', badge: 0),
-      (
-        tab: _WalletTab.collectibles,
+    final items = <ExteraPillTabItem<_WalletTab>>[
+      const ExteraPillTabItem<_WalletTab>(
+        value: _WalletTab.activity,
+        label: 'Activity',
+      ),
+      ExteraPillTabItem<_WalletTab>(
+        value: _WalletTab.collectibles,
         label: collectiblesCount > 0
             ? 'Collectibles ($collectiblesCount)'
             : 'Collectibles',
-        badge: 0,
       ),
-      (tab: _WalletTab.tonConnect, label: 'Connect', badge: pendingConnectCount),
+      ExteraPillTabItem<_WalletTab>(
+        value: _WalletTab.tonConnect,
+        label: 'Connect',
+        badgeCount: pendingConnectCount,
+      ),
     ];
 
-    return Row(
-      children: <Widget>[
-        for (var i = 0; i < items.length; i++) ...<Widget>[
-          if (i > 0) const SizedBox(width: 8),
-          _SecondaryPillItem(
-            palette: p,
-            fontFamily: fontFamily,
-            label: items[i].label,
-            badgeCount: items[i].badge,
-            selected: activeTab == items[i].tab,
-            onTap: () => onChanged(items[i].tab),
-          ),
-        ],
-      ],
-    );
-  }
-}
-
-class _SecondaryPillItem extends StatelessWidget {
-  const _SecondaryPillItem({
-    required this.palette,
-    required this.fontFamily,
-    required this.label,
-    required this.badgeCount,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final ExteraPalette palette;
-  final String fontFamily;
-  final String label;
-  final int badgeCount;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = palette;
-    final bg = selected
-        ? (p.isDark
-            ? Colors.white.withValues(alpha: 0.12)
-            : Colors.black.withValues(alpha: 0.08))
-        : p.settingsCard.withValues(alpha: 0.72);
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      child: GestureDetector(
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
-          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(999),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Text(
-                label,
-                style: TextStyle(
-                  color: selected ? p.textPrimary : p.textSecondary,
-                  fontSize: 12.6,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                  fontFamily: fontFamily,
-                ),
-              ),
-              if (badgeCount > 0) ...<Widget>[
-                const SizedBox(width: 5),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                  decoration: BoxDecoration(
-                    color: _kActionBlue,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    '$badgeCount',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 10.0,
-                      fontWeight: FontWeight.w700,
-                      fontFamily: fontFamily,
-                    ),
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
+    return ExteraSlidingPillBar<_WalletTab>(
+      items: items,
+      selected: activeTab,
+      onSelected: onChanged,
+      pillColor: p.isDark
+          ? Colors.white.withValues(alpha: 0.12)
+          : Colors.black.withValues(alpha: 0.08),
+      backgroundColor: p.settingsCard.withValues(alpha: 0.72),
+      activeTextColor: p.textPrimary,
+      inactiveTextColor: p.textSecondary,
+      height: 36,
+      padding: const EdgeInsets.all(3),
+      fontFamily: fontFamily,
+      badgeColor: _kActionBlue,
+      badgeTextColor: Colors.white,
     );
   }
 }

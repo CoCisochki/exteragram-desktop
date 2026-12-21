@@ -8,6 +8,7 @@ import '../data/apple_emoji_catalog.dart';
 import '../models/chat_models.dart';
 import '../state/chat_store.dart';
 import '../state/extera_config.dart';
+import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import 'animated_custom_emoji.dart';
 import 'animated_media_frame.dart';
@@ -45,7 +46,8 @@ class EmojiStickerPicker extends StatefulWidget {
   State<EmojiStickerPicker> createState() => _EmojiStickerPickerState();
 }
 
-class _EmojiStickerPickerState extends State<EmojiStickerPicker> {
+class _EmojiStickerPickerState extends State<EmojiStickerPicker>
+    with SingleTickerProviderStateMixin {
   static final List<String> _sessionRecentEmojis = <String>[
     '👍',
     '❤️',
@@ -211,17 +213,49 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker> {
   GlobalKey _keyForCustomPack(int setId) =>
       _customPackSectionKeys.putIfAbsent(setId, GlobalKey.new);
 
+  late final AnimationController _entryCtrl;
+  bool _closing = false;
+
   String? _toneMenuBaseEmoji;
   Offset? _toneMenuLocalPos;
 
   @override
   void initState() {
     super.initState();
+    _entryCtrl = AnimationController(
+      vsync: this,
+      duration: ExteraSprings.snappyDuration,
+      reverseDuration: ExteraSprings.dismissDuration,
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) {
+        return;
+      }
+      if (ExteraMotion.animationsEnabled(context)) {
+        _entryCtrl.forward();
+      } else {
+        _entryCtrl.value = 1.0;
+      }
+    });
     widget.store.loadStickers();
+  }
+
+  Future<void> _handleClose() async {
+    if (_closing) {
+      return;
+    }
+    _closing = true;
+    if (ExteraMotion.animationsEnabled(context) && _entryCtrl.value > 0.0) {
+      await _entryCtrl.reverse();
+    }
+    if (mounted) {
+      widget.onClose();
+    }
   }
 
   @override
   void dispose() {
+    _entryCtrl.dispose();
     _gifDebounce?.cancel();
     _searchController.dispose();
     _searchFocus.dispose();
@@ -477,100 +511,118 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker> {
         ? GlassSurfaceStyle.frosted
         : config.glassSurfaceStyle;
 
-    return SelectionContainer.disabled(
-      child: GlassSurface(
-        key: _pickerBoxKey,
-        palette: p,
-        baseColor: p.elevatedBg,
-        surfaceStyle: surfaceStyle,
-        outlineStyle: config.glassOutlineStyle == GlassOutlineStyle.solid
-            ? GlassOutlineStyle.glare
-            : config.glassOutlineStyle,
-        borderRadius: BorderRadius.circular(22),
-        width: 376,
-        height: 450,
-        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-        child: Stack(
-          clipBehavior: Clip.none,
-          children: <Widget>[
-            Column(
+    final entryScale = Tween<double>(begin: 0.88, end: 1.0).animate(
+      CurvedAnimation(
+        parent: _entryCtrl,
+        curve: ExteraSprings.snappy,
+        reverseCurve: Curves.easeIn,
+      ),
+    );
+    final entryOpacity = CurvedAnimation(
+      parent: _entryCtrl,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeIn,
+    );
+
+    return FadeTransition(
+      opacity: entryOpacity,
+      child: ScaleTransition(
+        scale: entryScale,
+        alignment: Alignment.bottomRight,
+        child: SelectionContainer.disabled(
+          child: GlassSurface(
+            key: _pickerBoxKey,
+            palette: p,
+            baseColor: p.elevatedBg,
+            surfaceStyle: surfaceStyle,
+            outlineStyle: config.glassOutlineStyle == GlassOutlineStyle.solid
+                ? GlassOutlineStyle.glare
+                : config.glassOutlineStyle,
+            borderRadius: BorderRadius.circular(22),
+            width: 376,
+            height: 450,
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+            child: Stack(
+              clipBehavior: Clip.none,
               children: <Widget>[
-                Row(
+                Column(
                   children: <Widget>[
-                    Expanded(
-                      child: SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Row(
-                          children: <Widget>[
-                            _TabPill(
-                              palette: p,
-                              fontFamily: fontFamily,
-                              icon: 'emoji',
-                              label: 'Emoji',
-                              selected: _activeTab == _PickerTab.emoji,
-                              onTap: () => _selectTab(_PickerTab.emoji),
-                            ),
-                            const SizedBox(width: 4),
-                            _TabPill(
-                              palette: p,
-                              fontFamily: fontFamily,
-                              icon: 'emoji_custom',
-                              label: 'Custom',
-                              selected: _activeTab == _PickerTab.custom,
-                              onTap: () => _selectTab(_PickerTab.custom),
-                            ),
-                            const SizedBox(width: 4),
-                            _TabPill(
-                              palette: p,
-                              fontFamily: fontFamily,
-                              icon: 'sticker',
-                              label: 'Stickers',
-                              selected: _activeTab == _PickerTab.stickers,
-                              onTap: () => _selectTab(_PickerTab.stickers),
-                            ),
-                            const SizedBox(width: 4),
-                            _TabPill(
-                              palette: p,
-                              fontFamily: fontFamily,
-                              icon: 'gif',
-                              label: 'GIFs',
-                              selected: _activeTab == _PickerTab.gif,
-                              onTap: () => _selectTab(_PickerTab.gif),
-                            ),
-                          ],
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: ExteraSlidingPillBar<_PickerTab>(
+                            items: const <ExteraPillTabItem<_PickerTab>>[
+                              ExteraPillTabItem<_PickerTab>(
+                                value: _PickerTab.emoji,
+                                label: 'Emoji',
+                              ),
+                              ExteraPillTabItem<_PickerTab>(
+                                value: _PickerTab.custom,
+                                label: 'Custom',
+                              ),
+                              ExteraPillTabItem<_PickerTab>(
+                                value: _PickerTab.stickers,
+                                label: 'Stickers',
+                              ),
+                              ExteraPillTabItem<_PickerTab>(
+                                value: _PickerTab.gif,
+                                label: 'GIFs',
+                              ),
+                            ],
+                            selected: _activeTab,
+                            onSelected: _selectTab,
+                            pillColor: p.accentSoft,
+                            backgroundColor: p.searchBg.withValues(alpha: 0.55),
+                            activeTextColor: p.accent,
+                            inactiveTextColor: p.textSecondary,
+                            height: 32,
+                            fontFamily: fontFamily,
+                          ),
                         ),
-                      ),
+                        const SizedBox(width: 6),
+                        _CloseIconBtn(
+                          palette: p,
+                          onTap: _handleClose,
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 6),
-                    _CloseIconBtn(
-                      palette: p,
-                      onTap: widget.onClose,
+                    const SizedBox(height: 8),
+                    Expanded(
+                      child: ValueListenableBuilder<int>(
+                        valueListenable: widget.store.composerTick,
+                        builder: (context, _, __) {
+                          final tabBody = switch (_activeTab) {
+                            _PickerTab.emoji =>
+                              _buildEmojiTab(p, config, fontFamily),
+                            _PickerTab.custom =>
+                              _buildCustomTab(p, config, fontFamily),
+                            _PickerTab.stickers =>
+                              _buildStickersTab(p, config, fontFamily),
+                            _PickerTab.gif =>
+                              _buildGifTab(p, config, fontFamily),
+                          };
+                          return AnimatedSwitcher(
+                            duration: ExteraMotion.duration(
+                              context,
+                              ExteraSprings.smoothDuration,
+                            ),
+                            switchInCurve: ExteraSprings.smooth,
+                            switchOutCurve: Curves.easeIn,
+                            child: KeyedSubtree(
+                              key: ValueKey<_PickerTab>(_activeTab),
+                              child: tabBody,
+                            ),
+                          );
+                        },
+                      ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 8),
-                Expanded(
-                  child: ValueListenableBuilder<int>(
-                    valueListenable: widget.store.composerTick,
-                    builder: (context, _, __) {
-                      switch (_activeTab) {
-                        case _PickerTab.emoji:
-                          return _buildEmojiTab(p, config, fontFamily);
-                        case _PickerTab.custom:
-                          return _buildCustomTab(p, config, fontFamily);
-                        case _PickerTab.stickers:
-                          return _buildStickersTab(p, config, fontFamily);
-                        case _PickerTab.gif:
-                          return _buildGifTab(p, config, fontFamily);
-                      }
-                    },
-                  ),
-                ),
+                if (_toneMenuBaseEmoji != null && _toneMenuLocalPos != null)
+                  _buildSkinToneOverlay(p),
               ],
             ),
-            if (_toneMenuBaseEmoji != null && _toneMenuLocalPos != null)
-              _buildSkinToneOverlay(p),
-          ],
+          ),
         ),
       ),
     );
@@ -1807,44 +1859,42 @@ class _AppleEmojiCellState extends State<_AppleEmojiCell> {
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        onLongPress: widget.onSecondaryOrLongPress,
-        onSecondaryTap: widget.onSecondaryOrLongPress,
-        child: Stack(
-          alignment: Alignment.center,
-          children: <Widget>[
-            Container(
-              decoration: BoxDecoration(
-                color: _hovered ? p.hoverRow : Colors.transparent,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              alignment: Alignment.center,
-              child: AppleEmojiGlyph(
-                emoji: widget.emoji,
-                size: 26,
-              ),
+    return ExteraSpringTap(
+      pressScale: 0.92,
+      onTap: widget.onTap,
+      onLongPress: widget.onSecondaryOrLongPress,
+      onSecondaryTapUp: widget.onSecondaryOrLongPress != null
+          ? (_) => widget.onSecondaryOrLongPress!()
+          : null,
+      onHoverChanged: (hovered) => setState(() => _hovered = hovered),
+      child: Stack(
+        alignment: Alignment.center,
+        children: <Widget>[
+          Container(
+            decoration: BoxDecoration(
+              color: _hovered ? p.hoverRow : Colors.transparent,
+              borderRadius: BorderRadius.circular(10),
             ),
-            if (widget.hasSkinTones)
-              Positioned(
-                right: 3,
-                bottom: 3,
-                child: Container(
-                  width: 4,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: p.textMuted.withValues(alpha: 0.7),
-                    shape: BoxShape.circle,
-                  ),
+            alignment: Alignment.center,
+            child: AppleEmojiGlyph(
+              emoji: widget.emoji,
+              size: 26,
+            ),
+          ),
+          if (widget.hasSkinTones)
+            Positioned(
+              right: 3,
+              bottom: 3,
+              child: Container(
+                width: 4,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: p.textMuted.withValues(alpha: 0.7),
+                  shape: BoxShape.circle,
                 ),
               ),
-          ],
-        ),
+            ),
+        ],
       ),
     );
   }
@@ -1875,100 +1925,22 @@ class _CustomEmojiCellState extends State<_CustomEmojiCell> {
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: Container(
-          decoration: BoxDecoration(
-            color: _hovered ? p.hoverRow : Colors.transparent,
-            borderRadius: BorderRadius.circular(10),
-          ),
-          alignment: Alignment.center,
-          child: AnimatedCustomEmoji(
-            store: widget.store,
-            docId: widget.item.docId,
-            fallbackEmoji: widget.item.emoji,
-            size: 26,
-            animate: widget.animate,
-          ),
+    return ExteraSpringTap(
+      pressScale: 0.92,
+      onTap: widget.onTap,
+      onHoverChanged: (hovered) => setState(() => _hovered = hovered),
+      child: Container(
+        decoration: BoxDecoration(
+          color: _hovered ? p.hoverRow : Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
         ),
-      ),
-    );
-  }
-}
-
-class _TabPill extends StatefulWidget {
-  const _TabPill({
-    required this.palette,
-    required this.fontFamily,
-    required this.icon,
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final ExteraPalette palette;
-  final String fontFamily;
-  final String icon;
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  State<_TabPill> createState() => _TabPillState();
-}
-
-class _TabPillState extends State<_TabPill> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = widget.palette;
-    final fg = widget.selected
-        ? p.accent
-        : (_hovered ? p.textPrimary : p.textSecondary);
-    final bg = widget.selected
-        ? p.accentSoft
-        : (_hovered ? p.hoverRow : Colors.transparent);
-
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 140),
-          curve: Curves.easeOutCubic,
-          height: 30,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(999),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              SolarIcon(widget.icon, size: 14, color: fg),
-              const SizedBox(width: 5),
-              Text(
-                widget.label,
-                style: TextStyle(
-                  color: fg,
-                  fontSize: 12,
-                  fontWeight:
-                      widget.selected ? FontWeight.w600 : FontWeight.w500,
-                  fontFamily: widget.fontFamily,
-                  fontFamilyFallback: ExteraTypography.fallbackChain,
-                ),
-              ),
-            ],
-          ),
+        alignment: Alignment.center,
+        child: AnimatedCustomEmoji(
+          store: widget.store,
+          docId: widget.item.docId,
+          fallbackEmoji: widget.item.emoji,
+          size: 26,
+          animate: widget.animate,
         ),
       ),
     );
@@ -1994,28 +1966,24 @@ class _CloseIconBtnState extends State<_CloseIconBtn> {
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: Tooltip(
-        message: 'Close',
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: widget.onTap,
-          child: Container(
-            width: 28,
-            height: 28,
-            decoration: BoxDecoration(
-              color: _hovered ? p.hoverRow : Colors.transparent,
-              borderRadius: BorderRadius.circular(999),
-            ),
-            alignment: Alignment.center,
-            child: SolarIcon(
-              'close',
-              size: 15,
-              color: _hovered ? p.iconPrimary : p.iconSecondary,
-            ),
+    return Tooltip(
+      message: 'Close',
+      child: ExteraSpringTap(
+        pressScale: 0.92,
+        onTap: widget.onTap,
+        onHoverChanged: (hovered) => setState(() => _hovered = hovered),
+        child: Container(
+          width: 28,
+          height: 28,
+          decoration: BoxDecoration(
+            color: _hovered ? p.hoverRow : Colors.transparent,
+            borderRadius: BorderRadius.circular(999),
+          ),
+          alignment: Alignment.center,
+          child: SolarIcon(
+            'close',
+            size: 15,
+            color: _hovered ? p.iconPrimary : p.iconSecondary,
           ),
         ),
       ),
@@ -2074,38 +2042,34 @@ class _StickerTileState extends State<_StickerTile> {
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: Container(
-          padding: const EdgeInsets.all(4),
-          decoration: BoxDecoration(
-            color: _hovered
-                ? p.hoverRow
-                : p.searchBg.withValues(alpha: 0.42),
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: widget.animatedChild != null
-              ? widget.animatedChild!
-              : (widget.bytes != null
-                  ? Image.memory(
-                      widget.bytes!,
-                      fit: BoxFit.contain,
-                      filterQuality: FilterQuality.medium,
-                      gaplessPlayback: true,
-                    )
-                  : Center(
-                      child: ExteraM3Loader(
-                        color: p.accent,
-                        size: 18,
-                        enabled: widget.config.newLoadingStyle,
-                      ),
-                    )),
+    return ExteraSpringTap(
+      pressScale: 0.94,
+      onTap: widget.onTap,
+      onHoverChanged: (hovered) => setState(() => _hovered = hovered),
+      child: Container(
+        padding: const EdgeInsets.all(4),
+        decoration: BoxDecoration(
+          color: _hovered
+              ? p.hoverRow
+              : p.searchBg.withValues(alpha: 0.42),
+          borderRadius: BorderRadius.circular(12),
         ),
+        child: widget.animatedChild != null
+            ? widget.animatedChild!
+            : (widget.bytes != null
+                ? Image.memory(
+                    widget.bytes!,
+                    fit: BoxFit.contain,
+                    filterQuality: FilterQuality.medium,
+                    gaplessPlayback: true,
+                  )
+                : Center(
+                    child: ExteraM3Loader(
+                      color: p.accent,
+                      size: 18,
+                      enabled: widget.config.newLoadingStyle,
+                    ),
+                  )),
       ),
     );
   }
@@ -2138,68 +2102,64 @@ class _GifTileState extends State<_GifTile> {
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: Container(
-          clipBehavior: Clip.antiAlias,
-          decoration: BoxDecoration(
-            color: p.searchBg.withValues(alpha: 0.55),
-            borderRadius: BorderRadius.circular(12),
-            border: _hovered
-                ? Border.all(color: p.accent.withValues(alpha: 0.65), width: 1.5)
-                : null,
-          ),
-          child: Stack(
-            fit: StackFit.expand,
-            children: <Widget>[
-              if (widget.animatedChild != null)
-                widget.animatedChild!
-              else if (widget.bytes != null)
-                Image.memory(
-                  widget.bytes!,
-                  fit: BoxFit.cover,
-                  filterQuality: FilterQuality.medium,
-                  gaplessPlayback: true,
-                )
-              else
-                Center(
-                  child: SolarIcon(
-                    'gif',
-                    size: 22,
-                    color: p.textSecondary,
-                  ),
+    return ExteraSpringTap(
+      pressScale: 0.94,
+      onTap: widget.onTap,
+      onHoverChanged: (hovered) => setState(() => _hovered = hovered),
+      child: Container(
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          color: p.searchBg.withValues(alpha: 0.55),
+          borderRadius: BorderRadius.circular(12),
+          border: _hovered
+              ? Border.all(color: p.accent.withValues(alpha: 0.65), width: 1.5)
+              : null,
+        ),
+        child: Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            if (widget.animatedChild != null)
+              widget.animatedChild!
+            else if (widget.bytes != null)
+              Image.memory(
+                widget.bytes!,
+                fit: BoxFit.cover,
+                filterQuality: FilterQuality.medium,
+                gaplessPlayback: true,
+              )
+            else
+              Center(
+                child: SolarIcon(
+                  'gif',
+                  size: 22,
+                  color: p.textSecondary,
                 ),
-              Positioned(
-                left: 6,
-                bottom: 6,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 5,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: const Color(0xAA000000),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Text(
-                    'GIF',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 9.5,
-                      fontWeight: FontWeight.w700,
-                      fontFamily: widget.fontFamily,
-                      fontFamilyFallback: ExteraTypography.fallbackChain,
-                    ),
+              ),
+            Positioned(
+              left: 6,
+              bottom: 6,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 5,
+                  vertical: 2,
+                ),
+                decoration: BoxDecoration(
+                  color: const Color(0xAA000000),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  'GIF',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w700,
+                    fontFamily: widget.fontFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
                   ),
                 ),
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );

@@ -4,6 +4,7 @@ import '../../kit/extera_kit.dart';
 import '../../models/chat_models.dart';
 import '../../state/chat_store.dart';
 import '../../state/extera_config.dart';
+import '../../theme/extera_motion.dart';
 import '../../theme/extera_theme.dart';
 import '../peer_avatar.dart';
 import '../solar_icon.dart';
@@ -94,7 +95,7 @@ class _PrivacyPageState extends State<PrivacyPage> {
     var requirePremium = gp.requirePremium;
     var chargeStars = gp.chargeStars;
 
-    await showDialog<void>(
+    await showExteraDialog<void>(
       context: context,
       barrierColor: Colors.black54,
       builder: (ctx) => StatefulBuilder(
@@ -193,7 +194,7 @@ class _PrivacyPageState extends State<PrivacyPage> {
     var current = Map<String, bool>.of(
       widget.store.globalPrivacyState.disallowedGifts,
     );
-    await showDialog<void>(
+    await showExteraDialog<void>(
       context: context,
       barrierColor: Colors.black54,
       builder: (ctx) => StatefulBuilder(

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../kit/extera_kit.dart';
 import '../../state/chat_store.dart';
 import '../../state/extera_config.dart';
+import '../../theme/extera_motion.dart';
 import '../../theme/extera_theme.dart';
 import '../extera_m3_controls.dart';
 import '../solar_icon.dart';
@@ -150,7 +151,7 @@ Future<String?> _showSecretPromptDialog(
   required String confirmLabel,
   String? fontFamily,
 }) {
-  return showDialog<String>(
+  return showExteraDialog<String>(
     context: context,
     barrierColor: Colors.black54,
     builder: (ctx) => _SecretPromptDialogBody(

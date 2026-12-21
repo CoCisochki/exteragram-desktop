@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
 import '../state/extera_config.dart';
+import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import '../widgets/extera_m3_controls.dart';
 import '../widgets/glass_surface.dart';
@@ -245,7 +246,6 @@ class ExteraSettingsRow extends StatefulWidget {
 
 class _ExteraSettingsRowState extends State<ExteraSettingsRow> {
   bool _hovered = false;
-  bool _pressed = false;
 
   @override
   Widget build(BuildContext context) {
@@ -271,19 +271,14 @@ class _ExteraSettingsRowState extends State<ExteraSettingsRow> {
       );
     }
 
-    final rowBg = _pressed
-        ? p.selectedRowSoft
-        : (_hovered ? p.hoverRow : Colors.transparent);
+    final rowBg = _hovered ? p.hoverRow : Colors.transparent;
 
     return MouseRegion(
       cursor: (effectiveTap != null || widget.onSwitchChanged != null)
           ? SystemMouseCursors.click
           : SystemMouseCursors.basic,
       onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() {
-        _hovered = false;
-        _pressed = false;
-      }),
+      onExit: (_) => setState(() => _hovered = false),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 110),
         color: rowBg,
@@ -292,17 +287,8 @@ class _ExteraSettingsRowState extends State<ExteraSettingsRow> {
           child: Row(
             children: <Widget>[
               Expanded(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTapDown: effectiveTap == null
-                      ? null
-                      : (_) => setState(() => _pressed = true),
-                  onTapUp: effectiveTap == null
-                      ? null
-                      : (_) => setState(() => _pressed = false),
-                  onTapCancel: effectiveTap == null
-                      ? null
-                      : () => setState(() => _pressed = false),
+                child: ExteraSpringTap(
+                  pressScale: 0.988,
                   onTap: effectiveTap,
                   onLongPress: widget.onLongPress,
                   child: Padding(
@@ -480,7 +466,6 @@ class ExteraPrimaryButton extends StatefulWidget {
 
 class _ExteraPrimaryButtonState extends State<ExteraPrimaryButton> {
   bool _hovered = false;
-  bool _pressed = false;
 
   @override
   Widget build(BuildContext context) {
@@ -491,52 +476,42 @@ class _ExteraPrimaryButtonState extends State<ExteraPrimaryButton> {
         ? (Color.lerp(baseBg, Colors.white, 0.09) ?? baseBg)
         : baseBg;
 
-    final body = MouseRegion(
-      cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTapDown: enabled ? (_) => setState(() => _pressed = true) : null,
-        onTapUp: enabled ? (_) => setState(() => _pressed = false) : null,
-        onTapCancel: () => setState(() => _pressed = false),
-        onTap: widget.onTap,
-        child: AnimatedScale(
-          scale: _pressed ? 0.982 : 1.0,
-          duration: const Duration(milliseconds: 90),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 110),
-            height: widget.height,
-            padding: const EdgeInsets.symmetric(horizontal: 18),
-            decoration: BoxDecoration(
-              color: bg,
-              borderRadius: BorderRadius.circular(widget.radius),
-            ),
-            child: Row(
-              mainAxisSize:
-                  widget.expanded ? MainAxisSize.max : MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: <Widget>[
-                if (widget.icon != null) ...<Widget>[
-                  SolarIcon(widget.icon!, size: 18, color: p.onAccent),
-                  const SizedBox(width: 8),
-                ],
-                Flexible(
-                  child: Text(
-                    widget.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: p.onAccent,
-                      fontSize: 14.0,
-                      fontWeight: FontWeight.w500,
-                      fontFamily: widget.fontFamily,
-                      fontFamilyFallback: ExteraTypography.fallbackChain,
-                    ),
-                  ),
+    final body = ExteraSpringTap(
+      enabled: enabled,
+      onTap: widget.onTap,
+      onHoverChanged: (hovered) => setState(() => _hovered = hovered),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 110),
+        height: widget.height,
+        padding: const EdgeInsets.symmetric(horizontal: 18),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(widget.radius),
+        ),
+        child: Row(
+          mainAxisSize:
+              widget.expanded ? MainAxisSize.max : MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: <Widget>[
+            if (widget.icon != null) ...<Widget>[
+              SolarIcon(widget.icon!, size: 18, color: p.onAccent),
+              const SizedBox(width: 8),
+            ],
+            Flexible(
+              child: Text(
+                widget.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: p.onAccent,
+                  fontSize: 14.0,
+                  fontWeight: FontWeight.w500,
+                  fontFamily: widget.fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
                 ),
-              ],
+              ),
             ),
-          ),
+          ],
         ),
       ),
     );
@@ -574,7 +549,6 @@ class ExteraTonalButton extends StatefulWidget {
 
 class _ExteraTonalButtonState extends State<ExteraTonalButton> {
   bool _hovered = false;
-  bool _pressed = false;
 
   @override
   Widget build(BuildContext context) {
@@ -585,56 +559,42 @@ class _ExteraTonalButtonState extends State<ExteraTonalButton> {
         : p.accent.withValues(alpha: 0.14);
     final bg = _hovered ? fg.withValues(alpha: 0.21) : bgBase;
 
-    final body = MouseRegion(
-      cursor: widget.onTap != null
-          ? SystemMouseCursors.click
-          : SystemMouseCursors.basic,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTapDown:
-            widget.onTap != null ? (_) => setState(() => _pressed = true) : null,
-        onTapUp:
-            widget.onTap != null ? (_) => setState(() => _pressed = false) : null,
-        onTapCancel: () => setState(() => _pressed = false),
-        onTap: widget.onTap,
-        child: AnimatedScale(
-          scale: _pressed ? 0.982 : 1.0,
-          duration: const Duration(milliseconds: 90),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 110),
-            height: widget.height,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            decoration: BoxDecoration(
-              color: bg,
-              borderRadius: BorderRadius.circular(widget.radius),
-            ),
-            child: Row(
-              mainAxisSize:
-                  widget.expanded ? MainAxisSize.max : MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: <Widget>[
-                if (widget.icon != null) ...<Widget>[
-                  SolarIcon(widget.icon!, size: 17, color: fg),
-                  const SizedBox(width: 8),
-                ],
-                Flexible(
-                  child: Text(
-                    widget.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: fg,
-                      fontSize: 13.8,
-                      fontWeight: FontWeight.w500,
-                      fontFamily: widget.fontFamily,
-                      fontFamilyFallback: ExteraTypography.fallbackChain,
-                    ),
-                  ),
+    final body = ExteraSpringTap(
+      enabled: widget.onTap != null,
+      onTap: widget.onTap,
+      onHoverChanged: (hovered) => setState(() => _hovered = hovered),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 110),
+        height: widget.height,
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(widget.radius),
+        ),
+        child: Row(
+          mainAxisSize:
+              widget.expanded ? MainAxisSize.max : MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: <Widget>[
+            if (widget.icon != null) ...<Widget>[
+              SolarIcon(widget.icon!, size: 17, color: fg),
+              const SizedBox(width: 8),
+            ],
+            Flexible(
+              child: Text(
+                widget.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: fg,
+                  fontSize: 13.8,
+                  fontWeight: FontWeight.w500,
+                  fontFamily: widget.fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
                 ),
-              ],
+              ),
             ),
-          ),
+          ],
         ),
       ),
     );
@@ -914,47 +874,22 @@ class ExteraPillSelector<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = palette;
-    return Container(
+    return ExteraSlidingPillBar<T>(
+      items: options
+          .map((opt) => ExteraPillTabItem<T>(value: opt.value, label: opt.label))
+          .toList(growable: false),
+      selected: value,
+      onSelected: onChanged,
+      pillColor: p.accent,
+      backgroundColor: p.isDark
+          ? Colors.white.withValues(alpha: 0.05)
+          : Colors.black.withValues(alpha: 0.05),
+      activeTextColor: p.onAccent,
+      inactiveTextColor: p.textSecondary,
+      height: 38,
       padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: p.isDark
-            ? Colors.white.withValues(alpha: 0.05)
-            : Colors.black.withValues(alpha: 0.05),
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Row(
-        children: options.map((opt) {
-          final selected = opt.value == value;
-          return Expanded(
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => onChanged(opt.value),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 160),
-                curve: Curves.easeOutCubic,
-                height: 32,
-                decoration: BoxDecoration(
-                  color: selected ? p.accent : Colors.transparent,
-                  borderRadius: BorderRadius.circular(11),
-                ),
-                alignment: Alignment.center,
-                child: Text(
-                  opt.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: selected ? p.onAccent : p.textSecondary,
-                    fontSize: 12.8,
-                    fontWeight: selected ? FontWeight.w500 : FontWeight.w400,
-                    fontFamily: fontFamily,
-                    fontFamilyFallback: ExteraTypography.fallbackChain,
-                  ),
-                ),
-              ),
-            ),
-          );
-        }).toList(growable: false),
-      ),
+      borderRadius: 14,
+      fontFamily: fontFamily,
     );
   }
 }

@@ -4,6 +4,7 @@ import '../kit/extera_kit.dart';
 import '../models/chat_models.dart';
 import '../state/chat_store.dart';
 import '../state/extera_config.dart';
+import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import 'animated_custom_emoji.dart';
 import 'glass_surface.dart';
@@ -209,7 +210,7 @@ class ForumTopicsPane extends StatelessWidget {
   }
 
   Future<void> _showCreateTopicDialog(BuildContext context) async {
-    final result = await showDialog<({String title, int colorId, int iconEmojiId})>(
+    final result = await showExteraDialog<({String title, int colorId, int iconEmojiId})>(
       context: context,
       barrierColor: Colors.black54,
       builder: (_) => _TopicEditorDialog(
@@ -389,7 +390,7 @@ class ForumTopicsPane extends StatelessWidget {
             );
           }
         } else {
-          final result = await showDialog<
+          final result = await showExteraDialog<
               ({String title, int colorId, int iconEmojiId})>(
             context: context,
             barrierColor: Colors.black54,
@@ -644,7 +645,8 @@ class _TopicHeaderButtonState extends State<_TopicHeaderButton> {
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
+      child: ExteraSpringTap(
+        pressScale: 0.92,
         onTap: widget.onTap,
         child: Container(
           width: 34,
@@ -811,8 +813,8 @@ class _TopicRowState extends State<_TopicRow> {
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
+      child: ExteraSpringTap(
+        pressScale: 0.985,
         onTap: widget.onTap,
         onSecondaryTapUp: widget.onContextMenu != null
             ? (details) => widget.onContextMenu!(details.globalPosition)
@@ -936,60 +938,66 @@ class _TopicRowState extends State<_TopicRow> {
                             ),
                           ),
                         if (widget.unreadMentions > 0)
-                          Container(
-                            margin: const EdgeInsets.only(left: 6),
-                            width: 19,
-                            height: 19,
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: solidSelected ? Colors.white : p.accent,
-                              shape: BoxShape.circle,
-                            ),
-                            child: Text(
-                              '@',
-                              textHeightBehavior: const TextHeightBehavior(
-                                applyHeightToFirstAscent: false,
-                                applyHeightToLastDescent: false,
+                          ExteraBouncePop(
+                            triggerKey: widget.unreadMentions,
+                            child: Container(
+                              margin: const EdgeInsets.only(left: 6),
+                              width: 19,
+                              height: 19,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: solidSelected ? Colors.white : p.accent,
+                                shape: BoxShape.circle,
                               ),
-                              style: TextStyle(
-                                color: solidSelected ? p.accent : Colors.white,
-                                fontSize: 11.0,
-                                fontWeight: FontWeight.w500,
-                                fontFamily: widget.fontFamily,
-                                fontFamilyFallback:
-                                    ExteraTypography.fallbackChain,
+                              child: Text(
+                                '@',
+                                textHeightBehavior: const TextHeightBehavior(
+                                  applyHeightToFirstAscent: false,
+                                  applyHeightToLastDescent: false,
+                                ),
+                                style: TextStyle(
+                                  color: solidSelected ? p.accent : Colors.white,
+                                  fontSize: 11.0,
+                                  fontWeight: FontWeight.w500,
+                                  fontFamily: widget.fontFamily,
+                                  fontFamilyFallback:
+                                      ExteraTypography.fallbackChain,
+                                ),
                               ),
                             ),
                           ),
                         if (widget.unreadCount > 0)
-                          Container(
-                            margin: const EdgeInsets.only(left: 6),
-                            height: 19,
-                            constraints: const BoxConstraints(minWidth: 19),
-                            padding: const EdgeInsets.symmetric(horizontal: 5.5),
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: widget.isMuted
-                                  ? p.mutedBadge
-                                  : (solidSelected
-                                      ? Colors.white
-                                      : p.unreadBadge),
-                              borderRadius: BorderRadius.circular(9.5),
-                            ),
-                            child: Text(
-                              _formatUnread(
-                                widget.unreadCount,
-                                widget.config.disableNumberRounding,
+                          ExteraBouncePop(
+                            triggerKey: widget.unreadCount,
+                            child: Container(
+                              margin: const EdgeInsets.only(left: 6),
+                              height: 19,
+                              constraints: const BoxConstraints(minWidth: 19),
+                              padding: const EdgeInsets.symmetric(horizontal: 5.5),
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: widget.isMuted
+                                    ? p.mutedBadge
+                                    : (solidSelected
+                                        ? Colors.white
+                                        : p.unreadBadge),
+                                borderRadius: BorderRadius.circular(9.5),
                               ),
-                              style: TextStyle(
-                                color: solidSelected
-                                    ? p.accent
-                                    : Colors.white,
-                                fontSize: 11.0,
-                                fontWeight: FontWeight.w500,
-                                fontFamily: widget.fontFamily,
-                                fontFamilyFallback:
-                                    ExteraTypography.fallbackChain,
+                              child: Text(
+                                _formatUnread(
+                                  widget.unreadCount,
+                                  widget.config.disableNumberRounding,
+                                ),
+                                style: TextStyle(
+                                  color: solidSelected
+                                      ? p.accent
+                                      : Colors.white,
+                                  fontSize: 11.0,
+                                  fontWeight: FontWeight.w500,
+                                  fontFamily: widget.fontFamily,
+                                  fontFamilyFallback:
+                                      ExteraTypography.fallbackChain,
+                                ),
                               ),
                             ),
                           ),

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../kit/extera_kit.dart';
 import '../state/chat_store.dart';
 import '../state/extera_config.dart';
+import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import 'extera_m3_controls.dart';
 import 'solar_icon.dart';
@@ -25,7 +26,7 @@ class StoryComposerModal extends StatefulWidget {
     ChatStore store, {
     int? targetPeerId,
   }) {
-    return showDialog<void>(
+    return showExteraDialog<void>(
       context: context,
       barrierColor: Colors.black54,
       builder: (_) => StoryComposerModal(

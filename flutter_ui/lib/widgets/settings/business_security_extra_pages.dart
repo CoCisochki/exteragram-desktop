@@ -7,6 +7,7 @@ import '../../kit/extera_kit.dart';
 import '../../models/chat_models.dart';
 import '../../state/chat_store.dart';
 import '../../state/extera_config.dart';
+import '../../theme/extera_motion.dart';
 import '../../theme/extera_theme.dart';
 import '../extera_m3_controls.dart';
 import '../solar_icon.dart';
@@ -42,7 +43,7 @@ Future<void> showFullAccountExportModal(
   BuildContext context,
   ChatStore store,
 ) {
-  return showDialog<void>(
+  return showExteraDialog<void>(
     context: context,
     barrierColor: Colors.black54,
     builder: (_) => _FullAccountExportDialog(store: store),
@@ -389,7 +390,7 @@ class _WebsitesPageState extends State<WebsitesPage> {
       return;
     }
     var blockBot = false;
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showExteraDialog<bool>(
       context: context,
       barrierColor: Colors.black54,
       builder: (ctx) => StatefulBuilder(
@@ -798,7 +799,7 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
     final tzCtrl = TextEditingController(
       text: b.hoursTimezoneId.isNotEmpty ? b.hoursTimezoneId : 'UTC',
     );
-    final res = await showDialog<bool>(
+    final res = await showExteraDialog<bool>(
       context: context,
       barrierColor: Colors.black54,
       builder: (ctx) => ExteraDialogShell(
@@ -874,7 +875,7 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
     final lonCtrl = TextEditingController(
       text: b.locationHasPoint ? b.locationLon.toString() : '',
     );
-    final res = await showDialog<bool>(
+    final res = await showExteraDialog<bool>(
       context: context,
       barrierColor: Colors.black54,
       builder: (ctx) => ExteraDialogShell(
@@ -978,7 +979,7 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
   Future<void> _editIntro(BusinessStateData b) async {
     final titleCtrl = TextEditingController(text: b.introTitle);
     final descCtrl = TextEditingController(text: b.introDescription);
-    final res = await showDialog<bool>(
+    final res = await showExteraDialog<bool>(
       context: context,
       barrierColor: Colors.black54,
       builder: (ctx) => ExteraDialogShell(
@@ -1091,7 +1092,7 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
         .where((e) => e.value != 0)
         .toList(growable: false);
 
-    final res = await showDialog<bool>(
+    final res = await showExteraDialog<bool>(
       context: context,
       barrierColor: Colors.black54,
       builder: (ctx) => StatefulBuilder(
@@ -1225,7 +1226,7 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
         .where((e) => e.value != 0)
         .toList(growable: false);
 
-    final res = await showDialog<bool>(
+    final res = await showExteraDialog<bool>(
       context: context,
       barrierColor: Colors.black54,
       builder: (ctx) => StatefulBuilder(
@@ -1416,7 +1417,7 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
   Future<void> _openQuickRepliesDialog() async {
     final p = widget.palette;
     final cfg = widget.config;
-    await showDialog<void>(
+    await showExteraDialog<void>(
       context: context,
       barrierColor: Colors.black54,
       builder: (ctx) => ListenableBuilder(
@@ -1508,7 +1509,7 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
   Future<void> _createChatLink() async {
     final titleCtrl = TextEditingController();
     final msgCtrl = TextEditingController();
-    final res = await showDialog<bool>(
+    final res = await showExteraDialog<bool>(
       context: context,
       barrierColor: Colors.black54,
       builder: (ctx) => ExteraDialogShell(
@@ -1587,7 +1588,7 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
     }
     final titleCtrl = TextEditingController(text: lnk['title'] as String? ?? '');
     final msgCtrl = TextEditingController(text: lnk['message'] as String? ?? '');
-    final res = await showDialog<bool>(
+    final res = await showExteraDialog<bool>(
       context: context,
       barrierColor: Colors.black54,
       builder: (ctx) => ExteraDialogShell(
@@ -1663,7 +1664,7 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
   Future<void> _openChatLinksDialog() async {
     final p = widget.palette;
     final cfg = widget.config;
-    await showDialog<void>(
+    await showExteraDialog<void>(
       context: context,
       barrierColor: Colors.black54,
       builder: (ctx) => ListenableBuilder(
@@ -1811,7 +1812,7 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
   Future<void> _openChatbotsDialog() async {
     final p = widget.palette;
     final cfg = widget.config;
-    await showDialog<void>(
+    await showExteraDialog<void>(
       context: context,
       barrierColor: Colors.black54,
       builder: (ctx) => ListenableBuilder(
@@ -2714,7 +2715,7 @@ class _HotkeysSettingsPageState extends State<HotkeysSettingsPage> {
   }
 
   Future<void> _recordHotkey(HotkeyItem item) async {
-    await showDialog<void>(
+    await showExteraDialog<void>(
       context: context,
       barrierColor: Colors.black54,
       builder: (_) => _HotkeyRecorderDialog(
