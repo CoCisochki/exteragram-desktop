@@ -665,6 +665,20 @@ class BubbleSpoilerParticlesBox extends StatefulWidget {
 class _BubbleSpoilerParticlesBoxState extends State<BubbleSpoilerParticlesBox>
     with SingleTickerProviderStateMixin {
   late final AnimationController _ctrl;
+  bool _tickerEnabled = true;
+
+  static final Map<(String, TextStyle, double, TextDirection, TextScaler),
+      List<Rect>> _lineRectsCache =
+      <(String, TextStyle, double, TextDirection, TextScaler), List<Rect>>{};
+
+  void _syncAnimation() {
+    final shouldRun = widget.animate && _tickerEnabled;
+    if (shouldRun && !_ctrl.isAnimating) {
+      _ctrl.repeat();
+    } else if (!shouldRun && _ctrl.isAnimating) {
+      _ctrl.stop();
+    }
+  }
 
   @override
   void initState() {
@@ -673,19 +687,19 @@ class _BubbleSpoilerParticlesBoxState extends State<BubbleSpoilerParticlesBox>
       vsync: this,
       duration: const Duration(milliseconds: 1400),
     );
-    if (widget.animate) {
-      _ctrl.repeat();
-    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _tickerEnabled = TickerMode.of(context);
+    _syncAnimation();
   }
 
   @override
   void didUpdateWidget(covariant BubbleSpoilerParticlesBox oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.animate && !_ctrl.isAnimating) {
-      _ctrl.repeat();
-    } else if (!widget.animate && _ctrl.isAnimating) {
-      _ctrl.stop();
-    }
+    _syncAnimation();
   }
 
   @override
@@ -703,6 +717,12 @@ class _BubbleSpoilerParticlesBoxState extends State<BubbleSpoilerParticlesBox>
   ) {
     if (text.isEmpty || maxWidth <= 0) {
       return const <Rect>[];
+    }
+    final cacheKey = (text, style, maxWidth, textDirection, textScaler);
+    final cached = _lineRectsCache.remove(cacheKey);
+    if (cached != null) {
+      _lineRectsCache[cacheKey] = cached;
+      return cached;
     }
     final tp = TextPainter(
       text: TextSpan(text: text, style: style),
@@ -724,6 +744,10 @@ class _BubbleSpoilerParticlesBoxState extends State<BubbleSpoilerParticlesBox>
           rects.add(r);
         }
       }
+      while (_lineRectsCache.length >= 128) {
+        _lineRectsCache.remove(_lineRectsCache.keys.first);
+      }
+      _lineRectsCache[cacheKey] = rects;
       return rects;
     } finally {
       tp.dispose();
@@ -754,15 +778,17 @@ class _BubbleSpoilerParticlesBoxState extends State<BubbleSpoilerParticlesBox>
                 child: Text(widget.text, style: widget.style),
               ),
               Positioned.fill(
-                child: CustomPaint(
-                  painter: _SpoilerDotsPainter(
-                    progress: _ctrl,
-                    color: widget.particleColor,
-                    seed: widget.text.hashCode,
-                    text: widget.text,
-                    style: widget.style,
-                    textDirection: textDirection,
-                    textScaler: textScaler,
+                child: RepaintBoundary(
+                  child: CustomPaint(
+                    painter: _SpoilerDotsPainter(
+                      progress: _ctrl,
+                      color: widget.particleColor,
+                      seed: widget.text.hashCode,
+                      text: widget.text,
+                      style: widget.style,
+                      textDirection: textDirection,
+                      textScaler: textScaler,
+                    ),
                   ),
                 ),
               ),

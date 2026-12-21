@@ -693,9 +693,8 @@ class _DialogsColumnState extends State<DialogsColumn> {
       return Column(
         children: <Widget>[
           tabsBar,
-          Divider(
-            height: 1,
-            thickness: 0.75,
+          Container(
+            height: 0.75,
             color: p.divider.withValues(alpha: 0.5),
           ),
           Expanded(
@@ -808,9 +807,8 @@ class _DialogsColumnState extends State<DialogsColumn> {
     return Column(
       children: <Widget>[
         tabsBar,
-        Divider(
-          height: 1,
-          thickness: 0.75,
+        Container(
+          height: 0.75,
           color: p.divider.withValues(alpha: 0.5),
         ),
         Expanded(
@@ -1110,9 +1108,10 @@ class _DialogsColumnState extends State<DialogsColumn> {
       );
     }
 
-    return CustomScrollView(
-      controller: _scrollController,
-      slivers: <Widget>[
+    return RepaintBoundary(
+      child: CustomScrollView(
+        controller: _scrollController,
+        slivers: <Widget>[
         const SliverPadding(padding: EdgeInsets.only(top: 2)),
         if (showArchiveShortcut)
           SliverToBoxAdapter(
@@ -1210,6 +1209,7 @@ class _DialogsColumnState extends State<DialogsColumn> {
         ],
         const SliverPadding(padding: EdgeInsets.only(bottom: 4)),
       ],
+    ),
     );
   }
 }
@@ -2566,6 +2566,7 @@ class _DialogRowState extends State<_DialogRow> {
                         fontFamily: widget.fontFamily,
                         topics: d.recentTopics,
                         selectedSolid: selectedSolid,
+                        fadeColor: ringColor,
                       ),
                       const SizedBox(height: 3),
                     ] else
@@ -2654,18 +2655,20 @@ class _DialogRowState extends State<_DialogRow> {
           ),
     );
 
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: _wrapChatSwipe(
-        context,
-        ExteraSpringTap(
-          pressScale: 0.988,
-          onTap: widget.onTap,
-          onSecondaryTapUp: (details) =>
-              _openContextMenu(context, details.globalPosition),
-          child: rowCard,
+    return RepaintBoundary(
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: _wrapChatSwipe(
+          context,
+          ExteraSpringTap(
+            pressScale: 0.988,
+            onTap: widget.onTap,
+            onSecondaryTapUp: (details) =>
+                _openContextMenu(context, details.globalPosition),
+            child: rowCard,
+          ),
         ),
       ),
     );
@@ -3373,6 +3376,7 @@ class _ForumRecentTopicsStrip extends StatelessWidget {
     required this.fontFamily,
     required this.topics,
     required this.selectedSolid,
+    required this.fadeColor,
   });
 
   final ChatStore store;
@@ -3380,6 +3384,7 @@ class _ForumRecentTopicsStrip extends StatelessWidget {
   final String? fontFamily;
   final List<DialogRecentTopicItem> topics;
   final bool selectedSolid;
+  final Color fadeColor;
 
   @override
   Widget build(BuildContext context) {
@@ -3395,19 +3400,13 @@ class _ForumRecentTopicsStrip extends StatelessWidget {
 
     return SizedBox(
       height: 20,
-      child: ShaderMask(
-        blendMode: BlendMode.dstIn,
-        shaderCallback: (bounds) => const LinearGradient(
-          begin: Alignment.centerLeft,
-          end: Alignment.centerRight,
-          stops: <double>[0.0, 0.86, 1.0],
-          colors: <Color>[Colors.white, Colors.white, Colors.transparent],
-        ).createShader(bounds),
-        child: ClipRect(
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            physics: const NeverScrollableScrollPhysics(),
-            child: Row(
+      child: Stack(
+        children: <Widget>[
+          ClipRect(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              physics: const NeverScrollableScrollPhysics(),
+              child: Row(
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
                 for (var i = 0; i < visible.length; i++) ...<Widget>[
@@ -3453,7 +3452,28 @@ class _ForumRecentTopicsStrip extends StatelessWidget {
               ],
             ),
           ),
-        ),
+          ),
+          Positioned(
+            right: 0,
+            top: 0,
+            bottom: 0,
+            width: 18,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.centerLeft,
+                    end: Alignment.centerRight,
+                    colors: <Color>[
+                      fadeColor.withValues(alpha: 0.0),
+                      fadeColor,
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -3948,11 +3968,90 @@ Future<void> _showAddToFolderDialog(
   return showExteraDialog<void>(
     context: context,
     barrierColor: Colors.black54,
-    builder: (dialogCtx) {
-      return ListenableBuilder(
-        listenable: store,
-        builder: (context, _) {
-          final folders = store.foldersDetail;
+    builder: (dialogCtx) => _AddToFolderDialogBody(
+      dialogCtx: dialogCtx,
+      store: store,
+      dialog: dialog,
+      palette: p,
+      config: cfg,
+      fontFamily: ff,
+    ),
+  );
+}
+
+class _AddToFolderDialogBody extends StatefulWidget {
+  const _AddToFolderDialogBody({
+    required this.dialogCtx,
+    required this.store,
+    required this.dialog,
+    required this.palette,
+    required this.config,
+    required this.fontFamily,
+  });
+
+  final BuildContext dialogCtx;
+  final ChatStore store;
+  final DialogItem dialog;
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final String fontFamily;
+
+  @override
+  State<_AddToFolderDialogBody> createState() => _AddToFolderDialogBodyState();
+}
+
+class _AddToFolderDialogBodyState extends State<_AddToFolderDialogBody> {
+  final ValueNotifier<int> _foldersDetailTick = ValueNotifier<int>(0);
+  late List<ChatFolderDetail> _lastFoldersDetail;
+
+  void _onStoreChange() {
+    final next = widget.store.foldersDetail;
+    if (!identical(next, _lastFoldersDetail)) {
+      _lastFoldersDetail = next;
+      _foldersDetailTick.value++;
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _lastFoldersDetail = widget.store.foldersDetail;
+    widget.store.addListener(_onStoreChange);
+  }
+
+  @override
+  void didUpdateWidget(covariant _AddToFolderDialogBody oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.store != widget.store) {
+      oldWidget.store.removeListener(_onStoreChange);
+      _lastFoldersDetail = widget.store.foldersDetail;
+      widget.store.addListener(_onStoreChange);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.store.removeListener(_onStoreChange);
+    _foldersDetailTick.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = widget.store;
+    final dialogCtx = widget.dialogCtx;
+    final dialog = widget.dialog;
+    final p = widget.palette;
+    final cfg = widget.config;
+    final ff = widget.fontFamily;
+    return ListenableBuilder(
+      listenable: Listenable.merge(<Listenable>[
+        store.dialogsTick,
+        store.shellTick,
+        _foldersDetailTick,
+      ]),
+      builder: (context, _) {
+        final folders = store.foldersDetail;
           return ExteraDialogShell(
             palette: p,
             config: cfg,
@@ -4102,6 +4201,5 @@ Future<void> _showAddToFolderDialog(
           );
         },
       );
-    },
-  );
+  }
 }

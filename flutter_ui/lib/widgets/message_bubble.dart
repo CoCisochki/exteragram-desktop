@@ -226,6 +226,8 @@ class _MessageBubbleState extends State<MessageBubble>
 
   static final LinkedHashMap<Object, double> _metaReserveCache =
       LinkedHashMap<Object, double>();
+  static final LinkedHashMap<(String, TextStyle), double> _lastLineWidthCache =
+      LinkedHashMap<(String, TextStyle), double>();
 
   int _segPeerId = 0;
   int _segMsgId = 0;
@@ -532,8 +534,12 @@ class _MessageBubbleState extends State<MessageBubble>
       textDirection: TextDirection.ltr,
       maxLines: 1,
     )..layout();
-
-    var width = timePainter.width + 8.0;
+    var width = 8.0;
+    try {
+      width += timePainter.width;
+    } finally {
+      timePainter.dispose();
+    }
     if (msg.isOut) {
       width += 17.5;
     }
@@ -546,7 +552,11 @@ class _MessageBubbleState extends State<MessageBubble>
         textDirection: TextDirection.ltr,
         maxLines: 1,
       )..layout();
-      width += delPainter.width + 18.5;
+      try {
+        width += delPainter.width + 18.5;
+      } finally {
+        delPainter.dispose();
+      }
     }
     if (hasHistory) {
       width += 30.0;
@@ -561,7 +571,11 @@ class _MessageBubbleState extends State<MessageBubble>
         textDirection: TextDirection.ltr,
         maxLines: 1,
       )..layout();
-      width += vp.width + 19.5;
+      try {
+        width += vp.width + 19.5;
+      } finally {
+        vp.dispose();
+      }
     }
     if (msg.postAuthor.isNotEmpty) {
       width += math.min(96.0, msg.postAuthor.length * 6.5 + 8.0);
@@ -575,7 +589,11 @@ class _MessageBubbleState extends State<MessageBubble>
           textDirection: TextDirection.ltr,
           maxLines: 1,
         )..layout();
-        width += editPainter.width + 4.0;
+        try {
+          width += editPainter.width + 4.0;
+        } finally {
+          editPainter.dispose();
+        }
       }
     }
     if (msg.effectId != 0) {
@@ -587,7 +605,11 @@ class _MessageBubbleState extends State<MessageBubble>
         textDirection: TextDirection.ltr,
         maxLines: 1,
       )..layout();
-      width += rp.width + 18.0;
+      try {
+        width += rp.width + 18.0;
+      } finally {
+        rp.dispose();
+      }
     }
     if (showMetaStars) {
       final sp = TextPainter(
@@ -595,7 +617,11 @@ class _MessageBubbleState extends State<MessageBubble>
         textDirection: TextDirection.ltr,
         maxLines: 1,
       )..layout();
-      width += sp.width + 18.0;
+      try {
+        width += sp.width + 18.0;
+      } finally {
+        sp.dispose();
+      }
     }
     final result = width.ceilToDouble();
     while (_metaReserveCache.length >= 128) {
@@ -617,12 +643,27 @@ class _MessageBubbleState extends State<MessageBubble>
     if (lastLine.isEmpty) {
       return 0.0;
     }
+    final cacheKey = (lastLine, textStyle);
+    final cached = _lastLineWidthCache.remove(cacheKey);
+    if (cached != null) {
+      _lastLineWidthCache[cacheKey] = cached;
+      return cached;
+    }
     final painter = TextPainter(
       text: TextSpan(text: lastLine, style: textStyle),
       textDirection: TextDirection.ltr,
       maxLines: 1,
     )..layout();
-    return painter.width;
+    try {
+      final width = painter.width;
+      while (_lastLineWidthCache.length >= 256) {
+        _lastLineWidthCache.remove(_lastLineWidthCache.keys.first);
+      }
+      _lastLineWidthCache[cacheKey] = width;
+      return width;
+    } finally {
+      painter.dispose();
+    }
   }
 
   List<_MessageSegment> _segmentMessage(ChatMessage msg) {
@@ -827,17 +868,19 @@ class _MessageBubbleState extends State<MessageBubble>
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 6),
         child: Center(
-          child: ClipRRect(
-            borderRadius: radius,
-            child: CustomPaint(
-              foregroundPainter: GlassRimPainter(
-                borderRadius: radius,
-                outlineStyle: config.glassOutlineStyle,
-                isDark: p.isDark,
-                topWidth: 0.5,
-                bottomWidth: 0.45,
+          child: RepaintBoundary(
+            child: ClipRRect(
+              borderRadius: radius,
+              child: CustomPaint(
+                foregroundPainter: GlassRimPainter(
+                  borderRadius: radius,
+                  outlineStyle: config.glassOutlineStyle,
+                  isDark: p.isDark,
+                  topWidth: 0.5,
+                  bottomWidth: 0.45,
+                ),
+                child: IntrinsicWidth(child: pill),
               ),
-              child: IntrinsicWidth(child: pill),
             ),
           ),
         ),
@@ -2239,36 +2282,38 @@ class _MessageBubbleState extends State<MessageBubble>
           )
         : null;
 
-    final bubbleContainer = Container(
-      constraints: BoxConstraints(maxWidth: maxContainerWidth),
-      decoration: BoxDecoration(
-        color: isOut && p.outBubbleGradientTop != null
-            ? null
-            : (isOut ? p.outBubble : p.inBubble),
-        gradient: isOut && p.outBubbleGradientTop != null
-            ? LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: <Color>[p.outBubbleGradientTop!, p.outBubble],
-              )
-            : null,
-        borderRadius: bubbleRadius,
-        border: showOuterBorder
-            ? Border.all(color: p.divider, width: 0.75)
-            : null,
-      ),
-      child: commentsFooter == null
-          ? bodyStack
-          : IntrinsicWidth(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  bodyStack,
-                  commentsFooter,
-                ],
+    final bubbleContainer = RepaintBoundary(
+      child: Container(
+        constraints: BoxConstraints(maxWidth: maxContainerWidth),
+        decoration: BoxDecoration(
+          color: isOut && p.outBubbleGradientTop != null
+              ? null
+              : (isOut ? p.outBubble : p.inBubble),
+          gradient: isOut && p.outBubbleGradientTop != null
+              ? LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: <Color>[p.outBubbleGradientTop!, p.outBubble],
+                )
+              : null,
+          borderRadius: bubbleRadius,
+          border: showOuterBorder
+              ? Border.all(color: p.divider, width: 0.75)
+              : null,
+        ),
+        child: commentsFooter == null
+            ? bodyStack
+            : IntrinsicWidth(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    bodyStack,
+                    commentsFooter,
+                  ],
+                ),
               ),
-            ),
+      ),
     );
 
     final wrappedBubble = _wrapEffectOverlay(
@@ -4740,7 +4785,17 @@ class _AnimatedSpoilerTextSpanState extends State<_AnimatedSpoilerTextSpan>
     with SingleTickerProviderStateMixin {
   late final AnimationController _ctrl;
   bool _revealing = false;
+  bool _tickerEnabled = true;
   Timer? _revealTimer;
+
+  void _syncAnimation() {
+    final shouldRun = widget.animate && !_revealing && _tickerEnabled;
+    if (shouldRun && !_ctrl.isAnimating) {
+      _ctrl.repeat();
+    } else if (!shouldRun && _ctrl.isAnimating) {
+      _ctrl.stop();
+    }
+  }
 
   @override
   void initState() {
@@ -4749,19 +4804,19 @@ class _AnimatedSpoilerTextSpanState extends State<_AnimatedSpoilerTextSpan>
       vsync: this,
       duration: const Duration(milliseconds: 1600),
     );
-    if (widget.animate) {
-      _ctrl.repeat();
-    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _tickerEnabled = TickerMode.of(context);
+    _syncAnimation();
   }
 
   @override
   void didUpdateWidget(covariant _AnimatedSpoilerTextSpan oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.animate && !_revealing && !_ctrl.isAnimating) {
-      _ctrl.repeat();
-    } else if ((!widget.animate || _revealing) && _ctrl.isAnimating) {
-      _ctrl.stop();
-    }
+    _syncAnimation();
   }
 
   @override
@@ -4824,11 +4879,13 @@ class _AnimatedSpoilerTextSpanState extends State<_AnimatedSpoilerTextSpan>
                       child: Text(widget.text, style: widget.style),
                     ),
                     Positioned.fill(
-                      child: CustomPaint(
-                        painter: _SpoilerNoiseFieldPainter(
-                          progress: _ctrl,
-                          color: widget.particleColor,
-                          seed: widget.text.hashCode,
+                      child: RepaintBoundary(
+                        child: CustomPaint(
+                          painter: _SpoilerNoiseFieldPainter(
+                            progress: _ctrl,
+                            color: widget.particleColor,
+                            seed: widget.text.hashCode,
+                          ),
                         ),
                       ),
                     ),

@@ -29,10 +29,40 @@ class StoriesRail extends StatefulWidget {
 }
 
 class _StoriesRailState extends State<StoriesRail> {
+  final ValueNotifier<int> _stealthTick = ValueNotifier<int>(0);
+  late StoryStealthState _lastStealth;
+
+  void _onStoreChange() {
+    final next = widget.store.storyStealthState;
+    if (!identical(next, _lastStealth)) {
+      _lastStealth = next;
+      _stealthTick.value++;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    _lastStealth = widget.store.storyStealthState;
+    widget.store.addListener(_onStoreChange);
     widget.store.loadStories();
+  }
+
+  @override
+  void didUpdateWidget(covariant StoriesRail oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.store != widget.store) {
+      oldWidget.store.removeListener(_onStoreChange);
+      _lastStealth = widget.store.storyStealthState;
+      widget.store.addListener(_onStoreChange);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.store.removeListener(_onStoreChange);
+    _stealthTick.dispose();
+    super.dispose();
   }
 
   String _initialsFor(String name) {
@@ -51,7 +81,11 @@ class _StoriesRailState extends State<StoriesRail> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: widget.store,
+      listenable: Listenable.merge(<Listenable>[
+        widget.store.dialogsTick,
+        widget.store.shellTick,
+        _stealthTick,
+      ]),
       builder: (context, _) {
         final store = widget.store;
         final p = store.palette;
@@ -615,10 +649,30 @@ class StoryArchiveModal extends StatefulWidget {
 class _StoryArchiveModalState extends State<StoryArchiveModal> {
   _ArchiveTab _tab = _ArchiveTab.archive;
   Timer? _tick;
+  final ValueNotifier<int> _storyStateTick = ValueNotifier<int>(0);
+  late List<StoryItem> _lastArchive;
+  late List<StoryItem> _lastSavedProfile;
+  late StoryStealthState _lastStealth;
+
+  void _onStoreChange() {
+    final s = widget.store;
+    if (!identical(s.storyArchive, _lastArchive) ||
+        !identical(s.storySavedProfile, _lastSavedProfile) ||
+        !identical(s.storyStealthState, _lastStealth)) {
+      _lastArchive = s.storyArchive;
+      _lastSavedProfile = s.storySavedProfile;
+      _lastStealth = s.storyStealthState;
+      _storyStateTick.value++;
+    }
+  }
 
   @override
   void initState() {
     super.initState();
+    _lastArchive = widget.store.storyArchive;
+    _lastSavedProfile = widget.store.storySavedProfile;
+    _lastStealth = widget.store.storyStealthState;
+    widget.store.addListener(_onStoreChange);
     final selfId = widget.store.session.selfId;
     if (selfId != 0) {
       widget.store.loadStoryArchive(selfId);
@@ -631,8 +685,22 @@ class _StoryArchiveModalState extends State<StoryArchiveModal> {
   }
 
   @override
+  void didUpdateWidget(covariant StoryArchiveModal oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.store != widget.store) {
+      oldWidget.store.removeListener(_onStoreChange);
+      _lastArchive = widget.store.storyArchive;
+      _lastSavedProfile = widget.store.storySavedProfile;
+      _lastStealth = widget.store.storyStealthState;
+      widget.store.addListener(_onStoreChange);
+    }
+  }
+
+  @override
   void dispose() {
     _tick?.cancel();
+    widget.store.removeListener(_onStoreChange);
+    _storyStateTick.dispose();
     super.dispose();
   }
 
@@ -673,7 +741,11 @@ class _StoryArchiveModalState extends State<StoryArchiveModal> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: widget.store,
+      listenable: Listenable.merge(<Listenable>[
+        widget.store.dialogsTick,
+        widget.store.shellTick,
+        _storyStateTick,
+      ]),
       builder: (context, _) {
         final store = widget.store;
         final p = store.palette;

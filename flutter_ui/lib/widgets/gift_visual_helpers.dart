@@ -1,12 +1,126 @@
+import 'dart:collection';
 import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
+import '../kit/extera_kit.dart';
 import '../models/chat_models.dart';
 import '../state/chat_store.dart';
+import '../state/extera_config.dart';
+import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import 'animated_media_frame.dart';
 import 'solar_icon.dart';
+
+class _PatternImageCache {
+  _PatternImageCache._();
+  static final _PatternImageCache instance = _PatternImageCache._();
+
+  static const int _maxEntries = 64;
+
+  final LinkedHashMap<int, ui.Image> _images = LinkedHashMap<int, ui.Image>();
+  final Map<int, int> _refCounts = <int, int>{};
+  final Set<int> _decoding = <int>{};
+  final Map<int, ValueNotifier<int>> _notifiers = <int, ValueNotifier<int>>{};
+
+  ValueNotifier<int> notifierFor(int docId) =>
+      _notifiers.putIfAbsent(docId, () => ValueNotifier<int>(0));
+
+  void acquire(int docId) {
+    if (docId == 0) {
+      return;
+    }
+    _refCounts[docId] = (_refCounts[docId] ?? 0) + 1;
+  }
+
+  void release(int docId) {
+    if (docId == 0) {
+      return;
+    }
+    final next = (_refCounts[docId] ?? 0) - 1;
+    if (next <= 0) {
+      _refCounts.remove(docId);
+      _evictUnused();
+    } else {
+      _refCounts[docId] = next;
+    }
+  }
+
+  void _evictUnused() {
+    while (_images.length > _maxEntries) {
+      int? candidate;
+      for (final k in _images.keys) {
+        if ((_refCounts[k] ?? 0) <= 0) {
+          candidate = k;
+          break;
+        }
+      }
+      if (candidate == null) {
+        break;
+      }
+      final evicted = _images.remove(candidate);
+      if (evicted != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => evicted.dispose());
+      }
+    }
+  }
+
+  ui.Image? imageFor(int docId, Uint8List? bytes) {
+    if (docId == 0) {
+      return null;
+    }
+    final existing = _images.remove(docId);
+    if (existing != null) {
+      _images[docId] = existing;
+      return existing;
+    }
+    if (bytes != null && bytes.isNotEmpty && !_decoding.contains(docId)) {
+      _decoding.add(docId);
+      _decode(docId, bytes);
+    }
+    return null;
+  }
+
+  Future<void> _decode(int docId, Uint8List bytes) async {
+    ui.Codec? codec;
+    try {
+      codec = await ui.instantiateImageCodec(
+        bytes,
+        targetWidth: 64,
+        targetHeight: 64,
+      );
+      final frame = await codec.getNextFrame();
+      final decoded = frame.image;
+      final existing = _images[docId];
+      if (existing != null) {
+        decoded.dispose();
+        return;
+      }
+      _images[docId] = decoded;
+      _evictUnused();
+      _notifiers[docId]?.value++;
+    } catch (_) {
+      // Ignore malformed pattern thumb bytes; painter renders diamond fallback.
+    } finally {
+      codec?.dispose();
+      _decoding.remove(docId);
+    }
+  }
+}
+
+void _drawDiamondPath(Canvas canvas, double cx, double cy, double r, Paint paint) {
+  final inner = r * 0.28;
+  final path = Path()
+    ..moveTo(cx, cy - r)
+    ..quadraticBezierTo(cx + inner, cy - inner, cx + r, cy)
+    ..quadraticBezierTo(cx + inner, cy + inner, cx, cy + r)
+    ..quadraticBezierTo(cx - inner, cy + inner, cx - r, cy)
+    ..quadraticBezierTo(cx - inner, cy - inner, cx, cy - r)
+    ..close();
+  canvas.drawPath(path, paint);
+}
 
 Color resolveGiftBackdropRgb(int raw, Color fallback) {
   if (raw == 0) {
@@ -95,6 +209,7 @@ class _TelegramGiftPatternOverlayState
   void initState() {
     super.initState();
     if (widget.patternDocId != 0) {
+      _PatternImageCache.instance.acquire(widget.patternDocId);
       widget.store.ensureDocThumbById(widget.patternDocId);
     }
   }
@@ -102,104 +217,92 @@ class _TelegramGiftPatternOverlayState
   @override
   void didUpdateWidget(covariant TelegramGiftPatternOverlay oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.patternDocId != widget.patternDocId &&
+        oldWidget.patternDocId != 0) {
+      _PatternImageCache.instance.release(oldWidget.patternDocId);
+    }
     if (widget.patternDocId != 0 &&
         (oldWidget.store != widget.store ||
             oldWidget.patternDocId != widget.patternDocId)) {
+      if (oldWidget.patternDocId != widget.patternDocId) {
+        _PatternImageCache.instance.acquire(widget.patternDocId);
+      }
       widget.store.ensureDocThumbById(widget.patternDocId);
     }
   }
 
   @override
+  void dispose() {
+    if (widget.patternDocId != 0) {
+      _PatternImageCache.instance.release(widget.patternDocId);
+    }
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final points = widget.small ? _kBgPointsSmall : _kBgPointsLarge;
     if (widget.patternDocId == 0) {
       if (!widget.showFallbackWhenEmpty) {
         return const SizedBox.shrink();
       }
-      return IgnorePointer(
-        child: CustomPaint(
-          painter: _PatternLoadingDiamondPainter(
-            points: widget.small ? _kBgPointsSmall : _kBgPointsLarge,
-            color: widget.patternColor,
-            opacityScale: widget.opacityScale * 0.55,
-            small: widget.small,
+      return RepaintBoundary(
+        child: IgnorePointer(
+          child: CustomPaint(
+            size: Size.infinite,
+            painter: _GiftPatternPainter(
+              image: null,
+              points: points,
+              color: widget.patternColor,
+              opacityScale: widget.opacityScale * 0.55,
+              small: widget.small,
+            ),
           ),
         ),
       );
     }
-    return IgnorePointer(
-      child: ValueListenableBuilder<int>(
-        valueListenable: widget.store.docThumbByIdNotifier(widget.patternDocId),
-        builder: (context, _, __) {
-          final thumb = widget.store.docThumbById(widget.patternDocId);
-          final points = widget.small ? _kBgPointsSmall : _kBgPointsLarge;
-          if (thumb == null) {
-            return CustomPaint(
-              painter: _PatternLoadingDiamondPainter(
-                points: points,
-                color: widget.patternColor,
-                opacityScale: widget.opacityScale * 0.55,
-                small: widget.small,
-              ),
+    return RepaintBoundary(
+      child: IgnorePointer(
+        child: ValueListenableBuilder<int>(
+          valueListenable: widget.store.docThumbByIdNotifier(widget.patternDocId),
+          builder: (context, _, __) {
+            final thumb = widget.store.docThumbById(widget.patternDocId);
+            return ValueListenableBuilder<int>(
+              valueListenable:
+                  _PatternImageCache.instance.notifierFor(widget.patternDocId),
+              builder: (context, _, __) {
+                final image = _PatternImageCache.instance
+                    .imageFor(widget.patternDocId, thumb);
+                return CustomPaint(
+                  size: Size.infinite,
+                  painter: _GiftPatternPainter(
+                    image: image,
+                    points: points,
+                    color: widget.patternColor,
+                    opacityScale:
+                        image != null ? widget.opacityScale : widget.opacityScale * 0.55,
+                    small: widget.small,
+                  ),
+                );
+              },
             );
-          }
-          return LayoutBuilder(
-            builder: (context, constraints) {
-              final w = constraints.maxWidth;
-              final h = constraints.maxHeight;
-              if (!w.isFinite || !h.isFinite || w <= 0 || h <= 0) {
-                return const SizedBox.shrink();
-              }
-              final areaX = widget.small ? -w / 3.0 : 0.0;
-              final areaW = widget.small ? w + 2.0 * w / 3.0 : w;
-              final basePx = widget.small
-                  ? 26.0 * (math.min(w, h) / 96.0).clamp(0.75, 1.25)
-                  : 26.0 * (math.min(w, h) / 170.0).clamp(0.75, 1.45);
-              return Stack(
-                fit: StackFit.expand,
-                clipBehavior: Clip.hardEdge,
-                children: <Widget>[
-                  for (final pt in points)
-                    Positioned(
-                      left: areaX + areaW * pt.fx - (basePx * pt.sizeFactor) / 2,
-                      top: h * pt.fy - (basePx * pt.sizeFactor) / 2,
-                      child: Opacity(
-                        opacity: (pt.alpha * widget.opacityScale).clamp(0.0, 1.0),
-                        child: ColorFiltered(
-                          colorFilter: ColorFilter.mode(
-                            widget.patternColor,
-                            BlendMode.srcIn,
-                          ),
-                          child: Image.memory(
-                            thumb,
-                            width: basePx * pt.sizeFactor,
-                            height: basePx * pt.sizeFactor,
-                            cacheWidth: 64,
-                            cacheHeight: 64,
-                            fit: BoxFit.contain,
-                            filterQuality: FilterQuality.medium,
-                            gaplessPlayback: true,
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
-              );
-            },
-          );
-        },
+          },
+        ),
       ),
     );
   }
 }
 
-class _PatternLoadingDiamondPainter extends CustomPainter {
-  const _PatternLoadingDiamondPainter({
+class _GiftPatternPainter extends CustomPainter {
+  const _GiftPatternPainter({
+    required this.image,
     required this.points,
     required this.color,
     required this.opacityScale,
     required this.small,
   });
 
+  final ui.Image? image;
   final List<_PatternPoint> points;
   final Color color;
   final double opacityScale;
@@ -207,36 +310,78 @@ class _PatternLoadingDiamondPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final areaX = small ? -size.width / 3.0 : 0.0;
-    final areaW = small ? size.width + 2.0 * size.width / 3.0 : size.width;
-    final baseR = small
-        ? 8.5 * (math.min(size.width, size.height) / 96.0).clamp(0.6, 1.15)
-        : 10.0 * (math.min(size.width, size.height) / 170.0).clamp(0.65, 1.25);
-    final paint = Paint()..style = PaintingStyle.fill;
-    for (final pt in points) {
-      final a = (pt.alpha * opacityScale).clamp(0.0, 1.0);
-      if (a <= 0.01) continue;
-      paint.color = color.withValues(alpha: a);
-      final cx = areaX + areaW * pt.fx;
-      final cy = size.height * pt.fy;
-      final r = baseR * pt.sizeFactor;
-      final inner = r * 0.28;
-      final path = Path()
-        ..moveTo(cx, cy - r)
-        ..quadraticBezierTo(cx + inner, cy - inner, cx + r, cy)
-        ..quadraticBezierTo(cx + inner, cy + inner, cx, cy + r)
-        ..quadraticBezierTo(cx - inner, cy + inner, cx - r, cy)
-        ..quadraticBezierTo(cx - inner, cy - inner, cx, cy - r)
-        ..close();
-      canvas.drawPath(path, paint);
+    final w = size.width;
+    final h = size.height;
+    if (w <= 0 || h <= 0) {
+      return;
     }
+    canvas.save();
+    canvas.clipRect(Offset.zero & size);
+    final areaX = small ? -w / 3.0 : 0.0;
+    final areaW = small ? w + 2.0 * w / 3.0 : w;
+    final img = image;
+    if (img != null) {
+      final basePx = small
+          ? 26.0 * (math.min(w, h) / 96.0).clamp(0.75, 1.25)
+          : 26.0 * (math.min(w, h) / 170.0).clamp(0.75, 1.45);
+      final srcRect = Rect.fromLTWH(
+        0,
+        0,
+        img.width.toDouble(),
+        img.height.toDouble(),
+      );
+      final paint = Paint()
+        ..isAntiAlias = true
+        ..filterQuality = FilterQuality.medium;
+      for (final pt in points) {
+        final alpha = (pt.alpha * opacityScale).clamp(0.0, 1.0);
+        if (alpha <= 0.01) {
+          continue;
+        }
+        final cx = areaX + areaW * pt.fx;
+        final cy = h * pt.fy;
+        final d = basePx * pt.sizeFactor;
+        paint.colorFilter = ColorFilter.mode(
+          color.withValues(alpha: alpha),
+          BlendMode.srcIn,
+        );
+        canvas.drawImageRect(
+          img,
+          srcRect,
+          Rect.fromCenter(center: Offset(cx, cy), width: d, height: d),
+          paint,
+        );
+      }
+    } else {
+      final baseR = small
+          ? 8.5 * (math.min(w, h) / 96.0).clamp(0.6, 1.15)
+          : 10.0 * (math.min(w, h) / 170.0).clamp(0.65, 1.25);
+      final paint = Paint()..style = PaintingStyle.fill;
+      for (final pt in points) {
+        final alpha = (pt.alpha * opacityScale).clamp(0.0, 1.0);
+        if (alpha <= 0.01) {
+          continue;
+        }
+        paint.color = color.withValues(alpha: alpha);
+        _drawDiamondPath(
+          canvas,
+          areaX + areaW * pt.fx,
+          h * pt.fy,
+          baseR * pt.sizeFactor,
+          paint,
+        );
+      }
+    }
+    canvas.restore();
   }
 
   @override
-  bool shouldRepaint(covariant _PatternLoadingDiamondPainter oldDelegate) {
-    return oldDelegate.color != color ||
+  bool shouldRepaint(covariant _GiftPatternPainter oldDelegate) {
+    return oldDelegate.image != image ||
+        oldDelegate.color != color ||
         oldDelegate.opacityScale != opacityScale ||
-        oldDelegate.small != small;
+        oldDelegate.small != small ||
+        oldDelegate.points != points;
   }
 }
 
@@ -272,6 +417,7 @@ class _TelegramProfileAvatarPatternOverlayState
   void initState() {
     super.initState();
     if (widget.patternDocId != 0) {
+      _PatternImageCache.instance.acquire(widget.patternDocId);
       widget.store.ensureDocThumbById(widget.patternDocId);
     }
   }
@@ -279,11 +425,26 @@ class _TelegramProfileAvatarPatternOverlayState
   @override
   void didUpdateWidget(covariant TelegramProfileAvatarPatternOverlay oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.patternDocId != widget.patternDocId &&
+        oldWidget.patternDocId != 0) {
+      _PatternImageCache.instance.release(oldWidget.patternDocId);
+    }
     if (widget.patternDocId != 0 &&
         (oldWidget.store != widget.store ||
             oldWidget.patternDocId != widget.patternDocId)) {
+      if (oldWidget.patternDocId != widget.patternDocId) {
+        _PatternImageCache.instance.acquire(widget.patternDocId);
+      }
       widget.store.ensureDocThumbById(widget.patternDocId);
     }
+  }
+
+  @override
+  void dispose() {
+    if (widget.patternDocId != 0) {
+      _PatternImageCache.instance.release(widget.patternDocId);
+    }
+    super.dispose();
   }
 
   @override
@@ -295,150 +456,164 @@ class _TelegramProfileAvatarPatternOverlayState
     if (sp >= 0.99) {
       return const SizedBox.shrink();
     }
-    return IgnorePointer(
-      child: ValueListenableBuilder<int>(
-        valueListenable: widget.store.docThumbByIdNotifier(widget.patternDocId),
-        builder: (context, _, __) {
-          final thumb = widget.store.docThumbById(widget.patternDocId);
-          return LayoutBuilder(
-            builder: (context, constraints) {
-              final w = constraints.maxWidth;
-              final h = constraints.maxHeight;
-              if (!w.isFinite || !h.isFinite || w <= 0 || h <= 0) {
-                return const SizedBox.shrink();
-              }
-              final aw = widget.avatarSize;
-              final ah = widget.avatarSize;
-              final ax = (w - aw) * 0.5;
-              final ay = widget.avatarTop;
-              final acx = ax + aw * 0.5;
-              final acy = ay + ah * 0.5;
-
-              // Exact 4-ring 18-point geometry from info_profile_top_bar.cpp:292-340.
-              const s = 0.8;
-              const p8 = 8.0 * s;
-              const p12 = 12.0 * s;
-              const p16 = 16.0 * s;
-              const p24 = 24.0 * s;
-              const p48 = 48.0 * s;
-              const p96 = 96.0 * s;
-              final c120 = (p48 + aw * 0.5) * _kCos120;
-              final c160 = (p16 + ah * 0.5) * _kCos160;
-
-              final pts = <({double x, double y, double size})>[
-                // R1 (6)
-                (x: acx, y: ay - p24, size: 20),
-                (x: acx, y: ay + ah + p24, size: 20),
-                (x: ax - p16, y: acy - ah / 4 - p8, size: 23),
-                (x: ax + aw + p16, y: acy - ah / 4 - p8, size: 18),
-                (x: ax - p16, y: acy + ah / 4 + p8, size: 24),
-                (x: ax + aw + p16 - 4, y: acy + ah / 4 + p8, size: 24),
-                // R2 (6)
-                (x: ax - p48, y: acy, size: 19),
-                (x: ax + aw + p48, y: acy, size: 19),
-                (x: acx + c120, y: ay - p48 + p12, size: 17),
-                (x: acx - c120, y: ay - p48 + p12, size: 17),
-                (x: acx + c120, y: ay + ah + p48 - p12, size: 20),
-                (x: acx - c120, y: ay + ah + p48 - p12, size: 20),
-                // R3 (4)
-                (x: ax - p48 - p8, y: acy + c160, size: 20),
-                (x: ax + aw + p48 + p8, y: acy + c160, size: 19),
-                (x: ax - p48 - p8, y: acy - c160, size: 21),
-                (x: ax + aw + p48 + p8, y: acy - c160, size: 18),
-                // R4 (2)
-                (x: ax - p96, y: acy, size: 19),
-                (x: ax + aw + p96, y: acy, size: 19),
-              ];
-
-              final children = <Widget>[];
-              for (final pt in pts) {
-                final rx = acx + (pt.x - acx) * (1.0 - sp);
-                final ry = acy + (pt.y - acy) * (1.0 - sp);
-                if (rx < -24 || rx > w + 24 || ry < -24 || ry > h + 24) {
-                  continue;
-                }
-                final dist = math.sqrt(
-                  (pt.x - acx) * (pt.x - acx) + (pt.y - acy) * (pt.y - acy),
-                );
-                final bottomFade = h > 56.0
-                    ? ((h - ry) / 56.0).clamp(0.0, 1.0)
-                    : 1.0;
-                final alpha = (1.0 - sp) *
-                    (1.0 - (dist / (2.0 * aw)).clamp(0.0, 1.0)) *
-                    0.5 *
-                    bottomFade;
-                if (alpha <= 0.01) {
-                  continue;
-                }
-                children.add(
-                  Positioned(
-                    left: rx - pt.size * 0.5,
-                    top: ry - pt.size * 0.5,
-                    child: Opacity(
-                      opacity: alpha.clamp(0.0, 1.0),
-                      child: thumb != null
-                          ? ColorFiltered(
-                              colorFilter: ColorFilter.mode(
-                                widget.patternColor,
-                                BlendMode.srcIn,
-                              ),
-                              child: Image.memory(
-                                thumb,
-                                width: pt.size,
-                                height: pt.size,
-                                cacheWidth: 64,
-                                cacheHeight: 64,
-                                fit: BoxFit.contain,
-                                filterQuality: FilterQuality.medium,
-                                gaplessPlayback: true,
-                              ),
-                            )
-                          : CustomPaint(
-                              size: Size.square(pt.size * 0.65),
-                              painter: _SingleDiamondPainter(
-                                color: widget.patternColor,
-                              ),
-                            ),
-                    ),
+    return RepaintBoundary(
+      child: IgnorePointer(
+        child: ValueListenableBuilder<int>(
+          valueListenable: widget.store.docThumbByIdNotifier(widget.patternDocId),
+          builder: (context, _, __) {
+            final thumb = widget.store.docThumbById(widget.patternDocId);
+            return ValueListenableBuilder<int>(
+              valueListenable:
+                  _PatternImageCache.instance.notifierFor(widget.patternDocId),
+              builder: (context, _, __) {
+                final image = _PatternImageCache.instance
+                    .imageFor(widget.patternDocId, thumb);
+                return CustomPaint(
+                  size: Size.infinite,
+                  painter: _AvatarPatternPainter(
+                    image: image,
+                    patternColor: widget.patternColor,
+                    avatarSize: widget.avatarSize,
+                    avatarTop: widget.avatarTop,
+                    scrollProgress: sp,
+                    cos120: _kCos120,
+                    cos160: _kCos160,
                   ),
                 );
-              }
-              return Stack(
-                fit: StackFit.expand,
-                clipBehavior: Clip.hardEdge,
-                children: children,
-              );
-            },
-          );
-        },
+              },
+            );
+          },
+        ),
       ),
     );
   }
 }
 
-class _SingleDiamondPainter extends CustomPainter {
-  const _SingleDiamondPainter({required this.color});
-  final Color color;
+class _AvatarPatternPainter extends CustomPainter {
+  const _AvatarPatternPainter({
+    required this.image,
+    required this.patternColor,
+    required this.avatarSize,
+    required this.avatarTop,
+    required this.scrollProgress,
+    required this.cos120,
+    required this.cos160,
+  });
+
+  final ui.Image? image;
+  final Color patternColor;
+  final double avatarSize;
+  final double avatarTop;
+  final double scrollProgress;
+  final double cos120;
+  final double cos160;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final cx = size.width * 0.5;
-    final cy = size.height * 0.5;
-    final r = math.min(cx, cy);
-    final inner = r * 0.28;
-    final path = Path()
-      ..moveTo(cx, cy - r)
-      ..quadraticBezierTo(cx + inner, cy - inner, cx + r, cy)
-      ..quadraticBezierTo(cx + inner, cy + inner, cx, cy + r)
-      ..quadraticBezierTo(cx - inner, cy + inner, cx - r, cy)
-      ..quadraticBezierTo(cx - inner, cy - inner, cx, cy - r)
-      ..close();
-    canvas.drawPath(path, Paint()..color = color);
+    final w = size.width;
+    final h = size.height;
+    if (w <= 0 || h <= 0) {
+      return;
+    }
+    canvas.save();
+    canvas.clipRect(Offset.zero & size);
+
+    final aw = avatarSize;
+    final ah = avatarSize;
+    final ax = (w - aw) * 0.5;
+    final ay = avatarTop;
+    final acx = ax + aw * 0.5;
+    final acy = ay + ah * 0.5;
+
+    // Exact 4-ring 18-point geometry from info_profile_top_bar.cpp:292-340.
+    const s = 0.8;
+    const p8 = 8.0 * s;
+    const p12 = 12.0 * s;
+    const p16 = 16.0 * s;
+    const p24 = 24.0 * s;
+    const p48 = 48.0 * s;
+    const p96 = 96.0 * s;
+    final c120 = (p48 + aw * 0.5) * cos120;
+    final c160 = (p16 + ah * 0.5) * cos160;
+
+    final pts = <({double x, double y, double size})>[
+      // R1 (6)
+      (x: acx, y: ay - p24, size: 20),
+      (x: acx, y: ay + ah + p24, size: 20),
+      (x: ax - p16, y: acy - ah / 4 - p8, size: 23),
+      (x: ax + aw + p16, y: acy - ah / 4 - p8, size: 18),
+      (x: ax - p16, y: acy + ah / 4 + p8, size: 24),
+      (x: ax + aw + p16 - 4, y: acy + ah / 4 + p8, size: 24),
+      // R2 (6)
+      (x: ax - p48, y: acy, size: 19),
+      (x: ax + aw + p48, y: acy, size: 19),
+      (x: acx + c120, y: ay - p48 + p12, size: 17),
+      (x: acx - c120, y: ay - p48 + p12, size: 17),
+      (x: acx + c120, y: ay + ah + p48 - p12, size: 20),
+      (x: acx - c120, y: ay + ah + p48 - p12, size: 20),
+      // R3 (4)
+      (x: ax - p48 - p8, y: acy + c160, size: 20),
+      (x: ax + aw + p48 + p8, y: acy + c160, size: 19),
+      (x: ax - p48 - p8, y: acy - c160, size: 21),
+      (x: ax + aw + p48 + p8, y: acy - c160, size: 18),
+      // R4 (2)
+      (x: ax - p96, y: acy, size: 19),
+      (x: ax + aw + p96, y: acy, size: 19),
+    ];
+
+    final img = image;
+    final srcRect = img != null
+        ? Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble())
+        : Rect.zero;
+    final paint = Paint()
+      ..isAntiAlias = true
+      ..filterQuality = FilterQuality.medium;
+
+    for (final pt in pts) {
+      final rx = acx + (pt.x - acx) * (1.0 - scrollProgress);
+      final ry = acy + (pt.y - acy) * (1.0 - scrollProgress);
+      if (rx < -24 || rx > w + 24 || ry < -24 || ry > h + 24) {
+        continue;
+      }
+      final dist = math.sqrt(
+        (pt.x - acx) * (pt.x - acx) + (pt.y - acy) * (pt.y - acy),
+      );
+      final bottomFade = h > 56.0 ? ((h - ry) / 56.0).clamp(0.0, 1.0) : 1.0;
+      final alpha = (1.0 - scrollProgress) *
+          (1.0 - (dist / (2.0 * aw)).clamp(0.0, 1.0)) *
+          0.5 *
+          bottomFade;
+      if (alpha <= 0.01) {
+        continue;
+      }
+      if (img != null) {
+        paint.colorFilter = ColorFilter.mode(
+          patternColor.withValues(alpha: alpha.clamp(0.0, 1.0)),
+          BlendMode.srcIn,
+        );
+        canvas.drawImageRect(
+          img,
+          srcRect,
+          Rect.fromCenter(center: Offset(rx, ry), width: pt.size, height: pt.size),
+          paint,
+        );
+      } else {
+        paint.colorFilter = null;
+        paint.color = patternColor.withValues(alpha: alpha.clamp(0.0, 1.0));
+        _drawDiamondPath(canvas, rx, ry, pt.size * 0.325, paint);
+      }
+    }
+    canvas.restore();
   }
 
   @override
-  bool shouldRepaint(covariant _SingleDiamondPainter oldDelegate) =>
-      oldDelegate.color != color;
+  bool shouldRepaint(covariant _AvatarPatternPainter oldDelegate) {
+    return oldDelegate.image != image ||
+        oldDelegate.patternColor != patternColor ||
+        oldDelegate.avatarSize != avatarSize ||
+        oldDelegate.avatarTop != avatarTop ||
+        oldDelegate.scrollProgress != scrollProgress;
+  }
 }
 
 class TelegramGiftStickerThumb extends StatefulWidget {
@@ -589,23 +764,22 @@ class TelegramOrbitingGiftsLayer extends StatelessWidget {
         final acx = ax + aw * 0.5;
         final acy = ay + ah * 0.5;
 
-        // Exact 6 slot definitions from info_profile_top_bar.cpp:3786-3825 + .style:58-64,
-        // scaled horizontally with hero width so wider modals spread orbits evenly.
-        final xScale = (w / 340.0).clamp(0.70, 1.55);
+        // Wider horizontal orbit spread matching mobile exteraGram / Telegram hero.
+        final xScale = (w / 320.0).clamp(0.75, 1.75);
         final slots = <({double x, double y, double delay})>[
-          (x: ax - 60.0 * xScale, y: acy - 13.0, delay: 1.6), // L
-          (x: ax - 20.0 * xScale, y: ay - 4.0, delay: 0.0), // TL
-          (x: ax - 25.0 * xScale, y: ay + ah - 16.0, delay: 0.9), // BL
-          (x: ax + aw + 50.0 * xScale, y: acy - 13.0, delay: 1.6), // R
-          (x: acx + (aw / 3.0 + 30.0) * xScale, y: ay - 4.0, delay: 0.9), // TR
-          (x: acx + (aw / 3.0 + 40.0) * xScale, y: ay + ah - 13.0, delay: 0.0), // BR
+          (x: ax - 74.0 * xScale, y: acy - 12.0, delay: 1.6), // L
+          (x: ax - 28.0 * xScale, y: ay - 6.0, delay: 0.0), // TL
+          (x: ax - 34.0 * xScale, y: ay + ah - 14.0, delay: 0.9), // BL
+          (x: ax + aw + 64.0 * xScale, y: acy - 12.0, delay: 1.6), // R
+          (x: acx + (aw / 3.0 + 38.0) * xScale, y: ay - 6.0, delay: 0.9), // TR
+          (x: acx + (aw / 3.0 + 48.0) * xScale, y: ay + ah - 14.0, delay: 0.0), // BR
         ];
 
         const delayFraction = 0.2;
         const maxDelayFraction = 1.6 * delayFraction;
         const intervalFraction = 1.0 - maxDelayFraction;
-        const glowSize = 40.0;
-        const stickerSize = 22.0;
+        const hitSize = 30.0;
+        const stickerSize = 27.0;
 
         final children = <Widget>[];
         for (var i = 0; i < visible.length; i++) {
@@ -617,44 +791,22 @@ class TelegramOrbitingGiftsLayer extends StatelessWidget {
               : ((progress - maxDelayFraction + delay) / intervalFraction)
                   .clamp(0.0, 1.0);
           final collapseX = 1.0 - math.pow(1.0 - collapse, 2.0).toDouble();
-          final clampedSlotX = slot.x.clamp(22.0, math.max(22.0, w - 22.0));
-          final clampedSlotY = slot.y.clamp(22.0, math.max(22.0, h - 22.0));
+          final clampedSlotX = slot.x.clamp(20.0, math.max(20.0, w - 20.0));
+          final clampedSlotY = slot.y.clamp(20.0, math.max(20.0, h - 20.0));
           final gx = acx + (clampedSlotX - acx) * collapseX;
           final gy = acy + (clampedSlotY - acy) * collapse;
 
-          final gCenter = gift.isUnique && gift.backdropCenterColor != 0
-              ? resolveGiftBackdropRgb(gift.backdropCenterColor, centerColor)
-              : (gift.isUnique && gift.backdropCenter != 0
-                  ? resolveGiftBackdropRgb(gift.backdropCenter, centerColor)
-                  : centerColor);
-          final gEdge = gift.isUnique && gift.backdropEdgeColor != 0
-              ? resolveGiftBackdropRgb(gift.backdropEdgeColor, edgeColor)
-              : (gift.isUnique && gift.backdropEdge != 0
-                  ? resolveGiftBackdropRgb(gift.backdropEdge, edgeColor)
-                  : edgeColor);
-
           Widget node = SizedBox.square(
-            dimension: glowSize,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: RadialGradient(
-                  colors: <Color>[
-                    gCenter.withValues(alpha: 0.78),
-                    gEdge.withValues(alpha: 0.0),
-                  ],
-                ),
-              ),
-              child: Center(
-                child: TelegramGiftStickerThumb(
-                  store: store,
-                  docId: gift.docId,
-                  size: stickerSize,
-                  animate: animate,
-                  streamKey:
-                      '$surfaceKey:$i:${gift.savedId.isNotEmpty ? gift.savedId : gift.docId}',
-                  fallbackColor: Colors.white,
-                ),
+            dimension: hitSize,
+            child: Center(
+              child: TelegramGiftStickerThumb(
+                store: store,
+                docId: gift.docId,
+                size: stickerSize,
+                animate: animate,
+                streamKey:
+                    '$surfaceKey:$i:${gift.savedId.isNotEmpty ? gift.savedId : gift.docId}',
+                fallbackColor: Colors.white,
               ),
             ),
           );
@@ -672,12 +824,11 @@ class TelegramOrbitingGiftsLayer extends StatelessWidget {
 
           children.add(
             Positioned(
-              left: gx - glowSize * 0.5,
-              top: gy - glowSize * 0.5,
-              child: Opacity(
-                opacity: progress,
-                child: node,
-              ),
+              left: gx - hitSize * 0.5,
+              top: gy - hitSize * 0.5,
+              child: progress < 0.995
+                  ? Opacity(opacity: progress, child: node)
+                  : node,
             ),
           );
         }
@@ -764,20 +915,32 @@ class TelegramStarLevelBadge extends StatelessWidget {
     required this.level,
     required this.accentColor,
     this.fontFamily,
+    this.overColoredCover = false,
+    this.coverTintColor,
+    this.onTap,
   });
 
   final int level;
   final Color accentColor;
   final String? fontFamily;
+  final bool overColoredCover;
+  final Color? coverTintColor;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final text = '$level';
-    return SizedBox(
+    final fillColor = overColoredCover ? Colors.white : accentColor;
+    final textColor =
+        overColoredCover ? (coverTintColor ?? accentColor) : Colors.white;
+    final badge = SizedBox(
       width: text.length > 1 ? 22 : 17,
       height: 18,
       child: CustomPaint(
-        painter: _ShieldBadgePainter(color: accentColor),
+        painter: _ShieldBadgePainter(
+          color: fillColor,
+          overColoredCover: overColoredCover,
+        ),
         child: Center(
           child: Padding(
             padding: const EdgeInsets.only(bottom: 1.0),
@@ -785,7 +948,7 @@ class TelegramStarLevelBadge extends StatelessWidget {
               text,
               maxLines: 1,
               style: TextStyle(
-                color: Colors.white,
+                color: textColor,
                 fontSize: text.length > 1 ? 9.0 : 10.0,
                 fontWeight: FontWeight.w800,
                 height: 1.0,
@@ -797,12 +960,27 @@ class TelegramStarLevelBadge extends StatelessWidget {
         ),
       ),
     );
+    if (onTap == null) {
+      return badge;
+    }
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: badge,
+      ),
+    );
   }
 }
 
 class _ShieldBadgePainter extends CustomPainter {
-  const _ShieldBadgePainter({required this.color});
+  const _ShieldBadgePainter({
+    required this.color,
+    this.overColoredCover = false,
+  });
   final Color color;
+  final bool overColoredCover;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -821,7 +999,7 @@ class _ShieldBadgePainter extends CustomPainter {
     canvas.drawPath(
       path,
       Paint()
-        ..color = Colors.white.withValues(alpha: 0.35)
+        ..color = Colors.white.withValues(alpha: overColoredCover ? 0.65 : 0.35)
         ..style = PaintingStyle.stroke
         ..strokeWidth = 0.8,
     );
@@ -829,7 +1007,856 @@ class _ShieldBadgePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _ShieldBadgePainter oldDelegate) =>
+      oldDelegate.color != color ||
+      oldDelegate.overColoredCover != overColoredCover;
+}
+
+const Color _kRatingBlue = Color(0xFF2A82F0);
+
+String _formatCompactRating(int n) {
+  final abs = n.abs();
+  final sign = n < 0 ? '-' : '';
+  if (abs >= 1000000) {
+    final m = abs / 1000000.0;
+    final rounded = (m * 10).round() / 10.0;
+    final str = rounded == rounded.truncateToDouble()
+        ? rounded.toInt().toString()
+        : rounded.toStringAsFixed(1);
+    return '$sign${str}M';
+  }
+  if (abs >= 1000) {
+    final k = abs / 1000.0;
+    final rounded = (k * 10).round() / 10.0;
+    final str = rounded == rounded.truncateToDouble()
+        ? rounded.toInt().toString()
+        : rounded.toStringAsFixed(1);
+    return '$sign${str}K';
+  }
+  return '$n';
+}
+
+Future<void> showStarRatingModal(
+  BuildContext context, {
+  required ExteraPalette palette,
+  PeerInfo? peerInfo,
+  int? level,
+  int? stars,
+  int? nextLevelStars,
+  int? thisLevelStars,
+  int? pendingLevel,
+  int? pendingStars,
+  int? pendingNextStars,
+  int? pendingDate,
+  String? peerName,
+  bool? isSelf,
+  String? fontFamily,
+  ExteraConfig? config,
+}) {
+  final cfg = config ?? ExteraConfig.defaults();
+  final effLevel = level ?? peerInfo?.starsRatingLevel ?? 0;
+  final effStars = stars ?? peerInfo?.starsRatingStars ?? 0;
+  final effNextStars = nextLevelStars ?? peerInfo?.starsRatingNextStars ?? 0;
+  final effThisLevelStars =
+      thisLevelStars ?? peerInfo?.starsRatingThisLevelStars ?? 0;
+  final effPendingLevel =
+      pendingLevel ?? peerInfo?.starsRatingPendingLevel ?? 0;
+  final effPendingStars =
+      pendingStars ?? peerInfo?.starsRatingPendingStars ?? 0;
+  final effPendingNextStars =
+      pendingNextStars ?? peerInfo?.starsRatingPendingNextStars ?? 0;
+  final effPendingDate =
+      pendingDate ?? peerInfo?.starsRatingPendingDate ?? 0;
+  final effPeerName = peerName ?? peerInfo?.title ?? '';
+  final effIsSelf = isSelf ?? peerInfo?.isSelf ?? true;
+
+  return showExteraDialog<void>(
+    context: context,
+    barrierDismissible: true,
+    barrierColor: Colors.black54,
+    builder: (dlgCtx) => ExteraDialogShell(
+      palette: palette,
+      config: cfg,
+      title: '',
+      width: 400,
+      maxHeight: 590,
+      fontFamily: fontFamily,
+      child: _StarRatingDialogBody(
+        palette: palette,
+        fontFamily: fontFamily,
+        level: effLevel,
+        stars: effStars,
+        nextStars: effNextStars,
+        thisLevelStars: effThisLevelStars,
+        pendingLevel: effPendingLevel,
+        pendingStars: effPendingStars,
+        pendingNextStars: effPendingNextStars,
+        pendingDate: effPendingDate,
+        peerName: effPeerName,
+        isSelf: effIsSelf,
+        onClose: () => Navigator.of(dlgCtx).pop(),
+      ),
+    ),
+  );
+}
+
+class _StarRatingDialogBody extends StatefulWidget {
+  const _StarRatingDialogBody({
+    required this.palette,
+    required this.fontFamily,
+    required this.level,
+    required this.stars,
+    required this.nextStars,
+    required this.thisLevelStars,
+    required this.pendingLevel,
+    required this.pendingStars,
+    required this.pendingNextStars,
+    required this.pendingDate,
+    required this.peerName,
+    required this.isSelf,
+    required this.onClose,
+  });
+
+  final ExteraPalette palette;
+  final String? fontFamily;
+  final int level;
+  final int stars;
+  final int nextStars;
+  final int thisLevelStars;
+  final int pendingLevel;
+  final int pendingStars;
+  final int pendingNextStars;
+  final int pendingDate;
+  final String peerName;
+  final bool isSelf;
+  final VoidCallback onClose;
+
+  @override
+  State<_StarRatingDialogBody> createState() => _StarRatingDialogBodyState();
+}
+
+class _StarRatingDialogBodyState extends State<_StarRatingDialogBody> {
+  bool _previewPending = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final ff = widget.fontFamily;
+    final activeLevel = _previewPending && widget.pendingLevel > 0
+        ? widget.pendingLevel
+        : widget.level;
+    final activeStars = _previewPending && widget.pendingStars > 0
+        ? widget.pendingStars
+        : widget.stars;
+    final activeNextStars = _previewPending && widget.pendingNextStars > 0
+        ? widget.pendingNextStars
+        : widget.nextStars;
+    final int activeMinStars;
+    if (!_previewPending) {
+      activeMinStars = widget.thisLevelStars;
+    } else if (activeLevel == widget.level) {
+      activeMinStars = widget.thisLevelStars;
+    } else if (activeLevel == widget.level + 1 && widget.nextStars > 0) {
+      activeMinStars = widget.nextStars;
+    } else {
+      activeMinStars = 0;
+    }
+
+    final double progress;
+    if (activeNextStars > activeMinStars) {
+      progress = ((activeStars - activeMinStars) /
+              (activeNextStars - activeMinStars))
+          .clamp(0.0, 1.0);
+    } else if (activeNextStars > 0) {
+      progress = (activeStars / activeNextStars).clamp(0.0, 1.0);
+    } else {
+      progress = 1.0;
+    }
+
+    final pillLabel = activeNextStars > 0
+        ? '${_formatCompactRating(activeStars)}/${_formatCompactRating(activeNextStars)}'
+        : _formatCompactRating(activeStars);
+
+    final hasPending = widget.pendingDate > 0;
+    final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final daysLeft =
+        math.max(((widget.pendingDate - nowSec) + 43200) ~/ 86400, 1);
+    final pendingDelta = math.max(0, widget.pendingStars - widget.stars);
+
+    final trackBg = p.isDark
+        ? const Color(0xFF2B2F37)
+        : const Color(0xFFE7ECF2);
+    final deductedColor = p.isDark
+        ? const Color(0xFF474C56)
+        : const Color(0xFF6B7280);
+
+    final aboutCopy = (widget.isSelf || widget.peerName.trim().isEmpty)
+        ? 'This rating reflects your activity on Telegram. It is based on:'
+        : 'This rating reflects ${widget.peerName.trim()}\'s activity on Telegram. It is based on:';
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(22, 0, 22, 20),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final barW = constraints.maxWidth;
+              return TweenAnimationBuilder<double>(
+                tween: Tween<double>(end: progress),
+                duration: const Duration(milliseconds: 260),
+                curve: Curves.easeOutCubic,
+                builder: (context, animProgress, _) {
+                  final fillW =
+                      (barW * animProgress).clamp(0.0, barW);
+                  final tipX =
+                      (barW * animProgress).clamp(24.0, barW - 24.0);
+                  final alignX =
+                      (animProgress * 2.0 - 1.0).clamp(-1.0, 1.0);
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      SizedBox(
+                        height: 40,
+                        child: Stack(
+                          clipBehavior: Clip.none,
+                          children: <Widget>[
+                            Align(
+                              alignment: Alignment(alignX, -1.0),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 11,
+                                  vertical: 5.5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: _kRatingBlue,
+                                  borderRadius: BorderRadius.circular(18),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: <Widget>[
+                                    const SolarIcon(
+                                      'filter_crown',
+                                      size: 14,
+                                      color: Colors.white,
+                                    ),
+                                    const SizedBox(width: 5),
+                                    Text(
+                                      pillLabel,
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 13.0,
+                                        fontWeight: FontWeight.w700,
+                                        height: 1.1,
+                                        fontFamily: ff,
+                                        fontFamilyFallback:
+                                            ExteraTypography.fallbackChain,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            Positioned(
+                              top: 26,
+                              left: tipX - 6,
+                              child: const CustomPaint(
+                                size: Size(12, 6),
+                                painter: _TriangleDownPainter(
+                                  color: _kRatingBlue,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(15),
+                        child: SizedBox(
+                          height: 30,
+                          width: barW,
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: <Widget>[
+                              ColoredBox(color: trackBg),
+                              _RatingBarLabels(
+                                leftText: 'Level $activeLevel',
+                                rightText: 'Level ${activeLevel + 1}',
+                                leftColor: p.textPrimary,
+                                rightColor: p.textSecondary,
+                                fontFamily: ff,
+                              ),
+                              ClipRect(
+                                clipper: _WidthClipper(width: fillW),
+                                child: DecoratedBox(
+                                  decoration: const BoxDecoration(
+                                    color: _kRatingBlue,
+                                  ),
+                                  child: _RatingBarLabels(
+                                    leftText: 'Level $activeLevel',
+                                    rightText: 'Level ${activeLevel + 1}',
+                                    leftColor: Colors.white,
+                                    rightColor: Colors.white,
+                                    fontFamily: ff,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              );
+            },
+          ),
+          if (hasPending) ...<Widget>[
+            const SizedBox(height: 12),
+            Text.rich(
+              TextSpan(
+                style: TextStyle(
+                  color: p.textSecondary,
+                  fontSize: 12.6,
+                  height: 1.38,
+                  fontFamily: ff,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+                children: <InlineSpan>[
+                  TextSpan(
+                    text:
+                        'This rating will update in $daysLeft ${daysLeft == 1 ? 'day' : 'days'}.\n$pendingDelta ${pendingDelta == 1 ? 'point is' : 'points are'} pending. ',
+                  ),
+                  WidgetSpan(
+                    alignment: PlaceholderAlignment.baseline,
+                    baseline: TextBaseline.alphabetic,
+                    child: MouseRegion(
+                      cursor: SystemMouseCursors.click,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => setState(
+                          () => _previewPending = !_previewPending,
+                        ),
+                        child: Text(
+                          _previewPending ? 'Back >' : 'Preview >',
+                          style: TextStyle(
+                            color: _kRatingBlue,
+                            fontSize: 12.6,
+                            fontWeight: FontWeight.w600,
+                            fontFamily: ff,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              textAlign: TextAlign.center,
+            ),
+          ],
+          const SizedBox(height: 16),
+          Text(
+            'Rating',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: p.textPrimary,
+              fontSize: 20.0,
+              fontWeight: FontWeight.w600,
+              fontFamily: ff,
+              fontFamilyFallback: ExteraTypography.fallbackChain,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            aboutCopy,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: p.textSecondary,
+              fontSize: 13.0,
+              height: 1.35,
+              fontFamily: ff,
+              fontFamilyFallback: ExteraTypography.fallbackChain,
+            ),
+          ),
+          const SizedBox(height: 16),
+          _RatingRuleRow(
+            palette: p,
+            fontFamily: ff,
+            icon: 'gift',
+            title: 'Gifts from Telegram',
+            pillLabel: 'ADDED',
+            pillColor: _kRatingBlue,
+            description:
+                '100% of the Stars spent on gifts purchased from Telegram.',
+          ),
+          const SizedBox(height: 12),
+          _RatingRuleRow(
+            palette: p,
+            fontFamily: ff,
+            icon: 'settings_stars',
+            title: 'Gifts and Posts from Users',
+            pillLabel: 'ADDED',
+            pillColor: _kRatingBlue,
+            description:
+                '20% of the Stars spent on resold gifts, paid messages and channel posts.',
+          ),
+          const SizedBox(height: 12),
+          _RatingRuleRow(
+            palette: p,
+            fontFamily: ff,
+            icon: 'history',
+            title: 'Refunds and Conversions',
+            pillLabel: 'DEDUCTED',
+            pillColor: deductedColor,
+            description:
+                '10x refunded Stars and 85% of gifts converted back to Stars.',
+          ),
+          const SizedBox(height: 20),
+          ExteraSpringTap(
+            onTap: widget.onClose,
+            child: Container(
+              height: 44,
+              decoration: BoxDecoration(
+                color: _kRatingBlue,
+                borderRadius: BorderRadius.circular(22),
+              ),
+              alignment: Alignment.center,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  const SolarIcon(
+                    'check_circle',
+                    size: 17,
+                    color: Colors.white,
+                  ),
+                  const SizedBox(width: 7),
+                  Text(
+                    'Understood',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 14.0,
+                      fontWeight: FontWeight.w600,
+                      fontFamily: ff,
+                      fontFamilyFallback: ExteraTypography.fallbackChain,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RatingBarLabels extends StatelessWidget {
+  const _RatingBarLabels({
+    required this.leftText,
+    required this.rightText,
+    required this.leftColor,
+    required this.rightColor,
+    required this.fontFamily,
+  });
+
+  final String leftText;
+  final String rightText;
+  final Color leftColor;
+  final Color rightColor;
+  final String? fontFamily;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: Row(
+        children: <Widget>[
+          Text(
+            leftText,
+            style: TextStyle(
+              color: leftColor,
+              fontSize: 12.6,
+              fontWeight: FontWeight.w600,
+              fontFamily: fontFamily,
+              fontFamilyFallback: ExteraTypography.fallbackChain,
+            ),
+          ),
+          const Spacer(),
+          Text(
+            rightText,
+            style: TextStyle(
+              color: rightColor,
+              fontSize: 12.6,
+              fontWeight: FontWeight.w600,
+              fontFamily: fontFamily,
+              fontFamilyFallback: ExteraTypography.fallbackChain,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RatingRuleRow extends StatelessWidget {
+  const _RatingRuleRow({
+    required this.palette,
+    required this.fontFamily,
+    required this.icon,
+    required this.title,
+    required this.pillLabel,
+    required this.pillColor,
+    required this.description,
+  });
+
+  final ExteraPalette palette;
+  final String? fontFamily;
+  final String icon;
+  final String title;
+  final String pillLabel;
+  final Color pillColor;
+  final String description;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.only(top: 2),
+          child: SolarIcon(
+            icon,
+            size: 21,
+            color: _kRatingBlue,
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                title,
+                style: TextStyle(
+                  color: palette.textPrimary,
+                  fontSize: 13.8,
+                  fontWeight: FontWeight.w600,
+                  fontFamily: fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+              const SizedBox(height: 3),
+              Text.rich(
+                TextSpan(
+                  style: TextStyle(
+                    color: palette.textSecondary,
+                    fontSize: 12.4,
+                    height: 1.35,
+                    fontFamily: fontFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                  children: <InlineSpan>[
+                    WidgetSpan(
+                      alignment: PlaceholderAlignment.middle,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5.5,
+                          vertical: 1.5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: pillColor,
+                          borderRadius: BorderRadius.circular(5),
+                        ),
+                        child: Text(
+                          pillLabel,
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 9.6,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.4,
+                            height: 1.1,
+                            fontFamily: fontFamily,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const TextSpan(text: ' '),
+                    TextSpan(text: description),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _WidthClipper extends CustomClipper<Rect> {
+  const _WidthClipper({required this.width});
+
+  final double width;
+
+  @override
+  Rect getClip(Size size) =>
+      Rect.fromLTWH(0, 0, width.clamp(0.0, size.width), size.height);
+
+  @override
+  bool shouldReclip(covariant _WidthClipper oldClipper) =>
+      oldClipper.width != width;
+}
+
+class _TriangleDownPainter extends CustomPainter {
+  const _TriangleDownPainter({required this.color});
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = Path()
+      ..moveTo(0, 0)
+      ..lineTo(size.width, 0)
+      ..lineTo(size.width * 0.5, size.height)
+      ..close();
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.fill,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _TriangleDownPainter oldDelegate) =>
       oldDelegate.color != color;
+}
+
+Future<void> showExteraBadgePerksModal(
+  BuildContext context,
+  ChatStore store,
+) {
+  final p = store.palette;
+  final cfg = store.config;
+  final ff = ExteraTypography.fontFamily(cfg.fontMode);
+
+  return showExteraDialog<void>(
+    context: context,
+    barrierDismissible: true,
+    barrierColor: Colors.black54,
+    builder: (dlgCtx) => ExteraDialogShell(
+      palette: p,
+      config: cfg,
+      title: '',
+      width: 390,
+      maxHeight: 540,
+      fontFamily: ff,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(22, 0, 22, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Center(
+              child: Container(
+                width: 72,
+                height: 72,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(22),
+                  gradient: const LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: <Color>[
+                      Color(0xFF3A94FF),
+                      Color(0xFF1F6EE0),
+                    ],
+                  ),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.18),
+                    width: 1.0,
+                  ),
+                  boxShadow: <BoxShadow>[
+                    BoxShadow(
+                      color: const Color(0xFF2A82F0).withValues(alpha: 0.32),
+                      blurRadius: 18,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
+                ),
+                alignment: Alignment.center,
+                child: const SolarIcon(
+                  'extera_filled',
+                  size: 38,
+                  color: Colors.white,
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            Text(
+              'Your Perks',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: p.textPrimary,
+                fontSize: 20.0,
+                fontWeight: FontWeight.w700,
+                fontFamily: ff,
+                fontFamilyFallback: ExteraTypography.fallbackChain,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Center(
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
+                decoration: BoxDecoration(
+                  color: _kRatingBlue.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    const SolarIcon(
+                      'extera',
+                      size: 13,
+                      color: _kRatingBlue,
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      'exteraGram Supporter',
+                      style: TextStyle(
+                        color: _kRatingBlue,
+                        fontSize: 12.2,
+                        fontWeight: FontWeight.w600,
+                        fontFamily: ff,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 18),
+            _ExteraPerkRow(
+              palette: p,
+              fontFamily: ff,
+              icon: 'verified',
+              title: 'Numbered Badge',
+              description:
+                  'Exclusive numbered supporter badge next to your name across exteraGram.',
+            ),
+            const SizedBox(height: 13),
+            _ExteraPerkRow(
+              palette: p,
+              fontFamily: ff,
+              icon: 'play',
+              title: 'Now Playing',
+              description:
+                  'Display the track you are currently listening to directly on your profile.',
+            ),
+            const SizedBox(height: 13),
+            _ExteraPerkRow(
+              palette: p,
+              fontFamily: ff,
+              icon: 'history',
+              title: 'Registration Dates',
+              description:
+                  'View estimated Telegram account registration dates in user profiles.',
+            ),
+            const SizedBox(height: 13),
+            _ExteraPerkRow(
+              palette: p,
+              fontFamily: ff,
+              icon: 'settings_features',
+              title: 'Early Builds',
+              description:
+                  'Access early preview builds and experimental features ahead of public release.',
+            ),
+            const SizedBox(height: 20),
+            ExteraPrimaryButton(
+              palette: p,
+              fontFamily: ff,
+              radius: 22,
+              height: 44,
+              label: 'Close',
+              onTap: () => Navigator.of(dlgCtx).pop(),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+class _ExteraPerkRow extends StatelessWidget {
+  const _ExteraPerkRow({
+    required this.palette,
+    required this.fontFamily,
+    required this.icon,
+    required this.title,
+    required this.description,
+  });
+
+  final ExteraPalette palette;
+  final String? fontFamily;
+  final String icon;
+  final String title;
+  final String description;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Container(
+          width: 34,
+          height: 34,
+          decoration: BoxDecoration(
+            color: _kRatingBlue.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          alignment: Alignment.center,
+          child: SolarIcon(
+            icon,
+            size: 18,
+            color: _kRatingBlue,
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                title,
+                style: TextStyle(
+                  color: palette.textPrimary,
+                  fontSize: 13.8,
+                  fontWeight: FontWeight.w600,
+                  fontFamily: fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                description,
+                style: TextStyle(
+                  color: palette.textSecondary,
+                  fontSize: 12.2,
+                  height: 1.35,
+                  fontFamily: fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 class TonDiamondIcon extends StatelessWidget {

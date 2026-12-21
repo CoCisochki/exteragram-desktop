@@ -23,6 +23,8 @@ class PeerBadgesRow extends StatelessWidget {
     this.color,
     this.interactive = true,
     this.spacing = 3.0,
+    this.onTapEmojiStatus,
+    this.onTapExteraBadge,
   });
 
   final ChatStore store;
@@ -37,6 +39,8 @@ class PeerBadgesRow extends StatelessWidget {
   final Color? color;
   final bool interactive;
   final double spacing;
+  final VoidCallback? onTapEmojiStatus;
+  final VoidCallback? onTapExteraBadge;
 
   @override
   Widget build(BuildContext context) {
@@ -58,14 +62,23 @@ class PeerBadgesRow extends StatelessWidget {
           );
         }
         if (emojiStatusDocId != 0) {
-          items.add(
-            AnimatedCustomEmoji(
-              store: store,
-              docId: emojiStatusDocId,
-              size: size,
-              color: effectiveColor,
-            ),
+          Widget statusGlyph = AnimatedCustomEmoji(
+            store: store,
+            docId: emojiStatusDocId,
+            size: size,
+            color: effectiveColor,
           );
+          if (onTapEmojiStatus != null) {
+            statusGlyph = MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: onTapEmojiStatus,
+                child: statusGlyph,
+              ),
+            );
+          }
+          items.add(statusGlyph);
         }
         if (badge != null) {
           Widget glyph = _ExteraBadgeGlyph(
@@ -74,12 +87,13 @@ class PeerBadgesRow extends StatelessWidget {
             size: size,
             color: effectiveColor,
           );
-          if (interactive) {
+          if (interactive || onTapExteraBadge != null) {
             glyph = MouseRegion(
               cursor: SystemMouseCursors.click,
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onTap: () => _showBadgeInfoDialog(ctx, store, badge),
+                onTap: onTapExteraBadge ??
+                    () => _showBadgeInfoDialog(ctx, store, badge),
                 child: glyph,
               ),
             );

@@ -42,11 +42,17 @@ class _AnimatedCustomEmojiState extends State<AnimatedCustomEmoji> {
     setState(() {});
   }
 
+  int _targetPx(double size) => size <= 28 ? 64 : 128;
+
   @override
   void initState() {
     super.initState();
     if (widget.docId != 0) {
       widget.store.customEmojiNotifier(widget.docId).addListener(_onFrameTick);
+      widget.store.acquireCustomEmoji(
+        widget.docId,
+        sizePx: _targetPx(widget.size),
+      );
     }
   }
 
@@ -64,10 +70,15 @@ class _AnimatedCustomEmojiState extends State<AnimatedCustomEmoji> {
         oldWidget.store
             .customEmojiNotifier(oldWidget.docId)
             .removeListener(_onFrameTick);
+        oldWidget.store.releaseCustomEmoji(oldWidget.docId);
       }
       _capturedStatic = false;
       if (widget.docId != 0) {
         widget.store.customEmojiNotifier(widget.docId).addListener(_onFrameTick);
+        widget.store.acquireCustomEmoji(
+          widget.docId,
+          sizePx: _targetPx(widget.size),
+        );
       }
     } else if (oldWidget.animate != widget.animate ||
         oldWidget.size != widget.size) {
@@ -79,6 +90,7 @@ class _AnimatedCustomEmojiState extends State<AnimatedCustomEmoji> {
   void dispose() {
     if (widget.docId != 0) {
       widget.store.customEmojiNotifier(widget.docId).removeListener(_onFrameTick);
+      widget.store.releaseCustomEmoji(widget.docId);
     }
     super.dispose();
   }
@@ -95,7 +107,7 @@ class _AnimatedCustomEmojiState extends State<AnimatedCustomEmoji> {
         style: widget.fallbackStyle,
       );
     }
-    final targetPx = widget.size <= 28 ? 64 : 128;
+    final targetPx = _targetPx(widget.size);
     final frame = widget.store.customEmojiFrameFor(
       widget.docId,
       sizePx: targetPx,
@@ -116,10 +128,12 @@ class _AnimatedCustomEmojiState extends State<AnimatedCustomEmoji> {
           child: image,
         );
       }
-      return SizedBox(
-        width: widget.size,
-        height: widget.size,
-        child: image,
+      return RepaintBoundary(
+        child: SizedBox(
+          width: widget.size,
+          height: widget.size,
+          child: image,
+        ),
       );
     }
     if (widget.fallbackEmoji.isEmpty) {

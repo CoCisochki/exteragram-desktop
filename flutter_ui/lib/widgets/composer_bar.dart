@@ -1469,7 +1469,10 @@ class _ComposerBarState extends State<ComposerBar> {
                     ),
                   ],
                   child: ListenableBuilder(
-                    listenable: store,
+                    listenable: Listenable.merge(<Listenable>[
+                      store.composerTick,
+                      store.shellTick,
+                    ]),
                     builder: (context, _) {
                       final effects = store.availableEffects;
                       final isSelfPremium = store.session.selfIsPremium;
@@ -1686,7 +1689,11 @@ class _ComposerBarState extends State<ComposerBar> {
     );
   }
 
-  Widget _buildFormattingBar(ExteraPalette p, {required bool floating}) {
+  Widget _buildFormattingBar(
+    ExteraPalette p, {
+    required bool floating,
+    bool skipBackdropBlur = false,
+  }) {
     if (!_formattingBarOpen) {
       return const SizedBox(width: double.infinity, height: 0);
     }
@@ -1694,6 +1701,7 @@ class _ComposerBarState extends State<ComposerBar> {
       palette: p,
       config: widget.config,
       floating: floating,
+      skipBackdropBlur: skipBackdropBlur,
       onBold: () => _applyWrapFormat('**', '**'),
       onItalic: () => _applyWrapFormat('__', '__'),
       onMono: () => _applyWrapFormat('`', '`'),
@@ -1750,6 +1758,7 @@ class _ComposerBarState extends State<ComposerBar> {
     ExteraPalette p, {
     required bool floating,
     bool hasTopDivider = false,
+    bool skipBackdropBlur = false,
   }) {
     if (widget.pendingAttachments.isEmpty) {
       return const SizedBox(width: double.infinity, height: 0);
@@ -1760,6 +1769,7 @@ class _ComposerBarState extends State<ComposerBar> {
       paths: widget.pendingAttachments,
       floating: floating,
       hasTopDivider: hasTopDivider,
+      skipBackdropBlur: skipBackdropBlur,
       onRemoveAt: widget.onRemoveAttachment,
       onClearAll: widget.onClearAttachments,
     );
@@ -2968,7 +2978,11 @@ class _ComposerBarState extends State<ComposerBar> {
                   duration: animDuration,
                   curve: animCurve,
                   alignment: Alignment.bottomCenter,
-                  child: _buildFormattingBar(p, floating: true),
+                  child: _buildFormattingBar(
+                    p,
+                    floating: true,
+                    skipBackdropBlur: true,
+                  ),
                 ),
                 AnimatedSize(
                   duration: animDuration,
@@ -2976,7 +2990,11 @@ class _ComposerBarState extends State<ComposerBar> {
                   alignment: Alignment.bottomCenter,
                   child: widget.pendingAttachments.isEmpty
                       ? const SizedBox(width: double.infinity, height: 0)
-                      : _buildPendingStrip(p, floating: true),
+                      : _buildPendingStrip(
+                          p,
+                          floating: true,
+                          skipBackdropBlur: true,
+                        ),
                 ),
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.end,
@@ -2988,6 +3006,7 @@ class _ComposerBarState extends State<ComposerBar> {
                         surfaceStyle: config.glassSurfaceStyle,
                         outlineStyle: config.glassOutlineStyle,
                         borderRadius: BorderRadius.circular(24),
+                        skipBackdropBlur: true,
                         child: ConstrainedBox(
                           constraints: const BoxConstraints(
                             minHeight: ExteraTokens.floatingComposerHeight,
@@ -3123,6 +3142,7 @@ class _ComposerBarState extends State<ComposerBar> {
                                               : 'Send (right-click for options)'),
                                       accentTinted:
                                           !(_slowmodeRemaining > 0 && !isEditing),
+                                      skipBackdropBlur: true,
                                       onTap: (_slowmodeRemaining > 0 &&
                                               !isEditing)
                                           ? null
@@ -3150,6 +3170,7 @@ class _ComposerBarState extends State<ComposerBar> {
                                               ? 'Hold to record video note (tap for voice)'
                                               : 'Hold to record voice message (tap for video note)',
                                           accentTinted: false,
+                                          skipBackdropBlur: true,
                                           onTap: null,
                                         ),
                                       ),
@@ -4661,6 +4682,7 @@ class _GlassActionCircle extends StatefulWidget {
     required this.onTap,
     this.onLongPress,
     this.onSecondaryTapUp,
+    this.skipBackdropBlur = false,
   });
 
   final ExteraPalette palette;
@@ -4671,6 +4693,7 @@ class _GlassActionCircle extends StatefulWidget {
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
   final GestureTapUpCallback? onSecondaryTapUp;
+  final bool skipBackdropBlur;
 
   @override
   State<_GlassActionCircle> createState() => _GlassActionCircleState();
@@ -4716,6 +4739,7 @@ class _GlassActionCircleState extends State<_GlassActionCircle> {
             borderRadius: BorderRadius.circular(22),
             width: 44,
             height: 44,
+            skipBackdropBlur: widget.skipBackdropBlur,
             child: Center(
               child: SolarIcon(
                 widget.icon,
@@ -5028,6 +5052,7 @@ class _PendingAttachmentsStrip extends StatelessWidget {
     required this.paths,
     required this.floating,
     this.hasTopDivider = false,
+    this.skipBackdropBlur = false,
     this.onRemoveAt,
     this.onClearAll,
   });
@@ -5037,6 +5062,7 @@ class _PendingAttachmentsStrip extends StatelessWidget {
   final List<String> paths;
   final bool floating;
   final bool hasTopDivider;
+  final bool skipBackdropBlur;
   final ValueChanged<int>? onRemoveAt;
   final VoidCallback? onClearAll;
 
@@ -5114,6 +5140,7 @@ class _PendingAttachmentsStrip extends StatelessWidget {
         outlineStyle: config.glassOutlineStyle,
         borderRadius: BorderRadius.circular(18),
         padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+        skipBackdropBlur: skipBackdropBlur,
         child: rowContent,
       ),
     );
@@ -5229,6 +5256,7 @@ class _FormattingToolbar extends StatelessWidget {
     required this.palette,
     required this.config,
     required this.floating,
+    this.skipBackdropBlur = false,
     required this.onBold,
     required this.onItalic,
     required this.onMono,
@@ -5240,6 +5268,7 @@ class _FormattingToolbar extends StatelessWidget {
   final ExteraPalette palette;
   final ExteraConfig config;
   final bool floating;
+  final bool skipBackdropBlur;
   final VoidCallback onBold;
   final VoidCallback onItalic;
   final VoidCallback onMono;
@@ -5338,6 +5367,7 @@ class _FormattingToolbar extends StatelessWidget {
           borderRadius: BorderRadius.circular(18),
           height: 36,
           padding: const EdgeInsets.symmetric(horizontal: 6),
+          skipBackdropBlur: skipBackdropBlur,
           child: row,
         ),
       ),

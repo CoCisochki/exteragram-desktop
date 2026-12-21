@@ -1,4 +1,5 @@
 #include "flutter_bridge/bridge_controller.h"
+#include "data/stickers/data_custom_emoji.h"
 #include "storage/localimageloader.h"
 
 namespace FlutterBridge::detail {
@@ -1459,14 +1460,13 @@ void CoreBridgeController::RequestCustomEmoji(int64_t docIdRaw, int32_t sizePx) 
 		return;
 	}
 	const auto docId = static_cast<DocumentId>(docIdRaw);
+	(void)sizePx;
 	const int dpr = std::max(1, style::DevicePixelRatio());
-	const auto tag = (sizePx <= 64)
-		? Data::CustomEmojiManager::SizeTag::Isolated
-		: Data::CustomEmojiManager::SizeTag::Large;
-	const int targetPhysicalPx =
-		(tag == Data::CustomEmojiManager::SizeTag::Isolated) ? 64 : 128;
-	// Divide out DPR once because CustomEmojiManager multiplies sizeOverride by DPR.
-	const int logicalSize = std::max(16, targetPhysicalPx / dpr);
+	// Always use SizeTag::Isolated with sizeOverride=0 so Flutter and Qt agree
+	// on Data::FrameSizeFromTag(tag) and never inherit a smaller cached Large frame.
+	const auto tag = Data::CustomEmojiManager::SizeTag::Isolated;
+	const int bufPx = std::max(16 * dpr, Data::FrameSizeFromTag(tag));
+	const int logicalSize = std::max(16, bufPx / dpr);
 	const auto alive = _aliveToken;
 	auto *capturedSession = _session;
 	auto makeEmoji = [&] {
@@ -1478,7 +1478,7 @@ void CoreBridgeController::RequestCustomEmoji(int64_t docIdRaw, int32_t sizePx) 
 				}
 			},
 			tag,
-			logicalSize);
+			0);
 	};
 	auto it = _customEmojiEntries.find(docId);
 	if (it == _customEmojiEntries.end()) {
@@ -1932,6 +1932,23 @@ void CoreBridgeController::TickMediaStream(const std::string &streamKey) {
 	}
 }
 
+void CoreBridgeController::ReleaseCustomEmoji(int64_t docIdRaw) {
+	if (docIdRaw == 0) {
+		return;
+	}
+	const auto docId = static_cast<DocumentId>(docIdRaw);
+	_customEmojiEntries.erase(docId);
+	_customEmojiOrder.erase(
+		std::remove(_customEmojiOrder.begin(), _customEmojiOrder.end(), docId),
+		_customEmojiOrder.end());
+	_customEmojiResumeQueue.erase(
+		std::remove(
+			_customEmojiResumeQueue.begin(),
+			_customEmojiResumeQueue.end(),
+			docId),
+		_customEmojiResumeQueue.end());
+}
+
 void CoreBridgeController::PaintCustomEmoji(DocumentId docId) {
 	if (!_session) {
 		return;
@@ -1941,11 +1958,15 @@ void CoreBridgeController::PaintCustomEmoji(DocumentId docId) {
 		return;
 	}
 	auto &entry = *it->second;
+	const crl::time nowMs = crl::now();
+	if (!entry.forceFirstFrame
+			&& entry.lastPaintMs > 0
+			&& (nowMs - entry.lastPaintMs) < 33) {
+		return;
+	}
 	const int dpr = std::max(1, style::DevicePixelRatio());
-	const int logicalSz = std::max(16, entry.sizePx);
-	// Match the real cached icon size (0 before ready() clamps to 16).
-	const int actualLogical = std::clamp(entry.emoji->width(), 16, logicalSz);
-	const int bufPx = actualLogical * dpr;
+	const int bufPx = std::max(16 * dpr, Data::FrameSizeFromTag(entry.sizeTag));
+	const int actualLogical = std::max(16, bufPx / dpr);
 	QImage img(bufPx, bufPx, QImage::Format_RGBA8888_Premultiplied);
 	img.setDevicePixelRatio(dpr);
 	img.fill(Qt::transparent);
@@ -1956,7 +1977,7 @@ void CoreBridgeController::PaintCustomEmoji(DocumentId docId) {
 		Ui::Text::CustomEmoji::Context ctx{
 			.textColor = QColor(255, 255, 255),
 			.size = QSize(actualLogical, actualLogical),
-			.now = crl::now(),
+			.now = nowMs,
 			.scale = 1.0,
 			.position = QPoint(0, 0),
 			.paused = !FlutterBridge::IsHostWindowActive(),
@@ -1969,6 +1990,7 @@ void CoreBridgeController::PaintCustomEmoji(DocumentId docId) {
 		return;
 	}
 	entry.forceFirstFrame = false;
+	entry.lastPaintMs = nowMs;
 	bool colored = false;
 	if (auto *doc = _session->data().document(docId).get();
 			doc && !doc->isNull()) {
@@ -2834,7 +2856,7 @@ void CoreBridgeController::FlushPendingMedia() {
 	if (!_session) {
 		return;
 	}
-	constexpr int kMaxItemsPerFlush = 16;
+	constexpr int kMaxItemsPerFlush = 4;
 	int processed = 0;
 	bool anyMadeProgress = false;
 
@@ -3139,12 +3161,40 @@ void CoreBridgeController::FlushPendingMedia() {
 			}
 		}
 	}
+	if (!_pendingPeerPhotos.empty() && processed < kMaxItemsPerFlush) {
+		std::vector<std::string> doneKeys;
+		for (auto &[key, pending] : _pendingPeerPhotos) {
+			if (processed >= kMaxItemsPerFlush) {
+				break;
+			}
+			if (!pending.media) {
+				doneKeys.push_back(key);
+				continue;
+			}
+			if (Image *img = pending.media->image(Data::PhotoSize::Large)) {
+				const auto jpg = EncodePhotoForBridge(img->original(), true);
+				if (!jpg.isEmpty()) {
+					PostMediaBytesEvent(
+						key,
+						reinterpret_cast<const uint8_t*>(jpg.constData()),
+						static_cast<size_t>(jpg.size()));
+				}
+				doneKeys.push_back(key);
+				anyMadeProgress = true;
+				processed++;
+			}
+		}
+		for (const auto &k : doneKeys) {
+			_pendingPeerPhotos.erase(k);
+		}
+	}
 	if (anyMadeProgress && processed >= kMaxItemsPerFlush && !_flushMediaTimer.isActive()) {
 		const bool hasMoreReady = !_pendingAvatars.empty()
 			|| !_pendingPhotos.empty()
 			|| !_pendingDocs.empty()
 			|| !_pendingStoryMedia.empty()
-			|| !_pendingPickerDocs.empty();
+			|| !_pendingPickerDocs.empty()
+			|| !_pendingPeerPhotos.empty();
 		if (hasMoreReady) {
 			_flushMediaTimer.callOnce(0);
 		}

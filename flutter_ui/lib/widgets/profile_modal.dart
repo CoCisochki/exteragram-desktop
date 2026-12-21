@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -17,7 +18,10 @@ import '../utils/url_launcher.dart';
 import 'animated_custom_emoji.dart';
 import 'animated_media_frame.dart';
 import 'apple_emoji_atlas.dart';
+import 'boosts_modal.dart';
+import 'channel_stats_modal.dart';
 import 'chat_admin_modal.dart';
+import 'chat_export_modal.dart';
 import 'extera_m3_controls.dart';
 import 'extera_settings_modal.dart';
 import 'gift_visual_helpers.dart';
@@ -26,9 +30,12 @@ import 'media_viewer_dialog.dart';
 import 'peer_avatar.dart';
 import 'peer_badges_row.dart';
 import 'qr_code_modal.dart';
+import 'settings/settings_routes.dart';
 import 'solar_icon.dart';
 import 'star_gift_detail_modal.dart';
 import 'star_gift_shop_modal.dart';
+import 'story_composer_modal.dart';
+import 'story_viewer_dialog.dart';
 import 'wallet_modal.dart';
 
 Future<void> showPeerProfileModal(
@@ -73,9 +80,21 @@ Future<void> showPeerProfileModal(
   );
 }
 
-enum _ProfileTab { posts, archivedPosts, members, media, files, links, voice, gifts, groups }
+enum _ProfileTab {
+  posts,
+  archivedPosts,
+  members,
+  media,
+  files,
+  links,
+  music,
+  voice,
+  gifs,
+  gifts,
+  groups,
+}
 
-enum _CopyField { username, phone, bio, peerId }
+enum _CopyField { username, phone, bio, peerId, location }
 
 class _PeerProfileModal extends StatefulWidget {
   const _PeerProfileModal({
@@ -94,22 +113,34 @@ class _PeerProfileModal extends StatefulWidget {
 
 class _PeerProfileModalState extends State<_PeerProfileModal> {
   final ScrollController _scrollCtrl = ScrollController();
+  final ValueNotifier<double> _collapseProgressNotifier =
+      ValueNotifier<double>(0.0);
   final Set<String> _requestedMedia = <String>{};
   final Map<int, bool> _blockedOverrides = <int, bool>{};
 
   _ProfileTab _activeTab = _ProfileTab.media;
+  int _tabSwitchDir = 1;
   int _selectedCollectionId = 0;
   _CopyField? _copiedField;
   Timer? _copyTimer;
   Timer? _muteTickTimer;
-  bool _scrolled = false;
+  double _lastHeroHeight = 296.0;
   bool _revealPhone = false;
   bool _revealId = false;
   bool _commonGroupsLoaded = false;
   bool _adminLoaded = false;
   bool _participantsLoaded = false;
+  bool _similarLoaded = false;
+  bool _storiesLoaded = false;
+  bool _archiveLoaded = false;
   bool _userPickedTab = false;
   bool _moreMenuOpen = false;
+  bool _avatarExpanded = false;
+  final GlobalKey _mutePillKey = GlobalKey();
+  final GlobalKey _nameBadgesKey = GlobalKey();
+  final GlobalKey _bioRowKey = GlobalKey();
+  final GlobalKey _phoneRowKey = GlobalKey();
+  final GlobalKey _regDateKey = GlobalKey();
   int _avatarPickSeq = 0;
   StreamSubscription<BridgeJsonEvent>? _avatarPickSub;
   VoidCallback? _previousBackHandler;
@@ -121,6 +152,12 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
   void initState() {
     super.initState();
     switch (widget.initialTab) {
+      case 'posts':
+        _activeTab = _ProfileTab.posts;
+        _userPickedTab = true;
+      case 'archived_posts':
+        _activeTab = _ProfileTab.archivedPosts;
+        _userPickedTab = true;
       case 'gifts':
         _activeTab = _ProfileTab.gifts;
         _userPickedTab = true;
@@ -132,6 +169,12 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
         _userPickedTab = true;
       case 'media':
         _activeTab = _ProfileTab.media;
+        _userPickedTab = true;
+      case 'music':
+        _activeTab = _ProfileTab.music;
+        _userPickedTab = true;
+      case 'gifs':
+        _activeTab = _ProfileTab.gifs;
         _userPickedTab = true;
     }
     _scrollCtrl.addListener(_onScroll);
@@ -152,21 +195,34 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
       'action': 'load',
       'peerId': pid.toString(),
     });
-    _requestedMedia.add('photos');
-    widget.store.loadSharedMedia(pid, 'photos');
+    _requestedMedia.add('media');
+    widget.store.loadSharedMedia(pid, 'media');
 
     final resolved = _resolveProfileData();
     final info = resolved.info;
     final isSelf = pid == widget.store.session.selfId || (info?.isSelf ?? false);
     if (isSelf) {
       widget.store.loadWalletState();
+      _storiesLoaded = true;
+      _archiveLoaded = true;
+      widget.store.openPeerStories(pid);
+      widget.store.loadStoryArchive(pid);
+      if (!_userPickedTab) {
+        _activeTab = _ProfileTab.posts;
+      }
     }
     final kind = resolved.peerKind;
     if (kind == 'group' || kind == 'channel') {
       _adminLoaded = true;
       widget.store.loadChatAdmin(pid);
+      if (kind == 'channel') {
+        _similarLoaded = true;
+        widget.store.loadSimilarChannels(pid);
+      }
       if (kind == 'group') {
-        _activeTab = _ProfileTab.members;
+        if (!_userPickedTab) {
+          _activeTab = _ProfileTab.members;
+        }
         _participantsLoaded = true;
         widget.store.loadChatParticipants(pid, 'recent');
       }
@@ -174,6 +230,8 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
     if (!isSelf && kind != 'channel' && kind != 'group') {
       _commonGroupsLoaded = true;
       widget.store.loadCommonGroups(pid);
+      _storiesLoaded = true;
+      widget.store.openPeerStories(pid);
     }
   }
 
@@ -188,6 +246,7 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
     HardwareKeyboard.instance.removeHandler(_handleKeyEvent);
     _scrollCtrl.removeListener(_onScroll);
     _scrollCtrl.dispose();
+    _collapseProgressNotifier.dispose();
     super.dispose();
   }
 
@@ -195,9 +254,59 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
     if (!_scrollCtrl.hasClients) {
       return;
     }
-    final next = _scrollCtrl.offset > 120.0;
-    if (next != _scrolled) {
-      setState(() => _scrolled = next);
+    if (_avatarExpanded && _scrollCtrl.offset > 28.0) {
+      setState(() => _avatarExpanded = false);
+    }
+    final span = math.max(1.0, _lastHeroHeight - 58.0);
+    final next = (_scrollCtrl.offset / span).clamp(0.0, 1.0);
+    if ((next - _collapseProgressNotifier.value).abs() >= 0.002) {
+      _collapseProgressNotifier.value = next;
+    }
+  }
+
+  String _collapsedTabSubtitle(
+    ChatStore store,
+    int pid, {
+    required bool isSelf,
+    required int membersCount,
+    required int giftsCount,
+    required int commonGroupsCount,
+  }) {
+    switch (_activeTab) {
+      case _ProfileTab.posts:
+        final n = store.peerStoriesFor(pid).isNotEmpty
+            ? store.peerStoriesFor(pid).length
+            : (isSelf ? store.storySavedProfile.length : 0);
+        return '$n ${n == 1 ? 'post' : 'posts'}';
+      case _ProfileTab.archivedPosts:
+        final n = store.storyArchive.length;
+        return '$n ${n == 1 ? 'archived post' : 'archived posts'}';
+      case _ProfileTab.members:
+        final pCount = store.chatParticipantsFor(pid, 'recent').length;
+        final n = pCount > 0 ? pCount : membersCount;
+        return '${_formatCount(n)} ${n == 1 ? 'member' : 'members'}';
+      case _ProfileTab.media:
+        final n = store.sharedMediaFor(pid, 'media').length;
+        return '$n media';
+      case _ProfileTab.files:
+        final n = store.sharedMediaFor(pid, 'files').length;
+        return '$n ${n == 1 ? 'file' : 'files'}';
+      case _ProfileTab.links:
+        final n = store.sharedMediaFor(pid, 'links').length;
+        return '$n ${n == 1 ? 'link' : 'links'}';
+      case _ProfileTab.music:
+        final n = store.sharedMediaFor(pid, 'music').length;
+        return '$n music';
+      case _ProfileTab.voice:
+        final n = store.sharedMediaFor(pid, 'voice').length;
+        return '$n voice';
+      case _ProfileTab.gifs:
+        final n = store.sharedMediaFor(pid, 'gifs').length;
+        return '$n ${n == 1 ? 'GIF' : 'GIFs'}';
+      case _ProfileTab.gifts:
+        return '$giftsCount ${giftsCount == 1 ? 'gift' : 'gifts'}';
+      case _ProfileTab.groups:
+        return '$commonGroupsCount ${commonGroupsCount == 1 ? 'group' : 'groups'}';
     }
   }
 
@@ -426,16 +535,30 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
         _ProfileTab.posts => 'posts',
         _ProfileTab.archivedPosts => 'archived_posts',
         _ProfileTab.members => 'members',
-        _ProfileTab.media => 'photos',
+        _ProfileTab.media => 'media',
         _ProfileTab.files => 'files',
         _ProfileTab.links => 'links',
+        _ProfileTab.music => 'music',
         _ProfileTab.voice => 'voice',
+        _ProfileTab.gifs => 'gifs',
         _ProfileTab.gifts => 'gifts',
         _ProfileTab.groups => 'groups',
       };
 
-  void _selectTab(_ProfileTab tab) {
+  void _selectTab(
+    _ProfileTab tab, {
+    List<({_ProfileTab tab, String label})>? tabs,
+  }) {
+    var dir = _tabSwitchDir;
+    if (tabs != null && tabs.isNotEmpty) {
+      final oldIdx = tabs.indexWhere((t) => t.tab == _activeTab);
+      final newIdx = tabs.indexWhere((t) => t.tab == tab);
+      if (oldIdx >= 0 && newIdx >= 0 && oldIdx != newIdx) {
+        dir = newIdx > oldIdx ? 1 : -1;
+      }
+    }
     setState(() {
+      _tabSwitchDir = dir;
       _activeTab = tab;
       _userPickedTab = true;
     });
@@ -443,7 +566,12 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
     if (pid == 0) {
       return;
     }
-    if (tab == _ProfileTab.posts || tab == _ProfileTab.archivedPosts) {
+    if (tab == _ProfileTab.posts) {
+      widget.store.openPeerStories(pid);
+      return;
+    }
+    if (tab == _ProfileTab.archivedPosts) {
+      widget.store.loadStoryArchive(pid);
       return;
     }
     if (tab == _ProfileTab.members) {
@@ -604,84 +732,53 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
     return fracStr.isEmpty ? '$whole' : '$whole.$fracStr';
   }
 
-  Future<void> _openAvatarPreview(
+  Future<void> _openAvatarGallery(
     String title,
     int colorIndex,
     String initials,
-    Uint8List? avatarBytes,
+    bool hasAvatar,
+    bool isSelf,
     double avatarCorners,
-    String fontFamily,
-  ) async {
-    await showExteraDialog<void>(
-      context: context,
-      barrierColor: const Color(0xDC000000),
-      builder: (ctx) => GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: () => Navigator.of(ctx).pop(),
-        child: Material(
-          type: MaterialType.transparency,
-          child: Stack(
-            fit: StackFit.expand,
-            children: <Widget>[
-              Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(
-                        avatarCorners >= 28 ? 160 : avatarCorners * 2.5,
-                      ),
-                      child: SizedBox(
-                        width: 300,
-                        height: 300,
-                        child: avatarBytes != null
-                            ? Image.memory(
-                                avatarBytes,
-                                fit: BoxFit.cover,
-                                filterQuality: FilterQuality.high,
-                              )
-                            : PeerAvatar(
-                                size: 300,
-                                colorIndex: colorIndex,
-                                initials: initials,
-                                avatarCorners: avatarCorners,
-                              ),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    Text.rich(
-                      TextSpan(
-                        children: buildAppleEmojiSpans(
-                          title,
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 17,
-                            fontWeight: FontWeight.w500,
-                            fontFamily: fontFamily,
-                            fontFamilyFallback: ExteraTypography.fallbackChain,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Positioned(
-                top: 20,
-                right: 20,
-                child: _TopBarIconButton(
-                  icon: 'close',
-                  tooltip: 'Close',
-                  iconColor: Colors.white,
-                  hoverColor: Colors.white.withValues(alpha: 0.14),
-                  onTap: () => Navigator.of(ctx).pop(),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
+  ) {
+    return showPeerAvatarGallery(
+      context,
+      widget.store,
+      peerId: _targetPeerId,
+      title: title,
+      colorIndex: colorIndex,
+      initials: initials,
+      hasAvatar: hasAvatar,
+      isSelf: isSelf,
+      avatarCorners: avatarCorners,
     );
+  }
+
+  Future<void> _confirmAndLeaveChat(
+    int pid,
+    String title,
+    String peerKind,
+  ) async {
+    final p = widget.store.palette;
+    final cfg = widget.store.config;
+    final ff = ExteraTypography.fontFamily(cfg.fontMode);
+    final isChannel = peerKind == 'channel';
+    final ok = await showExteraConfirmDialog(
+      context,
+      palette: p,
+      config: cfg,
+      title: isChannel ? 'Leave Channel' : 'Leave Group',
+      message: isChannel
+          ? 'Leave "$title"?'
+          : 'Leave "$title"?',
+      confirmLabel: 'Leave',
+      destructive: true,
+      fontFamily: ff,
+    );
+    if (!ok || !mounted) {
+      return;
+    }
+    widget.store.deleteOrLeaveChat(pid);
+    Navigator.of(context).pop();
   }
 
   Future<void> _openManageCollectionsModal(
@@ -689,294 +786,24 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
     ExteraPalette p,
     ExteraConfig config,
     String fontFamily,
-  ) async {
-    final titleCtrl = TextEditingController();
-    final selectedSavedIds = <String>{};
-    int? editingCollectionId;
-
-    await showExteraDialog<void>(
-      context: context,
-      barrierColor: Colors.black54,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) {
-          return ListenableBuilder(
-            listenable: widget.store,
-            builder: (context, _) {
-              final collections = widget.store.starGiftCollectionsFor(pid);
-              final gifts = widget.store
-                  .starGiftsFor(pid)
-                  .where((g) => g.savedId.isNotEmpty && !g.refunded)
-                  .toList(growable: false);
-
-              return ExteraDialogShell(
-                palette: p,
-                config: config,
-                title: editingCollectionId != null
-                    ? 'Edit Collection'
-                    : 'Manage Collections',
-                width: 410,
-                maxHeight: 580,
-                fontFamily: fontFamily,
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 18),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      ExteraTextField(
-                        controller: titleCtrl,
-                        palette: p,
-                        fontFamily: fontFamily,
-                        labelText: editingCollectionId != null
-                            ? 'Collection Name'
-                            : 'New Collection Name',
-                        hintText: 'e.g. Favorites',
-                        prefixIcon: 'folder',
-                      ),
-                      const SizedBox(height: 10),
-                      if (gifts.isNotEmpty && editingCollectionId == null) ...<Widget>[
-                        ExteraSectionHeader(
-                          title: 'Include Gifts (${selectedSavedIds.length})',
-                          palette: p,
-                          fontFamily: fontFamily,
-                        ),
-                        SizedBox(
-                          height: 42,
-                          child: ListView.separated(
-                            scrollDirection: Axis.horizontal,
-                            itemCount: gifts.length,
-                            separatorBuilder: (_, __) => const SizedBox(width: 6),
-                            itemBuilder: (_, idx) {
-                              final g = gifts[idx];
-                              final picked =
-                                  selectedSavedIds.contains(g.savedId);
-                              final numVal = g.num > 0 ? g.num : g.number;
-                              return GestureDetector(
-                                onTap: () => setDialogState(() {
-                                  if (picked) {
-                                    selectedSavedIds.remove(g.savedId);
-                                  } else {
-                                    selectedSavedIds.add(g.savedId);
-                                  }
-                                }),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 8,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: picked
-                                        ? p.accent.withValues(alpha: 0.18)
-                                        : (p.isDark
-                                            ? Colors.white.withValues(alpha: 0.06)
-                                            : Colors.black.withValues(alpha: 0.05)),
-                                    borderRadius: BorderRadius.circular(10),
-                                    border: Border.all(
-                                      color: picked
-                                          ? p.accent
-                                          : Colors.transparent,
-                                    ),
-                                  ),
-                                  child: Text(
-                                    numVal > 0
-                                        ? '${g.title} #$numVal'
-                                        : g.title,
-                                    style: TextStyle(
-                                      color: picked ? p.accent : p.textPrimary,
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w500,
-                                      fontFamily: fontFamily,
-                                    ),
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                      ],
-                      Row(
-                        children: <Widget>[
-                          if (editingCollectionId != null) ...<Widget>[
-                            Expanded(
-                              child: ExteraTonalButton(
-                                palette: p,
-                                fontFamily: fontFamily,
-                                label: 'Cancel',
-                                onTap: () => setDialogState(() {
-                                  editingCollectionId = null;
-                                  titleCtrl.clear();
-                                }),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                          ],
-                          Expanded(
-                            child: ExteraPrimaryButton(
-                              palette: p,
-                              fontFamily: fontFamily,
-                              icon: editingCollectionId != null ? 'check' : 'add',
-                              label: editingCollectionId != null
-                                  ? 'Rename Collection'
-                                  : 'Create Collection',
-                              onTap: () {
-                                final title = titleCtrl.text.trim();
-                                if (title.isEmpty) {
-                                  return;
-                                }
-                                if (editingCollectionId != null) {
-                                  widget.store.starGiftCollectionsAction(
-                                    <String, dynamic>{
-                                      'action': 'update',
-                                      'peerId': pid.toString(),
-                                      'collectionId': editingCollectionId,
-                                      'title': title,
-                                    },
-                                  );
-                                  setDialogState(() {
-                                    editingCollectionId = null;
-                                    titleCtrl.clear();
-                                  });
-                                } else {
-                                  widget.store.starGiftCollectionsAction(
-                                    <String, dynamic>{
-                                      'action': 'create',
-                                      'peerId': pid.toString(),
-                                      'title': title,
-                                      'savedIds': selectedSavedIds.toList(),
-                                    },
-                                  );
-                                  setDialogState(() {
-                                    titleCtrl.clear();
-                                    selectedSavedIds.clear();
-                                  });
-                                }
-                              },
-                            ),
-                          ),
-                        ],
-                      ),
-                      if (collections.isNotEmpty) ...<Widget>[
-                        const SizedBox(height: 14),
-                        ExteraSectionHeader(
-                          title: 'Existing Collections',
-                          palette: p,
-                          fontFamily: fontFamily,
-                        ),
-                        ExteraSectionCard(
-                          palette: p,
-                          margin: EdgeInsets.zero,
-                          radius: config.sectionRadius,
-                          showDividers: config.dividerStyle == DividerStyle.line,
-                          children: List<Widget>.generate(collections.length, (i) {
-                            final col = collections[i];
-                            return Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 8,
-                              ),
-                              child: Row(
-                                children: <Widget>[
-                                  SolarIcon('folder', size: 17, color: p.accent),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: <Widget>[
-                                        Text(
-                                          col.title,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            color: p.textPrimary,
-                                            fontSize: 13.2,
-                                            fontWeight: FontWeight.w500,
-                                            fontFamily: fontFamily,
-                                          ),
-                                        ),
-                                        Text(
-                                          '${col.giftsCount} gifts',
-                                          style: TextStyle(
-                                            color: p.textSecondary,
-                                            fontSize: 11.2,
-                                            fontFamily: fontFamily,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  if (i > 0)
-                                    _IconActionBtn(
-                                      tooltip: 'Move up',
-                                      palette: p,
-                                      icon: 'back',
-                                      onTap: () {
-                                        final order = collections
-                                            .map((c) => c.collectionId)
-                                            .toList();
-                                        final tmp = order[i - 1];
-                                        order[i - 1] = order[i];
-                                        order[i] = tmp;
-                                        widget.store.starGiftCollectionsAction(
-                                          <String, dynamic>{
-                                            'action': 'reorder',
-                                            'peerId': pid.toString(),
-                                            'order': order,
-                                          },
-                                        );
-                                      },
-                                    ),
-                                  _IconActionBtn(
-                                    tooltip: 'Rename',
-                                    palette: p,
-                                    icon: 'edit',
-                                    onTap: () => setDialogState(() {
-                                      editingCollectionId = col.collectionId;
-                                      titleCtrl.text = col.title;
-                                    }),
-                                  ),
-                                  _IconActionBtn(
-                                    tooltip: 'Delete',
-                                    palette: p,
-                                    icon: 'delete',
-                                    iconColor: p.danger,
-                                    onTap: () {
-                                      if (_selectedCollectionId ==
-                                          col.collectionId) {
-                                        setState(
-                                            () => _selectedCollectionId = 0);
-                                      }
-                                      widget.store.starGiftCollectionsAction(
-                                        <String, dynamic>{
-                                          'action': 'delete',
-                                          'peerId': pid.toString(),
-                                          'collectionId': col.collectionId,
-                                        },
-                                      );
-                                    },
-                                  ),
-                                ],
-                              ),
-                            );
-                          }),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              );
-            },
-          );
-        },
-      ),
+  ) {
+    return showStarGiftCollectionsDialog(
+      context,
+      widget.store,
+      peerId: pid,
+      fontFamily: fontFamily,
+      selectedCollectionId: _selectedCollectionId,
+      onCollectionDeleted: () => setState(() => _selectedCollectionId = 0),
     );
-    titleCtrl.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: widget.store,
+      listenable: Listenable.merge(<Listenable>[
+        widget.store.peerPhotosTick,
+        widget.store.shellTick,
+      ]),
       builder: (context, _) {
         final store = widget.store;
         final p = store.palette;
@@ -1041,6 +868,31 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
             }
           });
         }
+        if (data.peerKind == 'channel' && !_similarLoaded) {
+          _similarLoaded = true;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) {
+              store.loadSimilarChannels(pid);
+            }
+          });
+        }
+        if ((data.isSelf || data.peerKind == 'user' || data.peerKind == 'channel') &&
+            !_storiesLoaded) {
+          _storiesLoaded = true;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) {
+              store.openPeerStories(pid);
+            }
+          });
+        }
+        if (data.isSelf && !_archiveLoaded) {
+          _archiveLoaded = true;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) {
+              store.loadStoryArchive(pid);
+            }
+          });
+        }
         if (showMembersTab && !_participantsLoaded) {
           _participantsLoaded = true;
           WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1055,6 +907,9 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
             _activeTab == _ProfileTab.media) {
           _activeTab = _ProfileTab.members;
         }
+        if (data.isSelf && !_userPickedTab && _activeTab == _ProfileTab.media) {
+          _activeTab = _ProfileTab.posts;
+        }
         if (_activeTab == _ProfileTab.members && !showMembersTab) {
           _activeTab = _ProfileTab.media;
         }
@@ -1065,6 +920,11 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
         final showCallButtons = data.peerKind == 'user' && !data.isSelf;
         final showLineDivider = config.dividerStyle == DividerStyle.line;
         final useBlur = config.headerBlurStyle != HeaderBlurStyle.solid;
+        final canEditChat = (data.info?.canEditInfo ?? false) ||
+            (admin?.canEditInfo ?? false);
+        final similarChannels = data.peerKind == 'channel'
+            ? store.similarChannelsFor(pid)
+            : const <SimilarChannelItem>[];
 
         // Collectible / accent radial backdrop resolution (prioritizing worn collectible)
         final giftPriority = prioritizeProfileGifts(gifts);
@@ -1152,6 +1012,7 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
           heroPatternDocId = data.wornCollectiblePatternDocId;
           heroPatternColor = data.wornCollectiblePatternColor;
         }
+        final hasCollectibleHero = hasWornBackdrop || backdropGift != null;
         _syncMuteTicker(data.muteUntil);
 
         final floatingUniqueGifts = giftPriority.orbitingGifts
@@ -1166,30 +1027,45 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
           final strictMask = config.hidePhoneNumber || config.ayuStreamerMode;
           final masked = strictMask && !_revealPhone;
           final isCopied = _copiedField == _CopyField.phone;
+          final formattedPhone = formatPhoneNumber(data.phone);
           infoRows.add(
-            ExteraSettingsRow(
-              palette: p,
-              fontFamily: fontFamily,
-              title: masked ? '••••••••••' : data.phone,
-              subtitle: masked ? 'Mobile · Tap to reveal' : 'Mobile',
-              onTap: () {
-                if (masked) {
-                  setState(() => _revealPhone = true);
-                } else {
-                  _copyValue(data.phone, _CopyField.phone, 'Mobile copied');
-                }
-              },
-              trailing: isCopied
-                  ? _CopiedBadge(palette: p, fontFamily: fontFamily)
-                  : strictMask
-                      ? _IconActionBtn(
-                          tooltip: _revealPhone ? 'Hide mobile' : 'Reveal mobile',
-                          palette: p,
-                          icon: _revealPhone ? 'eye_off' : 'eye',
-                          onTap: () =>
-                              setState(() => _revealPhone = !_revealPhone),
-                        )
-                      : SolarIcon('copy', size: 15, color: p.iconSecondary),
+            KeyedSubtree(
+              key: _phoneRowKey,
+              child: ProfileHoverCopyRow(
+                palette: p,
+                fontFamily: fontFamily,
+                title: masked ? '••••••••••' : formattedPhone,
+                subtitle: masked ? 'Mobile · Tap to reveal' : 'Mobile',
+                copied: isCopied,
+                showCopyOnHover: !strictMask,
+                onTap: () {
+                  if (masked) {
+                    setState(() => _revealPhone = true);
+                  } else {
+                    showAnchoredPhonePopup(
+                      context,
+                      store,
+                      anchorKey: _phoneRowKey,
+                      phone: formattedPhone,
+                      isSelf: data.isSelf,
+                      onCopy: () => _copyValue(
+                        formattedPhone,
+                        _CopyField.phone,
+                        'Mobile copied',
+                      ),
+                    );
+                  }
+                },
+                persistentTrailing: strictMask
+                    ? _IconActionBtn(
+                        tooltip: _revealPhone ? 'Hide mobile' : 'Reveal mobile',
+                        palette: p,
+                        icon: _revealPhone ? 'eye_off' : 'eye',
+                        onTap: () =>
+                            setState(() => _revealPhone = !_revealPhone),
+                      )
+                    : null,
+              ),
             ),
           );
         }
@@ -1197,21 +1073,32 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
         if (data.about.isNotEmpty) {
           final isCopied = _copiedField == _CopyField.bio;
           infoRows.add(
-            _ProfileBioRow(
-              palette: p,
-              fontFamily: fontFamily,
-              value: data.about,
-              label: data.peerKind == 'user' ? 'Bio' : 'About',
-              copied: isCopied,
-              onTap: () => _copyValue(data.about, _CopyField.bio, 'Bio copied'),
-              onTapUsername: (username) => store.resolveUsernameInfo(username),
-              onTapUrl: (url) => unawaited(
-                openExternalUrl(url).then((ok) {
-                  if (!ok) {
-                    Clipboard.setData(ClipboardData(text: url));
-                    store.showToast('Link copied');
-                  }
-                }),
+            KeyedSubtree(
+              key: _bioRowKey,
+              child: _ProfileBioRow(
+                palette: p,
+                fontFamily: fontFamily,
+                value: data.about,
+                label: data.peerKind == 'user' ? 'Bio' : 'About',
+                copied: isCopied,
+                onTap: () => showAnchoredBioPopup(
+                  context,
+                  store,
+                  anchorKey: _bioRowKey,
+                  bio: data.about,
+                  isSelf: data.isSelf,
+                  onCopy: () =>
+                      _copyValue(data.about, _CopyField.bio, 'Bio copied'),
+                ),
+                onTapUsername: (username) => store.resolveUsernameInfo(username),
+                onTapUrl: (url) => unawaited(
+                  openExternalUrl(url).then((ok) {
+                    if (!ok) {
+                      Clipboard.setData(ClipboardData(text: url));
+                      store.showToast('Link copied');
+                    }
+                  }),
+                ),
               ),
             ),
           );
@@ -1227,31 +1114,91 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
               fontFamily: fontFamily,
               primaryUsername: formattedUsername,
               secondaryUsernames: secondary,
+              copied: isCopied,
               onTap: () => _copyValue(
                 formattedUsername,
                 _CopyField.username,
                 'Username copied',
               ),
-              trailing: isCopied
-                  ? _CopiedBadge(palette: p, fontFamily: fontFamily)
-                  : _IconActionBtn(
-                      tooltip: 'QR Code',
-                      palette: p,
-                      icon: 'qr',
-                      iconColor: p.accent,
-                      onTap: () => _openQr(
+              onTapSecondaryUsername: (u) {
+                final clean = u.replaceFirst(RegExp(r'^@+'), '');
+                store.requestCollectibleInfo(pid, clean);
+                showFragmentCollectibleUsernameSheet(
+                  context,
+                  store,
+                  username: clean,
+                  peerId: pid,
+                  peerTitle: data.title,
+                  colorIndex: data.colorIndex,
+                  initials: data.initials,
+                  hasAvatar: data.hasAvatar,
+                );
+              },
+              onTapQr: !data.isSelf
+                  ? () => _openQr(
                         data.title,
                         data.username,
                         data.colorIndex,
                         peerKind: data.peerKind,
                         bareId: bareId,
-                      ),
+                      )
+                  : null,
+            ),
+          );
+        } else if (isGroupOrChannel &&
+            !data.isSelf &&
+            admin != null &&
+            admin.inviteLinks.isNotEmpty &&
+            admin.inviteLinks.first.link.trim().isNotEmpty) {
+          final inviteUrl = admin.inviteLinks.first.link.trim();
+          final isCopied = _copiedField == _CopyField.username;
+          infoRows.add(
+            ProfileHoverCopyRow(
+              palette: p,
+              fontFamily: fontFamily,
+              title: inviteUrl,
+              subtitle: 'Invite link',
+              copied: isCopied,
+              onTap: () => _copyValue(
+                inviteUrl,
+                _CopyField.username,
+                'Invite link copied',
+              ),
+              persistentTrailing: MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: Tooltip(
+                  message: 'QR Code',
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => showProfileQrModal(
+                      context,
+                      store,
+                      title: data.title,
+                      url: inviteUrl,
+                      subtitle: 'Invite link',
+                      peerId: pid,
+                      colorIndex: data.colorIndex,
                     ),
+                    child: Padding(
+                      padding: const EdgeInsets.all(5),
+                      child: SolarIcon('qr', size: 22, color: p.accent),
+                    ),
+                  ),
+                ),
+              ),
             ),
           );
         }
 
-        if (data.displayId.isNotEmpty) {
+        final rawDisplayId = switch (config.showIdMode) {
+          ShowIdMode.hidden => null,
+          ShowIdMode.telegramApi =>
+            (info != null && info.bareId.isNotEmpty)
+                ? info.bareId
+                : (pid != 0 ? '$pid' : ''),
+          ShowIdMode.botApi => data.displayId,
+        };
+        if (rawDisplayId != null && rawDisplayId.isNotEmpty) {
           final maskId = config.ayuStreamerMode && !_revealId;
           final isCopied = _copiedField == _CopyField.peerId;
           final idLabel = data.peerKind == 'user' ? 'User ID' : 'Peer ID';
@@ -1261,158 +1208,67 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
                   ? '$dcLoc · Tap to reveal'
                   : '$idLabel · Tap to reveal')
               : (dcLoc.isNotEmpty ? dcLoc : idLabel);
+          final parsedRegId =
+              int.tryParse(info?.bareId.isNotEmpty == true ? info!.bareId : rawDisplayId) ??
+                  0;
           infoRows.add(
-            ExteraSettingsRow(
+            ProfileHoverCopyRow(
               palette: p,
               fontFamily: fontFamily,
-              title: maskId ? '••••••••' : data.displayId,
+              title: maskId ? '••••••••' : rawDisplayId,
               subtitle: idSubtitle,
+              copied: isCopied,
+              showCopyOnHover: !config.ayuStreamerMode,
               onTap: () {
                 if (maskId) {
                   setState(() => _revealId = true);
                 } else {
                   _copyValue(
-                    data.displayId,
+                    rawDisplayId,
                     _CopyField.peerId,
                     '$idLabel copied',
                   );
                 }
               },
-              trailing: isCopied
-                  ? _CopiedBadge(palette: p, fontFamily: fontFamily)
-                  : Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        if (data.peerKind == 'user' && !maskId) ...<Widget>[
-                          MouseRegion(
-                            cursor: SystemMouseCursors.click,
-                            child: Tooltip(
-                              message: 'Estimated registration date',
-                              child: GestureDetector(
-                                behavior: HitTestBehavior.opaque,
-                                onTap: () {
-                                  final parsedBare =
-                                      int.tryParse(data.displayId) ?? 0;
-                                  final est =
-                                      estimateTelegramRegDate(parsedBare);
-                                  showExteraDialog<void>(
-                                    context: context,
-                                    barrierDismissible: true,
-                                    builder: (dlgCtx) => Dialog(
-                                      backgroundColor: Colors.transparent,
-                                      insetPadding: const EdgeInsets.all(24),
-                                      child: ConstrainedBox(
-                                        constraints: const BoxConstraints(
-                                          maxWidth: 320,
-                                        ),
-                                        child: GlassSurface(
-                                          palette: p,
-                                          surfaceStyle:
-                                              config.glassSurfaceStyle,
-                                          outlineStyle:
-                                              GlassOutlineStyle.hidden,
-                                          baseColor: p.settingsCard,
-                                          borderRadius:
-                                              BorderRadius.circular(20),
-                                          child: Padding(
-                                            padding: const EdgeInsets.fromLTRB(
-                                              20,
-                                              20,
-                                              20,
-                                              16,
-                                            ),
-                                            child: Column(
-                                              mainAxisSize: MainAxisSize.min,
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment.stretch,
-                                              children: <Widget>[
-                                                Row(
-                                                  children: <Widget>[
-                                                    CalendarOutlineIcon(
-                                                      size: 18,
-                                                      color: p.accent,
-                                                    ),
-                                                    const SizedBox(width: 8),
-                                                    Expanded(
-                                                      child: Text(
-                                                        'Registration Date',
-                                                        style: TextStyle(
-                                                          color: p.textPrimary,
-                                                          fontSize: 16.0,
-                                                          fontWeight:
-                                                              FontWeight.w600,
-                                                          fontFamily:
-                                                              fontFamily,
-                                                        ),
-                                                      ),
-                                                    ),
-                                                  ],
-                                                ),
-                                                const SizedBox(height: 10),
-                                                Text(
-                                                  est.label,
-                                                  style: TextStyle(
-                                                    color: p.accent,
-                                                    fontSize: 18.0,
-                                                    fontWeight: FontWeight.w700,
-                                                    fontFamily: fontFamily,
-                                                  ),
-                                                ),
-                                                const SizedBox(height: 6),
-                                                Text(
-                                                  est.detail,
-                                                  style: TextStyle(
-                                                    color: p.textSecondary,
-                                                    fontSize: 12.4,
-                                                    height: 1.35,
-                                                    fontFamily: fontFamily,
-                                                  ),
-                                                ),
-                                                const SizedBox(height: 14),
-                                                ExteraPrimaryButton(
-                                                  palette: p,
-                                                  fontFamily: fontFamily,
-                                                  radius: 12,
-                                                  label: 'OK',
-                                                  onTap: () =>
-                                                      Navigator.of(dlgCtx)
-                                                          .pop(),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  );
-                                },
-                                child: Padding(
-                                  padding: const EdgeInsets.all(5),
-                                  child: CalendarOutlineIcon(
-                                    size: 16,
-                                    color: p.accent,
-                                  ),
-                                ),
+              persistentTrailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  if (data.peerKind == 'user' && !maskId && parsedRegId > 0)
+                    KeyedSubtree(
+                      key: _regDateKey,
+                      child: MouseRegion(
+                        cursor: SystemMouseCursors.click,
+                        child: Tooltip(
+                          message: 'Estimated registration date',
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () => showAnchoredRegDateTooltip(
+                              context,
+                              store,
+                              anchorKey: _regDateKey,
+                              userId: parsedRegId,
+                              isSelf: data.isSelf,
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.all(5),
+                              child: CalendarOutlineIcon(
+                                size: 16,
+                                color: p.accent,
                               ),
                             ),
                           ),
-                          const SizedBox(width: 4),
-                        ],
-                        config.ayuStreamerMode
-                            ? _IconActionBtn(
-                                tooltip: _revealId ? 'Hide ID' : 'Reveal ID',
-                                palette: p,
-                                icon: _revealId ? 'eye_off' : 'eye',
-                                onTap: () =>
-                                    setState(() => _revealId = !_revealId),
-                              )
-                            : SolarIcon(
-                                'copy',
-                                size: 15,
-                                color: p.iconSecondary,
-                              ),
-                      ],
+                        ),
+                      ),
                     ),
+                  if (config.ayuStreamerMode)
+                    _IconActionBtn(
+                      tooltip: _revealId ? 'Hide ID' : 'Reveal ID',
+                      palette: p,
+                      icon: _revealId ? 'eye_off' : 'eye',
+                      onTap: () => setState(() => _revealId = !_revealId),
+                    ),
+                ],
+              ),
             ),
           );
         }
@@ -1422,7 +1278,6 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
             ExteraSettingsRow(
               palette: p,
               fontFamily: fontFamily,
-              icon: 'gift',
               title: data.birthday,
               subtitle: 'Birthday',
             ),
@@ -1431,6 +1286,7 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
 
         if (data.info != null &&
             (data.info!.businessWorkHoursSummary.trim().isNotEmpty ||
+                data.info!.businessHoursWeek.isNotEmpty ||
                 data.info!.businessIsOpen != null)) {
           infoRows.add(
             ProfileBusinessHoursRow(
@@ -1438,6 +1294,7 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
               fontFamily: fontFamily,
               summary: data.info!.businessWorkHoursSummary.trim(),
               isOpen: data.info!.businessIsOpen,
+              weekLines: data.info!.businessHoursWeek,
             ),
           );
         }
@@ -1445,17 +1302,38 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
         if (data.info != null &&
             data.info!.businessLocationAddress.trim().isNotEmpty) {
           final addr = data.info!.businessLocationAddress.trim();
+          final lat = data.info!.businessLocationLat;
+          final lon = data.info!.businessLocationLon;
+          final isCopied = _copiedField == _CopyField.location;
           infoRows.add(
-            ExteraSettingsRow(
+            ProfileHoverCopyRow(
               palette: p,
               fontFamily: fontFamily,
               title: addr,
-              subtitle: 'Business Location',
-              leading: LocationPinIcon(size: 18, color: p.iconSecondary),
-              trailing: SolarIcon('copy', size: 15, color: p.iconSecondary),
+              subtitle: 'Location',
+              copied: isCopied,
+              showCopyOnHover: false,
+              persistentTrailing: _IconActionBtn(
+                tooltip: 'Copy location',
+                palette: p,
+                icon: 'copy',
+                onTap: () => _copyValue(
+                  addr,
+                  _CopyField.location,
+                  'Location copied',
+                ),
+              ),
               onTap: () {
-                Clipboard.setData(ClipboardData(text: addr));
-                store.showToast('Address copied');
+                final mapUrl = (lat != null && lon != null)
+                    ? 'https://www.openstreetmap.org/?mlat=$lat&mlon=$lon#map=15/$lat/$lon'
+                    : 'https://www.openstreetmap.org/search?query=${Uri.encodeComponent(addr)}';
+                unawaited(
+                  openExternalUrl(mapUrl).then((ok) {
+                    if (!ok) {
+                      _copyValue(addr, _CopyField.location, 'Location copied');
+                    }
+                  }),
+                );
               },
             ),
           );
@@ -1512,57 +1390,101 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
           );
         }
 
+        final hasPeerStories = store.peerStoriesFor(pid).isNotEmpty ||
+            (data.isSelf && store.storySavedProfile.isNotEmpty);
         final tabs = <({_ProfileTab tab, String label})>[
-          if (data.isSelf) (tab: _ProfileTab.posts, label: 'Posts'),
-          if (showMembersTab) (tab: _ProfileTab.members, label: 'Members'),
-          (tab: _ProfileTab.media, label: 'Media'),
-          (tab: _ProfileTab.files, label: 'Files'),
-          (tab: _ProfileTab.links, label: 'Links'),
-          (tab: _ProfileTab.voice, label: 'Voice'),
-          if (showGiftsTab) (tab: _ProfileTab.gifts, label: 'Gifts'),
-          if (showGroupsTab) (tab: _ProfileTab.groups, label: 'Groups'),
-          if (data.isSelf)
+          if (data.isSelf) ...<({_ProfileTab tab, String label})>[
+            (tab: _ProfileTab.posts, label: 'Posts'),
             (tab: _ProfileTab.archivedPosts, label: 'Archived Posts'),
+            if (showGiftsTab) (tab: _ProfileTab.gifts, label: 'Gifts'),
+            (tab: _ProfileTab.media, label: 'Media'),
+            (tab: _ProfileTab.files, label: 'Files'),
+            (tab: _ProfileTab.links, label: 'Links'),
+            (tab: _ProfileTab.music, label: 'Music'),
+            (tab: _ProfileTab.voice, label: 'Voice'),
+            (tab: _ProfileTab.gifs, label: 'GIFs'),
+          ] else ...<({_ProfileTab tab, String label})>[
+            if (showMembersTab) (tab: _ProfileTab.members, label: 'Members'),
+            if (hasPeerStories) (tab: _ProfileTab.posts, label: 'Posts'),
+            (tab: _ProfileTab.media, label: 'Media'),
+            (tab: _ProfileTab.files, label: 'Files'),
+            (tab: _ProfileTab.links, label: 'Links'),
+            (tab: _ProfileTab.music, label: 'Music'),
+            (tab: _ProfileTab.voice, label: 'Voice'),
+            (tab: _ProfileTab.gifs, label: 'GIFs'),
+            if (showGiftsTab) (tab: _ProfileTab.gifts, label: 'Gifts'),
+            if (showGroupsTab) (tab: _ProfileTab.groups, label: 'Groups'),
+          ],
         ];
+        if (!tabs.any((t) => t.tab == _activeTab) && tabs.isNotEmpty) {
+          _activeTab = tabs.first.tab;
+        }
 
-        // 3 primary translucent glass action pills matching phone_14_profile.png
+        final nowMuteSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+        final effectivelyMuted = data.isMuted || data.muteUntil > nowMuteSec;
+        void handleMutePillTap() {
+          if (effectivelyMuted) {
+            store.setPeerMuteDuration(pid, mode: 'unmute', silent: false);
+            store.showToast('Notifications enabled');
+            return;
+          }
+          showAnchoredMutePopup(
+            context,
+            store,
+            anchorKey: _mutePillKey,
+            peerId: pid,
+            peerTitle: data.title,
+            isMuted: data.isMuted,
+            muteUntil: data.muteUntil,
+            silentPosts: data.silentPosts,
+            soundId: data.soundId,
+          );
+        }
+
         final actions = <({
+          GlobalKey? key,
           String icon,
           String label,
           bool active,
           VoidCallback onTap,
         })>[
           if (data.isSelf) ...<({
+            GlobalKey? key,
             String icon,
             String label,
             bool active,
             VoidCallback onTap,
           })>[
             (
+              key: null,
               icon: 'camera',
               label: 'Set Photo',
               active: false,
               onTap: _pickProfilePhoto,
             ),
             (
+              key: null,
               icon: 'edit',
               label: 'Edit Info',
               active: false,
               onTap: _openEditSelf,
             ),
             (
+              key: null,
               icon: 'settings',
               label: 'Settings',
               active: false,
               onTap: _openSettingsSelf,
             ),
           ] else if (isGroupOrChannel) ...<({
+            GlobalKey? key,
             String icon,
             String label,
             bool active,
             VoidCallback onTap,
           })>[
             (
+              key: null,
               icon: 'chat_bubble',
               label: 'Message',
               active: false,
@@ -1572,36 +1494,71 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
               },
             ),
             (
-              icon: data.isMuted ? 'unmute' : 'mute',
+              key: _mutePillKey,
+              icon: effectivelyMuted ? 'unmute' : 'mute',
               label: formatPeerMutePillLabel(
                 isMuted: data.isMuted,
                 muteUntil: data.muteUntil,
               ),
-              active: data.isMuted,
-              onTap: () => showPeerMuteDurationDialog(
-                context,
-                store,
-                peerId: pid,
-                peerTitle: data.title,
-                isMuted: data.isMuted,
-                muteUntil: data.muteUntil,
-                silentPosts: data.silentPosts,
-                soundId: data.soundId,
+              active: effectivelyMuted,
+              onTap: handleMutePillTap,
+            ),
+            if (canEditChat)
+              (
+                key: null,
+                icon: 'edit',
+                label: 'Edit',
+                active: false,
+                onTap: () => showChatAdminModal(context, store, pid),
+              )
+            else if (data.info?.canJoin ?? false)
+              (
+                key: null,
+                icon: 'add',
+                label: 'Join',
+                active: false,
+                onTap: () => store.joinPeer(pid),
+              )
+            else if ((data.info?.linkedChatId ?? 0) != 0)
+              (
+                key: null,
+                icon: 'chat_bubble',
+                label: 'Discuss',
+                active: false,
+                onTap: () {
+                  Navigator.of(context).pop();
+                  store.openChat(data.info!.linkedChatId);
+                },
+              )
+            else if (data.peerKind == 'channel')
+              (
+                key: null,
+                icon: 'settings_premium',
+                label: 'Boost',
+                active: false,
+                onTap: () => showBoostsModal(context, store, pid),
+              )
+            else
+              (
+                key: null,
+                icon: 'logout',
+                label: 'Leave',
+                active: false,
+                onTap: () => _confirmAndLeaveChat(
+                  pid,
+                  data.title,
+                  data.peerKind,
+                ),
               ),
-            ),
-            (
-              icon: 'edit',
-              label: 'Edit',
-              active: false,
-              onTap: () => showChatAdminModal(context, store, pid),
-            ),
           ] else ...<({
+            GlobalKey? key,
             String icon,
             String label,
             bool active,
             VoidCallback onTap,
           })>[
             (
+              key: null,
               icon: 'chat_bubble',
               label: 'Message',
               active: false,
@@ -1610,8 +1567,19 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
                 store.openChat(pid);
               },
             ),
+            (
+              key: _mutePillKey,
+              icon: effectivelyMuted ? 'unmute' : 'mute',
+              label: formatPeerMutePillLabel(
+                isMuted: data.isMuted,
+                muteUntil: data.muteUntil,
+              ),
+              active: effectivelyMuted,
+              onTap: handleMutePillTap,
+            ),
             if (showCallButtons)
               (
+                key: null,
                 icon: 'calls',
                 label: 'Call',
                 active: false,
@@ -1619,27 +1587,9 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
                   Navigator.of(context).pop();
                   store.startCall(pid, video: false);
                 },
-              )
-            else
-              (
-                icon: data.isMuted ? 'unmute' : 'mute',
-                label: formatPeerMutePillLabel(
-                  isMuted: data.isMuted,
-                  muteUntil: data.muteUntil,
-                ),
-                active: data.isMuted,
-                onTap: () => showPeerMuteDurationDialog(
-                  context,
-                  store,
-                  peerId: pid,
-                  peerTitle: data.title,
-                  isMuted: data.isMuted,
-                  muteUntil: data.muteUntil,
-                  silentPosts: data.silentPosts,
-                  soundId: data.soundId,
-                ),
               ),
             (
+              key: null,
               icon: 'gift',
               label: 'Gift',
               active: false,
@@ -1657,18 +1607,52 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
           String icon,
           String label,
           bool destructive,
+          bool trailingChevron,
           VoidCallback onTap,
         })>[
           if (data.isSelf) ...<({
             String icon,
             String label,
             bool destructive,
+            bool trailingChevron,
             VoidCallback onTap,
           })>[
+            (
+              icon: 'palette',
+              label: 'Change profile color',
+              destructive: false,
+              trailingChevron: false,
+              onTap: () => showChangeProfileColorDialog(context, store),
+            ),
+            (
+              icon: 'profile',
+              label: 'Change username',
+              destructive: false,
+              trailingChevron: false,
+              onTap: () => showChangeUsernameDialog(context, store),
+            ),
+            (
+              icon: 'link',
+              label: 'Copy link to profile',
+              destructive: false,
+              trailingChevron: false,
+              onTap: () {
+                final url = _shareUrlFor(
+                      peerId: pid,
+                      username: data.username,
+                      peerKind: data.peerKind,
+                      bareId: bareId,
+                    ) ??
+                    'tg://user?id=$pid';
+                Clipboard.setData(ClipboardData(text: url));
+                store.showToast('Profile link copied');
+              },
+            ),
             (
               icon: 'gift',
               label: 'Send Gift to Myself',
               destructive: false,
+              trailingChevron: false,
               onTap: () => showSendStarGiftModal(
                 context,
                 store,
@@ -1680,48 +1664,86 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
               icon: 'folder',
               label: 'Manage Collections',
               destructive: false,
+              trailingChevron: false,
               onTap: () =>
                   _openManageCollectionsModal(pid, p, config, fontFamily),
             ),
           ],
-          if (!data.isSelf && showCallButtons) ...<({
+          if (!data.isSelf && data.peerKind == 'user') ...<({
             String icon,
             String label,
             bool destructive,
+            bool trailingChevron,
             VoidCallback onTap,
           })>[
             (
-              icon: 'video',
-              label: 'Video Call',
+              icon: 'autodelete',
+              label: 'Auto-Delete',
               destructive: false,
-              onTap: () {
-                Navigator.of(context).pop();
-                store.startCall(pid, video: true);
-              },
-            ),
-            (
-              icon: data.isMuted ? 'unmute' : 'mute',
-              label: data.isMuted
-                  ? 'Notification Options'
-                  : 'Mute Notifications',
-              destructive: false,
-              onTap: () => showPeerMuteDurationDialog(
+              trailingChevron: true,
+              onTap: () => showAutoDeleteTtlDialog(
                 context,
                 store,
                 peerId: pid,
-                peerTitle: data.title,
-                isMuted: data.isMuted,
-                muteUntil: data.muteUntil,
-                silentPosts: data.silentPosts,
-                soundId: data.soundId,
+                currentTtl: admin?.historyTtl ?? 0,
               ),
             ),
-          ],
-          if (data.peerKind == 'channel')
+            (
+              icon: 'download',
+              label: 'Export Chat History',
+              destructive: false,
+              trailingChevron: false,
+              onTap: () => showChatExportModal(
+                context,
+                store,
+                pid,
+                data.title,
+              ),
+            ),
+            if (!(data.info?.isContact ?? false))
+              (
+                icon: 'contacts',
+                label: 'Add to contacts',
+                destructive: false,
+                trailingChevron: false,
+                onTap: () => showPeerContactEditorDialog(
+                  context,
+                  store,
+                  peerTitle: data.title,
+                  phone: data.phone,
+                  isEdit: false,
+                ),
+              ),
+            (
+              icon: 'share',
+              label: 'Share contact',
+              destructive: false,
+              trailingChevron: false,
+              onTap: () => showShareContactModal(
+                context,
+                store,
+                peerId: pid,
+                title: data.title,
+                phone: data.phone,
+                username: data.username,
+                colorIndex: data.colorIndex,
+                initials: data.initials,
+                hasAvatar: data.hasAvatar,
+              ),
+            ),
+            if (canBlockPeer)
+              (
+                icon: 'block',
+                label: isBlocked ? 'Unblock user' : 'Block user',
+                destructive: false,
+                trailingChevron: false,
+                onTap: () => _togglePeerBlocked(pid),
+              ),
             (
               icon: 'gift',
-              label: 'Send Gift',
+              label: 'Send a Gift',
               destructive: false,
+              trailingChevron: false,
               onTap: () => showSendStarGiftModal(
                 context,
                 store,
@@ -1729,25 +1751,252 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
                 peerTitle: data.title,
               ),
             ),
-          (
-            icon: 'share',
-            label: 'Share Profile',
-            destructive: false,
-            onTap: () => _openQr(
-              data.title,
-              data.username,
-              data.colorIndex,
-              peerKind: data.peerKind,
-              bareId: bareId,
-            ),
-          ),
-          if (canBlockPeer)
             (
-              icon: 'block',
-              label: isBlocked ? 'Unblock User' : 'Block User',
-              destructive: true,
-              onTap: () => _togglePeerBlocked(pid),
+              icon: 'folder',
+              label: 'Add to folder',
+              destructive: false,
+              trailingChevron: false,
+              onTap: () => showAddPeerToFolderDialog(
+                context,
+                store,
+                peerId: pid,
+                title: data.title,
+              ),
             ),
+            (
+              icon: 'stop_hand',
+              label: 'Report',
+              destructive: true,
+              trailingChevron: false,
+              onTap: () => showReportPeerDialog(
+                context,
+                store,
+                peerId: pid,
+                title: data.title,
+              ),
+            ),
+          ],
+          if (!data.isSelf && data.peerKind == 'group') ...<({
+            String icon,
+            String label,
+            bool destructive,
+            bool trailingChevron,
+            VoidCallback onTap,
+          })>[
+            (
+              icon: 'autodelete',
+              label: 'Auto-Delete',
+              destructive: false,
+              trailingChevron: true,
+              onTap: () => showAutoDeleteTtlDialog(
+                context,
+                store,
+                peerId: pid,
+                currentTtl: admin?.historyTtl ?? 0,
+              ),
+            ),
+            (
+              icon: 'search',
+              label: 'Search Members',
+              destructive: false,
+              trailingChevron: false,
+              onTap: () => showSearchMembersDialog(
+                context,
+                store,
+                peerId: pid,
+                title: data.title,
+              ),
+            ),
+            (
+              icon: 'download',
+              label: 'Export Chat History',
+              destructive: false,
+              trailingChevron: false,
+              onTap: () => showChatExportModal(
+                context,
+                store,
+                pid,
+                data.title,
+              ),
+            ),
+            (
+              icon: 'folder',
+              label: 'Add to folder',
+              destructive: false,
+              trailingChevron: false,
+              onTap: () => showAddPeerToFolderDialog(
+                context,
+                store,
+                peerId: pid,
+                title: data.title,
+              ),
+            ),
+            (
+              icon: 'delete',
+              label: 'Delete My Messages',
+              destructive: false,
+              trailingChevron: false,
+              onTap: () => confirmAndDeleteMyMessages(
+                context,
+                store,
+                peerId: pid,
+                title: data.title,
+              ),
+            ),
+            (
+              icon: 'logout',
+              label: 'Delete and Leave Group',
+              destructive: true,
+              trailingChevron: false,
+              onTap: () => _confirmAndLeaveChat(
+                pid,
+                data.title,
+                data.peerKind,
+              ),
+            ),
+          ],
+          if (!data.isSelf && data.peerKind == 'channel') ...<({
+            String icon,
+            String label,
+            bool destructive,
+            bool trailingChevron,
+            VoidCallback onTap,
+          })>[
+            if (canEditChat) ...<({
+              String icon,
+              String label,
+              bool destructive,
+              bool trailingChevron,
+              VoidCallback onTap,
+            })>[
+              (
+                icon: 'edit',
+                label: 'Edit Channel',
+                destructive: false,
+                trailingChevron: false,
+                onTap: () => showChatAdminModal(context, store, pid),
+              ),
+              (
+                icon: 'autodelete',
+                label: 'Auto-Delete',
+                destructive: false,
+                trailingChevron: true,
+                onTap: () => showAutoDeleteTtlDialog(
+                  context,
+                  store,
+                  peerId: pid,
+                  currentTtl: admin?.historyTtl ?? 0,
+                ),
+              ),
+            ],
+            (
+              icon: 'settings_premium',
+              label: 'Boosts',
+              destructive: false,
+              trailingChevron: false,
+              onTap: () => showBoostsModal(context, store, pid),
+            ),
+            if (admin != null && admin.canGetStatistics)
+              (
+                icon: 'settings_data',
+                label: 'Statistics',
+                destructive: false,
+                trailingChevron: false,
+                onTap: () => ChannelStatsModal.show(context, store, pid),
+              ),
+            if ((data.info?.linkedChatId ?? 0) != 0)
+              (
+                icon: 'chat_bubble',
+                label: 'Open Discussion',
+                destructive: false,
+                trailingChevron: false,
+                onTap: () {
+                  Navigator.of(context).pop();
+                  store.openChat(data.info!.linkedChatId);
+                },
+              ),
+            (
+              icon: 'gift',
+              label: 'Send Gift',
+              destructive: false,
+              trailingChevron: false,
+              onTap: () => showSendStarGiftModal(
+                context,
+                store,
+                peerId: pid,
+                peerTitle: data.title,
+              ),
+            ),
+            (
+              icon: 'download',
+              label: 'Export Chat History',
+              destructive: false,
+              trailingChevron: false,
+              onTap: () => showChatExportModal(
+                context,
+                store,
+                pid,
+                data.title,
+              ),
+            ),
+            (
+              icon: 'folder',
+              label: 'Add to folder',
+              destructive: false,
+              trailingChevron: false,
+              onTap: () => showAddPeerToFolderDialog(
+                context,
+                store,
+                peerId: pid,
+                title: data.title,
+              ),
+            ),
+            (
+              icon: 'share',
+              label: 'Share Profile',
+              destructive: false,
+              trailingChevron: false,
+              onTap: () => _openQr(
+                data.title,
+                data.username,
+                data.colorIndex,
+                peerKind: data.peerKind,
+                bareId: bareId,
+              ),
+            ),
+            (
+              icon: 'stop_hand',
+              label: 'Report',
+              destructive: true,
+              trailingChevron: false,
+              onTap: () => showReportPeerDialog(
+                context,
+                store,
+                peerId: pid,
+                title: data.title,
+              ),
+            ),
+            if (data.info?.canJoin ?? false)
+              (
+                icon: 'add',
+                label: 'Join Channel',
+                destructive: false,
+                trailingChevron: false,
+                onTap: () => store.joinPeer(pid),
+              )
+            else
+              (
+                icon: 'logout',
+                label: 'Leave Channel',
+                destructive: true,
+                trailingChevron: false,
+                onTap: () => _confirmAndLeaveChat(
+                  pid,
+                  data.title,
+                  data.peerKind,
+                ),
+              ),
+          ],
         ];
 
         final screenW = MediaQuery.of(context).size.width;
@@ -1757,822 +2006,1534 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
         final animateGifts = store.coreSettings
             .isAnimationEnabled(PowerSavingBits.stickersPanel);
         final starLevel = data.info?.starsRatingLevel ?? 0;
-        final heroHeight = 304.0 +
-            (badgeGift != null ? 32.0 : 0.0) +
-            (data.isSelf ? 44.0 : 0.0);
+        final heroHeight = _avatarExpanded
+            ? (320.0 + (data.isSelf ? 40.0 : 0.0))
+            : (296.0 + (data.isSelf ? 44.0 : 0.0));
+        _lastHeroHeight = heroHeight;
+        final participants = showMembersTab
+            ? store.chatParticipantsFor(pid, 'recent')
+            : const <ChatParticipantItem>[];
+        final showInlineMembersCard = data.peerKind == 'group' &&
+            participants.isNotEmpty &&
+            participants.length <= 15;
+        final showAddToContactsCard = info != null &&
+            data.peerKind == 'user' &&
+            !data.isSelf &&
+            !info.isContact;
         final giftTabThumbs = gifts
             .where((g) => g.docId != 0)
             .take(3)
             .map((g) => g.docId)
             .toList(growable: false);
 
-        return Dialog(
-          backgroundColor: Colors.transparent,
-          insetPadding: const EdgeInsets.all(16),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              maxWidth: maxModalW,
-              maxHeight: maxModalH,
-            ),
-            child: GlassSurface(
-              palette: p,
-              surfaceStyle: config.glassSurfaceStyle,
-              outlineStyle: GlassOutlineStyle.hidden,
-              baseColor: p.settingsCanvas,
-              borderRadius: BorderRadius.circular(24),
-              child: Stack(
-                children: <Widget>[
-                  GestureDetector(
-                    behavior: HitTestBehavior.translucent,
-                    onTap: _moreMenuOpen
-                        ? () => setState(() => _moreMenuOpen = false)
-                        : null,
-                    child: CustomScrollView(
-                      controller: _scrollCtrl,
-                      slivers: <Widget>[
-                        SliverAppBar(
-                          pinned: true,
-                          elevation: 0,
-                          scrolledUnderElevation: 0,
-                          automaticallyImplyLeading: false,
-                          toolbarHeight: 58,
-                          collapsedHeight: 58,
-                          expandedHeight: heroHeight,
-                          backgroundColor: Colors.transparent,
-                          surfaceTintColor: Colors.transparent,
-                          flexibleSpace: LayoutBuilder(
-                            builder: (context, constraints) {
-                              final curH = constraints.biggest.height;
-                              final span = math.max(1.0, heroHeight - 58.0);
-                              final collapseT =
-                                  ((heroHeight - curH) / span).clamp(0.0, 1.0);
-                              final contentOpacity =
-                                  (1.0 - collapseT * 1.45).clamp(0.0, 1.0);
-                              final barOpaque = collapseT >= 0.85
-                                  ? 1.0
-                                  : Curves.easeIn.transform(collapseT);
-                              final showBarTitle = collapseT >= 0.72;
-                              final barBg = showBarTitle || barOpaque > 0.96
-                                  ? p.settingsCanvas
-                                  : p.settingsCanvas
-                                      .withValues(alpha: barOpaque);
-                              final iconCol = showBarTitle
-                                  ? p.iconPrimary
-                                  : Colors.white;
-                              final iconHover = showBarTitle
-                                  ? p.hoverRow
-                                  : Colors.white.withValues(alpha: 0.22);
-                              final iconBase = showBarTitle
-                                  ? Colors.transparent
-                                  : Colors.black.withValues(alpha: 0.24);
+        void handleTapEmojiStatus() {
+          final box =
+              _nameBadgesKey.currentContext?.findRenderObject() as RenderBox?;
+          final screenW = MediaQuery.sizeOf(context).width;
+          final anchor = box != null
+              ? box.localToGlobal(Offset(box.size.width * 0.5, box.size.height))
+              : Offset(screenW * 0.5, 220);
+          showEmojiStatusPopover(
+            context,
+            store,
+            anchorGlobal: anchor,
+            peerId: pid,
+            currentDocId: data.emojiStatusDocId,
+          );
+        }
 
-                              return ClipRect(
-                                child: Stack(
-                                  fit: StackFit.expand,
-                                  children: <Widget>[
-                                    DecoratedBox(
-                                      decoration: BoxDecoration(
-                                        gradient: RadialGradient(
-                                          center: const Alignment(0, -0.35),
-                                          radius: 1.2,
-                                          colors: <Color>[heroCenter, heroEdge],
-                                        ),
-                                      ),
-                                    ),
-                                    Positioned(
-                                      left: 0,
-                                      right: 0,
-                                      bottom: 0,
-                                      height: 22,
-                                      child: IgnorePointer(
-                                        child: DecoratedBox(
-                                          decoration: BoxDecoration(
-                                            gradient: LinearGradient(
-                                              begin: Alignment.topCenter,
-                                              end: Alignment.bottomCenter,
-                                              colors: <Color>[
-                                                p.settingsCanvas
-                                                    .withValues(alpha: 0.0),
-                                                p.settingsCanvas,
+        Widget buildActionRow() {
+          if (config.profileActionsStyle == ProfileActionsStyle.classicTiles) {
+            return Container(
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.24),
+                borderRadius: BorderRadius.circular(18),
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 5),
+              child: Row(
+                children: <Widget>[
+                  for (var i = 0; i < actions.length; i++) ...<Widget>[
+                    if (i > 0) const SizedBox(width: 4),
+                    Expanded(
+                      child: _ProfileClassicTile(
+                        key: actions[i].key,
+                        icon: actions[i].icon,
+                        label: actions[i].label,
+                        active: actions[i].active,
+                        fontFamily: fontFamily,
+                        onTap: actions[i].onTap,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            );
+          }
+          return Row(
+            children: <Widget>[
+              for (var i = 0; i < actions.length; i++) ...<Widget>[
+                if (i > 0) const SizedBox(width: 8),
+                Expanded(
+                  child: _ProfileActionPill(
+                    key: actions[i].key,
+                    palette: p,
+                    transitionMode: config.transitionMode,
+                    icon: actions[i].icon,
+                    label: actions[i].label,
+                    active: actions[i].active,
+                    overHero: true,
+                    fontFamily: fontFamily,
+                    onTap: actions[i].onTap,
+                  ),
+                ),
+              ],
+            ],
+          );
+        }
+
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Center(
+              child: Material(
+                type: MaterialType.transparency,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: maxModalW,
+                    maxHeight: maxModalH,
+                  ),
+                  child: GlassSurface(
+                    palette: p,
+                    surfaceStyle: config.glassSurfaceStyle,
+                    outlineStyle: GlassOutlineStyle.hidden,
+                    baseColor: p.settingsCanvas,
+                    borderRadius: BorderRadius.circular(24),
+                    child: Stack(
+                      children: <Widget>[
+                        GestureDetector(
+                          behavior: HitTestBehavior.translucent,
+                          onTap: _moreMenuOpen
+                              ? () => setState(() => _moreMenuOpen = false)
+                              : null,
+                          child: CustomScrollView(
+                            controller: _scrollCtrl,
+                            slivers: <Widget>[
+                              TweenAnimationBuilder<double>(
+                                tween: Tween<double>(end: heroHeight),
+                                duration: ExteraMotion.duration(
+                                  context,
+                                  const Duration(milliseconds: 240),
+                                ),
+                                curve: Curves.easeOutCubic,
+                                builder: (context, animHeroH, _) {
+                                  return SliverAppBar(
+                                    pinned: true,
+                                    elevation: 0,
+                                    scrolledUnderElevation: 0,
+                                    automaticallyImplyLeading: false,
+                                    toolbarHeight: 58,
+                                    collapsedHeight: 58,
+                                    expandedHeight: animHeroH,
+                                    backgroundColor: Colors.transparent,
+                                    surfaceTintColor: Colors.transparent,
+                                    flexibleSpace: LayoutBuilder(
+                                      builder: (context, constraints) {
+                                        final curH = constraints.biggest.height;
+                                        final span =
+                                            math.max(1.0, animHeroH - 58.0);
+                                        final collapseT =
+                                            ((animHeroH - curH) / span)
+                                                .clamp(0.0, 1.0);
+                                        final contentOpacity =
+                                            (1.0 - collapseT * 1.45)
+                                                .clamp(0.0, 1.0);
+                                        final showBarTitle = collapseT >= 0.72;
+                                        final useTabSubtitle =
+                                            collapseT >= 0.86;
+                                        final barAlpha = useBlur
+                                            ? (collapseT * 0.72)
+                                                .clamp(0.0, 0.72)
+                                            : Curves.easeIn
+                                                .transform(collapseT)
+                                                .clamp(0.0, 0.96);
+                                        final barBg = p.settingsCanvas
+                                            .withValues(alpha: barAlpha);
+                                        final isLightCollapsed = showBarTitle &&
+                                            !p.isDark &&
+                                            !useBlur;
+                                        final iconCol = isLightCollapsed
+                                            ? p.iconPrimary
+                                            : Colors.white;
+                                        final iconHover = isLightCollapsed
+                                            ? p.hoverRow
+                                            : Colors.white
+                                                .withValues(alpha: 0.24);
+                                        final iconBase = isLightCollapsed
+                                            ? Colors.transparent
+                                            : Colors.black
+                                                .withValues(alpha: 0.28);
+                                        final barTitleColor = (useBlur &&
+                                                !p.isDark &&
+                                                showBarTitle)
+                                            ? p.textPrimary
+                                            : (showBarTitle && !p.isDark
+                                                ? p.textPrimary
+                                                : Colors.white);
+                                        final barSubColor =
+                                            (showBarTitle && !p.isDark)
+                                                ? p.textSecondary
+                                                : Colors.white
+                                                    .withValues(alpha: 0.78);
+
+                                        return ClipRect(
+                                          child: Stack(
+                                            fit: StackFit.expand,
+                                            children: <Widget>[
+                                              DecoratedBox(
+                                                decoration: BoxDecoration(
+                                                  gradient: RadialGradient(
+                                                    center:
+                                                        const Alignment(0, -0.35),
+                                                    radius: 1.2,
+                                                    colors: <Color>[
+                                                      heroCenter,
+                                                      heroEdge,
+                                                    ],
+                                                  ),
+                                                ),
+                                              ),
+                                              if (!_avatarExpanded) ...<Widget>[
+                                                if (heroPatternDocId != 0)
+                                                  TelegramProfileAvatarPatternOverlay(
+                                                    store: store,
+                                                    patternDocId:
+                                                        heroPatternDocId,
+                                                    patternColor:
+                                                        heroPatternColor != 0
+                                                            ? _resolveGiftColor(
+                                                                heroPatternColor,
+                                                              )
+                                                            : Colors.white,
+                                                    avatarSize: 88,
+                                                    avatarTop: 52,
+                                                    scrollProgress: collapseT,
+                                                  )
+                                                else if ((data.info
+                                                            ?.profileBackgroundEmojiId ??
+                                                        0) !=
+                                                    0)
+                                                  Opacity(
+                                                    opacity: contentOpacity,
+                                                    child:
+                                                        ProfileBackgroundEmojiLayer(
+                                                      store: store,
+                                                      emojiId: data.info!
+                                                          .profileBackgroundEmojiId,
+                                                      heroCenter: heroCenter,
+                                                      heroEdge: heroEdge,
+                                                    ),
+                                                  ),
                                               ],
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    if (heroPatternDocId != 0)
-                                      TelegramProfileAvatarPatternOverlay(
-                                        store: store,
-                                        patternDocId: heroPatternDocId,
-                                        patternColor: heroPatternColor != 0
-                                            ? _resolveGiftColor(
-                                                heroPatternColor,
-                                              )
-                                            : Colors.white,
-                                        avatarSize: 88,
-                                        avatarTop: 52,
-                                        scrollProgress: collapseT,
-                                      )
-                                    else if ((data.info
-                                                ?.profileBackgroundEmojiId ??
-                                            0) !=
-                                        0)
-                                      Opacity(
-                                        opacity: contentOpacity,
-                                        child: ProfileBackgroundEmojiLayer(
-                                          store: store,
-                                          emojiId: data.info!
-                                              .profileBackgroundEmojiId,
-                                          heroCenter: heroCenter,
-                                          heroEdge: heroEdge,
-                                        ),
-                                      ),
-                                    if (floatingUniqueGifts.isNotEmpty)
-                                      TelegramOrbitingGiftsLayer(
-                                        gifts: floatingUniqueGifts,
-                                        store: store,
-                                        avatarSize: 88,
-                                        avatarTop: 52,
-                                        centerColor: heroCenter,
-                                        edgeColor: heroEdge,
-                                        scrollProgress: collapseT,
-                                        animate: animateGifts,
-                                        surfaceKey: 'profile_orbit:$pid',
-                                        onTapGift: (g) =>
-                                            StarGiftDetailModal.show(
-                                          context,
-                                          store,
-                                          g,
-                                          peerId: pid,
-                                          isOwner: data.isSelf,
-                                        ),
-                                      ),
-                                    if (contentOpacity > 0.01)
-                                      Opacity(
-                                        opacity: contentOpacity,
-                                        child: SingleChildScrollView(
-                                          physics:
-                                              const NeverScrollableScrollPhysics(),
-                                          child: Padding(
-                                            padding: const EdgeInsets.fromLTRB(
-                                              16,
-                                              52,
-                                              16,
-                                              16,
-                                            ),
-                                            child: Column(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: <Widget>[
-                                                ValueListenableBuilder<int>(
-                                                  valueListenable:
-                                                      store.avatarNotifier(pid),
-                                                  builder: (context, _, __) {
-                                                    final bytes =
-                                                        store.avatarFor(
-                                                      pid,
-                                                      hasAvatar: data.hasAvatar,
-                                                    );
-                                                    return MouseRegion(
-                                                      cursor: SystemMouseCursors
-                                                          .click,
-                                                      child: GestureDetector(
-                                                        onTap: () =>
-                                                            _openAvatarPreview(
-                                                          data.title,
-                                                          data.colorIndex,
-                                                          data.initials,
-                                                          bytes,
-                                                          config.avatarCorners,
-                                                          fontFamily,
-                                                        ),
-                                                        child: Container(
-                                                          decoration:
-                                                              BoxDecoration(
-                                                            shape:
-                                                                BoxShape.circle,
-                                                            boxShadow: <BoxShadow>[
-                                                              BoxShadow(
-                                                                color: Colors
-                                                                    .black
-                                                                    .withValues(
-                                                                  alpha: 0.28,
-                                                                ),
-                                                                blurRadius: 18,
-                                                                offset:
-                                                                    const Offset(
-                                                                  0,
-                                                                  6,
-                                                                ),
-                                                              ),
-                                                            ],
-                                                          ),
-                                                          child: PeerAvatar(
-                                                            size: 88,
+                                              if (contentOpacity > 0.01)
+                                                Opacity(
+                                                  opacity: contentOpacity,
+                                                  child: AnimatedSwitcher(
+                                                    duration:
+                                                        ExteraMotion.duration(
+                                                      context,
+                                                      const Duration(
+                                                          milliseconds: 220),
+                                                    ),
+                                                    switchInCurve:
+                                                        Curves.easeOutCubic,
+                                                    switchOutCurve:
+                                                        Curves.easeIn,
+                                                    child: _avatarExpanded
+                                                        ? _buildExpandedAvatarHero(
+                                                            context,
+                                                            store: store,
+                                                            pid: pid,
+                                                            title: data.title,
+                                                            subtitle:
+                                                                data.subtitle,
+                                                            peerKind:
+                                                                data.peerKind,
                                                             colorIndex:
                                                                 data.colorIndex,
                                                             initials:
                                                                 data.initials,
-                                                            imageBytes: bytes,
-                                                            avatarCorners: 44,
-                                                          ),
-                                                        ),
-                                                      ),
-                                                    );
-                                                  },
-                                                ),
-                                                if (badgeGift !=
-                                                    null) ...<Widget>[
-                                                  const SizedBox(height: 8),
-                                                  ProfilePinnedGiftBadge(
-                                                    gift: badgeGift,
-                                                    fontFamily: fontFamily,
-                                                    onTap: () =>
-                                                        StarGiftDetailModal
-                                                            .show(
-                                                      context,
-                                                      store,
-                                                      badgeGift,
-                                                      peerId: pid,
-                                                      isOwner: data.isSelf,
-                                                    ),
-                                                  ),
-                                                ],
-                                                const SizedBox(height: 10),
-                                                Row(
-                                                  mainAxisSize:
-                                                      MainAxisSize.min,
-                                                  mainAxisAlignment:
-                                                      MainAxisAlignment.center,
-                                                  children: <Widget>[
-                                                    Flexible(
-                                                      child: Text.rich(
-                                                        TextSpan(
-                                                          children:
-                                                              buildAppleEmojiSpans(
-                                                            data.title,
-                                                            style: TextStyle(
-                                                              color:
-                                                                  Colors.white,
-                                                              fontSize: 21.0,
-                                                              fontWeight:
-                                                                  FontWeight
-                                                                      .w600,
-                                                              height: 1.2,
-                                                              fontFamily:
-                                                                  fontFamily,
-                                                              fontFamilyFallback:
-                                                                  ExteraTypography
-                                                                      .fallbackChain,
+                                                            hasAvatar:
+                                                                data.hasAvatar,
+                                                            isVerified:
+                                                                data.isVerified,
+                                                            isPremium:
+                                                                data.isPremium,
+                                                            isScam: data.isScam,
+                                                            isFake: data.isFake,
+                                                            emojiStatusDocId: data
+                                                                .emojiStatusDocId,
+                                                            isSelf: data.isSelf,
+                                                            membersCount: data
+                                                                .membersCount,
+                                                            info: data.info,
+                                                            p: p,
+                                                            config: config,
+                                                            fontFamily:
+                                                                fontFamily,
+                                                            heroEdge: heroEdge,
+                                                            starLevel:
+                                                                starLevel,
+                                                            isGroupOrChannel:
+                                                                isGroupOrChannel,
+                                                            nameBadgesKey:
+                                                                _nameBadgesKey,
+                                                            onTapEmojiStatus:
+                                                                data.isSelf
+                                                                    ? handleTapEmojiStatus
+                                                                    : null,
+                                                            onTapExteraBadge: () =>
+                                                                showExteraBadgePerksModal(
+                                                                    context,
+                                                                    store),
+                                                            onTapPhoto: () =>
+                                                                _openAvatarGallery(
+                                                              data.title,
+                                                              data.colorIndex,
+                                                              data.initials,
+                                                              data.hasAvatar,
+                                                              data.isSelf,
+                                                              config
+                                                                  .avatarCorners,
                                                             ),
-                                                          ),
-                                                        ),
-                                                        maxLines: 1,
-                                                        overflow: TextOverflow
-                                                            .ellipsis,
-                                                        textAlign:
-                                                            TextAlign.center,
-                                                      ),
-                                                    ),
-                                                    const SizedBox(width: 5),
-                                                    PeerBadgesRow(
-                                                      store: store,
-                                                      peerId: pid,
-                                                      size: 17.0,
-                                                      isVerified:
-                                                          data.isVerified,
-                                                      isPremium: data.isPremium,
-                                                      isScam: data.isScam,
-                                                      isFake: data.isFake,
-                                                      isChannel:
-                                                          data.peerKind ==
-                                                              'channel',
-                                                      emojiStatusDocId:
-                                                          data.emojiStatusDocId,
-                                                      color: Colors.white,
-                                                    ),
-                                                  ],
-                                                ),
-                                                const SizedBox(height: 4),
-                                                if (isGroupOrChannel)
-                                                  Text(
-                                                    data.membersCount > 0
-                                                        ? '${_formatCount(data.membersCount)} ${data.peerKind == 'channel' ? 'subscribers' : 'members'}'
-                                                        : (data.subtitle
-                                                                .isNotEmpty
-                                                            ? data.subtitle
-                                                            : (data.peerKind ==
-                                                                    'channel'
-                                                                ? 'Channel'
-                                                                : 'Group')),
-                                                    maxLines: 1,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                    style: TextStyle(
-                                                      color: Colors.white
-                                                          .withValues(
-                                                        alpha: 0.78,
-                                                      ),
-                                                      fontSize: 13.0,
-                                                      fontFamily: fontFamily,
-                                                      fontFamilyFallback:
-                                                          ExteraTypography
-                                                              .fallbackChain,
-                                                    ),
-                                                  )
-                                                else
-                                                  ValueListenableBuilder<
-                                                      ({
-                                                        bool isOnline,
-                                                        String onlineText,
-                                                      })>(
-                                                    valueListenable: store
-                                                        .onlineNotifier(pid),
-                                                    builder: (context, _, __) {
-                                                      final isOnline =
-                                                          store.isPeerOnline(
-                                                        pid,
-                                                        fallback:
-                                                            info?.isOnline ??
-                                                                false,
-                                                      );
-                                                      final status =
-                                                          store.onlineTextFor(
-                                                        pid,
-                                                        fallback: data.subtitle,
-                                                      );
-                                                      if (status.isEmpty &&
-                                                          starLevel == 0) {
-                                                        return const SizedBox
-                                                            .shrink();
-                                                      }
-                                                      final onlineVisual =
-                                                          isOnline ||
-                                                              status ==
-                                                                  'online';
-                                                      return Row(
-                                                        mainAxisSize:
-                                                            MainAxisSize.min,
-                                                        children: <Widget>[
-                                                          if (starLevel !=
-                                                              0) ...<Widget>[
-                                                            TelegramStarLevelBadge(
-                                                              level: starLevel,
-                                                              accentColor:
-                                                                  p.accent,
-                                                              fontFamily:
-                                                                  fontFamily,
-                                                            ),
-                                                            const SizedBox(
-                                                              width: 6,
-                                                            ),
-                                                          ],
-                                                          if (status.isNotEmpty)
-                                                            Flexible(
-                                                              child: Text(
-                                                                status,
-                                                                maxLines: 1,
-                                                                overflow:
-                                                                    TextOverflow
-                                                                        .ellipsis,
-                                                                style:
-                                                                    TextStyle(
-                                                                  color: onlineVisual
-                                                                      ? Colors
-                                                                          .white
-                                                                      : Colors
-                                                                          .white
-                                                                          .withValues(
-                                                                          alpha:
-                                                                              0.80,
+                                                            actionRow:
+                                                                buildActionRow(),
+                                                          )
+                                                        : Align(
+                                                            key: const ValueKey<
+                                                                String>(
+                                                                'compact_hero'),
+                                                            alignment: Alignment
+                                                                .topCenter,
+                                                            child: Padding(
+                                                              padding:
+                                                                  const EdgeInsets
+                                                                      .fromLTRB(
+                                                                16,
+                                                                52,
+                                                                16,
+                                                                14,
+                                                              ),
+                                                              child: Column(
+                                                                mainAxisSize:
+                                                                    MainAxisSize
+                                                                        .min,
+                                                                children: <Widget>[
+                                                                  ValueListenableBuilder<
+                                                                      int>(
+                                                                    valueListenable:
+                                                                        store.avatarNotifier(
+                                                                            pid),
+                                                                    builder: (context,
+                                                                        _, __) {
+                                                                      final bytes =
+                                                                          store
+                                                                              .avatarFor(
+                                                                        pid,
+                                                                        hasAvatar:
+                                                                            data.hasAvatar,
+                                                                      );
+                                                                      return MouseRegion(
+                                                                        cursor: SystemMouseCursors
+                                                                            .click,
+                                                                        child:
+                                                                            GestureDetector(
+                                                                          onTap:
+                                                                              () {
+                                                                            setState(() => _avatarExpanded = true);
+                                                                            store.loadPeerPhotos(pid);
+                                                                          },
+                                                                          child:
+                                                                              Container(
+                                                                            decoration:
+                                                                                BoxDecoration(
+                                                                              shape: BoxShape.circle,
+                                                                              boxShadow: <BoxShadow>[
+                                                                                BoxShadow(
+                                                                                  color: Colors.black.withValues(alpha: 0.28),
+                                                                                  blurRadius: 18,
+                                                                                  offset: const Offset(0, 6),
+                                                                                ),
+                                                                              ],
+                                                                            ),
+                                                                            child:
+                                                                                PeerAvatar(
+                                                                              size: 88,
+                                                                              colorIndex: data.colorIndex,
+                                                                              initials: data.initials,
+                                                                              imageBytes: bytes,
+                                                                              avatarCorners: 44,
+                                                                            ),
+                                                                          ),
                                                                         ),
-                                                                  fontSize:
-                                                                      13.0,
-                                                                  fontWeight:
-                                                                      onlineVisual
-                                                                          ? FontWeight
-                                                                              .w500
-                                                                          : FontWeight
-                                                                              .w400,
-                                                                  fontFamily:
-                                                                      fontFamily,
-                                                                  fontFamilyFallback:
-                                                                      ExteraTypography
-                                                                          .fallbackChain,
-                                                                ),
+                                                                      );
+                                                                    },
+                                                                  ),
+                                                                  SizedBox(
+                                                                    height: badgeGift !=
+                                                                            null
+                                                                        ? 20
+                                                                        : 12,
+                                                                  ),
+                                                                  KeyedSubtree(
+                                                                    key:
+                                                                        _nameBadgesKey,
+                                                                    child: Row(
+                                                                      mainAxisSize:
+                                                                          MainAxisSize
+                                                                              .min,
+                                                                      mainAxisAlignment:
+                                                                          MainAxisAlignment
+                                                                              .center,
+                                                                      children: <Widget>[
+                                                                        Flexible(
+                                                                          child:
+                                                                              Text.rich(
+                                                                            TextSpan(
+                                                                              children: buildAppleEmojiSpans(
+                                                                                data.title,
+                                                                                style: TextStyle(
+                                                                                  color: Colors.white,
+                                                                                  fontSize: 21.0,
+                                                                                  fontWeight: FontWeight.w600,
+                                                                                  height: 1.2,
+                                                                                  fontFamily: fontFamily,
+                                                                                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                                                                                ),
+                                                                              ),
+                                                                            ),
+                                                                            maxLines:
+                                                                                1,
+                                                                            overflow:
+                                                                                TextOverflow.ellipsis,
+                                                                            textAlign:
+                                                                                TextAlign.center,
+                                                                          ),
+                                                                        ),
+                                                                        const SizedBox(
+                                                                            width:
+                                                                                5),
+                                                                        PeerBadgesRow(
+                                                                          store:
+                                                                              store,
+                                                                          peerId:
+                                                                              pid,
+                                                                          size:
+                                                                              17.0,
+                                                                          isVerified:
+                                                                              data.isVerified,
+                                                                          isPremium:
+                                                                              data.isPremium,
+                                                                          isScam:
+                                                                              data.isScam,
+                                                                          isFake:
+                                                                              data.isFake,
+                                                                          isChannel:
+                                                                              data.peerKind == 'channel',
+                                                                          emojiStatusDocId:
+                                                                              data.emojiStatusDocId,
+                                                                          color:
+                                                                              Colors.white,
+                                                                          onTapEmojiStatus: data.isSelf
+                                                                              ? handleTapEmojiStatus
+                                                                              : null,
+                                                                          onTapExteraBadge: () =>
+                                                                              showExteraBadgePerksModal(context, store),
+                                                                        ),
+                                                                      ],
+                                                                    ),
+                                                                  ),
+                                                                  const SizedBox(
+                                                                      height:
+                                                                          4),
+                                                                  if (isGroupOrChannel)
+                                                                    Text(
+                                                                      data.membersCount >
+                                                                              0
+                                                                          ? '${_formatCount(data.membersCount)} ${data.peerKind == 'channel' ? 'subscribers' : 'members'}'
+                                                                          : (data.subtitle.isNotEmpty
+                                                                              ? data.subtitle
+                                                                              : (data.peerKind == 'channel' ? 'Channel' : 'Group')),
+                                                                      maxLines:
+                                                                          1,
+                                                                      overflow:
+                                                                          TextOverflow
+                                                                              .ellipsis,
+                                                                      style:
+                                                                          TextStyle(
+                                                                        color: Colors
+                                                                            .white
+                                                                            .withValues(alpha: 0.78),
+                                                                        fontSize:
+                                                                            13.0,
+                                                                        fontFamily:
+                                                                            fontFamily,
+                                                                        fontFamilyFallback:
+                                                                            ExteraTypography.fallbackChain,
+                                                                      ),
+                                                                    )
+                                                                  else
+                                                                    ValueListenableBuilder<
+                                                                        ({
+                                                                          bool
+                                                                              isOnline,
+                                                                          String
+                                                                              onlineText,
+                                                                        })>(
+                                                                      valueListenable:
+                                                                          store.onlineNotifier(
+                                                                              pid),
+                                                                      builder: (context,
+                                                                          _,
+                                                                          __) {
+                                                                        final isOnline = store.isPeerOnline(
+                                                                            pid,
+                                                                            fallback:
+                                                                                info?.isOnline ?? false);
+                                                                        final status = store.onlineTextFor(
+                                                                            pid,
+                                                                            fallback:
+                                                                                data.subtitle);
+                                                                        if (status.isEmpty &&
+                                                                            starLevel ==
+                                                                                0) {
+                                                                          return const SizedBox.shrink();
+                                                                        }
+                                                                        final onlineVisual =
+                                                                            isOnline ||
+                                                                                status == 'online';
+                                                                        return Row(
+                                                                          mainAxisSize:
+                                                                              MainAxisSize.min,
+                                                                          children: <Widget>[
+                                                                            if (starLevel !=
+                                                                                0) ...<Widget>[
+                                                                              TelegramStarLevelBadge(
+                                                                                level: starLevel,
+                                                                                accentColor: p.accent,
+                                                                                fontFamily: fontFamily,
+                                                                                overColoredCover: true,
+                                                                                coverTintColor: heroEdge,
+                                                                                onTap: data.info != null
+                                                                                    ? () => showStarRatingModal(
+                                                                                          context,
+                                                                                          palette: p,
+                                                                                          peerInfo: data.info!,
+                                                                                          fontFamily: fontFamily,
+                                                                                          config: config,
+                                                                                        )
+                                                                                    : null,
+                                                                              ),
+                                                                              const SizedBox(width: 6),
+                                                                            ],
+                                                                            if (status.isNotEmpty)
+                                                                              Flexible(
+                                                                                child: Text(
+                                                                                  status,
+                                                                                  maxLines: 1,
+                                                                                  overflow: TextOverflow.ellipsis,
+                                                                                  style: TextStyle(
+                                                                                    color: onlineVisual ? Colors.white : Colors.white.withValues(alpha: 0.80),
+                                                                                    fontSize: 13.0,
+                                                                                    fontWeight: onlineVisual ? FontWeight.w500 : FontWeight.w400,
+                                                                                    fontFamily: fontFamily,
+                                                                                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                                                                                  ),
+                                                                                ),
+                                                                              ),
+                                                                          ],
+                                                                        );
+                                                                      },
+                                                                    ),
+                                                                  const SizedBox(
+                                                                      height:
+                                                                          16),
+                                                                  buildActionRow(),
+                                                                  if (data
+                                                                      .isSelf) ...<Widget>[
+                                                                    const SizedBox(
+                                                                        height:
+                                                                            12),
+                                                                    ProfileBalancePill(
+                                                                      tonNano: store
+                                                                          .walletState
+                                                                          .balanceNano,
+                                                                      fontFamily:
+                                                                          fontFamily,
+                                                                      onTap: () =>
+                                                                          showWalletModal(
+                                                                        context,
+                                                                        store,
+                                                                      ),
+                                                                    ),
+                                                                  ],
+                                                                ],
                                                               ),
                                                             ),
-                                                        ],
-                                                      );
-                                                    },
+                                                          ),
                                                   ),
-                                                const SizedBox(height: 16),
-                                                Row(
-                                                  children: <Widget>[
-                                                    for (var i = 0;
-                                                        i < actions.length;
-                                                        i++) ...<Widget>[
-                                                      if (i > 0)
-                                                        const SizedBox(
-                                                          width: 8,
+                                                ),
+                                              if (!_avatarExpanded &&
+                                                  floatingUniqueGifts
+                                                      .isNotEmpty)
+                                                TelegramOrbitingGiftsLayer(
+                                                  gifts: floatingUniqueGifts,
+                                                  store: store,
+                                                  avatarSize: 88,
+                                                  avatarTop: 52,
+                                                  centerColor: heroCenter,
+                                                  edgeColor: heroEdge,
+                                                  scrollProgress: collapseT,
+                                                  animate: animateGifts,
+                                                  surfaceKey:
+                                                      'profile_orbit:$pid',
+                                                  onTapGift: (g) =>
+                                                      StarGiftDetailModal.show(
+                                                    context,
+                                                    store,
+                                                    g,
+                                                    peerId: pid,
+                                                    isOwner: data.isSelf,
+                                                  ),
+                                                ),
+                                              if (!_avatarExpanded &&
+                                                  badgeGift != null &&
+                                                  contentOpacity > 0.01)
+                                                Positioned(
+                                                  top: 134,
+                                                  right: 16,
+                                                  child: Opacity(
+                                                    opacity: contentOpacity,
+                                                    child:
+                                                        ProfilePinnedGiftBadge(
+                                                      gift: badgeGift,
+                                                      fontFamily: fontFamily,
+                                                      maxWidth: 164,
+                                                      onTap: () =>
+                                                          StarGiftDetailModal
+                                                              .show(
+                                                        context,
+                                                        store,
+                                                        badgeGift,
+                                                        peerId: pid,
+                                                        isOwner: data.isSelf,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                              Positioned(
+                                                top: 0,
+                                                left: 0,
+                                                right: 0,
+                                                height: 58,
+                                                child: ClipRect(
+                                                  child: Stack(
+                                                    fit: StackFit.expand,
+                                                    children: <Widget>[
+                                                      if (collapseT > 0.04 &&
+                                                          useBlur)
+                                                        BackdropFilter(
+                                                          filter: ui.ImageFilter
+                                                              .blur(
+                                                            sigmaX: 18.0 *
+                                                                collapseT,
+                                                            sigmaY: 18.0 *
+                                                                collapseT,
+                                                            tileMode:
+                                                                TileMode.clamp,
+                                                          ),
+                                                          child: const SizedBox
+                                                              .expand(),
                                                         ),
-                                                      Expanded(
-                                                        child:
-                                                            _ProfileActionPill(
-                                                          palette: p,
-                                                          transitionMode: config
-                                                              .transitionMode,
-                                                          icon: actions[i].icon,
-                                                          label:
-                                                              actions[i].label,
-                                                          active:
-                                                              actions[i].active,
-                                                          overHero: true,
-                                                          fontFamily:
-                                                              fontFamily,
-                                                          onTap:
-                                                              actions[i].onTap,
+                                                      DecoratedBox(
+                                                        decoration:
+                                                            BoxDecoration(
+                                                          color: barBg,
+                                                          border: showBarTitle
+                                                              ? Border(
+                                                                  bottom:
+                                                                      BorderSide(
+                                                                    color: p
+                                                                        .divider
+                                                                        .withValues(
+                                                                      alpha:
+                                                                          0.35,
+                                                                    ),
+                                                                    width: 0.7,
+                                                                  ),
+                                                                )
+                                                              : null,
+                                                        ),
+                                                      ),
+                                                      Positioned.fill(
+                                                        child: Padding(
+                                                          padding:
+                                                              const EdgeInsets
+                                                                  .symmetric(
+                                                            horizontal: 102,
+                                                          ),
+                                                          child: Center(
+                                                            child:
+                                                                AnimatedOpacity(
+                                                              opacity:
+                                                                  showBarTitle
+                                                                      ? 1.0
+                                                                      : 0.0,
+                                                              duration:
+                                                                  const Duration(
+                                                                milliseconds:
+                                                                    140,
+                                                              ),
+                                                              child: Column(
+                                                                mainAxisSize:
+                                                                    MainAxisSize
+                                                                        .min,
+                                                                children: <Widget>[
+                                                                  Row(
+                                                                    mainAxisSize:
+                                                                        MainAxisSize
+                                                                            .min,
+                                                                    mainAxisAlignment:
+                                                                        MainAxisAlignment
+                                                                            .center,
+                                                                    children: <Widget>[
+                                                                      Flexible(
+                                                                        child:
+                                                                            Text.rich(
+                                                                          TextSpan(
+                                                                            children: buildAppleEmojiSpans(
+                                                                              data.title,
+                                                                              style: TextStyle(
+                                                                                color: barTitleColor,
+                                                                                fontSize: 15.5,
+                                                                                fontWeight: FontWeight.w600,
+                                                                                height: 1.15,
+                                                                                fontFamily: fontFamily,
+                                                                                fontFamilyFallback: ExteraTypography.fallbackChain,
+                                                                              ),
+                                                                            ),
+                                                                          ),
+                                                                          maxLines:
+                                                                              1,
+                                                                          overflow:
+                                                                              TextOverflow.ellipsis,
+                                                                        ),
+                                                                      ),
+                                                                      const SizedBox(
+                                                                          width:
+                                                                              4),
+                                                                      PeerBadgesRow(
+                                                                        store:
+                                                                            store,
+                                                                        peerId:
+                                                                            pid,
+                                                                        size:
+                                                                            14.5,
+                                                                        isVerified:
+                                                                            data.isVerified,
+                                                                        isPremium:
+                                                                            data.isPremium,
+                                                                        isScam:
+                                                                            data.isScam,
+                                                                        isFake:
+                                                                            data.isFake,
+                                                                        isChannel:
+                                                                            data.peerKind == 'channel',
+                                                                        emojiStatusDocId:
+                                                                            data.emojiStatusDocId,
+                                                                        color:
+                                                                            barTitleColor,
+                                                                        onTapEmojiStatus: data.isSelf
+                                                                            ? handleTapEmojiStatus
+                                                                            : null,
+                                                                        onTapExteraBadge: () =>
+                                                                            showExteraBadgePerksModal(context, store),
+                                                                      ),
+                                                                    ],
+                                                                  ),
+                                                                  if (useTabSubtitle)
+                                                                    Text(
+                                                                      _collapsedTabSubtitle(
+                                                                        store,
+                                                                        pid,
+                                                                        isSelf:
+                                                                            data.isSelf,
+                                                                        membersCount:
+                                                                            data.membersCount,
+                                                                        giftsCount:
+                                                                            gifts.length,
+                                                                        commonGroupsCount:
+                                                                            commonGroups.length,
+                                                                      ),
+                                                                      maxLines:
+                                                                          1,
+                                                                      overflow:
+                                                                          TextOverflow
+                                                                              .ellipsis,
+                                                                      style:
+                                                                          TextStyle(
+                                                                        color:
+                                                                            barSubColor,
+                                                                        fontSize:
+                                                                            11.2,
+                                                                        height:
+                                                                            1.15,
+                                                                        fontFamily:
+                                                                            fontFamily,
+                                                                        fontFamilyFallback:
+                                                                            ExteraTypography.fallbackChain,
+                                                                      ),
+                                                                    )
+                                                                  else if (isGroupOrChannel)
+                                                                    Text(
+                                                                      data.membersCount >
+                                                                              0
+                                                                          ? '${_formatCount(data.membersCount)} ${data.peerKind == 'channel' ? 'subscribers' : 'members'}'
+                                                                          : (data.subtitle.isNotEmpty
+                                                                              ? data.subtitle
+                                                                              : (data.peerKind == 'channel' ? 'Channel' : 'Group')),
+                                                                      maxLines:
+                                                                          1,
+                                                                      overflow:
+                                                                          TextOverflow
+                                                                              .ellipsis,
+                                                                      style:
+                                                                          TextStyle(
+                                                                        color:
+                                                                            barSubColor,
+                                                                        fontSize:
+                                                                            11.2,
+                                                                        height:
+                                                                            1.15,
+                                                                        fontFamily:
+                                                                            fontFamily,
+                                                                        fontFamilyFallback:
+                                                                            ExteraTypography.fallbackChain,
+                                                                      ),
+                                                                    )
+                                                                  else
+                                                                    ValueListenableBuilder<
+                                                                        ({
+                                                                          bool
+                                                                              isOnline,
+                                                                          String
+                                                                              onlineText,
+                                                                        })>(
+                                                                      valueListenable:
+                                                                          store.onlineNotifier(
+                                                                              pid),
+                                                                      builder: (context,
+                                                                          _,
+                                                                          __) {
+                                                                        final status = store.onlineTextFor(
+                                                                            pid,
+                                                                            fallback:
+                                                                                data.subtitle);
+                                                                        if (status
+                                                                            .isEmpty) {
+                                                                          return const SizedBox.shrink();
+                                                                        }
+                                                                        return Text(
+                                                                          status,
+                                                                          maxLines:
+                                                                              1,
+                                                                          overflow:
+                                                                              TextOverflow.ellipsis,
+                                                                          style:
+                                                                              TextStyle(
+                                                                            color:
+                                                                                barSubColor,
+                                                                            fontSize:
+                                                                                11.2,
+                                                                            height:
+                                                                                1.15,
+                                                                            fontFamily:
+                                                                                fontFamily,
+                                                                            fontFamilyFallback:
+                                                                                ExteraTypography.fallbackChain,
+                                                                          ),
+                                                                        );
+                                                                      },
+                                                                    ),
+                                                                ],
+                                                              ),
+                                                            ),
+                                                          ),
+                                                        ),
+                                                      ),
+                                                      Padding(
+                                                        padding:
+                                                            const EdgeInsets
+                                                                .symmetric(
+                                                          horizontal: 14,
+                                                        ),
+                                                        child: Row(
+                                                          children: <Widget>[
+                                                            if (_avatarExpanded)
+                                                              _TopBarIconButton(
+                                                                icon: 'back',
+                                                                tooltip:
+                                                                    'Collapse avatar',
+                                                                iconColor:
+                                                                    iconCol,
+                                                                hoverColor:
+                                                                    iconHover,
+                                                                baseColor:
+                                                                    iconBase,
+                                                                size: 40,
+                                                                onTap: () => setState(
+                                                                    () => _avatarExpanded =
+                                                                        false),
+                                                              )
+                                                            else if (showQrButton)
+                                                              _TopBarIconButton(
+                                                                icon: 'qr',
+                                                                tooltip:
+                                                                    'QR Code',
+                                                                iconColor:
+                                                                    iconCol,
+                                                                hoverColor:
+                                                                    iconHover,
+                                                                baseColor:
+                                                                    iconBase,
+                                                                size: 40,
+                                                                onTap: () =>
+                                                                    _openQr(
+                                                                  data.title,
+                                                                  data.username,
+                                                                  data
+                                                                      .colorIndex,
+                                                                  peerKind: data
+                                                                      .peerKind,
+                                                                  bareId:
+                                                                      bareId,
+                                                                ),
+                                                              ),
+                                                            const Spacer(),
+                                                            if (isGroupOrChannel &&
+                                                                canEditChat)
+                                                              ProfileMergedEditMorePill(
+                                                                iconColor:
+                                                                    iconCol,
+                                                                hoverColor:
+                                                                    iconHover,
+                                                                baseColor:
+                                                                    iconBase,
+                                                                onTapEdit: () =>
+                                                                    showChatAdminModal(
+                                                                  context,
+                                                                  store,
+                                                                  pid,
+                                                                ),
+                                                                onTapMore: () =>
+                                                                    setState(
+                                                                  () =>
+                                                                      _moreMenuOpen =
+                                                                          !_moreMenuOpen,
+                                                                ),
+                                                              )
+                                                            else
+                                                              _TopBarIconButton(
+                                                                icon: 'more',
+                                                                tooltip:
+                                                                    'More actions',
+                                                                iconColor:
+                                                                    iconCol,
+                                                                hoverColor:
+                                                                    iconHover,
+                                                                baseColor:
+                                                                    iconBase,
+                                                                size: 40,
+                                                                onTap: () =>
+                                                                    setState(
+                                                                  () =>
+                                                                      _moreMenuOpen =
+                                                                          !_moreMenuOpen,
+                                                                ),
+                                                              ),
+                                                            const SizedBox(
+                                                                width: 8),
+                                                            _TopBarIconButton(
+                                                              icon: 'close',
+                                                              tooltip: 'Close',
+                                                              iconColor:
+                                                                  iconCol,
+                                                              hoverColor:
+                                                                  iconHover,
+                                                              baseColor:
+                                                                  iconBase,
+                                                              size: 40,
+                                                              onTap: () =>
+                                                                  Navigator.of(
+                                                                          context)
+                                                                      .pop(),
+                                                            ),
+                                                          ],
                                                         ),
                                                       ),
                                                     ],
-                                                  ],
-                                                ),
-                                                if (data.isSelf) ...<Widget>[
-                                                  const SizedBox(height: 12),
-                                                  ProfileBalancePill(
-                                                    tonNano: store
-                                                        .walletState
-                                                        .balanceNano,
-                                                    fontFamily: fontFamily,
-                                                    onTap: () =>
-                                                        showWalletModal(
-                                                      context,
-                                                      store,
-                                                    ),
                                                   ),
-                                                ],
-                                              ],
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    Positioned(
-                                      top: 0,
-                                      left: 0,
-                                      right: 0,
-                                      height: 58,
-                                      child: ClipRect(
-                                        child: Stack(
-                                          fit: StackFit.expand,
-                                          children: <Widget>[
-                                            if (collapseT > 0.05 &&
-                                                !showBarTitle &&
-                                                useBlur)
-                                              BackdropFilter(
-                                                filter: ui.ImageFilter.blur(
-                                                  sigmaX: 16 * collapseT,
-                                                  sigmaY: 16 * collapseT,
-                                                  tileMode: TileMode.clamp,
                                                 ),
-                                                child:
-                                                    const SizedBox.expand(),
                                               ),
-                                            DecoratedBox(
-                                              decoration: BoxDecoration(
-                                                color: barBg,
-                                                border: showBarTitle
-                                                    ? Border(
-                                                        bottom: BorderSide(
-                                                          color: p.divider
-                                                              .withValues(
-                                                            alpha: 0.45,
+                                            ],
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                  );
+                                },
+                              ),
+                              SliverToBoxAdapter(
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: <Widget>[
+                                    const SizedBox(height: 6),
+                                    if (data.info != null &&
+                                        data.info!.savedMusic.isNotEmpty)
+                                      ProfileSavedMusicCard(
+                                        store: store,
+                                        palette: p,
+                                        fontFamily: fontFamily,
+                                        peerId: pid,
+                                        tracks: data.info!.savedMusic,
+                                        hasCollectible: hasCollectibleHero,
+                                        patternDocId: heroPatternDocId,
+                                        patternColor: heroPatternColor != 0
+                                            ? _resolveGiftColor(
+                                                heroPatternColor)
+                                            : Colors.white,
+                                        margin: const EdgeInsets.symmetric(
+                                          horizontal: 14,
+                                          vertical: 6,
+                                        ),
+                                        radius: 20,
+                                      ),
+                                    if (data.personalChannelId != 0)
+                                      PersonalChannelCard(
+                                        store: store,
+                                        palette: p,
+                                        fontFamily: fontFamily,
+                                        channelId: data.personalChannelId,
+                                        title: data.personalChannelTitle
+                                                .isNotEmpty
+                                            ? data.personalChannelTitle
+                                            : 'Personal Channel',
+                                        subscribersCount: data.info
+                                                ?.personalChannelSubscribers ??
+                                            0,
+                                        preview: data
+                                                .info?.personalChannelPreview ??
+                                            '',
+                                        dateUnix:
+                                            data.info?.personalChannelDate ?? 0,
+                                        photoId:
+                                            data.info?.personalChannelPhotoId ??
+                                                0,
+                                        postMsgId: data.info
+                                                ?.personalChannelPostMsgId ??
+                                            0,
+                                        colorIndex: data.colorIndex,
+                                        margin: const EdgeInsets.symmetric(
+                                          horizontal: 14,
+                                          vertical: 6,
+                                        ),
+                                        radius: 20,
+                                        onTap: () {
+                                          Navigator.of(context).pop();
+                                          store.openChat(
+                                              data.personalChannelId);
+                                        },
+                                      ),
+                                    if (infoRows.isNotEmpty)
+                                      ExteraSectionCard(
+                                        palette: p,
+                                        margin: const EdgeInsets.symmetric(
+                                          horizontal: 14,
+                                          vertical: 6,
+                                        ),
+                                        radius: 20,
+                                        showDividers: showLineDivider,
+                                        dividerIndent: 16.0,
+                                        children: infoRows,
+                                      ),
+                                    if (admin != null &&
+                                        (admin.canEditInfo ||
+                                            admin.historyTtl > 0))
+                                      ProfileAutoDeleteTtlCard(
+                                        palette: p,
+                                        fontFamily: fontFamily,
+                                        cardRadius: 20,
+                                        historyTtl: admin.historyTtl,
+                                        canEdit: admin.canEditInfo,
+                                        margin: const EdgeInsets.symmetric(
+                                          horizontal: 14,
+                                          vertical: 6,
+                                        ),
+                                        onChanged: (ttl) {
+                                          store.updateChatAdmin(
+                                            pid,
+                                            'set_history_ttl',
+                                            extra: <String, dynamic>{
+                                              'period': ttl,
+                                            },
+                                          );
+                                        },
+                                      ),
+                                    if (isGroupOrChannel &&
+                                        ((admin != null &&
+                                                (isGroupOrChannelAdmin ||
+                                                    admin.canGetStatistics)) ||
+                                            data.peerKind == 'channel'))
+                                      ExteraSectionCard(
+                                        palette: p,
+                                        margin: const EdgeInsets.symmetric(
+                                          horizontal: 14,
+                                          vertical: 6,
+                                        ),
+                                        radius: 20,
+                                        showDividers: showLineDivider,
+                                        dividerIndent: 16.0,
+                                        children: <Widget>[
+                                          if (isGroupOrChannelAdmin &&
+                                              admin != null &&
+                                              (admin.canBanUsers ||
+                                                  admin.canManageAdmins ||
+                                                  admin.canInvite))
+                                            ExteraSettingsRow(
+                                              palette: p,
+                                              fontFamily: fontFamily,
+                                              icon: 'profile',
+                                              title: 'Join Requests',
+                                              subtitle:
+                                                  admin.pendingRequestsCount > 0
+                                                      ? '${admin.pendingRequestsCount} pending'
+                                                      : 'Review pending requests',
+                                              trailing:
+                                                  admin.pendingRequestsCount > 0
+                                                      ? Container(
+                                                          padding:
+                                                              const EdgeInsets
+                                                                  .symmetric(
+                                                            horizontal: 8,
+                                                            vertical: 3,
                                                           ),
-                                                          width: 0.8,
-                                                        ),
-                                                      )
-                                                    : null,
-                                              ),
-                                            ),
-                                            Padding(
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                horizontal: 14,
-                                              ),
-                                              child: Row(
-                                                children: <Widget>[
-                                                  if (showQrButton)
-                                                    _TopBarIconButton(
-                                                      icon: 'qr',
-                                                      tooltip: 'QR Code',
-                                                      iconColor: iconCol,
-                                                      hoverColor: iconHover,
-                                                      baseColor: iconBase,
-                                                      size: 40,
-                                                      onTap: () => _openQr(
-                                                        data.title,
-                                                        data.username,
-                                                        data.colorIndex,
-                                                        peerKind: data.peerKind,
-                                                        bareId: bareId,
-                                                      ),
-                                                    ),
-                                                  const SizedBox(width: 10),
-                                                  Expanded(
-                                                    child: AnimatedOpacity(
-                                                      opacity: showBarTitle
-                                                          ? 1.0
-                                                          : 0.0,
-                                                      duration: const Duration(
-                                                        milliseconds: 140,
-                                                      ),
-                                                      child: Text.rich(
-                                                        TextSpan(
-                                                          children:
-                                                              buildAppleEmojiSpans(
-                                                            data.title,
+                                                          decoration:
+                                                              BoxDecoration(
+                                                            color: p.accent,
+                                                            borderRadius:
+                                                                BorderRadius
+                                                                    .circular(
+                                                                        999),
+                                                          ),
+                                                          child: Text(
+                                                            '${admin.pendingRequestsCount}',
                                                             style: TextStyle(
-                                                              color:
-                                                                  p.textPrimary,
-                                                              fontSize: 16.5,
+                                                              color: p.onAccent,
+                                                              fontSize: 11.2,
                                                               fontWeight:
                                                                   FontWeight
                                                                       .w600,
                                                               fontFamily:
                                                                   fontFamily,
-                                                              fontFamilyFallback:
-                                                                  ExteraTypography
-                                                                      .fallbackChain,
                                                             ),
                                                           ),
+                                                        )
+                                                      : SolarIcon(
+                                                          'chevron_right',
+                                                          size: 17,
+                                                          color:
+                                                              p.iconSecondary,
                                                         ),
-                                                        maxLines: 1,
-                                                        overflow: TextOverflow
-                                                            .ellipsis,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                  _TopBarIconButton(
-                                                    icon: 'more',
-                                                    tooltip: 'More actions',
-                                                    iconColor: iconCol,
-                                                    hoverColor: iconHover,
-                                                    baseColor: iconBase,
-                                                    size: 40,
-                                                    onTap: () => setState(
-                                                      () => _moreMenuOpen =
-                                                          !_moreMenuOpen,
-                                                    ),
-                                                  ),
-                                                  const SizedBox(width: 8),
-                                                  _TopBarIconButton(
-                                                    icon: 'close',
-                                                    tooltip: 'Close',
-                                                    iconColor: iconCol,
-                                                    hoverColor: iconHover,
-                                                    baseColor: iconBase,
-                                                    size: 40,
-                                                    onTap: () =>
-                                                        Navigator.of(context)
-                                                            .pop(),
-                                                  ),
-                                                ],
+                                              onTap: () => showChatAdminModal(
+                                                context,
+                                                store,
+                                                pid,
+                                                initialTab: 6,
                                               ),
                                             ),
-                                          ],
+                                          if (isGroupOrChannelAdmin &&
+                                              admin != null &&
+                                              (admin.isChannel ||
+                                                  admin.isMegagroup))
+                                            ExteraSettingsRow(
+                                              palette: p,
+                                              fontFamily: fontFamily,
+                                              icon: 'history',
+                                              title: 'Admin Log',
+                                              subtitle: 'Recent admin actions',
+                                              trailing: SolarIcon(
+                                                'chevron_right',
+                                                size: 17,
+                                                color: p.iconSecondary,
+                                              ),
+                                              onTap: () => showChatAdminModal(
+                                                context,
+                                                store,
+                                                pid,
+                                                initialTab: 7,
+                                              ),
+                                            ),
+                                          if (admin != null &&
+                                              admin.canGetStatistics)
+                                            ExteraSettingsRow(
+                                              palette: p,
+                                              fontFamily: fontFamily,
+                                              icon: 'settings_data',
+                                              title: 'Channel Statistics',
+                                              subtitle:
+                                                  'Growth, views & engagement',
+                                              trailing: SolarIcon(
+                                                'chevron_right',
+                                                size: 17,
+                                                color: p.iconSecondary,
+                                              ),
+                                              onTap: () =>
+                                                  ChannelStatsModal.show(
+                                                context,
+                                                store,
+                                                pid,
+                                              ),
+                                            ),
+                                          if (data.peerKind == 'channel' ||
+                                              (admin?.isMegagroup ?? false))
+                                            ExteraSettingsRow(
+                                              palette: p,
+                                              fontFamily: fontFamily,
+                                              icon: 'settings_premium',
+                                              title: 'Boosts',
+                                              subtitle:
+                                                  'Support channel level & perks',
+                                              trailing: SolarIcon(
+                                                'chevron_right',
+                                                size: 17,
+                                                color: p.iconSecondary,
+                                              ),
+                                              onTap: () => showBoostsModal(
+                                                context,
+                                                store,
+                                                pid,
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                    if (similarChannels.isNotEmpty)
+                                      ProfileSimilarChannelsStripCard(
+                                        store: store,
+                                        palette: p,
+                                        fontFamily: fontFamily,
+                                        cardRadius: 20,
+                                        avatarCorners: config.avatarCorners,
+                                        channels: similarChannels,
+                                        margin: const EdgeInsets.symmetric(
+                                          horizontal: 14,
+                                          vertical: 6,
+                                        ),
+                                        onTapChannel: (ch) {
+                                          Navigator.of(context).pop();
+                                          store.openChat(ch.peerId);
+                                        },
+                                      ),
+                                    if (showAddToContactsCard)
+                                      ProfileAddToContactsCard(
+                                        palette: p,
+                                        fontFamily: fontFamily,
+                                        cardRadius: 20,
+                                        margin: const EdgeInsets.symmetric(
+                                          horizontal: 14,
+                                          vertical: 6,
+                                        ),
+                                        onTap: () => showPeerContactEditorDialog(
+                                          context,
+                                          store,
+                                          peerTitle: data.title,
+                                          phone: data.phone,
+                                          isEdit: false,
                                         ),
                                       ),
-                                    ),
-                                  ],
-                                ),
-                              );
-                            },
-                          ),
-                        ),
-                        SliverToBoxAdapter(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: <Widget>[
-                              const SizedBox(height: 6),
-                              if (data.personalChannelId != 0)
-                                PersonalChannelCard(
-                                  store: store,
-                                  palette: p,
-                                  fontFamily: fontFamily,
-                                  channelId: data.personalChannelId,
-                                  title: data.personalChannelTitle.isNotEmpty
-                                      ? data.personalChannelTitle
-                                      : 'Personal Channel',
-                                  subscribersCount:
-                                      data.info?.personalChannelSubscribers ??
-                                          0,
-                                  preview:
-                                      data.info?.personalChannelPreview ?? '',
-                                  dateUnix:
-                                      data.info?.personalChannelDate ?? 0,
-                                  photoId:
-                                      data.info?.personalChannelPhotoId ?? 0,
-                                  colorIndex: data.colorIndex,
-                                  margin: const EdgeInsets.symmetric(
-                                    horizontal: 14,
-                                    vertical: 6,
-                                  ),
-                                  radius: 20,
-                                  onTap: () {
-                                    Navigator.of(context).pop();
-                                    store.openChat(data.personalChannelId);
-                                  },
-                                ),
-                              if (infoRows.isNotEmpty)
-                                ExteraSectionCard(
-                                  palette: p,
-                                  margin: const EdgeInsets.symmetric(
-                                    horizontal: 14,
-                                    vertical: 6,
-                                  ),
-                                  radius: 20,
-                                  showDividers: showLineDivider,
-                                  dividerIndent: 16.0,
-                                  children: infoRows,
-                                ),
-                              const SizedBox(height: 4),
-                            ],
-                          ),
-                        ),
-                        SliverPersistentHeader(
-                          pinned: true,
-                          delegate: _ProfileTabBarHeaderDelegate(
-                            height: 52,
-                            backgroundColor: p.settingsCanvas,
-                            dividerColor: p.divider.withValues(alpha: 0.45),
-                            child: Padding(
-                              padding: const EdgeInsets.fromLTRB(14, 6, 14, 6),
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  color: p.settingsCard,
-                                  borderRadius: const BorderRadius.vertical(
-                                    top: Radius.circular(18),
-                                    bottom: Radius.circular(12),
-                                  ),
-                                ),
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 4,
-                                  ),
-                                  child: _SlidingProfileTabBar(
-                                    tabs: tabs,
-                                    activeTab: _activeTab,
-                                    palette: p,
-                                    fontFamily: fontFamily,
-                                    store: store,
-                                    giftThumbDocIds: giftTabThumbs,
-                                    onSelectTab: _selectTab,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        SliverToBoxAdapter(
-                          child: Padding(
-                            padding: const EdgeInsets.fromLTRB(14, 4, 14, 20),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: <Widget>[
-                                DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    color: p.settingsCard,
-                                    borderRadius: BorderRadius.circular(20),
-                                  ),
-                                  child: ClipRRect(
-                                    borderRadius: BorderRadius.circular(20),
-                                    child: AnimatedSwitcher(
-                                      duration: ExteraMotion.duration(
-                                        context,
-                                        const Duration(milliseconds: 180),
-                                      ),
-                                      switchInCurve: Curves.easeOutCubic,
-                                      switchOutCurve: Curves.easeIn,
-                                      transitionBuilder: (child, animation) =>
-                                          AnimatedBuilder(
-                                        animation: animation,
-                                        builder: (_, inner) => Opacity(
-                                          opacity:
-                                              animation.value.clamp(0.0, 1.0),
-                                          child: inner,
+                                    if (showInlineMembersCard)
+                                      ProfileInlineMembersCard(
+                                        store: store,
+                                        palette: p,
+                                        fontFamily: fontFamily,
+                                        cardRadius: 20,
+                                        avatarCorners: config.avatarCorners,
+                                        members: participants,
+                                        canAddMembers: data.peerKind == 'group' ||
+                                            (admin?.canInvite ?? false),
+                                        margin: const EdgeInsets.symmetric(
+                                          horizontal: 14,
+                                          vertical: 6,
                                         ),
-                                        child: child,
-                                      ),
-                                      child: KeyedSubtree(
-                                        key: ValueKey<_ProfileTab>(_activeTab),
-                                        child: _buildTabBody(
+                                        onAddMembers: () => showChatAdminModal(
                                           context,
                                           store,
                                           pid,
-                                          p,
-                                          config,
-                                          fontFamily,
-                                          gifts,
-                                          commonGroups,
-                                          isSelf: data.isSelf,
+                                          initialTab: 5,
+                                        ),
+                                        onTapMember: (m) =>
+                                            showPeerProfileModal(
+                                          context,
+                                          store,
+                                          peerId: m.peerId,
+                                        ),
+                                      ),
+                                    const SizedBox(height: 4),
+                                  ],
+                                ),
+                              ),
+                              SliverPersistentHeader(
+                                pinned: true,
+                                delegate: _ProfileTabBarHeaderDelegate(
+                                  height: 54,
+                                  backgroundColor: Colors.transparent,
+                                  dividerColor: Colors.transparent,
+                                  child: Padding(
+                                    padding:
+                                        const EdgeInsets.fromLTRB(14, 6, 14, 6),
+                                    child: ClipRRect(
+                                      borderRadius: BorderRadius.circular(999),
+                                      child: BackdropFilter(
+                                        filter: ui.ImageFilter.blur(
+                                          sigmaX: useBlur ? 18 : 0,
+                                          sigmaY: useBlur ? 18 : 0,
+                                          tileMode: TileMode.clamp,
+                                        ),
+                                        child: Container(
+                                          decoration: BoxDecoration(
+                                            color: p.settingsCard.withValues(
+                                              alpha: p.isDark ? 0.84 : 0.90,
+                                            ),
+                                            borderRadius:
+                                                BorderRadius.circular(999),
+                                            border: Border.all(
+                                              color: Colors.white.withValues(
+                                                alpha: p.isDark ? 0.12 : 0.55,
+                                              ),
+                                              width: 0.8,
+                                            ),
+                                          ),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 4,
+                                          ),
+                                          child: _SlidingProfileTabBar(
+                                            tabs: tabs,
+                                            activeTab: _activeTab,
+                                            palette: p,
+                                            fontFamily: fontFamily,
+                                            store: store,
+                                            giftThumbDocIds: giftTabThumbs,
+                                            onSelectTab: (tab) => _selectTab(
+                                              tab,
+                                              tabs: tabs,
+                                            ),
+                                          ),
                                         ),
                                       ),
                                     ),
                                   ),
                                 ),
-                                if (canBlockPeer) ...<Widget>[
-                                  const SizedBox(height: 12),
-                                  ExteraSectionCard(
-                                    palette: p,
-                                    margin: EdgeInsets.zero,
-                                    radius: 20,
-                                    showDividers: false,
-                                    children: <Widget>[
-                                      ExteraDestructiveRow(
-                                        palette: p,
-                                        fontFamily: fontFamily,
-                                        icon: 'block',
-                                        title: isBlocked
-                                            ? 'Unblock User'
-                                            : 'Block User',
-                                        onTap: () => _togglePeerBlocked(pid),
-                                      ),
-                                    ],
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (_moreMenuOpen)
-                    Positioned(
-                      top: 58,
-                      right: 14,
-                      child: Container(
-                        width: 224,
-                        decoration: BoxDecoration(
-                          color: p.settingsCard,
-                          borderRadius: BorderRadius.circular(18),
-                          boxShadow: <BoxShadow>[
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: 0.28),
-                              blurRadius: 18,
-                              offset: const Offset(0, 6),
-                            ),
-                          ],
-                        ),
-                        clipBehavior: Clip.antiAlias,
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            for (final item in overflowItems)
-                              GestureDetector(
-                                behavior: HitTestBehavior.opaque,
-                                onTap: () {
-                                  setState(() => _moreMenuOpen = false);
-                                  item.onTap();
-                                },
+                              ),
+                              SliverToBoxAdapter(
                                 child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 14,
-                                    vertical: 11,
-                                  ),
-                                  child: Row(
+                                  padding:
+                                      const EdgeInsets.fromLTRB(14, 4, 14, 20),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
                                     children: <Widget>[
-                                      SolarIcon(
-                                        item.icon,
-                                        size: 17,
-                                        color: item.destructive
-                                            ? const Color(0xFFEF4444)
-                                            : p.iconPrimary,
-                                      ),
-                                      const SizedBox(width: 10),
-                                      Expanded(
-                                        child: Text(
-                                          item.label,
-                                          style: TextStyle(
-                                            color: item.destructive
-                                                ? const Color(0xFFEF4444)
-                                                : p.textPrimary,
-                                            fontSize: 13.5,
-                                            fontWeight: FontWeight.w500,
-                                            fontFamily: fontFamily,
-                                            fontFamilyFallback:
-                                                ExteraTypography.fallbackChain,
+                                      DecoratedBox(
+                                        decoration: BoxDecoration(
+                                          color: p.settingsCard,
+                                          borderRadius:
+                                              BorderRadius.circular(20),
+                                        ),
+                                        child: ClipRRect(
+                                          borderRadius:
+                                              BorderRadius.circular(20),
+                                          child: AnimatedSwitcher(
+                                            duration: ExteraMotion.duration(
+                                              context,
+                                              const Duration(milliseconds: 200),
+                                            ),
+                                            switchInCurve: Curves.easeOutCubic,
+                                            switchOutCurve: Curves.easeIn,
+                                            transitionBuilder:
+                                                (child, animation) {
+                                              final isIncoming = child.key ==
+                                                  ValueKey<_ProfileTab>(
+                                                      _activeTab);
+                                              final beginOffset = Offset(
+                                                isIncoming
+                                                    ? _tabSwitchDir * 0.06
+                                                    : -_tabSwitchDir * 0.06,
+                                                0.0,
+                                              );
+                                              return FadeTransition(
+                                                opacity: animation,
+                                                child: SlideTransition(
+                                                  position: Tween<Offset>(
+                                                    begin: beginOffset,
+                                                    end: Offset.zero,
+                                                  ).animate(animation),
+                                                  child: child,
+                                                ),
+                                              );
+                                            },
+                                            child: KeyedSubtree(
+                                              key: ValueKey<_ProfileTab>(
+                                                  _activeTab),
+                                              child: _buildTabBody(
+                                                context,
+                                                store,
+                                                pid,
+                                                p,
+                                                config,
+                                                fontFamily,
+                                                gifts,
+                                                commonGroups,
+                                                isSelf: data.isSelf,
+                                                canAddMembers: data.peerKind ==
+                                                        'group' ||
+                                                    (admin?.canInvite ?? false),
+                                              ),
+                                            ),
                                           ),
                                         ),
                                       ),
+                                      if (canBlockPeer) ...<Widget>[
+                                        const SizedBox(height: 12),
+                                        ExteraSectionCard(
+                                          palette: p,
+                                          margin: EdgeInsets.zero,
+                                          radius: 20,
+                                          showDividers: false,
+                                          children: <Widget>[
+                                            ExteraDestructiveRow(
+                                              palette: p,
+                                              fontFamily: fontFamily,
+                                              icon: 'block',
+                                              title: isBlocked
+                                                  ? 'Unblock User'
+                                                  : 'Block User',
+                                              onTap: () =>
+                                                  _togglePeerBlocked(pid),
+                                            ),
+                                          ],
+                                        ),
+                                      ],
                                     ],
                                   ),
                                 ),
                               ),
-                          ],
+                            ],
+                          ),
                         ),
-                      ),
+                        if (_moreMenuOpen)
+                          Positioned(
+                            top: 58,
+                            right: 14,
+                            child: GlassSurface(
+                              palette: p,
+                              baseColor: p.elevatedBg,
+                              surfaceStyle: config.glassSurfaceStyle ==
+                                      GlassSurfaceStyle.solid
+                                  ? GlassSurfaceStyle.frosted
+                                  : config.glassSurfaceStyle,
+                              outlineStyle: config.glassOutlineStyle,
+                              borderRadius: BorderRadius.circular(20),
+                              padding: const EdgeInsets.symmetric(vertical: 6),
+                              child: SizedBox(
+                                width: 232,
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: <Widget>[
+                                    for (final item in overflowItems)
+                                      GestureDetector(
+                                        behavior: HitTestBehavior.opaque,
+                                        onTap: () {
+                                          setState(() => _moreMenuOpen = false);
+                                          item.onTap();
+                                        },
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 14,
+                                            vertical: 10,
+                                          ),
+                                          child: Row(
+                                            children: <Widget>[
+                                              SolarIcon(
+                                                item.icon,
+                                                size: 17,
+                                                color: item.destructive
+                                                    ? const Color(0xFFEF4444)
+                                                    : p.iconPrimary,
+                                              ),
+                                              const SizedBox(width: 10),
+                                              Expanded(
+                                                child: Text(
+                                                  item.label,
+                                                  style: TextStyle(
+                                                    color: item.destructive
+                                                        ? const Color(0xFFEF4444)
+                                                        : p.textPrimary,
+                                                    fontSize: 13.5,
+                                                    fontWeight: FontWeight.w500,
+                                                    fontFamily: fontFamily,
+                                                    fontFamilyFallback:
+                                                        ExteraTypography
+                                                            .fallbackChain,
+                                                  ),
+                                                ),
+                                              ),
+                                              if (item.trailingChevron) ...<Widget>[
+                                                const SizedBox(width: 6),
+                                                SolarIcon(
+                                                  'chevron_right',
+                                                  size: 14,
+                                                  color: p.iconSecondary,
+                                                ),
+                                              ],
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        if (data.isSelf && _activeTab == _ProfileTab.gifts)
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            bottom: 14,
+                            child: Center(
+                              child: ProfileSendGiftsCtaPill(
+                                palette: p,
+                                fontFamily: fontFamily,
+                                onTap: () => showSendStarGiftModal(
+                                  context,
+                                  store,
+                                  peerId: 0,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
-                ],
+                  ),
+                ),
               ),
             ),
           ),
@@ -2591,56 +3552,202 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
     List<StarGiftItem> gifts,
     List<CommonGroupItem> commonGroups, {
     required bool isSelf,
+    bool canAddMembers = false,
   }) {
     switch (_activeTab) {
       case _ProfileTab.posts:
-        return _EmptyTabState(
-          icon: 'photo',
-          title: 'No posts yet...',
-          subtitle: 'Story posts published to your profile will appear here.',
-          palette: p,
-          fontFamily: fontFamily,
+        final stories = store.peerStoriesFor(peerId).isNotEmpty
+            ? store.peerStoriesFor(peerId)
+            : (isSelf ? store.storySavedProfile : const <StoryItem>[]);
+        if (stories.isEmpty) {
+          return _EmptyTabState(
+            icon: 'photo',
+            title: 'No posts yet...',
+            subtitle: isSelf
+                ? 'Publish photos and videos to display on your profile page'
+                : 'Story posts published to this profile will appear here.',
+            palette: p,
+            fontFamily: fontFamily,
+            actionButton: isSelf
+                ? ExteraPrimaryButton(
+                    palette: p,
+                    fontFamily: fontFamily,
+                    icon: 'camera',
+                    label: 'Add a post',
+                    radius: 999,
+                    height: 40,
+                    onTap: () => StoryComposerModal.show(
+                      context,
+                      store,
+                      targetPeerId: peerId,
+                    ),
+                  )
+                : null,
+          );
+        }
+        return GridView.builder(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(10, 8, 10, 12),
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 3,
+            crossAxisSpacing: 4,
+            mainAxisSpacing: 4,
+            childAspectRatio: 0.72,
+          ),
+          itemCount: stories.length,
+          itemBuilder: (context, index) {
+            final story = stories[index];
+            return _ProfileStoryGridTile(
+              store: store,
+              palette: p,
+              peerId: peerId,
+              story: story,
+              fontFamily: fontFamily,
+              onTap: () => showStoryViewerDialog(
+                context,
+                store,
+                peerId,
+                initialStoryId: story.id,
+                archiveStories: stories,
+              ),
+            );
+          },
         );
       case _ProfileTab.archivedPosts:
-        return _EmptyTabState(
-          icon: 'archive',
-          title: 'No archived posts yet.',
-          subtitle: 'Archived profile story posts will appear here.',
-          palette: p,
-          fontFamily: fontFamily,
-        );
-      case _ProfileTab.members:
-        final participants = store.chatParticipantsFor(peerId, 'recent');
-        if (participants.isEmpty) {
+        final archived = store.storyArchive;
+        if (archived.isEmpty) {
           return _EmptyTabState(
-            icon: 'group',
-            title: 'No Members Loaded',
-            subtitle: 'Group members will appear here.',
+            icon: 'archive',
+            title: 'No archived posts yet.',
+            subtitle: 'Archived profile story posts will appear here.',
             palette: p,
             fontFamily: fontFamily,
           );
         }
+        return GridView.builder(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(10, 8, 10, 12),
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 3,
+            crossAxisSpacing: 4,
+            mainAxisSpacing: 4,
+            childAspectRatio: 0.72,
+          ),
+          itemCount: archived.length,
+          itemBuilder: (context, index) {
+            final story = archived[index];
+            return _ProfileStoryGridTile(
+              store: store,
+              palette: p,
+              peerId: peerId,
+              story: story,
+              fontFamily: fontFamily,
+              onTap: () => showStoryViewerDialog(
+                context,
+                store,
+                peerId,
+                initialStoryId: story.id,
+                archiveStories: archived,
+              ),
+            );
+          },
+        );
+      case _ProfileTab.members:
+        final participants = store.chatParticipantsFor(peerId, 'recent');
         return Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            for (final member in participants)
-              _ProfileMemberRow(
-                store: store,
-                palette: p,
-                member: member,
-                avatarCorners: config.avatarCorners,
-                fontFamily: fontFamily,
-                onTap: () => showPeerProfileModal(
-                  context,
-                  store,
-                  peerId: member.peerId,
+            if (canAddMembers)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+                child: Row(
+                  children: <Widget>[
+                    Text(
+                      participants.isEmpty
+                          ? 'Members'
+                          : '${participants.length} ${participants.length == 1 ? 'member' : 'members'}',
+                      style: TextStyle(
+                        color: p.textSecondary,
+                        fontSize: 12.2,
+                        fontWeight: FontWeight.w500,
+                        fontFamily: fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                    const Spacer(),
+                    MouseRegion(
+                      cursor: SystemMouseCursors.click,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => showChatAdminModal(
+                          context,
+                          store,
+                          peerId,
+                          initialTab: 5,
+                        ),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: p.accentSoft,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              SolarIcon('add', size: 13, color: p.accent),
+                              const SizedBox(width: 5),
+                              Text(
+                                'Add Members',
+                                style: TextStyle(
+                                  color: p.accent,
+                                  fontSize: 11.6,
+                                  fontWeight: FontWeight.w600,
+                                  fontFamily: fontFamily,
+                                  fontFamilyFallback:
+                                      ExteraTypography.fallbackChain,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-            const SizedBox(height: 6),
+            if (participants.isEmpty)
+              _EmptyTabState(
+                icon: 'group',
+                title: 'No Members Loaded',
+                subtitle: 'Group members will appear here.',
+                palette: p,
+                fontFamily: fontFamily,
+              )
+            else ...<Widget>[
+              for (final member in participants)
+                _ProfileMemberRow(
+                  store: store,
+                  palette: p,
+                  member: member,
+                  avatarCorners: config.avatarCorners,
+                  fontFamily: fontFamily,
+                  onTap: () => showPeerProfileModal(
+                    context,
+                    store,
+                    peerId: member.peerId,
+                  ),
+                ),
+              const SizedBox(height: 6),
+            ],
           ],
         );
       case _ProfileTab.media:
-        final items = store.sharedMediaFor(peerId, 'photos');
+        final items = store.sharedMediaFor(peerId, 'media');
         if (items.isEmpty) {
           return _EmptyTabState(
             icon: 'photo',
@@ -2653,7 +3760,7 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
         return GridView.builder(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(10, 4, 10, 12),
+          padding: const EdgeInsets.fromLTRB(10, 8, 10, 12),
           gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: 3,
             crossAxisSpacing: 4,
@@ -2669,6 +3776,73 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
               palette: p,
               message: msg,
               isVideo: isVideo,
+              fontFamily: fontFamily,
+              onTap: () => showMediaViewerDialog(
+                context,
+                store,
+                initialMessage: msg,
+                galleryMessages: items,
+              ),
+            );
+          },
+        );
+      case _ProfileTab.music:
+        final items = store.sharedMediaFor(peerId, 'music');
+        if (items.isEmpty) {
+          return _EmptyTabState(
+            icon: 'settings_sounds',
+            title: 'No Music Files',
+            subtitle: 'Audio tracks shared in this chat will appear here.',
+            palette: p,
+            fontFamily: fontFamily,
+          );
+        }
+        return ValueListenableBuilder<VoicePlaybackState?>(
+          valueListenable: store.voicePlaybackNotifier,
+          builder: (context, vp, _) => Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              for (final msg in items)
+                _MusicListRow(
+                  palette: p,
+                  message: msg,
+                  voicePlayback: vp,
+                  fontFamily: fontFamily,
+                  onTap: () => store.playAudioFromPlaylist(msg),
+                ),
+              const SizedBox(height: 6),
+            ],
+          ),
+        );
+      case _ProfileTab.gifs:
+        final items = store.sharedMediaFor(peerId, 'gifs');
+        if (items.isEmpty) {
+          return _EmptyTabState(
+            icon: 'gif',
+            title: 'No GIFs',
+            subtitle: 'GIF animations from this chat will appear here.',
+            palette: p,
+            fontFamily: fontFamily,
+          );
+        }
+        return GridView.builder(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(10, 8, 10, 12),
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 3,
+            crossAxisSpacing: 4,
+            mainAxisSpacing: 4,
+          ),
+          itemCount: items.length,
+          itemBuilder: (context, index) {
+            final msg = items[index];
+            return _MediaThumbTile(
+              store: store,
+              palette: p,
+              message: msg,
+              isVideo: false,
+              isGif: true,
               fontFamily: fontFamily,
               onTap: () => showMediaViewerDialog(
                 context,
@@ -2800,21 +3974,26 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
                   scrollDirection: Axis.horizontal,
                   padding: const EdgeInsets.fromLTRB(10, 0, 10, 4),
                   children: <Widget>[
-                    _CollectionPill(
-                      label: 'All (${baseList.length})',
+                    ProfileGiftCollectionChip(
+                      store: store,
+                      label: 'All Gifts',
                       selected: _selectedCollectionId == 0,
                       palette: p,
                       fontFamily: fontFamily,
+                      animate: animateGifts,
                       onTap: () => setState(() => _selectedCollectionId = 0),
                     ),
                     for (final col in collections)
                       Padding(
-                        padding: const EdgeInsets.only(left: 6),
-                        child: _CollectionPill(
-                          label: '${col.title} (${col.giftsCount})',
+                        padding: const EdgeInsets.only(left: 4),
+                        child: ProfileGiftCollectionChip(
+                          store: store,
+                          label: col.title,
+                          iconDocId: col.iconDocId,
                           selected: _selectedCollectionId == col.collectionId,
                           palette: p,
                           fontFamily: fontFamily,
+                          animate: animateGifts,
                           onTap: () => setState(
                             () => _selectedCollectionId = col.collectionId,
                           ),
@@ -2823,10 +4002,7 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
                     if (isSelf)
                       Padding(
                         padding: const EdgeInsets.only(left: 6),
-                        child: _CollectionPill(
-                          label: 'Manage',
-                          icon: 'folder',
-                          selected: false,
+                        child: ProfileAddCollectionButton(
                           palette: p,
                           fontFamily: fontFamily,
                           onTap: () => _openManageCollectionsModal(
@@ -2856,7 +4032,7 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
               GridView.builder(
                 shrinkWrap: true,
                 physics: const NeverScrollableScrollPhysics(),
-                padding: const EdgeInsets.fromLTRB(10, 4, 10, 12),
+                padding: EdgeInsets.fromLTRB(10, 4, 10, isSelf ? 66 : 12),
                 gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                   crossAxisCount: 3,
                   crossAxisSpacing: 8,
@@ -3069,23 +4245,6 @@ class _GiftStickerPreviewState extends State<_GiftStickerPreview> {
   }
 }
 
-String _formatGiftCompactCount(int count, bool disableRounding) {
-  if (count <= 0) {
-    return '0';
-  }
-  if (disableRounding || count < 1000) {
-    return '$count';
-  }
-  if (count < 1000000) {
-    final k = count / 1000.0;
-    final formatted = k >= 100 ? '${k.round()}' : k.toStringAsFixed(1);
-    return '${formatted.endsWith('.0') ? formatted.substring(0, formatted.length - 2) : formatted}K';
-  }
-  final m = count / 1000000.0;
-  final formatted = m.toStringAsFixed(1);
-  return '${formatted.endsWith('.0') ? formatted.substring(0, formatted.length - 2) : formatted}M';
-}
-
 class _GiftGridTile extends StatefulWidget {
   const _GiftGridTile({
     required this.store,
@@ -3135,26 +4294,14 @@ class _GiftGridTileState extends State<_GiftGridTile> {
     final String? ribbonLabel;
     final List<Color> ribbonColors;
     if (gift.isUnique && numVal > 0) {
-      ribbonLabel = '#$numVal';
+      ribbonLabel = '#${formatGroupedInt(numVal)}';
       ribbonColors = <Color>[
         edgeColor,
         Color.lerp(edgeColor, patternTint, 0.35) ?? patternTint,
       ];
-    } else if (isResale) {
+    } else if (gift.isUnique && isResale) {
       ribbonLabel = 'resale';
       ribbonColors = const <Color>[Color(0xFF2ECC71), Color(0xFF1F9D55)];
-    } else if (!gift.isUnique && gift.limitedCount > 0) {
-      if (gift.limitedLeft == 0) {
-        ribbonLabel = 'Sold Out';
-        ribbonColors = const <Color>[Color(0xFFE53935), Color(0xFFC62828)];
-      } else {
-        ribbonLabel =
-            '1 of ${_formatGiftCompactCount(gift.limitedCount, widget.disableNumberRounding)}';
-        ribbonColors = <Color>[
-          p.accent,
-          Color.lerp(p.accent, Colors.black, 0.16) ?? p.accent,
-        ];
-      }
     } else {
       ribbonLabel = null;
       ribbonColors = const <Color>[];
@@ -3164,7 +4311,7 @@ class _GiftGridTileState extends State<_GiftGridTile> {
         !gift.isUnique && !gift.anonymous && gift.fromPeerId != 0;
     final showPinBadge = gift.pinned && !gift.hidden;
     final showHiddenBadge = gift.hidden;
-    final showWornBadge = gift.worn && !showPinBadge && !showHiddenBadge;
+    final showWornBadge = gift.worn && !showHiddenBadge;
 
     final bgDecoration = gift.isUnique &&
             (gift.backdropCenter != 0 ||
@@ -3210,7 +4357,7 @@ class _GiftGridTileState extends State<_GiftGridTile> {
                       child: TelegramGiftStickerThumb(
                         store: widget.store,
                         docId: gift.docId,
-                        size: 76,
+                        size: 86,
                         animate: widget.animate,
                         streamKey: widget.streamKey,
                         fallbackColor:
@@ -3238,42 +4385,85 @@ class _GiftGridTileState extends State<_GiftGridTile> {
                             ),
                           ),
                           child: PeerAvatar(
-                            size: 20,
+                            size: 22,
                             colorIndex: gift.fromPeerId % 7,
                             initials: gift.fromName.isNotEmpty
                                 ? gift.fromName.characters.first.toUpperCase()
                                 : '?',
                             store: widget.store,
                             peerId: gift.fromPeerId,
-                            avatarCorners: 10,
+                            avatarCorners: 11,
                           ),
                         ),
                       ),
-                    if (showPinBadge || showHiddenBadge || showWornBadge)
+                    if (showHiddenBadge || showPinBadge || showWornBadge)
                       Positioned(
-                        left: showSenderAvatar ? 28 : 5,
+                        left: showSenderAvatar ? 31 : 5,
                         top: 5,
-                        child: Container(
-                          width: 20,
-                          height: 20,
-                          decoration: BoxDecoration(
-                            color: showHiddenBadge
-                                ? const Color(0xFFD9383A).withValues(alpha: 0.88)
-                                : (showPinBadge
-                                    ? (gift.backdropPattern != 0
-                                        ? patternTint.withValues(alpha: 0.88)
-                                        : Colors.black.withValues(alpha: 0.45))
-                                    : p.accent.withValues(alpha: 0.90)),
-                            shape: BoxShape.circle,
-                          ),
-                          alignment: Alignment.center,
-                          child: SolarIcon(
-                            showHiddenBadge
-                                ? 'eye_off'
-                                : (showPinBadge ? 'pin' : 'filter_crown'),
-                            size: 11,
-                            color: Colors.white,
-                          ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            if (showHiddenBadge)
+                              Container(
+                                width: 20,
+                                height: 20,
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFD9383A)
+                                      .withValues(alpha: 0.88),
+                                  shape: BoxShape.circle,
+                                ),
+                                alignment: Alignment.center,
+                                child: const SolarIcon(
+                                  'eye_off',
+                                  size: 11,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            if (showPinBadge)
+                              Transform.rotate(
+                                angle: -0.15,
+                                child: SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: Stack(
+                                    alignment: Alignment.center,
+                                    children: <Widget>[
+                                      Transform.translate(
+                                        offset: const Offset(0.6, 1.0),
+                                        child: SolarIcon(
+                                          'pin',
+                                          size: 14,
+                                          color: Colors.black
+                                              .withValues(alpha: 0.45),
+                                        ),
+                                      ),
+                                      const SolarIcon(
+                                        'pin',
+                                        size: 14,
+                                        color: Colors.white,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            if (showWornBadge) ...<Widget>[
+                              if (showPinBadge) const SizedBox(width: 4),
+                              Container(
+                                width: 20,
+                                height: 20,
+                                decoration: BoxDecoration(
+                                  color: p.accent.withValues(alpha: 0.92),
+                                  shape: BoxShape.circle,
+                                ),
+                                alignment: Alignment.center,
+                                child: const SolarIcon(
+                                  'filter_crown',
+                                  size: 11,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                       ),
                   ],
@@ -3382,6 +4572,7 @@ class _CommonGroupRowState extends State<_CommonGroupRow> {
 
 class _ProfileActionPill extends StatefulWidget {
   const _ProfileActionPill({
+    super.key,
     required this.palette,
     required this.transitionMode,
     required this.icon,
@@ -3407,14 +4598,17 @@ class _ProfileActionPill extends StatefulWidget {
 
 class _ProfileActionPillState extends State<_ProfileActionPill> {
   bool _hovered = false;
+  bool _pressed = false;
 
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
-    final curve = ExteraSprings.snappy;
+    final curve = widget.transitionMode == TransitionMode.spring
+        ? ExteraSprings.snappy
+        : Curves.easeOut;
     final duration = ExteraMotion.duration(
       context,
-      const Duration(milliseconds: 180),
+      const Duration(milliseconds: 200),
     );
     final Color bg;
     final Color fg;
@@ -3436,35 +4630,115 @@ class _ProfileActionPillState extends State<_ProfileActionPill> {
       fg = widget.active ? p.accent : p.iconPrimary;
       labelColor = widget.active ? p.accent : p.textPrimary;
     }
+    final radius = _pressed ? 12.0 : 26.0;
 
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() {
+        _hovered = false;
+        _pressed = false;
+      }),
+      child: Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: (_) => setState(() => _pressed = true),
+        onPointerUp: (_) => setState(() => _pressed = false),
+        onPointerCancel: (_) => setState(() => _pressed = false),
+        child: ExteraSpringTap(
+          pressScale: 0.94,
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: duration,
+            curve: curve,
+            height: 54,
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(radius),
+            ),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: <Widget>[
+                SolarIcon(widget.icon, size: 18, color: fg),
+                const SizedBox(height: 4),
+                Text(
+                  widget.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: labelColor,
+                    fontSize: 11.2,
+                    fontWeight: FontWeight.w500,
+                    fontFamily: widget.fontFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ProfileClassicTile extends StatefulWidget {
+  const _ProfileClassicTile({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.active,
+    required this.fontFamily,
+    required this.onTap,
+  });
+
+  final String icon;
+  final String label;
+  final bool active;
+  final String fontFamily;
+  final VoidCallback onTap;
+
+  @override
+  State<_ProfileClassicTile> createState() => _ProfileClassicTileState();
+}
+
+class _ProfileClassicTileState extends State<_ProfileClassicTile> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = widget.active
+        ? Colors.white.withValues(alpha: 0.24)
+        : (_hovered
+            ? Colors.white.withValues(alpha: 0.14)
+            : Colors.transparent);
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
       child: ExteraSpringTap(
-        pressScale: 0.94,
+        pressScale: 0.96,
         onTap: widget.onTap,
         child: AnimatedContainer(
-          duration: duration,
-          curve: curve,
-          height: 54,
-          padding: const EdgeInsets.symmetric(horizontal: 4),
+          duration: const Duration(milliseconds: 120),
+          curve: Curves.easeOutCubic,
+          height: 52,
           decoration: BoxDecoration(
             color: bg,
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(13),
           ),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: <Widget>[
-              SolarIcon(widget.icon, size: 18, color: fg),
+              SolarIcon(widget.icon, size: 18, color: Colors.white),
               const SizedBox(height: 4),
               Text(
                 widget.label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  color: labelColor,
-                  fontSize: 11.2,
+                  color: Colors.white,
+                  fontSize: 11.0,
                   fontWeight: FontWeight.w500,
                   fontFamily: widget.fontFamily,
                   fontFamilyFallback: ExteraTypography.fallbackChain,
@@ -3505,12 +4779,7 @@ class _ProfileTabBarHeaderDelegate extends SliverPersistentHeaderDelegate {
   ) {
     return Container(
       height: height,
-      decoration: BoxDecoration(
-        color: backgroundColor,
-        border: overlapsContent
-            ? Border(bottom: BorderSide(color: dividerColor, width: 0.7))
-            : null,
-      ),
+      color: backgroundColor,
       alignment: Alignment.center,
       child: child,
     );
@@ -3977,6 +5246,7 @@ class _EmptyTabState extends StatelessWidget {
     required this.subtitle,
     required this.palette,
     required this.fontFamily,
+    this.actionButton,
   });
 
   final String icon;
@@ -3984,12 +5254,13 @@ class _EmptyTabState extends StatelessWidget {
   final String subtitle;
   final ExteraPalette palette;
   final String fontFamily;
+  final Widget? actionButton;
 
   @override
   Widget build(BuildContext context) {
     final p = palette;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 18, 16, 22),
+      padding: const EdgeInsets.fromLTRB(16, 22, 16, 24),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
@@ -4025,6 +5296,10 @@ class _EmptyTabState extends StatelessWidget {
               fontFamilyFallback: ExteraTypography.fallbackChain,
             ),
           ),
+          if (actionButton != null) ...<Widget>[
+            const SizedBox(height: 16),
+            SizedBox(width: 196, child: actionButton),
+          ],
         ],
       ),
     );
@@ -4039,6 +5314,7 @@ class _MediaThumbTile extends StatelessWidget {
     required this.isVideo,
     required this.fontFamily,
     required this.onTap,
+    this.isGif = false,
   });
 
   final ChatStore store;
@@ -4047,6 +5323,7 @@ class _MediaThumbTile extends StatelessWidget {
   final bool isVideo;
   final String fontFamily;
   final VoidCallback onTap;
+  final bool isGif;
 
   @override
   Widget build(BuildContext context) {
@@ -4082,7 +5359,7 @@ class _MediaThumbTile extends StatelessWidget {
                         color: p.hoverRow,
                         child: Center(
                           child: SolarIcon(
-                            isVideo ? 'video' : 'photo',
+                            isGif ? 'gif' : (isVideo ? 'video' : 'photo'),
                             size: 22,
                             color: p.iconSecondary,
                           ),
@@ -4092,7 +5369,32 @@ class _MediaThumbTile extends StatelessWidget {
                   );
                 },
               ),
-              if (isVideo)
+              if (isGif)
+                Positioned(
+                  left: 5,
+                  bottom: 5,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 5,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0x99000000),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      'GIF',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 10.0,
+                        fontWeight: FontWeight.w700,
+                        fontFamily: fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                  ),
+                )
+              else if (isVideo)
                 Positioned(
                   left: 5,
                   bottom: 5,
@@ -4501,67 +5803,6 @@ String _formatFileSize(int bytes) {
   return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
 }
 
-class _CollectionPill extends StatelessWidget {
-  const _CollectionPill({
-    required this.label,
-    required this.selected,
-    required this.palette,
-    required this.fontFamily,
-    required this.onTap,
-    this.icon,
-  });
-
-  final String label;
-  final bool selected;
-  final ExteraPalette palette;
-  final String fontFamily;
-  final VoidCallback onTap;
-  final String? icon;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = palette;
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 140),
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-        decoration: BoxDecoration(
-          color: selected
-              ? p.accent
-              : (p.isDark
-                  ? Colors.white.withValues(alpha: 0.06)
-                  : Colors.black.withValues(alpha: 0.05)),
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            if (icon != null) ...<Widget>[
-              SolarIcon(
-                icon!,
-                size: 13,
-                color: selected ? p.onAccent : p.accent,
-              ),
-              const SizedBox(width: 5),
-            ],
-            Text(
-              label,
-              style: TextStyle(
-                color: selected ? p.onAccent : p.textPrimary,
-                fontSize: 11.8,
-                fontWeight: FontWeight.w600,
-                fontFamily: fontFamily,
-                fontFamilyFallback: ExteraTypography.fallbackChain,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 class _ProfileBioRow extends StatefulWidget {
   const _ProfileBioRow({
     required this.palette,
@@ -4715,9 +5956,14 @@ class _ProfileBioRowState extends State<_ProfileBioRow> {
                 ),
               ),
               const SizedBox(width: 8),
-              widget.copied
-                  ? _CopiedBadge(palette: p, fontFamily: widget.fontFamily)
-                  : SolarIcon('copy', size: 15, color: p.iconSecondary),
+              if (widget.copied)
+                _CopiedBadge(palette: p, fontFamily: widget.fontFamily)
+              else
+                AnimatedOpacity(
+                  opacity: _hovered ? 1.0 : 0.0,
+                  duration: const Duration(milliseconds: 120),
+                  child: SolarIcon('copy', size: 15, color: p.iconSecondary),
+                ),
             ],
           ),
         ),
@@ -4752,15 +5998,25 @@ class _ProfileMemberRowState extends State<_ProfileMemberRow> {
 
   String? _badgeLabel(ChatParticipantItem m) {
     if (m.role == 'creator') {
-      return m.rank.isNotEmpty ? m.rank : 'owner';
+      return m.rank.isNotEmpty ? m.rank : 'Owner';
     }
     if (m.role == 'admin') {
-      return m.rank.isNotEmpty ? m.rank : 'admin';
+      return m.rank.isNotEmpty ? m.rank : 'Admin';
     }
     if (m.rank.isNotEmpty) {
       return m.rank;
     }
     return null;
+  }
+
+  Color _badgeColor(ChatParticipantItem m, ExteraPalette p) {
+    if (m.role == 'creator') {
+      return const Color(0xFF8E6CEF);
+    }
+    if (m.role == 'admin') {
+      return const Color(0xFF2A82F0);
+    }
+    return p.accent;
   }
 
   @override
@@ -4769,7 +6025,7 @@ class _ProfileMemberRowState extends State<_ProfileMemberRow> {
     final m = widget.member;
     final displayName = m.name.trim().isNotEmpty ? m.name.trim() : 'User';
     final badge = _badgeLabel(m);
-    final subtitle = m.username.isNotEmpty
+    final fallbackSub = m.username.isNotEmpty
         ? '@${m.username}'
         : (m.role == 'creator'
             ? 'Owner'
@@ -4819,16 +6075,32 @@ class _ProfileMemberRowState extends State<_ProfileMemberRow> {
                       overflow: TextOverflow.ellipsis,
                     ),
                     const SizedBox(height: 1),
-                    Text(
-                      subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: p.textSecondary,
-                        fontSize: 12.0,
-                        fontFamily: widget.fontFamily,
-                        fontFamilyFallback: ExteraTypography.fallbackChain,
-                      ),
+                    ValueListenableBuilder<({bool isOnline, String onlineText})>(
+                      valueListenable: widget.store.onlineNotifier(m.peerId),
+                      builder: (context, _, __) {
+                        final isOnline = widget.store.isPeerOnline(m.peerId);
+                        final onlineText = widget.store.onlineTextFor(m.peerId);
+                        final subtitle = onlineText.isNotEmpty
+                            ? onlineText
+                            : (isOnline ? 'online' : fallbackSub);
+                        final onlineVisual =
+                            isOnline || subtitle == 'online';
+                        return Text(
+                          subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color:
+                                onlineVisual ? p.onlineDot : p.textSecondary,
+                            fontSize: 12.0,
+                            fontWeight: onlineVisual
+                                ? FontWeight.w500
+                                : FontWeight.w400,
+                            fontFamily: widget.fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        );
+                      },
                     ),
                   ],
                 ),
@@ -4841,7 +6113,7 @@ class _ProfileMemberRowState extends State<_ProfileMemberRow> {
                     vertical: 3,
                   ),
                   decoration: BoxDecoration(
-                    color: p.accentSoft,
+                    color: _badgeColor(m, p).withValues(alpha: 0.16),
                     borderRadius: BorderRadius.circular(999),
                   ),
                   child: Text(
@@ -4849,7 +6121,7 @@ class _ProfileMemberRowState extends State<_ProfileMemberRow> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      color: p.accent,
+                      color: _badgeColor(m, p),
                       fontSize: 10.8,
                       fontWeight: FontWeight.w600,
                       fontFamily: widget.fontFamily,
@@ -5261,26 +6533,35 @@ class ProfilePinnedGiftBadge extends StatelessWidget {
     required this.gift,
     required this.fontFamily,
     this.onTap,
+    this.maxWidth = 190,
   });
 
   final StarGiftItem gift;
   final String? fontFamily;
   final VoidCallback? onTap;
+  final double maxWidth;
 
   @override
   Widget build(BuildContext context) {
     final number = gift.num > 0 ? gift.num : gift.number;
     final label = number > 0 ? '${gift.title} #$number' : gift.title;
     final chip = ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 190),
+      constraints: BoxConstraints(maxWidth: maxWidth),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3.5),
         decoration: BoxDecoration(
-          color: Colors.black.withValues(alpha: 0.30),
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: <Color>[
+              Colors.white.withValues(alpha: 0.16),
+              Colors.black.withValues(alpha: 0.28),
+            ],
+          ),
           borderRadius: BorderRadius.circular(999),
           border: Border.all(
-            color: Colors.white.withValues(alpha: 0.14),
-            width: 0.75,
+            color: Colors.white.withValues(alpha: 0.28),
+            width: 0.85,
           ),
         ),
         child: Text(
@@ -5413,6 +6694,9 @@ class ProfileUsernameRow extends StatefulWidget {
     required this.primaryUsername,
     required this.secondaryUsernames,
     required this.onTap,
+    this.onTapSecondaryUsername,
+    this.onTapQr,
+    this.copied = false,
     this.trailing,
   });
 
@@ -5421,6 +6705,9 @@ class ProfileUsernameRow extends StatefulWidget {
   final String primaryUsername;
   final List<String> secondaryUsernames;
   final VoidCallback onTap;
+  final ValueChanged<String>? onTapSecondaryUsername;
+  final VoidCallback? onTapQr;
+  final bool copied;
   final Widget? trailing;
 
   @override
@@ -5429,6 +6716,72 @@ class ProfileUsernameRow extends StatefulWidget {
 
 class _ProfileUsernameRowState extends State<ProfileUsernameRow> {
   bool _hovered = false;
+  final List<TapGestureRecognizer> _secondaryRecognizers =
+      <TapGestureRecognizer>[];
+
+  void _disposeSecondaryRecognizers() {
+    for (final r in _secondaryRecognizers) {
+      r.dispose();
+    }
+    _secondaryRecognizers.clear();
+  }
+
+  @override
+  void dispose() {
+    _disposeSecondaryRecognizers();
+    super.dispose();
+  }
+
+  List<InlineSpan> _buildSecondarySpans(ExteraPalette p) {
+    _disposeSecondaryRecognizers();
+    final spans = <InlineSpan>[
+      TextSpan(
+        text: 'also ',
+        style: TextStyle(
+          color: p.textSecondary,
+          fontSize: 12.2,
+          fontFamily: widget.fontFamily,
+          fontFamilyFallback: ExteraTypography.fallbackChain,
+        ),
+      ),
+    ];
+    for (var i = 0; i < widget.secondaryUsernames.length; i++) {
+      if (i > 0) {
+        spans.add(
+          TextSpan(
+            text: ', ',
+            style: TextStyle(
+              color: p.textSecondary,
+              fontSize: 12.2,
+              fontFamily: widget.fontFamily,
+              fontFamilyFallback: ExteraTypography.fallbackChain,
+            ),
+          ),
+        );
+      }
+      final u = widget.secondaryUsernames[i];
+      TapGestureRecognizer? rec;
+      if (widget.onTapSecondaryUsername != null) {
+        rec = TapGestureRecognizer()
+          ..onTap = () => widget.onTapSecondaryUsername!(u);
+        _secondaryRecognizers.add(rec);
+      }
+      spans.add(
+        TextSpan(
+          text: u,
+          style: TextStyle(
+            color: p.accent,
+            fontSize: 12.2,
+            fontWeight: FontWeight.w500,
+            fontFamily: widget.fontFamily,
+            fontFamilyFallback: ExteraTypography.fallbackChain,
+          ),
+          recognizer: rec,
+        ),
+      );
+    }
+    return spans;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -5467,30 +6820,7 @@ class _ProfileUsernameRowState extends State<ProfileUsernameRow> {
                     const SizedBox(height: 2),
                     if (hasSecondary)
                       Text.rich(
-                        TextSpan(
-                          children: <InlineSpan>[
-                            TextSpan(
-                              text: 'also ',
-                              style: TextStyle(
-                                color: p.textSecondary,
-                                fontSize: 12.2,
-                                fontFamily: widget.fontFamily,
-                                fontFamilyFallback:
-                                    ExteraTypography.fallbackChain,
-                              ),
-                            ),
-                            TextSpan(
-                              text: widget.secondaryUsernames.join(', '),
-                              style: TextStyle(
-                                color: p.accent,
-                                fontSize: 12.2,
-                                fontFamily: widget.fontFamily,
-                                fontFamilyFallback:
-                                    ExteraTypography.fallbackChain,
-                              ),
-                            ),
-                          ],
-                        ),
+                        TextSpan(children: _buildSecondarySpans(p)),
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                       )
@@ -5510,6 +6840,38 @@ class _ProfileUsernameRowState extends State<ProfileUsernameRow> {
               if (widget.trailing != null) ...<Widget>[
                 const SizedBox(width: 8),
                 widget.trailing!,
+              ] else ...<Widget>[
+                if (widget.copied) ...<Widget>[
+                  const SizedBox(width: 8),
+                  _CopiedBadge(
+                    palette: p,
+                    fontFamily: widget.fontFamily ?? '',
+                  ),
+                ] else ...<Widget>[
+                  const SizedBox(width: 8),
+                  AnimatedOpacity(
+                    opacity: _hovered ? 1.0 : 0.0,
+                    duration: const Duration(milliseconds: 120),
+                    child: SolarIcon('copy', size: 15, color: p.iconSecondary),
+                  ),
+                ],
+                if (widget.onTapQr != null) ...<Widget>[
+                  const SizedBox(width: 6),
+                  MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: Tooltip(
+                      message: 'QR Code',
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: widget.onTapQr,
+                        child: Padding(
+                          padding: const EdgeInsets.all(4),
+                          child: SolarIcon('qr', size: 22, color: p.accent),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ],
             ],
           ),
@@ -5526,12 +6888,14 @@ class ProfileBusinessHoursRow extends StatefulWidget {
     required this.fontFamily,
     required this.summary,
     this.isOpen,
+    this.weekLines = const <String>[],
   });
 
   final ExteraPalette palette;
   final String? fontFamily;
   final String summary;
   final bool? isOpen;
+  final List<String> weekLines;
 
   @override
   State<ProfileBusinessHoursRow> createState() =>
@@ -5543,6 +6907,12 @@ class _ProfileBusinessHoursRowState extends State<ProfileBusinessHoursRow> {
   bool _hovered = false;
 
   List<String> _scheduleLines() {
+    if (widget.weekLines.isNotEmpty) {
+      return widget.weekLines
+          .map((s) => s.trim())
+          .where((s) => s.isNotEmpty)
+          .toList(growable: false);
+    }
     final raw = widget.summary.trim();
     if (raw.isEmpty) {
       return const <String>[];
@@ -5552,6 +6922,24 @@ class _ProfileBusinessHoursRowState extends State<ProfileBusinessHoursRow> {
         .map((s) => s.trim())
         .where((s) => s.isNotEmpty)
         .toList(growable: false);
+  }
+
+  ({String day, String hours}) _splitDayLine(String line) {
+    final tabIdx = line.indexOf('\t');
+    if (tabIdx > 0) {
+      return (
+        day: line.substring(0, tabIdx).trim(),
+        hours: line.substring(tabIdx + 1).trim(),
+      );
+    }
+    final colonMatch = RegExp(r'^([A-Za-z]+)\s*[:\-–]\s*(.+)$').firstMatch(line);
+    if (colonMatch != null) {
+      return (
+        day: colonMatch.group(1)!.trim(),
+        hours: colonMatch.group(2)!.trim(),
+      );
+    }
+    return (day: line, hours: '');
   }
 
   @override
@@ -5565,7 +6953,8 @@ class _ProfileBusinessHoursRowState extends State<ProfileBusinessHoursRow> {
     final statusColor = widget.isOpen == null
         ? p.textPrimary
         : (widget.isOpen! ? const Color(0xFF34C759) : const Color(0xFFEF4444));
-    final todaySummary = lines.isNotEmpty ? lines.first : widget.summary;
+    final todaySummary =
+        widget.summary.trim().isNotEmpty ? widget.summary.trim() : (lines.isNotEmpty ? lines.first : '');
 
     return MouseRegion(
       cursor: hasSchedule ? SystemMouseCursors.click : MouseCursor.defer,
@@ -5605,7 +6994,7 @@ class _ProfileBusinessHoursRowState extends State<ProfileBusinessHoursRow> {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          'Business Hours',
+                          'Business hours',
                           style: TextStyle(
                             color: p.textSecondary,
                             fontSize: 12.2,
@@ -5636,7 +7025,7 @@ class _ProfileBusinessHoursRowState extends State<ProfileBusinessHoursRow> {
                   if (hasSchedule) ...<Widget>[
                     const SizedBox(width: 4),
                     AnimatedRotation(
-                      turns: _expanded ? 0.25 : 0.0,
+                      turns: _expanded ? 0.75 : 0.25,
                       duration: const Duration(milliseconds: 160),
                       child: SolarIcon(
                         'chevron_right',
@@ -5647,36 +7036,82 @@ class _ProfileBusinessHoursRowState extends State<ProfileBusinessHoursRow> {
                   ],
                 ],
               ),
-              if (_expanded && lines.isNotEmpty) ...<Widget>[
-                const SizedBox(height: 8),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: p.isDark
-                        ? Colors.white.withValues(alpha: 0.04)
-                        : Colors.black.withValues(alpha: 0.03),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      for (var i = 0; i < lines.length; i++) ...<Widget>[
-                        if (i > 0) const SizedBox(height: 4),
-                        Text(
-                          lines[i],
-                          style: TextStyle(
-                            color: p.textPrimary,
-                            fontSize: 12.2,
-                            fontFamily: widget.fontFamily,
-                            fontFamilyFallback: ExteraTypography.fallbackChain,
+              AnimatedSize(
+                duration: const Duration(milliseconds: 200),
+                curve: Curves.easeOutCubic,
+                alignment: Alignment.topCenter,
+                child: (_expanded && lines.isNotEmpty)
+                    ? Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: p.isDark
+                                ? Colors.white.withValues(alpha: 0.04)
+                                : Colors.black.withValues(alpha: 0.03),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: <Widget>[
+                              for (var i = 0; i < lines.length; i++) ...<Widget>[
+                                if (i > 0) const SizedBox(height: 5),
+                                Builder(
+                                  builder: (context) {
+                                    final parsed = _splitDayLine(lines[i]);
+                                    if (parsed.hours.isEmpty) {
+                                      return Text(
+                                        parsed.day,
+                                        style: TextStyle(
+                                          color: p.textPrimary,
+                                          fontSize: 12.2,
+                                          fontFamily: widget.fontFamily,
+                                          fontFamilyFallback:
+                                              ExteraTypography.fallbackChain,
+                                        ),
+                                      );
+                                    }
+                                    return Row(
+                                      children: <Widget>[
+                                        Text(
+                                          parsed.day,
+                                          style: TextStyle(
+                                            color: p.textPrimary,
+                                            fontSize: 12.2,
+                                            fontWeight: FontWeight.w500,
+                                            fontFamily: widget.fontFamily,
+                                            fontFamilyFallback:
+                                                ExteraTypography.fallbackChain,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Text(
+                                            parsed.hours,
+                                            textAlign: TextAlign.right,
+                                            style: TextStyle(
+                                              color: p.textSecondary,
+                                              fontSize: 12.2,
+                                              fontFamily: widget.fontFamily,
+                                              fontFamilyFallback:
+                                                  ExteraTypography.fallbackChain,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    );
+                                  },
+                                ),
+                              ],
+                            ],
                           ),
                         ),
-                      ],
-                    ],
-                  ),
-                ),
-              ],
+                      )
+                    : const SizedBox.shrink(),
+              ),
             ],
           ),
         ),
@@ -5699,6 +7134,7 @@ class PersonalChannelCard extends StatefulWidget {
     required this.colorIndex,
     required this.onTap,
     this.photoId = 0,
+    this.postMsgId = 0,
     this.margin = const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
     this.radius = 20.0,
   });
@@ -5712,6 +7148,7 @@ class PersonalChannelCard extends StatefulWidget {
   final String preview;
   final int dateUnix;
   final int photoId;
+  final int postMsgId;
   final int colorIndex;
   final VoidCallback onTap;
   final EdgeInsetsGeometry margin;
@@ -5722,6 +7159,10 @@ class PersonalChannelCard extends StatefulWidget {
 }
 
 class _PersonalChannelCardState extends State<PersonalChannelCard> {
+  static final RegExp _kMediaPrefixRegex = RegExp(
+    r'^(Photo|Video|GIF|Sticker|Voice message|Video message|Document|Audio)\b',
+  );
+
   bool _hovered = false;
 
   String _initials(String name) {
@@ -5739,6 +7180,12 @@ class _PersonalChannelCardState extends State<PersonalChannelCard> {
     final dateLabel = formatChannelPostDate(widget.dateUnix);
     final previewText =
         widget.preview.trim().isNotEmpty ? widget.preview.trim() : 'Open channel';
+    final mediaMatch = _kMediaPrefixRegex.firstMatch(previewText);
+    final mediaPrefix = mediaMatch?.group(0) ?? '';
+    final mediaRest = mediaPrefix.isNotEmpty
+        ? previewText.substring(mediaPrefix.length)
+        : previewText;
+    final hasPostMedia = widget.photoId != 0 || mediaPrefix.isNotEmpty;
 
     return ExteraSectionCard(
       palette: p,
@@ -5860,56 +7307,94 @@ class _PersonalChannelCardState extends State<PersonalChannelCard> {
                             const SizedBox(height: 3),
                             Row(
                               children: <Widget>[
-                                if (widget.photoId != 0) ...<Widget>[
+                                if (hasPostMedia) ...<Widget>[
                                   ClipRRect(
                                     borderRadius: BorderRadius.circular(4),
-                                    child: ValueListenableBuilder<int>(
-                                      valueListenable: widget.store
-                                          .docThumbByIdNotifier(widget.photoId),
-                                      builder: (context, _, __) {
-                                        widget.store.ensureDocThumbById(
-                                          widget.photoId,
-                                        );
-                                        final bytes = widget.store
-                                            .docThumbById(widget.photoId);
-                                        if (bytes == null) {
-                                          return Container(
-                                            width: 16,
-                                            height: 16,
-                                            color: p.accentSoft,
-                                            alignment: Alignment.center,
-                                            child: SolarIcon(
-                                              'photo',
-                                              size: 10,
-                                              color: p.accent,
-                                            ),
-                                          );
-                                        }
-                                        return Image.memory(
-                                          bytes,
-                                          width: 16,
-                                          height: 16,
-                                          fit: BoxFit.cover,
-                                          gaplessPlayback: true,
-                                        );
-                                      },
-                                    ),
+                                    child: widget.postMsgId != 0
+                                        ? ValueListenableBuilder<int>(
+                                            valueListenable: widget.store
+                                                .photoNotifier(
+                                                    widget.channelId,
+                                                    widget.postMsgId),
+                                            builder: (context, _, __) {
+                                              return ValueListenableBuilder<int>(
+                                                valueListenable: widget.store
+                                                    .docThumbNotifier(
+                                                        widget.channelId,
+                                                        widget.postMsgId),
+                                                builder: (context, _, __) {
+                                                  final bytes = widget.store
+                                                          .photoFor(
+                                                              widget.channelId,
+                                                              widget
+                                                                  .postMsgId) ??
+                                                      widget.store.docThumbFor(
+                                                          widget.channelId,
+                                                          widget.postMsgId);
+                                                  if (bytes != null) {
+                                                    return Image.memory(
+                                                      bytes,
+                                                      width: 16,
+                                                      height: 16,
+                                                      fit: BoxFit.cover,
+                                                      gaplessPlayback: true,
+                                                    );
+                                                  }
+                                                  return PeerAvatar(
+                                                    size: 16,
+                                                    colorIndex:
+                                                        widget.colorIndex,
+                                                    initials: _initials(
+                                                        widget.title),
+                                                    store: widget.store,
+                                                    peerId: widget.channelId,
+                                                    avatarCorners: 4,
+                                                  );
+                                                },
+                                              );
+                                            },
+                                          )
+                                        : PeerAvatar(
+                                            size: 16,
+                                            colorIndex: widget.colorIndex,
+                                            initials: _initials(widget.title),
+                                            store: widget.store,
+                                            peerId: widget.channelId,
+                                            avatarCorners: 4,
+                                          ),
                                   ),
                                   const SizedBox(width: 5),
                                 ],
                                 Expanded(
                                   child: Text.rich(
                                     TextSpan(
-                                      children: buildAppleEmojiSpans(
-                                        previewText,
-                                        style: TextStyle(
-                                          color: p.textSecondary,
-                                          fontSize: 12.8,
-                                          fontFamily: widget.fontFamily,
-                                          fontFamilyFallback:
-                                              ExteraTypography.fallbackChain,
-                                        ),
-                                      ),
+                                      children: <InlineSpan>[
+                                        if (mediaPrefix.isNotEmpty)
+                                          TextSpan(
+                                            text: mediaPrefix,
+                                            style: TextStyle(
+                                              color: p.accent,
+                                              fontSize: 12.8,
+                                              fontWeight: FontWeight.w500,
+                                              fontFamily: widget.fontFamily,
+                                              fontFamilyFallback:
+                                                  ExteraTypography
+                                                      .fallbackChain,
+                                            ),
+                                          ),
+                                        if (mediaRest.isNotEmpty)
+                                          ...buildAppleEmojiSpans(
+                                            mediaRest,
+                                            style: TextStyle(
+                                              color: p.textSecondary,
+                                              fontSize: 12.8,
+                                              fontFamily: widget.fontFamily,
+                                              fontFamilyFallback:
+                                                  ExteraTypography
+                                                      .fallbackChain,
+                                            ),
+                                          ),
+                                      ],
                                     ),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
@@ -6479,4 +7964,5550 @@ class _PeerCustomSoundDialogState extends State<_PeerCustomSoundDialog> {
       },
     );
   }
+}
+
+String formatPhoneNumber(String raw) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) {
+    return '';
+  }
+  final digits = trimmed.replaceAll(RegExp(r'\D'), '');
+  if (digits.isEmpty) {
+    return trimmed;
+  }
+  if (digits.length == 11 && digits.startsWith('7')) {
+    return '+7 (${digits.substring(1, 4)}) ${digits.substring(4, 7)}-${digits.substring(7, 9)}-${digits.substring(9, 11)}';
+  }
+  if (digits.length == 11 && digits.startsWith('1')) {
+    return '+1 (${digits.substring(1, 4)}) ${digits.substring(4, 7)}-${digits.substring(7, 11)}';
+  }
+  if (digits.length == 12 && digits.startsWith('380')) {
+    return '+380 ${digits.substring(3, 5)} ${digits.substring(5, 8)}-${digits.substring(8, 10)}-${digits.substring(10, 12)}';
+  }
+  if (digits.length == 12 && digits.startsWith('44')) {
+    return '+44 ${digits.substring(2, 6)} ${digits.substring(6, 12)}';
+  }
+  if (digits.length >= 10 && digits.length <= 15) {
+    final ccLen = digits.length >= 12 ? 2 : (digits.length == 10 ? 0 : 1);
+    if (ccLen > 0) {
+      final cc = digits.substring(0, ccLen);
+      final rest = digits.substring(ccLen);
+      if (rest.length == 10) {
+        return '+$cc (${rest.substring(0, 3)}) ${rest.substring(3, 6)}-${rest.substring(6)}';
+      }
+      if (rest.length >= 7) {
+        return '+$cc ${rest.substring(0, 3)} ${rest.substring(3, 6)}-${rest.substring(6)}';
+      }
+    }
+  }
+  return trimmed.startsWith('+') ? trimmed : '+$digits';
+}
+
+class ProfileHoverCopyRow extends StatefulWidget {
+  const ProfileHoverCopyRow({
+    super.key,
+    required this.palette,
+    required this.fontFamily,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+    this.copied = false,
+    this.showCopyOnHover = true,
+    this.persistentTrailing,
+    this.icon,
+    this.leading,
+  });
+
+  final ExteraPalette palette;
+  final String fontFamily;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+  final bool copied;
+  final bool showCopyOnHover;
+  final Widget? persistentTrailing;
+  final String? icon;
+  final Widget? leading;
+
+  @override
+  State<ProfileHoverCopyRow> createState() => _ProfileHoverCopyRowState();
+}
+
+class _ProfileHoverCopyRowState extends State<ProfileHoverCopyRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final Widget? trailing;
+    if (widget.copied) {
+      trailing = Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          if (widget.persistentTrailing != null) ...<Widget>[
+            widget.persistentTrailing!,
+            const SizedBox(width: 4),
+          ],
+          _CopiedBadge(palette: p, fontFamily: widget.fontFamily),
+        ],
+      );
+    } else if (widget.persistentTrailing != null || widget.showCopyOnHover) {
+      trailing = Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          if (widget.persistentTrailing != null) widget.persistentTrailing!,
+          if (widget.showCopyOnHover) ...<Widget>[
+            if (widget.persistentTrailing != null) const SizedBox(width: 4),
+            AnimatedOpacity(
+              opacity: _hovered ? 1.0 : 0.0,
+              duration: const Duration(milliseconds: 120),
+              child: SolarIcon('copy', size: 15, color: p.iconSecondary),
+            ),
+          ],
+        ],
+      );
+    } else {
+      trailing = null;
+    }
+
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: ExteraSettingsRow(
+        palette: p,
+        fontFamily: widget.fontFamily,
+        icon: widget.icon,
+        leading: widget.leading,
+        title: widget.title,
+        subtitle: widget.subtitle,
+        onTap: widget.onTap,
+        trailing: trailing,
+      ),
+    );
+  }
+}
+
+Future<void> showRegistrationDateModal(
+  BuildContext context, {
+  required ExteraPalette palette,
+  required ExteraConfig config,
+  required int userId,
+  String? fontFamily,
+}) {
+  final est = estimateTelegramRegDate(userId);
+  return showExteraDialog<void>(
+    context: context,
+    barrierDismissible: true,
+    barrierColor: Colors.black54,
+    builder: (dlgCtx) => ExteraDialogShell(
+      palette: palette,
+      config: config,
+      title: 'Registration Date',
+      width: 340,
+      maxHeight: 320,
+      fontFamily: fontFamily,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                CalendarOutlineIcon(size: 20, color: palette.accent),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    est.label,
+                    style: TextStyle(
+                      color: palette.accent,
+                      fontSize: 18.0,
+                      fontWeight: FontWeight.w700,
+                      fontFamily: fontFamily,
+                      fontFamilyFallback: ExteraTypography.fallbackChain,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Text(
+              est.detail,
+              style: TextStyle(
+                color: palette.textSecondary,
+                fontSize: 12.6,
+                height: 1.4,
+                fontFamily: fontFamily,
+                fontFamilyFallback: ExteraTypography.fallbackChain,
+              ),
+            ),
+            const SizedBox(height: 16),
+            ExteraPrimaryButton(
+              palette: palette,
+              fontFamily: fontFamily,
+              radius: 12,
+              label: 'OK',
+              onTap: () => Navigator.of(dlgCtx).pop(),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+Future<void> showPeerContactEditorDialog(
+  BuildContext context,
+  ChatStore store, {
+  required String peerTitle,
+  required String phone,
+  required bool isEdit,
+}) async {
+  final parts = peerTitle.trim().split(RegExp(r'\s+'));
+  final initialFirst = parts.isNotEmpty ? parts.first : '';
+  final initialLast = parts.length > 1 ? parts.sublist(1).join(' ') : '';
+  final firstCtrl = TextEditingController(text: initialFirst);
+  final lastCtrl = TextEditingController(text: initialLast);
+  final phoneCtrl = TextEditingController(text: phone);
+  String? errorText;
+
+  await showExteraDialog<void>(
+    context: context,
+    barrierColor: Colors.black54,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setDialogState) {
+        final p = store.palette;
+        final cfg = store.config;
+        final ff = ExteraTypography.fontFamily(cfg.fontMode);
+        return ExteraDialogShell(
+          palette: p,
+          config: cfg,
+          title: isEdit ? 'Edit Contact' : 'Add to Contacts',
+          width: 390,
+          maxHeight: 460,
+          fontFamily: ff,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(18, 6, 18, 18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                ExteraTextField(
+                  controller: firstCtrl,
+                  palette: p,
+                  fontFamily: ff,
+                  labelText: 'First Name',
+                  prefixIcon: 'profile',
+                ),
+                const SizedBox(height: 10),
+                ExteraTextField(
+                  controller: lastCtrl,
+                  palette: p,
+                  fontFamily: ff,
+                  labelText: 'Last Name (optional)',
+                  prefixIcon: 'profile',
+                ),
+                const SizedBox(height: 10),
+                ExteraTextField(
+                  controller: phoneCtrl,
+                  palette: p,
+                  fontFamily: ff,
+                  labelText: 'Phone Number',
+                  hintText: '+1234567890',
+                  prefixIcon: 'calls',
+                ),
+                if (errorText != null) ...<Widget>[
+                  const SizedBox(height: 10),
+                  Text(
+                    errorText!,
+                    style: TextStyle(
+                      color: p.danger,
+                      fontSize: 12.2,
+                      fontFamily: ff,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 16),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: ExteraTonalButton(
+                        palette: p,
+                        fontFamily: ff,
+                        label: 'Cancel',
+                        onTap: () => Navigator.of(ctx).pop(),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: ExteraPrimaryButton(
+                        palette: p,
+                        fontFamily: ff,
+                        icon: 'check',
+                        label: isEdit ? 'Save' : 'Add Contact',
+                        onTap: () {
+                          final first = firstCtrl.text.trim();
+                          final phoneVal = phoneCtrl.text.trim();
+                          if (first.isEmpty) {
+                            setDialogState(
+                              () => errorText = 'First name is required.',
+                            );
+                            return;
+                          }
+                          if (phoneVal.isEmpty) {
+                            setDialogState(
+                              () => errorText =
+                                  'Phone number with country code is required.',
+                            );
+                            return;
+                          }
+                          store.addContact(
+                            phone: phoneVal,
+                            firstName: first,
+                            lastName: lastCtrl.text.trim(),
+                          );
+                          Navigator.of(ctx).pop();
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    ),
+  );
+  firstCtrl.dispose();
+  lastCtrl.dispose();
+  phoneCtrl.dispose();
+}
+
+Future<void> showShareContactModal(
+  BuildContext context,
+  ChatStore store, {
+  required int peerId,
+  required String title,
+  required String phone,
+  required String username,
+  required int colorIndex,
+  required String initials,
+  required bool hasAvatar,
+}) {
+  final p = store.palette;
+  final cfg = store.config;
+  final ff = ExteraTypography.fontFamily(cfg.fontMode);
+  final formattedPhone = phone.isNotEmpty ? formatPhoneNumber(phone) : '';
+  final handle = username.isNotEmpty ? '@${username.replaceFirst(RegExp(r'^@+'), '')}' : '';
+  final link = handle.isNotEmpty
+      ? 'https://t.me/${handle.substring(1)}'
+      : 'tg://user?id=$peerId';
+
+  return showExteraDialog<void>(
+    context: context,
+    barrierColor: Colors.black54,
+    builder: (ctx) => ExteraDialogShell(
+      palette: p,
+      config: cfg,
+      title: 'Share Contact',
+      width: 370,
+      maxHeight: 380,
+      fontFamily: ff,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(18, 6, 18, 18),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: p.settingsCard,
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Row(
+                children: <Widget>[
+                  PeerAvatar(
+                    size: 48,
+                    colorIndex: colorIndex,
+                    initials: initials,
+                    store: store,
+                    peerId: peerId,
+                    hasAvatar: hasAvatar,
+                    avatarCorners: cfg.avatarCorners,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text.rich(
+                          TextSpan(
+                            children: buildAppleEmojiSpans(
+                              title,
+                              style: TextStyle(
+                                color: p.textPrimary,
+                                fontSize: 15.0,
+                                fontWeight: FontWeight.w600,
+                                fontFamily: ff,
+                                fontFamilyFallback:
+                                    ExteraTypography.fallbackChain,
+                              ),
+                            ),
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        if (formattedPhone.isNotEmpty) ...<Widget>[
+                          const SizedBox(height: 2),
+                          Text(
+                            formattedPhone,
+                            style: TextStyle(
+                              color: p.textSecondary,
+                              fontSize: 12.6,
+                              fontFamily: ff,
+                            ),
+                          ),
+                        ],
+                        if (handle.isNotEmpty) ...<Widget>[
+                          const SizedBox(height: 1),
+                          Text(
+                            handle,
+                            style: TextStyle(
+                              color: p.accent,
+                              fontSize: 12.4,
+                              fontFamily: ff,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: ExteraTonalButton(
+                    palette: p,
+                    fontFamily: ff,
+                    icon: 'qr',
+                    label: 'QR Code',
+                    onTap: () {
+                      Navigator.of(ctx).pop();
+                      showProfileQrModal(
+                        context,
+                        store,
+                        title: title,
+                        url: link,
+                        subtitle: handle.isNotEmpty ? handle : formattedPhone,
+                        peerId: peerId,
+                        colorIndex: colorIndex,
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: ExteraPrimaryButton(
+                    palette: p,
+                    fontFamily: ff,
+                    icon: 'copy',
+                    label: 'Copy Info',
+                    onTap: () {
+                      final lines = <String>[
+                        title,
+                        if (formattedPhone.isNotEmpty) formattedPhone,
+                        if (handle.isNotEmpty) handle,
+                        link,
+                      ];
+                      Clipboard.setData(ClipboardData(text: lines.join('\n')));
+                      store.showToast('Contact copied');
+                      Navigator.of(ctx).pop();
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+Future<void> showPeerAvatarGallery(
+  BuildContext context,
+  ChatStore store, {
+  required int peerId,
+  required String title,
+  required int colorIndex,
+  required String initials,
+  required bool hasAvatar,
+  required bool isSelf,
+  required double avatarCorners,
+  int dcId = 0,
+}) {
+  return showExteraDialog<void>(
+    context: context,
+    barrierDismissible: true,
+    barrierLabel: 'Close avatar gallery',
+    barrierColor: const Color(0xE605070B),
+    builder: (_) => _PeerAvatarGalleryDialog(
+      store: store,
+      peerId: peerId,
+      title: title,
+      colorIndex: colorIndex,
+      initials: initials,
+      hasAvatar: hasAvatar,
+      isSelf: isSelf,
+      avatarCorners: avatarCorners,
+      dcId: dcId,
+    ),
+  );
+}
+
+class _PeerAvatarGalleryDialog extends StatefulWidget {
+  const _PeerAvatarGalleryDialog({
+    required this.store,
+    required this.peerId,
+    required this.title,
+    required this.colorIndex,
+    required this.initials,
+    required this.hasAvatar,
+    required this.isSelf,
+    required this.avatarCorners,
+    this.dcId = 0,
+  });
+
+  final ChatStore store;
+  final int peerId;
+  final String title;
+  final int colorIndex;
+  final String initials;
+  final bool hasAvatar;
+  final bool isSelf;
+  final double avatarCorners;
+  final int dcId;
+
+  @override
+  State<_PeerAvatarGalleryDialog> createState() =>
+      _PeerAvatarGalleryDialogState();
+}
+
+class _PeerAvatarGalleryDialogState extends State<_PeerAvatarGalleryDialog> {
+  final PageController _pageCtrl = PageController();
+  final ScrollController _stripCtrl = ScrollController();
+  final GlobalKey _menuKey = GlobalKey();
+  int _index = 0;
+  int _pickSeq = 0;
+  StreamSubscription<BridgeJsonEvent>? _pickSub;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.store.loadPeerPhotos(widget.peerId);
+    HardwareKeyboard.instance.addHandler(_handleKey);
+  }
+
+  @override
+  void dispose() {
+    _pickSub?.cancel();
+    HardwareKeyboard.instance.removeHandler(_handleKey);
+    _pageCtrl.dispose();
+    _stripCtrl.dispose();
+    super.dispose();
+  }
+
+  bool _handleKey(KeyEvent event) {
+    if (!mounted || event is! KeyDownEvent) {
+      return false;
+    }
+    final route = ModalRoute.of(context);
+    if (route == null || !route.isCurrent) {
+      return false;
+    }
+    final photos = widget.store.peerPhotosFor(widget.peerId);
+    final total = photos.isEmpty ? 1 : photos.length;
+    if (event.logicalKey == LogicalKeyboardKey.arrowLeft && _index > 0) {
+      _goToPage(_index - 1);
+      return true;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.arrowRight &&
+        _index < total - 1) {
+      _goToPage(_index + 1);
+      return true;
+    }
+    return false;
+  }
+
+  void _goToPage(int page) {
+    if (!_pageCtrl.hasClients) {
+      return;
+    }
+    _pageCtrl.animateToPage(
+      page,
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+    );
+    _syncStripToIndex(page);
+  }
+
+  void _syncStripToIndex(int idx) {
+    if (!_stripCtrl.hasClients) {
+      return;
+    }
+    final itemExtent = 50.0;
+    final viewportW = _stripCtrl.position.viewportDimension;
+    final target = (idx * itemExtent - (viewportW - 44.0) * 0.5)
+        .clamp(0.0, _stripCtrl.position.maxScrollExtent);
+    _stripCtrl.animateTo(
+      target,
+      duration: const Duration(milliseconds: 180),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  String _formatPhotoDate(int unixSec) {
+    if (unixSec <= 0) {
+      return 'Profile photo';
+    }
+    final dt = DateTime.fromMillisecondsSinceEpoch(unixSec * 1000).toLocal();
+    const months = <String>[
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
+    final m = months[(dt.month - 1).clamp(0, 11)];
+    final hh = dt.hour.toString().padLeft(2, '0');
+    final mm = dt.minute.toString().padLeft(2, '0');
+    return '$m ${dt.day}, ${dt.year} at $hh:$mm';
+  }
+
+  Future<Uint8List?> _encodePng(Uint8List raw) async {
+    try {
+      final codec = await ui.instantiateImageCodec(raw);
+      final frame = await codec.getNextFrame();
+      final bd =
+          await frame.image.toByteData(format: ui.ImageByteFormat.png);
+      frame.image.dispose();
+      codec.dispose();
+      return bd?.buffer.asUint8List();
+    } on Object {
+      return null;
+    }
+  }
+
+  Future<bool> _pipeBytesToCommand(
+    String cmd,
+    List<String> args,
+    Uint8List bytes,
+  ) async {
+    try {
+      final proc = await Process.start(cmd, args);
+      proc.stdin.add(bytes);
+      await proc.stdin.close();
+      return (await proc.exitCode) == 0;
+    } on Object {
+      return false;
+    }
+  }
+
+  Future<void> _copyPhotoBytes(Uint8List? raw) async {
+    if (raw == null || raw.isEmpty) {
+      widget.store.showToast('Photo not loaded yet');
+      return;
+    }
+    final pngBytes = await _encodePng(raw);
+    if (!mounted) {
+      return;
+    }
+    final bytesToCopy = pngBytes ?? raw;
+    var ok = false;
+    if (Platform.isLinux) {
+      final isWayland =
+          (Platform.environment['WAYLAND_DISPLAY'] ?? '').isNotEmpty;
+      if (isWayland) {
+        ok = await _pipeBytesToCommand(
+          'wl-copy',
+          const <String>['--type', 'image/png'],
+          bytesToCopy,
+        );
+      }
+      if (!ok) {
+        ok = await _pipeBytesToCommand(
+          'xclip',
+          const <String>['-selection', 'clipboard', '-t', 'image/png', '-i'],
+          bytesToCopy,
+        );
+      }
+    } else if (Platform.isWindows || Platform.isMacOS) {
+      File? tmp;
+      try {
+        tmp = File(
+          '${Directory.systemTemp.path}${Platform.pathSeparator}'
+          'extera_avatar_${DateTime.now().microsecondsSinceEpoch}.png',
+        );
+        await tmp.writeAsBytes(bytesToCopy, flush: true);
+        if (Platform.isWindows) {
+          final escaped = tmp.path.replaceAll("'", "''");
+          final res = await Process.run('powershell', <String>[
+            '-NoProfile',
+            '-Command',
+            "Add-Type -AssemblyName System.Windows.Forms; "
+                "[System.Windows.Forms.Clipboard]::SetImage("
+                "[System.Drawing.Image]::FromFile('$escaped'))",
+          ]);
+          ok = res.exitCode == 0;
+        } else {
+          final escaped = tmp.path.replaceAll('"', '\\"');
+          final res = await Process.run('osascript', <String>[
+            '-e',
+            'set the clipboard to (read (POSIX file "$escaped") as «class PNGf»)',
+          ]);
+          ok = res.exitCode == 0;
+        }
+      } on Object {
+        ok = false;
+      } finally {
+        if (tmp != null && tmp.existsSync()) {
+          unawaited(tmp.delete().catchError((_) => tmp!));
+        }
+      }
+    }
+    widget.store.showToast(
+      ok ? 'Photo copied to clipboard' : 'Failed to copy photo',
+    );
+  }
+
+  Future<void> _saveCurrentBytes(Uint8List? bytes, int photoId) async {
+    if (bytes == null || bytes.isEmpty) {
+      widget.store.showToast('Photo not loaded yet');
+      return;
+    }
+    final suggested = 'avatar_${widget.peerId}_$photoId.jpg';
+    if (!widget.store.coreSettings.askDownloadPath) {
+      final home = Platform.environment['HOME'] ??
+          Platform.environment['USERPROFILE'] ??
+          '';
+      if (home.isNotEmpty) {
+        final dlDir = Directory('$home${Platform.pathSeparator}Downloads');
+        if (dlDir.existsSync()) {
+          final file = File('${dlDir.path}${Platform.pathSeparator}$suggested');
+          await file.writeAsBytes(bytes, flush: true);
+          widget.store.showToast('Saved to Downloads');
+          return;
+        }
+      }
+    }
+    final reqId = DateTime.now().microsecondsSinceEpoch & 0x7FFFFFFF;
+    late final VoidCallback listener;
+    Timer? timeout;
+    listener = () async {
+      final payload = widget.store.savePathPickedNotifier.value;
+      if (payload == null) {
+        return;
+      }
+      final pickedId = (payload['requestId'] as num?)?.toInt() ?? -1;
+      if (pickedId != reqId) {
+        return;
+      }
+      widget.store.savePathPickedNotifier.removeListener(listener);
+      timeout?.cancel();
+      final destPath = (payload['path'] as String? ?? '').trim();
+      if (destPath.isNotEmpty) {
+        await File(destPath).writeAsBytes(bytes, flush: true);
+        widget.store.showToast('Photo saved');
+      }
+    };
+    timeout = Timer(const Duration(minutes: 5), () {
+      widget.store.savePathPickedNotifier.removeListener(listener);
+    });
+    widget.store.savePathPickedNotifier.addListener(listener);
+    widget.store.pickSavePath(reqId, suggestedName: suggested);
+  }
+
+  void _shareProfile() {
+    final store = widget.store;
+    final info = store.profileFor(widget.peerId) ??
+        (store.peerInfo?.peerId == widget.peerId ? store.peerInfo : null);
+    final rawU = info?.username.trim() ?? '';
+    final cleanU = rawU.replaceFirst(RegExp(r'^@+'), '');
+    final url = cleanU.isNotEmpty
+        ? 'https://t.me/$cleanU'
+        : 'tg://user?id=${info?.bareId.isNotEmpty == true ? info!.bareId : widget.peerId}';
+    showProfileQrModal(
+      context,
+      store,
+      title: widget.title,
+      url: url,
+      subtitle: cleanU.isNotEmpty ? '@$cleanU' : null,
+      peerId: widget.peerId,
+      colorIndex: widget.colorIndex,
+    );
+  }
+
+  void _uploadNewPhoto() {
+    _pickSub?.cancel();
+    final reqId = ++_pickSeq;
+    _pickSub = widget.store.bridge.jsonStream.listen((event) {
+      if (event.kind != 'file_picked') {
+        return;
+      }
+      final payloadReqId = (event.payload['requestId'] as num?)?.toInt() ?? 0;
+      if (payloadReqId != reqId) {
+        return;
+      }
+      _pickSub?.cancel();
+      _pickSub = null;
+      final rawPaths = event.payload['paths'] as List<dynamic>? ?? const [];
+      final paths = rawPaths.whereType<String>().toList(growable: false);
+      if (paths.isNotEmpty) {
+        widget.store.uploadProfilePhoto(paths.first);
+      }
+    });
+    widget.store.bridge.pickFile(reqId, mediaOnly: true);
+  }
+
+  Future<void> _deletePhoto(PeerPhotoItem photo, int total) async {
+    final p = widget.store.palette;
+    final cfg = widget.store.config;
+    final ff = ExteraTypography.fontFamily(cfg.fontMode);
+    final ok = await showExteraConfirmDialog(
+      context,
+      palette: p,
+      config: cfg,
+      title: 'Delete Profile Photo',
+      message: 'Remove this profile photo?',
+      confirmLabel: 'Delete',
+      destructive: true,
+      fontFamily: ff,
+    );
+    if (!ok || !mounted) {
+      return;
+    }
+    widget.store.deleteProfilePhoto(photo.photoId);
+    widget.store.showToast('Profile photo deleted');
+    if (total <= 1) {
+      Navigator.of(context).pop();
+    } else if (_index >= total - 1) {
+      setState(() => _index = math.max(0, total - 2));
+    }
+  }
+
+  void _openGalleryMenu(
+    PeerPhotoItem? activePhoto,
+    Uint8List? activeBytes,
+    int safeIdx,
+    int count,
+  ) {
+    final store = widget.store;
+    showAnchoredGlassPopup(
+      context,
+      store,
+      anchorKey: _menuKey,
+      width: 214,
+      items: <({
+        String icon,
+        String label,
+        bool destructive,
+        bool trailingChevron,
+        VoidCallback onTap,
+      })>[
+        (
+          icon: 'save',
+          label: 'Save to Gallery',
+          destructive: false,
+          trailingChevron: false,
+          onTap: () => _saveCurrentBytes(
+            activeBytes,
+            activePhoto?.photoId ?? 0,
+          ),
+        ),
+        (
+          icon: 'copy',
+          label: 'Copy Photo',
+          destructive: false,
+          trailingChevron: false,
+          onTap: () => _copyPhotoBytes(activeBytes),
+        ),
+        (
+          icon: 'share',
+          label: 'Share',
+          destructive: false,
+          trailingChevron: false,
+          onTap: _shareProfile,
+        ),
+        if (widget.isSelf) ...<({
+          String icon,
+          String label,
+          bool destructive,
+          bool trailingChevron,
+          VoidCallback onTap,
+        })>[
+          if (activePhoto != null &&
+              safeIdx > 0 &&
+              !activePhoto.isCurrent &&
+              activePhoto.photoId != 0)
+            (
+              icon: 'check_circle',
+              label: 'Set as Main',
+              destructive: false,
+              trailingChevron: false,
+              onTap: () {
+                store.setMainProfilePhoto(activePhoto.photoId);
+                store.showToast('Main photo updated');
+              },
+            ),
+          (
+            icon: 'camera',
+            label: 'Upload Photo',
+            destructive: false,
+            trailingChevron: false,
+            onTap: _uploadNewPhoto,
+          ),
+          if (activePhoto != null && activePhoto.photoId != 0)
+            (
+              icon: 'delete',
+              label: 'Delete',
+              destructive: true,
+              trailingChevron: false,
+              onTap: () => _deletePhoto(activePhoto, count),
+            ),
+        ],
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Listenable.merge(<Listenable>[
+        widget.store.peerPhotosTick,
+        widget.store.shellTick,
+      ]),
+      builder: (context, _) {
+        final store = widget.store;
+        final cfg = store.config;
+        final ff = ExteraTypography.fontFamily(cfg.fontMode);
+        final photos = store.peerPhotosFor(widget.peerId);
+        final count = photos.isEmpty ? 1 : photos.length;
+        final safeIdx = _index.clamp(0, count - 1);
+        final activePhoto = photos.isNotEmpty ? photos[safeIdx] : null;
+        final activeBytes = activePhoto != null
+            ? (store.peerPhotoBytesFor(widget.peerId, activePhoto.photoId) ??
+                (activePhoto.isCurrent
+                    ? store.avatarFor(
+                        widget.peerId,
+                        hasAvatar: widget.hasAvatar,
+                      )
+                    : null))
+            : store.avatarFor(widget.peerId, hasAvatar: widget.hasAvatar);
+        final resolvedInfo = store.profileFor(widget.peerId) ??
+            (store.peerInfo?.peerId == widget.peerId ? store.peerInfo : null);
+        final resolvedDcId =
+            widget.dcId > 0 ? widget.dcId : (resolvedInfo?.dcId ?? 0);
+        final dateLabel = activePhoto != null
+            ? _formatPhotoDate(activePhoto.date)
+            : 'Profile photo';
+        final subtitle = resolvedDcId > 0
+            ? '$dateLabel, DC$resolvedDcId'
+            : dateLabel;
+
+        return Material(
+          type: MaterialType.transparency,
+          child: SafeArea(
+            child: Stack(
+              fit: StackFit.expand,
+              children: <Widget>[
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => Navigator.of(context).pop(),
+                  child: const SizedBox.expand(),
+                ),
+                PageView.builder(
+                  controller: _pageCtrl,
+                  itemCount: count,
+                  onPageChanged: (i) {
+                    setState(() => _index = i);
+                    _syncStripToIndex(i);
+                  },
+                  itemBuilder: (context, idx) {
+                    final item = photos.isNotEmpty ? photos[idx] : null;
+                    return Center(
+                      child: Padding(
+                        padding: EdgeInsets.fromLTRB(
+                          68,
+                          84,
+                          68,
+                          photos.length > 1 ? 94 : 64,
+                        ),
+                        child: InteractiveViewer(
+                          minScale: 1.0,
+                          maxScale: 4.0,
+                          child: item != null
+                              ? ValueListenableBuilder<int>(
+                                  valueListenable: store.peerPhotoNotifier(
+                                    widget.peerId,
+                                    item.photoId,
+                                  ),
+                                  builder: (context, _, __) {
+                                    final bytes = store.peerPhotoBytesFor(
+                                          widget.peerId,
+                                          item.photoId,
+                                        ) ??
+                                        (item.isCurrent
+                                            ? store.avatarFor(
+                                                widget.peerId,
+                                                hasAvatar: widget.hasAvatar,
+                                              )
+                                            : null);
+                                    if (bytes != null) {
+                                      return ClipRRect(
+                                        borderRadius: BorderRadius.circular(18),
+                                        child: Image.memory(
+                                          bytes,
+                                          fit: BoxFit.contain,
+                                          filterQuality: FilterQuality.high,
+                                          gaplessPlayback: true,
+                                        ),
+                                      );
+                                    }
+                                    return PeerAvatar(
+                                      size: 280,
+                                      colorIndex: widget.colorIndex,
+                                      initials: widget.initials,
+                                      avatarCorners: widget.avatarCorners,
+                                    );
+                                  },
+                                )
+                              : ValueListenableBuilder<int>(
+                                  valueListenable:
+                                      store.avatarNotifier(widget.peerId),
+                                  builder: (context, _, __) {
+                                    final bytes = store.avatarFor(
+                                      widget.peerId,
+                                      hasAvatar: widget.hasAvatar,
+                                    );
+                                    if (bytes != null) {
+                                      return ClipRRect(
+                                        borderRadius: BorderRadius.circular(18),
+                                        child: Image.memory(
+                                          bytes,
+                                          fit: BoxFit.contain,
+                                          filterQuality: FilterQuality.high,
+                                          gaplessPlayback: true,
+                                        ),
+                                      );
+                                    }
+                                    return PeerAvatar(
+                                      size: 280,
+                                      colorIndex: widget.colorIndex,
+                                      initials: widget.initials,
+                                      avatarCorners: widget.avatarCorners,
+                                    );
+                                  },
+                                ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                Positioned(
+                  top: 14,
+                  left: 20,
+                  right: 20,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      if (count > 1) ...<Widget>[
+                        Row(
+                          children: <Widget>[
+                            for (var i = 0; i < count; i++) ...<Widget>[
+                              if (i > 0) const SizedBox(width: 4),
+                              Expanded(
+                                child: MouseRegion(
+                                  cursor: SystemMouseCursors.click,
+                                  child: GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onTap: () => _goToPage(i),
+                                    child: Container(
+                                      height: 3.0,
+                                      decoration: BoxDecoration(
+                                        color: i == safeIdx
+                                            ? Colors.white
+                                            : Colors.white
+                                                .withValues(alpha: 0.30),
+                                        borderRadius:
+                                            BorderRadius.circular(999),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+                      Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Text.rich(
+                                  TextSpan(
+                                    children: buildAppleEmojiSpans(
+                                      widget.title,
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 16.0,
+                                        fontWeight: FontWeight.w600,
+                                        fontFamily: ff,
+                                        fontFamilyFallback:
+                                            ExteraTypography.fallbackChain,
+                                      ),
+                                    ),
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                Text(
+                                  count > 1
+                                      ? '$subtitle · ${safeIdx + 1} of $count'
+                                      : subtitle,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color:
+                                        Colors.white.withValues(alpha: 0.72),
+                                    fontSize: 12.2,
+                                    fontFamily: ff,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          KeyedSubtree(
+                            key: _menuKey,
+                            child: _TopBarIconButton(
+                              icon: 'more',
+                              tooltip: 'Photo options',
+                              iconColor: Colors.white,
+                              hoverColor: Colors.white.withValues(alpha: 0.16),
+                              baseColor: Colors.black.withValues(alpha: 0.35),
+                              size: 38,
+                              onTap: () => _openGalleryMenu(
+                                activePhoto,
+                                activeBytes,
+                                safeIdx,
+                                count,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          _TopBarIconButton(
+                            icon: 'close',
+                            tooltip: 'Close',
+                            iconColor: Colors.white,
+                            hoverColor: Colors.white.withValues(alpha: 0.16),
+                            baseColor: Colors.black.withValues(alpha: 0.35),
+                            size: 38,
+                            onTap: () => Navigator.of(context).pop(),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                if (count > 1 && safeIdx > 0)
+                  Positioned(
+                    left: 16,
+                    top: 0,
+                    bottom: 0,
+                    child: Center(
+                      child: _TopBarIconButton(
+                        icon: 'back',
+                        tooltip: 'Previous',
+                        iconColor: Colors.white,
+                        hoverColor: Colors.white.withValues(alpha: 0.18),
+                        baseColor: Colors.black.withValues(alpha: 0.38),
+                        size: 42,
+                        onTap: () => _goToPage(safeIdx - 1),
+                      ),
+                    ),
+                  ),
+                if (count > 1 && safeIdx < count - 1)
+                  Positioned(
+                    right: 16,
+                    top: 0,
+                    bottom: 0,
+                    child: Center(
+                      child: _TopBarIconButton(
+                        icon: 'chevron_right',
+                        tooltip: 'Next',
+                        iconColor: Colors.white,
+                        hoverColor: Colors.white.withValues(alpha: 0.18),
+                        baseColor: Colors.black.withValues(alpha: 0.38),
+                        size: 42,
+                        onTap: () => _goToPage(safeIdx + 1),
+                      ),
+                    ),
+                  ),
+                if (photos.length > 1)
+                  Positioned(
+                    left: 20,
+                    right: 20,
+                    bottom: 18,
+                    height: 52,
+                    child: Center(
+                      child: SizedBox(
+                        height: 52,
+                        child: ListView.separated(
+                          controller: _stripCtrl,
+                          shrinkWrap: true,
+                          scrollDirection: Axis.horizontal,
+                          itemCount: photos.length,
+                          separatorBuilder: (_, __) => const SizedBox(width: 6),
+                          itemBuilder: (context, idx) {
+                            final item = photos[idx];
+                            final selected = idx == safeIdx;
+                            return MouseRegion(
+                              cursor: SystemMouseCursors.click,
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: () => _goToPage(idx),
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 140),
+                                  width: 44,
+                                  height: 44,
+                                  margin: const EdgeInsets.symmetric(vertical: 4),
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(
+                                      color: selected
+                                          ? Colors.white
+                                          : Colors.white.withValues(alpha: 0.22),
+                                      width: selected ? 2.0 : 0.8,
+                                    ),
+                                  ),
+                                  clipBehavior: Clip.antiAlias,
+                                  child: ValueListenableBuilder<int>(
+                                    valueListenable: store.peerPhotoNotifier(
+                                      widget.peerId,
+                                      item.photoId,
+                                    ),
+                                    builder: (context, _, __) {
+                                      final bytes = store.peerPhotoBytesFor(
+                                            widget.peerId,
+                                            item.photoId,
+                                          ) ??
+                                          (item.isCurrent
+                                              ? store.avatarFor(
+                                                  widget.peerId,
+                                                  hasAvatar: widget.hasAvatar,
+                                                )
+                                              : null);
+                                      if (bytes == null) {
+                                        return ColoredBox(
+                                          color: Colors.white
+                                              .withValues(alpha: 0.12),
+                                        );
+                                      }
+                                      return Opacity(
+                                        opacity: selected ? 1.0 : 0.62,
+                                        child: Image.memory(
+                                          bytes,
+                                          fit: BoxFit.cover,
+                                          cacheWidth: 96,
+                                          cacheHeight: 96,
+                                          gaplessPlayback: true,
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class ProfileAutoDeleteTtlCard extends StatelessWidget {
+  const ProfileAutoDeleteTtlCard({
+    super.key,
+    required this.palette,
+    required this.fontFamily,
+    required this.cardRadius,
+    required this.historyTtl,
+    required this.canEdit,
+    required this.onChanged,
+    this.margin = const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+  });
+
+  static const List<({int value, String label})> _ttlOptions =
+      <({int value, String label})>[
+    (value: 0, label: 'Off'),
+    (value: 86400, label: '1d'),
+    (value: 604800, label: '1w'),
+    (value: 2592000, label: '1m'),
+  ];
+
+  final ExteraPalette palette;
+  final String fontFamily;
+  final double cardRadius;
+  final int historyTtl;
+  final bool canEdit;
+  final ValueChanged<int> onChanged;
+  final EdgeInsetsGeometry margin;
+
+  String _formatTtl(int sec) {
+    if (sec <= 0) return 'Off';
+    if (sec < 3600) return '${(sec / 60).round()}m';
+    if (sec < 86400) return '${(sec / 3600).round()}h';
+    final days = (sec / 86400).round();
+    if (days == 7) return '1 week';
+    if (days == 30 || days == 31) return '1 month';
+    return '$days ${days == 1 ? 'day' : 'days'}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    final activeVal =
+        _ttlOptions.any((o) => o.value == historyTtl) ? historyTtl : 0;
+    return ExteraSectionCard(
+      palette: p,
+      margin: margin,
+      radius: cardRadius,
+      showDividers: false,
+      padding: const EdgeInsets.fromLTRB(14, 11, 14, 12),
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            SolarIcon('autodelete', size: 17, color: p.accent),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Auto-Delete Messages',
+                style: TextStyle(
+                  color: p.textPrimary,
+                  fontSize: 13.4,
+                  fontWeight: FontWeight.w500,
+                  fontFamily: fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(
+                color: historyTtl > 0 ? p.accentSoft : p.hoverRow,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                _formatTtl(historyTtl),
+                style: TextStyle(
+                  color: historyTtl > 0 ? p.accent : p.textSecondary,
+                  fontSize: 11.2,
+                  fontWeight: FontWeight.w600,
+                  fontFamily: fontFamily,
+                ),
+              ),
+            ),
+          ],
+        ),
+        if (canEdit) ...<Widget>[
+          const SizedBox(height: 10),
+          ExteraPillSelector<int>(
+            palette: p,
+            fontFamily: fontFamily,
+            options: _ttlOptions,
+            value: activeVal,
+            onChanged: onChanged,
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class ProfileSimilarChannelsStripCard extends StatelessWidget {
+  const ProfileSimilarChannelsStripCard({
+    super.key,
+    required this.store,
+    required this.palette,
+    required this.fontFamily,
+    required this.cardRadius,
+    required this.avatarCorners,
+    required this.channels,
+    required this.onTapChannel,
+    this.margin = const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+  });
+
+  final ChatStore store;
+  final ExteraPalette palette;
+  final String fontFamily;
+  final double cardRadius;
+  final double avatarCorners;
+  final List<SimilarChannelItem> channels;
+  final ValueChanged<SimilarChannelItem> onTapChannel;
+  final EdgeInsetsGeometry margin;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    return ExteraSectionCard(
+      palette: p,
+      margin: margin,
+      radius: cardRadius,
+      showDividers: false,
+      padding: const EdgeInsets.fromLTRB(12, 11, 12, 12),
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.only(left: 2, bottom: 9),
+          child: Row(
+            children: <Widget>[
+              SolarIcon('channel', size: 15.5, color: p.accent),
+              const SizedBox(width: 7),
+              Text(
+                'Similar Channels',
+                style: TextStyle(
+                  color: p.textPrimary,
+                  fontSize: 13.4,
+                  fontWeight: FontWeight.w600,
+                  fontFamily: fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+            ],
+          ),
+        ),
+        SizedBox(
+          height: 112,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: channels.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 8),
+            itemBuilder: (context, idx) {
+              final ch = channels[idx];
+              return _SimilarChannelStripTile(
+                store: store,
+                palette: p,
+                fontFamily: fontFamily,
+                avatarCorners: avatarCorners,
+                channel: ch,
+                onTap: () => onTapChannel(ch),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _SimilarChannelStripTile extends StatefulWidget {
+  const _SimilarChannelStripTile({
+    required this.store,
+    required this.palette,
+    required this.fontFamily,
+    required this.avatarCorners,
+    required this.channel,
+    required this.onTap,
+  });
+
+  final ChatStore store;
+  final ExteraPalette palette;
+  final String fontFamily;
+  final double avatarCorners;
+  final SimilarChannelItem channel;
+  final VoidCallback onTap;
+
+  @override
+  State<_SimilarChannelStripTile> createState() =>
+      _SimilarChannelStripTileState();
+}
+
+class _SimilarChannelStripTileState extends State<_SimilarChannelStripTile> {
+  bool _hovered = false;
+
+  String _formatSubs(int count) {
+    if (count <= 0) return '';
+    if (count >= 1000000) {
+      final m = (count / 1000000.0).toStringAsFixed(1);
+      return '${m.endsWith('.0') ? m.substring(0, m.length - 2) : m}M subs';
+    }
+    if (count >= 1000) {
+      final k = (count / 1000.0).toStringAsFixed(1);
+      return '${k.endsWith('.0') ? k.substring(0, k.length - 2) : k}K subs';
+    }
+    return '$count subs';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final ch = widget.channel;
+    final subsText = _formatSubs(ch.subscribersCount);
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          width: 102,
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
+          decoration: BoxDecoration(
+            color: _hovered
+                ? p.hoverRow
+                : (p.isDark
+                    ? Colors.white.withValues(alpha: 0.04)
+                    : Colors.black.withValues(alpha: 0.035)),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: <Widget>[
+              PeerAvatar(
+                size: 40,
+                colorIndex: ch.colorIndex,
+                initials: ch.initials,
+                avatarCorners: widget.avatarCorners,
+                store: widget.store,
+                peerId: ch.peerId,
+                hasAvatar: ch.hasAvatar,
+              ),
+              const SizedBox(height: 7),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: <Widget>[
+                  Flexible(
+                    child: Text(
+                      ch.title.isNotEmpty ? ch.title : 'Channel',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: p.textPrimary,
+                        fontSize: 11.8,
+                        fontWeight: FontWeight.w500,
+                        fontFamily: widget.fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                  ),
+                  if (ch.isVerified) ...<Widget>[
+                    const SizedBox(width: 3),
+                    SolarIcon('verified', size: 12, color: p.accent),
+                  ],
+                ],
+              ),
+              if (subsText.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 2),
+                Text(
+                  subsText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: p.textSecondary,
+                    fontSize: 10.4,
+                    fontFamily: widget.fontFamily,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ProfileStoryGridTile extends StatelessWidget {
+  const _ProfileStoryGridTile({
+    required this.store,
+    required this.palette,
+    required this.peerId,
+    required this.story,
+    required this.fontFamily,
+    required this.onTap,
+  });
+
+  final ChatStore store;
+  final ExteraPalette palette;
+  final int peerId;
+  final StoryItem story;
+  final String fontFamily;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(10),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: p.isDark
+                  ? const Color(0xFF0E131B)
+                  : Colors.black.withValues(alpha: 0.08),
+            ),
+            child: Stack(
+              fit: StackFit.expand,
+              children: <Widget>[
+                ValueListenableBuilder<int>(
+                  valueListenable: store.storyMediaNotifier(peerId, story.id),
+                  builder: (context, _, __) {
+                    final bytes = store.storyMediaFor(peerId, story.id);
+                    if (bytes != null) {
+                      return Image.memory(
+                        bytes,
+                        cacheWidth: 240,
+                        fit: BoxFit.cover,
+                        gaplessPlayback: true,
+                      );
+                    }
+                    return Center(
+                      child: SolarIcon(
+                        story.isVideo ? 'video' : 'photo',
+                        size: 24,
+                        color: p.iconSecondary,
+                      ),
+                    );
+                  },
+                ),
+                if (story.pinned || story.isVideo)
+                  Positioned(
+                    top: 6,
+                    left: 6,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        if (story.pinned)
+                          Container(
+                            padding: const EdgeInsets.all(4),
+                            margin: const EdgeInsets.only(right: 4),
+                            decoration: BoxDecoration(
+                              color: const Color(0xA6070A10),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: SolarIcon('pin', size: 11, color: p.accent),
+                          ),
+                        if (story.isVideo)
+                          Container(
+                            padding: const EdgeInsets.all(4),
+                            decoration: BoxDecoration(
+                              color: const Color(0xA6070A10),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: const SolarIcon(
+                              'video',
+                              size: 11,
+                              color: Colors.white,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                if (story.views > 0)
+                  Positioned(
+                    left: 6,
+                    bottom: 6,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0x99000000),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          const SolarIcon(
+                            'eye',
+                            size: 11,
+                            color: Colors.white,
+                          ),
+                          const SizedBox(width: 3),
+                          Text(
+                            '${story.views}',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 10.2,
+                              fontWeight: FontWeight.w600,
+                              fontFamily: fontFamily,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MusicListRow extends StatefulWidget {
+  const _MusicListRow({
+    required this.palette,
+    required this.message,
+    required this.voicePlayback,
+    required this.fontFamily,
+    required this.onTap,
+  });
+
+  final ExteraPalette palette;
+  final ChatMessage message;
+  final VoicePlaybackState? voicePlayback;
+  final String fontFamily;
+  final VoidCallback onTap;
+
+  @override
+  State<_MusicListRow> createState() => _MusicListRowState();
+}
+
+class _MusicListRowState extends State<_MusicListRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final m = widget.message;
+    final vp = widget.voicePlayback;
+    final isCurrent = vp != null &&
+        !vp.stopped &&
+        vp.peerId == m.peerId &&
+        vp.msgId == m.msgId;
+    final isPlaying = isCurrent && vp.playing && !vp.paused;
+
+    final title = m.audioTitle.trim().isNotEmpty
+        ? m.audioTitle.trim()
+        : (m.fileName.trim().isNotEmpty ? m.fileName.trim() : 'Audio Track');
+    final performer = m.audioPerformer.trim().isNotEmpty
+        ? m.audioPerformer.trim()
+        : (m.fromName.trim().isNotEmpty ? m.fromName.trim() : 'Unknown Artist');
+    final totalMs =
+        (isCurrent && vp.durationMs > 0) ? vp.durationMs : m.durationMs;
+    final durLabel = totalMs > 0 ? _formatDuration(totalMs) : '';
+    final subtitle = durLabel.isNotEmpty ? '$performer · $durLabel' : performer;
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 110),
+          color: _hovered ? p.hoverRow : Colors.transparent,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            children: <Widget>[
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: isPlaying ? p.accent : p.accentSoft,
+                  shape: BoxShape.circle,
+                ),
+                alignment: Alignment.center,
+                child: SolarIcon(
+                  isPlaying ? 'pause' : 'play',
+                  size: 16,
+                  color: isPlaying ? Colors.white : p.accent,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: p.textPrimary,
+                        fontSize: 13.0,
+                        fontWeight: FontWeight.w500,
+                        fontFamily: widget.fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: isCurrent ? p.accent : p.textSecondary,
+                        fontSize: 11.5,
+                        fontWeight:
+                            isCurrent ? FontWeight.w600 : FontWeight.w400,
+                        fontFamily: widget.fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+String formatGroupedInt(int value) {
+  final s = value.abs().toString();
+  final buf = StringBuffer();
+  for (var i = 0; i < s.length; i++) {
+    if (i > 0 && (s.length - i) % 3 == 0) {
+      buf.write(',');
+    }
+    buf.write(s[i]);
+  }
+  return value < 0 ? '-${buf.toString()}' : buf.toString();
+}
+
+({bool hasCollectible, int patternDocId, Color patternColor})
+    resolvePeerCollectiblePattern(PeerInfo? info, List<StarGiftItem> gifts) {
+  if (info == null) {
+    return (
+      hasCollectible: false,
+      patternDocId: 0,
+      patternColor: Colors.white,
+    );
+  }
+  final giftPriority = prioritizeProfileGifts(gifts);
+  final backdropGift = giftPriority.backdropGift;
+  final hasWornBackdrop = info.wornCollectibleId != 0 &&
+      (info.wornCollectibleCenterColor != 0 ||
+          info.wornCollectibleEdgeColor != 0);
+  final hasCollectible = hasWornBackdrop || backdropGift != null;
+  final patternDocId = info.wornCollectiblePatternDocId != 0
+      ? info.wornCollectiblePatternDocId
+      : (backdropGift?.patternDocId ?? 0);
+  final rawColor = info.wornCollectiblePatternColor != 0
+      ? info.wornCollectiblePatternColor
+      : (backdropGift?.backdropPattern ?? 0);
+  final patternColor = rawColor != 0 ? _resolveGiftColor(rawColor) : Colors.white;
+  return (
+    hasCollectible: hasCollectible,
+    patternDocId: patternDocId,
+    patternColor: patternColor,
+  );
+}
+
+class ProfileGiftCollectionChip extends StatelessWidget {
+  const ProfileGiftCollectionChip({
+    super.key,
+    required this.store,
+    required this.label,
+    required this.selected,
+    required this.palette,
+    required this.fontFamily,
+    required this.onTap,
+    this.iconDocId = 0,
+    this.animate = false,
+  });
+
+  final ChatStore store;
+  final String label;
+  final bool selected;
+  final ExteraPalette palette;
+  final String fontFamily;
+  final VoidCallback onTap;
+  final int iconDocId;
+  final bool animate;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    final bg = selected
+        ? (p.isDark ? Colors.white.withValues(alpha: 0.12) : p.accent)
+        : Colors.transparent;
+    final textColor = selected
+        ? (p.isDark ? Colors.white : p.onAccent)
+        : p.textSecondary;
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 140),
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              if (iconDocId != 0) ...<Widget>[
+                TelegramGiftStickerThumb(
+                  store: store,
+                  docId: iconDocId,
+                  size: 16,
+                  animate: animate,
+                  streamKey: 'gift_col_chip:$iconDocId',
+                  fallbackColor: textColor,
+                ),
+                const SizedBox(width: 5),
+              ],
+              Text.rich(
+                TextSpan(
+                  children: buildAppleEmojiSpans(
+                    label,
+                    style: TextStyle(
+                      color: textColor,
+                      fontSize: 12.2,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                      fontFamily: fontFamily,
+                      fontFamilyFallback: ExteraTypography.fallbackChain,
+                    ),
+                  ),
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class ProfileAddCollectionButton extends StatefulWidget {
+  const ProfileAddCollectionButton({
+    super.key,
+    required this.palette,
+    required this.fontFamily,
+    required this.onTap,
+  });
+
+  final ExteraPalette palette;
+  final String fontFamily;
+  final VoidCallback onTap;
+
+  @override
+  State<ProfileAddCollectionButton> createState() =>
+      _ProfileAddCollectionButtonState();
+}
+
+class _ProfileAddCollectionButtonState extends State<ProfileAddCollectionButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final fg = _hovered ? p.textPrimary : p.textSecondary;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              SolarIcon('add', size: 13, color: fg),
+              const SizedBox(width: 4),
+              Text(
+                'Add Collection',
+                style: TextStyle(
+                  color: fg,
+                  fontSize: 12.2,
+                  fontWeight: FontWeight.w500,
+                  fontFamily: widget.fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class ProfileSendGiftsCtaPill extends StatefulWidget {
+  const ProfileSendGiftsCtaPill({
+    super.key,
+    required this.palette,
+    required this.fontFamily,
+    required this.onTap,
+  });
+
+  final ExteraPalette palette;
+  final String fontFamily;
+  final VoidCallback onTap;
+
+  @override
+  State<ProfileSendGiftsCtaPill> createState() =>
+      _ProfileSendGiftsCtaPillState();
+}
+
+class _ProfileSendGiftsCtaPillState extends State<ProfileSendGiftsCtaPill> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final bg = _hovered
+        ? (Color.lerp(p.accent, Colors.white, 0.08) ?? p.accent)
+        : p.accent;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          height: 42,
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(999),
+            boxShadow: <BoxShadow>[
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.28),
+                blurRadius: 14,
+                offset: const Offset(0, 4),
+              ),
+            ],
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              SolarIcon('gift', size: 17, color: p.onAccent),
+              const SizedBox(width: 8),
+              Text(
+                'Send Gifts to Friends',
+                style: TextStyle(
+                  color: p.onAccent,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                  fontFamily: widget.fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class ProfileSavedMusicCard extends StatefulWidget {
+  const ProfileSavedMusicCard({
+    super.key,
+    required this.store,
+    required this.palette,
+    required this.fontFamily,
+    required this.peerId,
+    required this.tracks,
+    this.hasCollectible = false,
+    this.patternDocId = 0,
+    this.patternColor = Colors.white,
+    this.compact = false,
+    this.margin = const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+    this.radius = 20.0,
+  });
+
+  final ChatStore store;
+  final ExteraPalette palette;
+  final String? fontFamily;
+  final int peerId;
+  final List<SavedMusicTrack> tracks;
+  final bool hasCollectible;
+  final int patternDocId;
+  final Color patternColor;
+  final bool compact;
+  final EdgeInsetsGeometry margin;
+  final double radius;
+
+  @override
+  State<ProfileSavedMusicCard> createState() => _ProfileSavedMusicCardState();
+}
+
+class _ProfileSavedMusicCardState extends State<ProfileSavedMusicCard> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.tracks.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    final p = widget.palette;
+    final lead = widget.tracks.first;
+    final title = lead.title.trim().isNotEmpty
+        ? lead.title.trim()
+        : (lead.fileName.trim().isNotEmpty ? lead.fileName.trim() : 'Audio Track');
+    final performer = lead.performer.trim().isNotEmpty
+        ? lead.performer.trim()
+        : (lead.durationSec > 0
+            ? _formatSavedMusicDuration(lead.durationSec)
+            : 'Saved Music');
+    final artSize = widget.compact ? 38.0 : 46.0;
+    final artRadius = widget.compact ? 10.0 : 12.0;
+
+    return ExteraSectionCard(
+      palette: p,
+      margin: widget.margin,
+      radius: widget.radius,
+      showDividers: false,
+      children: <Widget>[
+        MouseRegion(
+          cursor: SystemMouseCursors.click,
+          onEnter: (_) => setState(() => _hovered = true),
+          onExit: (_) => setState(() => _hovered = false),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => showSavedMusicPlaylistDialog(
+              context,
+              widget.store,
+              peerId: widget.peerId,
+              tracks: widget.tracks,
+            ),
+            child: Stack(
+              children: <Widget>[
+                if (widget.hasCollectible && widget.patternDocId != 0)
+                  Positioned(
+                    right: -10,
+                    top: -12,
+                    bottom: -12,
+                    width: 170,
+                    child: IgnorePointer(
+                      child: TelegramGiftPatternOverlay(
+                        store: widget.store,
+                        patternDocId: widget.patternDocId,
+                        patternColor: widget.patternColor,
+                        small: true,
+                        opacityScale: 0.42,
+                      ),
+                    ),
+                  ),
+                Container(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: widget.compact ? 12 : 16,
+                    vertical: widget.compact ? 10 : 12,
+                  ),
+                  color: _hovered ? p.hoverRow : Colors.transparent,
+                  child: Row(
+                    children: <Widget>[
+                      Container(
+                        width: artSize,
+                        height: artSize,
+                        decoration: BoxDecoration(
+                          color: p.isDark
+                              ? Colors.white.withValues(alpha: 0.08)
+                              : Colors.black.withValues(alpha: 0.06),
+                          borderRadius: BorderRadius.circular(artRadius),
+                        ),
+                        alignment: Alignment.center,
+                        child: CustomPaint(
+                          size: Size.square(artSize * 0.56),
+                          painter: _SavedMusicDiscPainter(
+                            color: p.isDark
+                                ? Colors.white.withValues(alpha: 0.28)
+                                : p.textSecondary.withValues(alpha: 0.45),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Text.rich(
+                              TextSpan(
+                                children: buildAppleEmojiSpans(
+                                  title,
+                                  style: TextStyle(
+                                    color: p.isDark ? Colors.white : p.textPrimary,
+                                    fontSize: widget.compact ? 13.4 : 14.5,
+                                    fontWeight: FontWeight.w600,
+                                    fontFamily: widget.fontFamily,
+                                    fontFamilyFallback:
+                                        ExteraTypography.fallbackChain,
+                                  ),
+                                ),
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            const SizedBox(height: 2),
+                            Text.rich(
+                              TextSpan(
+                                children: buildAppleEmojiSpans(
+                                  performer,
+                                  style: TextStyle(
+                                    color: p.textSecondary,
+                                    fontSize: widget.compact ? 12.0 : 13.0,
+                                    fontWeight: FontWeight.w400,
+                                    fontFamily: widget.fontFamily,
+                                    fontFamilyFallback:
+                                        ExteraTypography.fallbackChain,
+                                  ),
+                                ),
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _SavedMusicDiscPainter extends CustomPainter {
+  const _SavedMusicDiscPainter({required this.color});
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = size.shortestSide / 2;
+    final outerPaint = Paint()
+      ..color = color
+      ..style = PaintingStyle.fill;
+    canvas.drawCircle(center, radius, outerPaint);
+
+    final innerRingPaint = Paint()
+      ..color = Colors.black.withValues(alpha: 0.35)
+      ..style = PaintingStyle.fill;
+    canvas.drawCircle(center, radius * 0.34, innerRingPaint);
+
+    final centerDotPaint = Paint()
+      ..color = color
+      ..style = PaintingStyle.fill;
+    canvas.drawCircle(center, radius * 0.14, centerDotPaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _SavedMusicDiscPainter oldDelegate) =>
+      oldDelegate.color != color;
+}
+
+String _formatSavedMusicDuration(int durationSec) {
+  if (durationSec <= 0) {
+    return '';
+  }
+  final mins = durationSec ~/ 60;
+  final secs = (durationSec % 60).toString().padLeft(2, '0');
+  return '$mins:$secs';
+}
+
+ChatMessage? _findMatchingMusicMessage(
+  ChatStore store,
+  int peerId,
+  int docId,
+) {
+  if (docId == 0) {
+    return null;
+  }
+  for (final m in store.sharedMediaFor(peerId, 'music')) {
+    if (m.docId == docId) {
+      return m;
+    }
+  }
+  final selfId = store.session.selfId;
+  if (selfId != 0 && selfId != peerId) {
+    for (final m in store.sharedMediaFor(selfId, 'music')) {
+      if (m.docId == docId) {
+        return m;
+      }
+    }
+  }
+  for (final m in store.messages) {
+    if (m.docId == docId) {
+      return m;
+    }
+  }
+  return null;
+}
+
+Future<void> showSavedMusicPlaylistDialog(
+  BuildContext context,
+  ChatStore store, {
+  required int peerId,
+  required List<SavedMusicTrack> tracks,
+}) {
+  final p = store.palette;
+  final config = store.config;
+  final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+
+  return showExteraDialog<void>(
+    context: context,
+    barrierDismissible: true,
+    barrierColor: Colors.black54,
+    builder: (dialogCtx) => ExteraDialogShell(
+      palette: p,
+      config: config,
+      title: 'Your Playlist',
+      width: 420,
+      maxHeight: 540,
+      fontFamily: fontFamily,
+      child: ListenableBuilder(
+        listenable: store.voicePlaybackNotifier,
+        builder: (ctx, _) {
+          final vp = store.voicePlaybackNotifier.value;
+          return SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 18),
+            child: ExteraSectionCard(
+              palette: p,
+              margin: EdgeInsets.zero,
+              radius: 18,
+              showDividers: true,
+              dividerIndent: 68,
+              children: <Widget>[
+                for (final track in tracks)
+                  _SavedPlaylistTrackRow(
+                    store: store,
+                    palette: p,
+                    fontFamily: fontFamily,
+                    peerId: peerId,
+                    track: track,
+                    voicePlayback: vp,
+                  ),
+              ],
+            ),
+          );
+        },
+      ),
+    ),
+  );
+}
+
+class _SavedPlaylistTrackRow extends StatefulWidget {
+  const _SavedPlaylistTrackRow({
+    required this.store,
+    required this.palette,
+    required this.fontFamily,
+    required this.peerId,
+    required this.track,
+    required this.voicePlayback,
+  });
+
+  final ChatStore store;
+  final ExteraPalette palette;
+  final String fontFamily;
+  final int peerId;
+  final SavedMusicTrack track;
+  final VoicePlaybackState? voicePlayback;
+
+  @override
+  State<_SavedPlaylistTrackRow> createState() => _SavedPlaylistTrackRowState();
+}
+
+class _SavedPlaylistTrackRowState extends State<_SavedPlaylistTrackRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final t = widget.track;
+    final match = _findMatchingMusicMessage(
+      widget.store,
+      widget.peerId,
+      t.docId,
+    );
+    final vp = widget.voicePlayback;
+    final isCurrent = match != null &&
+        vp != null &&
+        !vp.stopped &&
+        vp.peerId == match.peerId &&
+        vp.msgId == match.msgId;
+    final isPlaying = isCurrent && vp.playing && !vp.paused;
+
+    final title = t.title.trim().isNotEmpty
+        ? t.title.trim()
+        : (t.fileName.trim().isNotEmpty ? t.fileName.trim() : 'Audio Track');
+    final performer =
+        t.performer.trim().isNotEmpty ? t.performer.trim() : 'Unknown Artist';
+    final durLabel = _formatSavedMusicDuration(t.durationSec);
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () {
+          if (match != null) {
+            widget.store.playAudioFromPlaylist(match);
+          } else {
+            if (widget.peerId != 0) {
+              widget.store.loadSharedMedia(widget.peerId, 'music');
+            }
+            widget.store.showToast('Open track in chat to play audio');
+          }
+        },
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 110),
+          color: _hovered ? p.hoverRow : Colors.transparent,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          child: Row(
+            children: <Widget>[
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: p.accent,
+                  shape: BoxShape.circle,
+                ),
+                alignment: Alignment.center,
+                child: SolarIcon(
+                  isPlaying ? 'pause' : 'play',
+                  size: 18,
+                  color: p.onAccent,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Text.rich(
+                      TextSpan(
+                        children: buildAppleEmojiSpans(
+                          title,
+                          style: TextStyle(
+                            color: p.isDark ? Colors.white : p.textPrimary,
+                            fontSize: 14.0,
+                            fontWeight: FontWeight.w600,
+                            fontFamily: widget.fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 2),
+                    Text.rich(
+                      TextSpan(
+                        children: buildAppleEmojiSpans(
+                          performer,
+                          style: TextStyle(
+                            color: p.textSecondary,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w400,
+                            fontFamily: widget.fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+              if (durLabel.isNotEmpty) ...<Widget>[
+                const SizedBox(width: 10),
+                Text(
+                  durLabel,
+                  style: TextStyle(
+                    color: p.textSecondary,
+                    fontSize: 12.2,
+                    fontWeight: FontWeight.w500,
+                    fontFamily: widget.fontFamily,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+Future<void> showStarGiftCollectionsDialog(
+  BuildContext context,
+  ChatStore store, {
+  required int peerId,
+  required String fontFamily,
+  int selectedCollectionId = 0,
+  VoidCallback? onCollectionDeleted,
+}) async {
+  final p = store.palette;
+  final config = store.config;
+  final titleCtrl = TextEditingController();
+  final selectedSavedIds = <String>{};
+  int? editingCollectionId;
+
+  await showExteraDialog<void>(
+    context: context,
+    barrierColor: Colors.black54,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setDialogState) {
+        return ListenableBuilder(
+          listenable: store,
+          builder: (context, _) {
+            final collections = store.starGiftCollectionsFor(peerId);
+            final gifts = store
+                .starGiftsFor(peerId)
+                .where((g) => g.savedId.isNotEmpty && !g.refunded)
+                .toList(growable: false);
+
+            return ExteraDialogShell(
+              palette: p,
+              config: config,
+              title: editingCollectionId != null
+                  ? 'Edit Collection'
+                  : 'Manage Collections',
+              width: 410,
+              maxHeight: 580,
+              fontFamily: fontFamily,
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(16, 6, 16, 18),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    ExteraTextField(
+                      controller: titleCtrl,
+                      palette: p,
+                      fontFamily: fontFamily,
+                      labelText: editingCollectionId != null
+                          ? 'Collection Name'
+                          : 'New Collection Name',
+                      hintText: 'e.g. Favorites',
+                      prefixIcon: 'folder',
+                    ),
+                    const SizedBox(height: 10),
+                    if (gifts.isNotEmpty &&
+                        editingCollectionId == null) ...<Widget>[
+                      ExteraSectionHeader(
+                        title: 'Include Gifts (${selectedSavedIds.length})',
+                        palette: p,
+                        fontFamily: fontFamily,
+                      ),
+                      SizedBox(
+                        height: 42,
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          itemCount: gifts.length,
+                          separatorBuilder: (_, __) => const SizedBox(width: 6),
+                          itemBuilder: (_, idx) {
+                            final g = gifts[idx];
+                            final picked =
+                                selectedSavedIds.contains(g.savedId);
+                            final numVal = g.num > 0 ? g.num : g.number;
+                            return GestureDetector(
+                              onTap: () => setDialogState(() {
+                                if (picked) {
+                                  selectedSavedIds.remove(g.savedId);
+                                } else {
+                                  selectedSavedIds.add(g.savedId);
+                                }
+                              }),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 8,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: picked
+                                      ? p.accent.withValues(alpha: 0.18)
+                                      : (p.isDark
+                                          ? Colors.white.withValues(alpha: 0.06)
+                                          : Colors.black
+                                              .withValues(alpha: 0.05)),
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: picked
+                                        ? p.accent
+                                        : Colors.transparent,
+                                  ),
+                                ),
+                                child: Text(
+                                  numVal > 0
+                                      ? '${g.title} #${formatGroupedInt(numVal)}'
+                                      : g.title,
+                                  style: TextStyle(
+                                    color: picked ? p.accent : p.textPrimary,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w500,
+                                    fontFamily: fontFamily,
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                    ],
+                    Row(
+                      children: <Widget>[
+                        if (editingCollectionId != null) ...<Widget>[
+                          Expanded(
+                            child: ExteraTonalButton(
+                              palette: p,
+                              fontFamily: fontFamily,
+                              label: 'Cancel',
+                              onTap: () => setDialogState(() {
+                                editingCollectionId = null;
+                                titleCtrl.clear();
+                              }),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                        ],
+                        Expanded(
+                          child: ExteraPrimaryButton(
+                            palette: p,
+                            fontFamily: fontFamily,
+                            icon: editingCollectionId != null ? 'check' : 'add',
+                            label: editingCollectionId != null
+                                ? 'Rename Collection'
+                                : 'Create Collection',
+                            onTap: () {
+                              final title = titleCtrl.text.trim();
+                              if (title.isEmpty) {
+                                return;
+                              }
+                              if (editingCollectionId != null) {
+                                store.starGiftCollectionsAction(
+                                  <String, dynamic>{
+                                    'action': 'update',
+                                    'peerId': peerId.toString(),
+                                    'collectionId': editingCollectionId,
+                                    'title': title,
+                                  },
+                                );
+                                setDialogState(() {
+                                  editingCollectionId = null;
+                                  titleCtrl.clear();
+                                });
+                              } else {
+                                store.starGiftCollectionsAction(
+                                  <String, dynamic>{
+                                    'action': 'create',
+                                    'peerId': peerId.toString(),
+                                    'title': title,
+                                    'savedIds': selectedSavedIds.toList(),
+                                  },
+                                );
+                                setDialogState(() {
+                                  titleCtrl.clear();
+                                  selectedSavedIds.clear();
+                                });
+                              }
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (collections.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 14),
+                      ExteraSectionHeader(
+                        title: 'Existing Collections',
+                        palette: p,
+                        fontFamily: fontFamily,
+                      ),
+                      ExteraSectionCard(
+                        palette: p,
+                        margin: EdgeInsets.zero,
+                        radius: config.sectionRadius,
+                        showDividers: config.dividerStyle == DividerStyle.line,
+                        children: List<Widget>.generate(collections.length, (i) {
+                          final col = collections[i];
+                          return Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 8,
+                            ),
+                            child: Row(
+                              children: <Widget>[
+                                SolarIcon('folder', size: 17, color: p.accent),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: <Widget>[
+                                      Text(
+                                        col.title,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: p.textPrimary,
+                                          fontSize: 13.2,
+                                          fontWeight: FontWeight.w500,
+                                          fontFamily: fontFamily,
+                                        ),
+                                      ),
+                                      Text(
+                                        '${col.giftsCount} gifts',
+                                        style: TextStyle(
+                                          color: p.textSecondary,
+                                          fontSize: 11.2,
+                                          fontFamily: fontFamily,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                if (i > 0)
+                                  _IconActionBtn(
+                                    tooltip: 'Move up',
+                                    palette: p,
+                                    icon: 'back',
+                                    onTap: () {
+                                      final order = collections
+                                          .map((c) => c.collectionId)
+                                          .toList();
+                                      final tmp = order[i - 1];
+                                      order[i - 1] = order[i];
+                                      order[i] = tmp;
+                                      store.starGiftCollectionsAction(
+                                        <String, dynamic>{
+                                          'action': 'reorder',
+                                          'peerId': peerId.toString(),
+                                          'order': order,
+                                        },
+                                      );
+                                    },
+                                  ),
+                                _IconActionBtn(
+                                  tooltip: 'Rename',
+                                  palette: p,
+                                  icon: 'edit',
+                                  onTap: () => setDialogState(() {
+                                    editingCollectionId = col.collectionId;
+                                    titleCtrl.text = col.title;
+                                  }),
+                                ),
+                                _IconActionBtn(
+                                  tooltip: 'Delete',
+                                  palette: p,
+                                  icon: 'delete',
+                                  iconColor: p.danger,
+                                  onTap: () {
+                                    if (selectedCollectionId ==
+                                        col.collectionId) {
+                                      onCollectionDeleted?.call();
+                                    }
+                                    store.starGiftCollectionsAction(
+                                      <String, dynamic>{
+                                        'action': 'delete',
+                                        'peerId': peerId.toString(),
+                                        'collectionId': col.collectionId,
+                                      },
+                                    );
+                                  },
+                                ),
+                              ],
+                            ),
+                          );
+                        }),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    ),
+  );
+  titleCtrl.dispose();
+}
+
+Widget _buildExpandedAvatarHero(
+  BuildContext context, {
+  required ChatStore store,
+  required int pid,
+  required String title,
+  required String subtitle,
+  required String peerKind,
+  required int colorIndex,
+  required String initials,
+  required bool hasAvatar,
+  required bool isVerified,
+  required bool isPremium,
+  required bool isScam,
+  required bool isFake,
+  required int emojiStatusDocId,
+  required bool isSelf,
+  required int membersCount,
+  required PeerInfo? info,
+  required ExteraPalette p,
+  required ExteraConfig config,
+  required String fontFamily,
+  required Color heroEdge,
+  required int starLevel,
+  required bool isGroupOrChannel,
+  required GlobalKey nameBadgesKey,
+  required VoidCallback? onTapEmojiStatus,
+  required VoidCallback onTapExteraBadge,
+  required VoidCallback onTapPhoto,
+  required Widget actionRow,
+}) {
+  return Stack(
+    key: const ValueKey<String>('expanded_hero'),
+    fit: StackFit.expand,
+    children: <Widget>[
+      MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTapPhoto,
+          child: ListenableBuilder(
+            listenable: Listenable.merge(<Listenable>[
+              store.peerPhotosTick,
+              store.avatarNotifier(pid),
+            ]),
+            builder: (context, _) {
+              final photos = store.peerPhotosFor(pid);
+              Uint8List? bytes;
+              if (photos.isNotEmpty) {
+                final cur = photos.first;
+                bytes = store.peerPhotoBytesFor(pid, cur.photoId);
+              }
+              bytes ??= store.avatarFor(pid, hasAvatar: hasAvatar);
+              if (bytes != null) {
+                return Image.memory(
+                  bytes,
+                  fit: BoxFit.cover,
+                  filterQuality: FilterQuality.high,
+                  gaplessPlayback: true,
+                );
+              }
+              return Center(
+                child: Text(
+                  initials,
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.90),
+                    fontSize: 64.0,
+                    fontWeight: FontWeight.w700,
+                    fontFamily: fontFamily,
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+      IgnorePointer(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              stops: const <double>[0.0, 0.36, 0.72, 1.0],
+              colors: <Color>[
+                Colors.black.withValues(alpha: 0.24),
+                Colors.transparent,
+                Colors.black.withValues(alpha: 0.56),
+                Colors.black.withValues(alpha: 0.84),
+              ],
+            ),
+          ),
+        ),
+      ),
+      Positioned(
+        left: 16,
+        right: 16,
+        bottom: 14,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            KeyedSubtree(
+              key: nameBadgesKey,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Flexible(
+                    child: Text.rich(
+                      TextSpan(
+                        children: buildAppleEmojiSpans(
+                          title,
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 22.0,
+                            fontWeight: FontWeight.w700,
+                            height: 1.2,
+                            fontFamily: fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  PeerBadgesRow(
+                    store: store,
+                    peerId: pid,
+                    size: 17.0,
+                    isVerified: isVerified,
+                    isPremium: isPremium,
+                    isScam: isScam,
+                    isFake: isFake,
+                    isChannel: peerKind == 'channel',
+                    emojiStatusDocId: emojiStatusDocId,
+                    color: Colors.white,
+                    onTapEmojiStatus: onTapEmojiStatus,
+                    onTapExteraBadge: onTapExteraBadge,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 3),
+            if (isGroupOrChannel)
+              Text(
+                membersCount > 0
+                    ? '${_PeerProfileModalState._formatCount(membersCount)} ${peerKind == 'channel' ? 'subscribers' : 'members'}'
+                    : (subtitle.isNotEmpty
+                        ? subtitle
+                        : (peerKind == 'channel' ? 'Channel' : 'Group')),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.82),
+                  fontSize: 13.0,
+                  fontFamily: fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              )
+            else
+              ValueListenableBuilder<({bool isOnline, String onlineText})>(
+                valueListenable: store.onlineNotifier(pid),
+                builder: (context, _, __) {
+                  final isOnline = store.isPeerOnline(
+                    pid,
+                    fallback: info?.isOnline ?? false,
+                  );
+                  final status = store.onlineTextFor(pid, fallback: subtitle);
+                  if (status.isEmpty && starLevel == 0) {
+                    return const SizedBox.shrink();
+                  }
+                  final onlineVisual = isOnline || status == 'online';
+                  return Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      if (starLevel != 0) ...<Widget>[
+                        TelegramStarLevelBadge(
+                          level: starLevel,
+                          accentColor: p.accent,
+                          fontFamily: fontFamily,
+                          overColoredCover: true,
+                          coverTintColor: heroEdge,
+                          onTap: info != null
+                              ? () => showStarRatingModal(
+                                    context,
+                                    palette: p,
+                                    peerInfo: info,
+                                    fontFamily: fontFamily,
+                                    config: config,
+                                  )
+                              : null,
+                        ),
+                        const SizedBox(width: 6),
+                      ],
+                      if (status.isNotEmpty)
+                        Flexible(
+                          child: Text(
+                            status,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: onlineVisual
+                                  ? Colors.white
+                                  : Colors.white.withValues(alpha: 0.82),
+                              fontSize: 13.0,
+                              fontWeight: onlineVisual
+                                  ? FontWeight.w500
+                                  : FontWeight.w400,
+                              fontFamily: fontFamily,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                        ),
+                    ],
+                  );
+                },
+              ),
+            const SizedBox(height: 12),
+            actionRow,
+            if (isSelf) ...<Widget>[
+              const SizedBox(height: 10),
+              ProfileBalancePill(
+                tonNano: store.walletState.balanceNano,
+                fontFamily: fontFamily,
+                onTap: () => showWalletModal(context, store),
+              ),
+            ],
+          ],
+        ),
+      ),
+    ],
+  );
+}
+
+class ProfileMergedEditMorePill extends StatefulWidget {
+  const ProfileMergedEditMorePill({
+    super.key,
+    required this.iconColor,
+    required this.hoverColor,
+    required this.baseColor,
+    required this.onTapEdit,
+    required this.onTapMore,
+    this.moreKey,
+    this.height = 40.0,
+  });
+
+  final Color iconColor;
+  final Color hoverColor;
+  final Color baseColor;
+  final VoidCallback onTapEdit;
+  final VoidCallback onTapMore;
+  final Key? moreKey;
+  final double height;
+
+  @override
+  State<ProfileMergedEditMorePill> createState() =>
+      _ProfileMergedEditMorePillState();
+}
+
+class _ProfileMergedEditMorePillState extends State<ProfileMergedEditMorePill> {
+  bool _hoverEdit = false;
+  bool _hoverMore = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: widget.height,
+      decoration: BoxDecoration(
+        color: widget.baseColor,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: widget.iconColor.withValues(alpha: 0.14),
+          width: 0.75,
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          MouseRegion(
+            cursor: SystemMouseCursors.click,
+            onEnter: (_) => setState(() => _hoverEdit = true),
+            onExit: (_) => setState(() => _hoverEdit = false),
+            child: Tooltip(
+              message: 'Edit',
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: widget.onTapEdit,
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 110),
+                  width: widget.height,
+                  height: widget.height,
+                  color: _hoverEdit ? widget.hoverColor : Colors.transparent,
+                  alignment: Alignment.center,
+                  child: SolarIcon(
+                    'edit',
+                    size: 17,
+                    color: widget.iconColor,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Container(
+            width: 0.75,
+            height: widget.height * 0.44,
+            color: widget.iconColor.withValues(alpha: 0.24),
+          ),
+          MouseRegion(
+            key: widget.moreKey,
+            cursor: SystemMouseCursors.click,
+            onEnter: (_) => setState(() => _hoverMore = true),
+            onExit: (_) => setState(() => _hoverMore = false),
+            child: Tooltip(
+              message: 'More actions',
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: widget.onTapMore,
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 110),
+                  width: widget.height,
+                  height: widget.height,
+                  color: _hoverMore ? widget.hoverColor : Colors.transparent,
+                  alignment: Alignment.center,
+                  child: SolarIcon(
+                    'more',
+                    size: 17,
+                    color: widget.iconColor,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class ProfileAddToContactsCard extends StatelessWidget {
+  const ProfileAddToContactsCard({
+    super.key,
+    required this.palette,
+    required this.fontFamily,
+    required this.cardRadius,
+    required this.onTap,
+    this.margin = const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+  });
+
+  final ExteraPalette palette;
+  final String fontFamily;
+  final double cardRadius;
+  final VoidCallback onTap;
+  final EdgeInsets margin;
+
+  @override
+  Widget build(BuildContext context) {
+    return ExteraSectionCard(
+      palette: palette,
+      margin: margin,
+      radius: cardRadius,
+      showDividers: false,
+      children: <Widget>[
+        ExteraSettingsRow(
+          palette: palette,
+          fontFamily: fontFamily,
+          icon: 'contacts',
+          iconColor: palette.accent,
+          title: 'Add to contacts',
+          titleColor: palette.accent,
+          onTap: onTap,
+        ),
+      ],
+    );
+  }
+}
+
+class ProfileInlineMembersCard extends StatelessWidget {
+  const ProfileInlineMembersCard({
+    super.key,
+    required this.store,
+    required this.palette,
+    required this.fontFamily,
+    required this.cardRadius,
+    required this.avatarCorners,
+    required this.members,
+    required this.canAddMembers,
+    required this.onAddMembers,
+    required this.onTapMember,
+    this.margin = const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+  });
+
+  final ChatStore store;
+  final ExteraPalette palette;
+  final String fontFamily;
+  final double cardRadius;
+  final double avatarCorners;
+  final List<ChatParticipantItem> members;
+  final bool canAddMembers;
+  final VoidCallback onAddMembers;
+  final ValueChanged<ChatParticipantItem> onTapMember;
+  final EdgeInsets margin;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    return ExteraSectionCard(
+      palette: p,
+      margin: margin,
+      radius: cardRadius,
+      showDividers: store.config.dividerStyle == DividerStyle.line,
+      dividerIndent: 62.0,
+      children: <Widget>[
+        if (canAddMembers)
+          ExteraSettingsRow(
+            palette: p,
+            fontFamily: fontFamily,
+            icon: 'add',
+            iconColor: p.accent,
+            title: 'Add Members',
+            titleColor: p.accent,
+            trailing: Text(
+              '${members.length}',
+              style: TextStyle(
+                color: p.textSecondary,
+                fontSize: 12.2,
+                fontWeight: FontWeight.w500,
+                fontFamily: fontFamily,
+              ),
+            ),
+            onTap: onAddMembers,
+          ),
+        for (final m in members)
+          _ProfileMemberRow(
+            store: store,
+            palette: p,
+            member: m,
+            avatarCorners: avatarCorners,
+            fontFamily: fontFamily,
+            onTap: () => onTapMember(m),
+          ),
+      ],
+    );
+  }
+}
+
+Future<void> showAnchoredGlassPopup(
+  BuildContext context,
+  ChatStore store, {
+  GlobalKey? anchorKey,
+  Offset? anchorGlobal,
+  double width = 216.0,
+  bool alignLeft = false,
+  required List<
+      ({
+        String icon,
+        String label,
+        bool destructive,
+        bool trailingChevron,
+        VoidCallback onTap,
+      })> items,
+}) {
+  final p = store.palette;
+  final cfg = store.config;
+  final ff = ExteraTypography.fontFamily(cfg.fontMode);
+  final box = anchorKey?.currentContext?.findRenderObject() as RenderBox?;
+  final resolvedAnchor = anchorGlobal ??
+      (box != null
+          ? box.localToGlobal(
+              Offset(alignLeft ? 0.0 : box.size.width, box.size.height + 6.0),
+            )
+          : const Offset(280, 180));
+  final effectiveStyle = cfg.glassSurfaceStyle == GlassSurfaceStyle.solid
+      ? GlassSurfaceStyle.frosted
+      : cfg.glassSurfaceStyle;
+
+  return showGeneralDialog<void>(
+    context: context,
+    barrierDismissible: true,
+    barrierLabel: 'Close popup',
+    barrierColor: Colors.transparent,
+    transitionDuration: const Duration(milliseconds: 170),
+    pageBuilder: (dlgCtx, _, __) {
+      final screen = MediaQuery.sizeOf(dlgCtx);
+      final estH = items.length * 40.0 + 16.0;
+      final rawLeft =
+          alignLeft ? resolvedAnchor.dx : (resolvedAnchor.dx - width);
+      final left = rawLeft
+          .clamp(12.0, math.max(12.0, screen.width - width - 12.0))
+          .toDouble();
+      final top = resolvedAnchor.dy
+          .clamp(12.0, math.max(12.0, screen.height - estH - 12.0))
+          .toDouble();
+
+      return Material(
+        type: MaterialType.transparency,
+        child: Stack(
+          children: <Widget>[
+            Positioned.fill(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => Navigator.of(dlgCtx).pop(),
+                onSecondaryTap: () => Navigator.of(dlgCtx).pop(),
+              ),
+            ),
+            Positioned(
+              left: left,
+              top: top,
+              width: width,
+              child: TweenAnimationBuilder<double>(
+                tween: Tween<double>(begin: 0.92, end: 1.0),
+                duration: const Duration(milliseconds: 180),
+                curve: Curves.easeOutCubic,
+                builder: (_, s, child) => Transform.scale(
+                  scale: s,
+                  alignment: alignLeft ? Alignment.topLeft : Alignment.topRight,
+                  child: child,
+                ),
+                child: GlassSurface(
+                  palette: p,
+                  baseColor: p.elevatedBg,
+                  surfaceStyle: effectiveStyle,
+                  outlineStyle: cfg.glassOutlineStyle,
+                  borderRadius: BorderRadius.circular(20),
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      for (final item in items)
+                        _AnchoredPopupRow(
+                          palette: p,
+                          fontFamily: ff,
+                          icon: item.icon,
+                          label: item.label,
+                          destructive: item.destructive,
+                          trailingChevron: item.trailingChevron,
+                          onTap: () {
+                            Navigator.of(dlgCtx).pop();
+                            item.onTap();
+                          },
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    },
+    transitionBuilder: (_, anim, __, child) => FadeTransition(
+      opacity: CurvedAnimation(parent: anim, curve: Curves.easeOutCubic),
+      child: child,
+    ),
+  );
+}
+
+class _AnchoredPopupRow extends StatefulWidget {
+  const _AnchoredPopupRow({
+    required this.palette,
+    required this.fontFamily,
+    required this.icon,
+    required this.label,
+    required this.destructive,
+    required this.trailingChevron,
+    required this.onTap,
+  });
+
+  final ExteraPalette palette;
+  final String fontFamily;
+  final String icon;
+  final String label;
+  final bool destructive;
+  final bool trailingChevron;
+  final VoidCallback onTap;
+
+  @override
+  State<_AnchoredPopupRow> createState() => _AnchoredPopupRowState();
+}
+
+class _AnchoredPopupRowState extends State<_AnchoredPopupRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final fg = widget.destructive ? const Color(0xFFEF4444) : p.textPrimary;
+    final iconCol =
+        widget.destructive ? const Color(0xFFEF4444) : p.iconPrimary;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: Container(
+          margin: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+          decoration: BoxDecoration(
+            color: _hovered ? p.hoverRow : Colors.transparent,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Row(
+            children: <Widget>[
+              SolarIcon(widget.icon, size: 17, color: iconCol),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  widget.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: fg,
+                    fontSize: 13.4,
+                    fontWeight: FontWeight.w500,
+                    fontFamily: widget.fontFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+              ),
+              if (widget.trailingChevron) ...<Widget>[
+                const SizedBox(width: 6),
+                SolarIcon('chevron_right', size: 14, color: p.iconSecondary),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+Future<void> showPeerCustomSoundDialog(
+  BuildContext context,
+  ChatStore store, {
+  required int peerId,
+  int currentSoundId = 0,
+}) {
+  return showExteraDialog<void>(
+    context: context,
+    barrierColor: Colors.black54,
+    builder: (_) => _PeerCustomSoundDialog(
+      store: store,
+      peerId: peerId,
+      currentSoundId: currentSoundId,
+    ),
+  );
+}
+
+Future<void> showAnchoredMutePopup(
+  BuildContext context,
+  ChatStore store, {
+  required GlobalKey anchorKey,
+  required int peerId,
+  required String peerTitle,
+  required bool isMuted,
+  required int muteUntil,
+  required bool silentPosts,
+  required int soundId,
+}) {
+  final box = anchorKey.currentContext?.findRenderObject() as RenderBox?;
+  final anchor = box != null
+      ? box.localToGlobal(Offset(box.size.width * 0.5 + 96.0, box.size.height + 6.0))
+      : null;
+  return showAnchoredGlassPopup(
+    context,
+    store,
+    anchorKey: anchorKey,
+    anchorGlobal: anchor,
+    width: 196,
+    items: <({
+      String icon,
+      String label,
+      bool destructive,
+      bool trailingChevron,
+      VoidCallback onTap,
+    })>[
+      (
+        icon: 'settings_sounds',
+        label: 'Disable sound',
+        destructive: false,
+        trailingChevron: false,
+        onTap: () {
+          store.setPeerCustomSound(peerId, soundType: 'none');
+          store.showToast('Sound disabled');
+        },
+      ),
+      (
+        icon: 'history',
+        label: 'Mute for...',
+        destructive: false,
+        trailingChevron: false,
+        onTap: () => showPeerMuteDurationDialog(
+          context,
+          store,
+          peerId: peerId,
+          peerTitle: peerTitle,
+          isMuted: isMuted,
+          muteUntil: muteUntil,
+          silentPosts: silentPosts,
+          soundId: soundId,
+        ),
+      ),
+      (
+        icon: 'notifications',
+        label: 'Customize',
+        destructive: false,
+        trailingChevron: false,
+        onTap: () => showPeerCustomSoundDialog(
+          context,
+          store,
+          peerId: peerId,
+          currentSoundId: soundId,
+        ),
+      ),
+      (
+        icon: 'mute',
+        label: 'Mute Forever',
+        destructive: true,
+        trailingChevron: false,
+        onTap: () {
+          store.setPeerMuteDuration(peerId, mode: 'forever');
+          store.showToast('Muted forever');
+        },
+      ),
+    ],
+  );
+}
+
+Future<void> showAnchoredBioPopup(
+  BuildContext context,
+  ChatStore store, {
+  required GlobalKey anchorKey,
+  required String bio,
+  required bool isSelf,
+  required VoidCallback onCopy,
+}) {
+  return showAnchoredGlassPopup(
+    context,
+    store,
+    anchorKey: anchorKey,
+    alignLeft: true,
+    width: 176,
+    items: <({
+      String icon,
+      String label,
+      bool destructive,
+      bool trailingChevron,
+      VoidCallback onTap,
+    })>[
+      (
+        icon: 'copy',
+        label: 'Copy',
+        destructive: false,
+        trailingChevron: false,
+        onTap: onCopy,
+      ),
+      if (isSelf)
+        (
+          icon: 'edit',
+          label: 'Edit bio',
+          destructive: false,
+          trailingChevron: false,
+          onTap: () => showEditBioDialog(context, store, currentBio: bio),
+        ),
+    ],
+  );
+}
+
+Future<void> showEditBioDialog(
+  BuildContext context,
+  ChatStore store, {
+  required String currentBio,
+}) async {
+  final p = store.palette;
+  final cfg = store.config;
+  final ff = ExteraTypography.fontFamily(cfg.fontMode);
+  final ctrl = TextEditingController(text: currentBio);
+
+  await showExteraDialog<void>(
+    context: context,
+    barrierColor: Colors.black54,
+    builder: (ctx) => ExteraDialogShell(
+      palette: p,
+      config: cfg,
+      title: 'Edit Bio',
+      width: 390,
+      maxHeight: 320,
+      fontFamily: ff,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(18, 6, 18, 18),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            ExteraTextField(
+              controller: ctrl,
+              palette: p,
+              fontFamily: ff,
+              labelText: 'Bio',
+              hintText: 'Add a few words about yourself',
+              maxLines: 3,
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: ExteraTonalButton(
+                    palette: p,
+                    fontFamily: ff,
+                    label: 'Cancel',
+                    onTap: () => Navigator.of(ctx).pop(),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: ExteraPrimaryButton(
+                    palette: p,
+                    fontFamily: ff,
+                    icon: 'check',
+                    label: 'Save',
+                    onTap: () {
+                      final s = store.session;
+                      final firstName = s.selfFirstName.isNotEmpty
+                          ? s.selfFirstName
+                          : s.selfName;
+                      final username =
+                          s.selfUsername.replaceFirst(RegExp(r'^@+'), '');
+                      store.updateProfile(
+                        firstName: firstName,
+                        lastName: s.selfLastName,
+                        bio: ctrl.text.trim(),
+                        username: username,
+                      );
+                      store.showToast('Bio updated');
+                      Navigator.of(ctx).pop();
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+  ctrl.dispose();
+}
+
+Future<void> showAnchoredPhonePopup(
+  BuildContext context,
+  ChatStore store, {
+  required GlobalKey anchorKey,
+  required String phone,
+  required bool isSelf,
+  required VoidCallback onCopy,
+}) {
+  return showAnchoredGlassPopup(
+    context,
+    store,
+    anchorKey: anchorKey,
+    alignLeft: true,
+    width: 192,
+    items: <({
+      String icon,
+      String label,
+      bool destructive,
+      bool trailingChevron,
+      VoidCallback onTap,
+    })>[
+      (
+        icon: 'copy',
+        label: 'Copy',
+        destructive: false,
+        trailingChevron: false,
+        onTap: onCopy,
+      ),
+      if (isSelf)
+        (
+          icon: 'calls',
+          label: 'Replace number',
+          destructive: false,
+          trailingChevron: false,
+          onTap: () => showReplacePhoneDialog(context, store, currentPhone: phone),
+        ),
+    ],
+  );
+}
+
+Future<void> showReplacePhoneDialog(
+  BuildContext context,
+  ChatStore store, {
+  required String currentPhone,
+}) {
+  return showExteraDialog<void>(
+    context: context,
+    barrierColor: Colors.black54,
+    builder: (_) => _ReplacePhoneDialog(
+      store: store,
+      currentPhone: currentPhone,
+    ),
+  );
+}
+
+class _ReplacePhoneDialog extends StatefulWidget {
+  const _ReplacePhoneDialog({
+    required this.store,
+    required this.currentPhone,
+  });
+
+  final ChatStore store;
+  final String currentPhone;
+
+  @override
+  State<_ReplacePhoneDialog> createState() => _ReplacePhoneDialogState();
+}
+
+class _ReplacePhoneDialogState extends State<_ReplacePhoneDialog> {
+  final TextEditingController _phoneCtrl = TextEditingController();
+  final TextEditingController _codeCtrl = TextEditingController();
+  bool _codeRequested = false;
+  bool _confirmSubmitted = false;
+  String? _localError;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.store.addListener(_onStoreChanged);
+  }
+
+  @override
+  void dispose() {
+    widget.store.removeListener(_onStoreChanged);
+    _phoneCtrl.dispose();
+    _codeCtrl.dispose();
+    super.dispose();
+  }
+
+  void _onStoreChanged() {
+    if (!mounted) {
+      return;
+    }
+    final state = widget.store.changePhoneState;
+    if (_confirmSubmitted &&
+        state.error.isEmpty &&
+        (state.step == 'done' || state.step == 'idle')) {
+      widget.store.showToast('Phone number updated');
+      Navigator.of(context).pop();
+      return;
+    }
+    if (state.error.isNotEmpty) {
+      _confirmSubmitted = false;
+    }
+    setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.store.palette;
+    final cfg = widget.store.config;
+    final ff = ExteraTypography.fontFamily(cfg.fontMode);
+    final state = widget.store.changePhoneState;
+    final showCodeStep =
+        _codeRequested && state.step == 'code' && state.phoneCodeHash.isNotEmpty;
+    final err = _localError ?? (state.error.isNotEmpty ? state.error : null);
+
+    return ExteraDialogShell(
+      palette: p,
+      config: cfg,
+      title: 'Replace Number',
+      width: 390,
+      maxHeight: 380,
+      fontFamily: ff,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(18, 6, 18, 18),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Text(
+              showCodeStep
+                  ? 'Enter the verification code sent to ${state.phone}.'
+                  : 'Current number: ${widget.currentPhone}',
+              style: TextStyle(
+                color: p.textSecondary,
+                fontSize: 12.6,
+                fontFamily: ff,
+                fontFamilyFallback: ExteraTypography.fallbackChain,
+              ),
+            ),
+            const SizedBox(height: 12),
+            if (!showCodeStep)
+              ExteraTextField(
+                controller: _phoneCtrl,
+                palette: p,
+                fontFamily: ff,
+                labelText: 'New Phone Number',
+                hintText: '+1234567890',
+                prefixIcon: 'calls',
+              )
+            else
+              ExteraTextField(
+                controller: _codeCtrl,
+                palette: p,
+                fontFamily: ff,
+                labelText: 'Verification Code',
+                hintText: '12345',
+                prefixIcon: 'check_circle',
+              ),
+            if (err != null) ...<Widget>[
+              const SizedBox(height: 8),
+              Text(
+                err,
+                style: TextStyle(
+                  color: p.danger,
+                  fontSize: 12.2,
+                  fontFamily: ff,
+                ),
+              ),
+            ],
+            const SizedBox(height: 16),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: ExteraTonalButton(
+                    palette: p,
+                    fontFamily: ff,
+                    label: 'Cancel',
+                    onTap: () => Navigator.of(context).pop(),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: ExteraPrimaryButton(
+                    palette: p,
+                    fontFamily: ff,
+                    icon: 'check',
+                    label: showCodeStep ? 'Confirm' : 'Send Code',
+                    onTap: () {
+                      if (!showCodeStep) {
+                        final phone = _phoneCtrl.text.trim();
+                        if (phone.isEmpty) {
+                          setState(() => _localError =
+                              'Enter a valid phone number with country code.');
+                          return;
+                        }
+                        setState(() {
+                          _localError = null;
+                          _codeRequested = true;
+                        });
+                        widget.store.sendChangePhoneCode(phone);
+                      } else {
+                        final code = _codeCtrl.text.trim();
+                        if (code.isEmpty) {
+                          setState(() =>
+                              _localError = 'Enter the verification code.');
+                          return;
+                        }
+                        setState(() {
+                          _localError = null;
+                          _confirmSubmitted = true;
+                        });
+                        widget.store.confirmChangePhone(
+                          code,
+                          phoneCodeHash: state.phoneCodeHash,
+                          phone: state.phone.isNotEmpty
+                              ? state.phone
+                              : _phoneCtrl.text.trim(),
+                        );
+                      }
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+void showAnchoredRegDateTooltip(
+  BuildContext context,
+  ChatStore store, {
+  required GlobalKey anchorKey,
+  required int userId,
+  required bool isSelf,
+}) {
+  final overlay = Overlay.maybeOf(context, rootOverlay: true);
+  if (overlay == null) {
+    return;
+  }
+  final est = estimateTelegramRegDate(userId);
+  final message = isSelf
+      ? 'You created your account approximately on ${est.label}.'
+      : 'This account was created approximately on ${est.label}.';
+  final box = anchorKey.currentContext?.findRenderObject() as RenderBox?;
+  final anchor = box != null
+      ? box.localToGlobal(Offset(box.size.width, box.size.height + 6.0))
+      : const Offset(280, 280);
+  final ff = ExteraTypography.fontFamily(store.config.fontMode);
+
+  late final OverlayEntry entry;
+  Timer? autoDismissTimer;
+  var removed = false;
+
+  void removeEntry() {
+    if (removed) {
+      return;
+    }
+    removed = true;
+    autoDismissTimer?.cancel();
+    entry.remove();
+  }
+
+  entry = OverlayEntry(
+    builder: (ctx) {
+      final screen = MediaQuery.sizeOf(ctx);
+      const tooltipW = 258.0;
+      final left = (anchor.dx - tooltipW)
+          .clamp(12.0, math.max(12.0, screen.width - tooltipW - 12.0))
+          .toDouble();
+      final top = anchor.dy
+          .clamp(12.0, math.max(12.0, screen.height - 96.0))
+          .toDouble();
+
+      return Stack(
+        children: <Widget>[
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTap: removeEntry,
+            ),
+          ),
+          Positioned(
+            left: left,
+            top: top,
+            width: tooltipW,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: removeEntry,
+              child: TweenAnimationBuilder<double>(
+                tween: Tween<double>(begin: 0.0, end: 1.0),
+                duration: const Duration(milliseconds: 160),
+                curve: Curves.easeOutCubic,
+                builder: (_, opacity, child) => Opacity(
+                  opacity: opacity,
+                  child: child,
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(14),
+                  child: BackdropFilter(
+                    filter: ui.ImageFilter.blur(
+                      sigmaX: 18,
+                      sigmaY: 18,
+                      tileMode: TileMode.clamp,
+                    ),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xE6141820),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.14),
+                          width: 0.8,
+                        ),
+                        boxShadow: <BoxShadow>[
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.32),
+                            blurRadius: 16,
+                            offset: const Offset(0, 6),
+                          ),
+                        ],
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Padding(
+                            padding: const EdgeInsets.only(top: 1),
+                            child: CalendarOutlineIcon(
+                              size: 16,
+                              color: store.palette.accent,
+                            ),
+                          ),
+                          const SizedBox(width: 9),
+                          Expanded(
+                            child: Text(
+                              message,
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 12.2,
+                                height: 1.35,
+                                fontFamily: ff,
+                                fontFamilyFallback:
+                                    ExteraTypography.fallbackChain,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+    },
+  );
+
+  overlay.insert(entry);
+  autoDismissTimer = Timer(const Duration(seconds: 4), removeEntry);
+}
+
+Future<void> showFragmentCollectibleUsernameSheet(
+  BuildContext context,
+  ChatStore store, {
+  required String username,
+  required int peerId,
+  required String peerTitle,
+  required int colorIndex,
+  required String initials,
+  required bool hasAvatar,
+}) {
+  final clean = username.trim().replaceFirst(RegExp(r'^@+'), '');
+  final p = store.palette;
+  final cfg = store.config;
+  final ff = ExteraTypography.fontFamily(cfg.fontMode);
+
+  String formatPurchaseDate(int unixSec) {
+    final dt = DateTime.fromMillisecondsSinceEpoch(unixSec * 1000).toLocal();
+    const months = <String>[
+      'January',
+      'February',
+      'March',
+      'April',
+      'May',
+      'June',
+      'July',
+      'August',
+      'September',
+      'October',
+      'November',
+      'December',
+    ];
+    return '${months[(dt.month - 1).clamp(0, 11)]} ${dt.day}, ${dt.year}';
+  }
+
+  String formatCrypto(int amount, String currency) {
+    if (currency.toUpperCase() == 'TON') {
+      return '${_PeerProfileModalState._formatTon(amount)} TON';
+    }
+    return '$amount $currency';
+  }
+
+  String formatFiat(int amount, String currency) {
+    if (amount <= 0 || currency.isEmpty) {
+      return '';
+    }
+    final upper = currency.toUpperCase();
+    final major = (amount / 100.0).toStringAsFixed(amount % 100 == 0 ? 0 : 2);
+    if (upper == 'USD') {
+      return '\$$major';
+    }
+    if (upper == 'EUR') {
+      return '€$major';
+    }
+    return '$major $upper';
+  }
+
+  return showExteraDialog<void>(
+    context: context,
+    barrierDismissible: true,
+    barrierColor: Colors.black54,
+    builder: (dlgCtx) => ExteraDialogShell(
+      palette: p,
+      config: cfg,
+      title: 'Collectible Username',
+      width: 376,
+      maxHeight: 460,
+      fontFamily: ff,
+      child: ListenableBuilder(
+        listenable: store.collectibleInfoTick,
+        builder: (context, _) {
+          final info = store.collectibleInfoFor(clean) ??
+              store.collectibleInfoFor('@$clean');
+          final learnMoreUrl = (info != null && info.url.trim().isNotEmpty)
+              ? info.url.trim()
+              : 'https://fragment.com/username/$clean';
+          final linkUrl = 'https://t.me/$clean';
+
+          Widget detailsWidget;
+          if (info == null) {
+            detailsWidget = Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: <Widget>[
+                ExteraM3Loader(
+                  color: p.accent,
+                  size: 16,
+                  enabled: cfg.newLoadingStyle,
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  'Loading Fragment info...',
+                  style: TextStyle(
+                    color: p.textSecondary,
+                    fontSize: 12.6,
+                    fontFamily: ff,
+                  ),
+                ),
+              ],
+            );
+          } else if (info.hasError || info.purchaseDate <= 0) {
+            detailsWidget = Text(
+              'Collectible username on Fragment.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: p.textSecondary,
+                fontSize: 12.8,
+                height: 1.38,
+                fontFamily: ff,
+                fontFamilyFallback: ExteraTypography.fallbackChain,
+              ),
+            );
+          } else {
+            final dateStr = formatPurchaseDate(info.purchaseDate);
+            final cryptoStr = formatCrypto(info.cryptoAmount, info.cryptoCurrency);
+            final fiatStr = formatFiat(info.amount, info.currency);
+            final priceText =
+                fiatStr.isNotEmpty ? '$cryptoStr ($fiatStr)' : cryptoStr;
+            detailsWidget = Text(
+              'This username was bought on Fragment on $dateStr for $priceText.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: p.textSecondary,
+                fontSize: 12.8,
+                height: 1.38,
+                fontFamily: ff,
+                fontFamilyFallback: ExteraTypography.fallbackChain,
+              ),
+            );
+          }
+
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Center(
+                  child: Container(
+                    width: 64,
+                    height: 64,
+                    decoration: const BoxDecoration(
+                      color: Color(0xFF2A82F0),
+                      shape: BoxShape.circle,
+                    ),
+                    alignment: Alignment.center,
+                    child: Text(
+                      '@',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 30,
+                        fontWeight: FontWeight.w700,
+                        height: 1.0,
+                        fontFamily: ff,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  '@$clean is a collectible username that belongs to',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: p.textPrimary,
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w600,
+                    height: 1.3,
+                    fontFamily: ff,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Center(
+                  child: Container(
+                    padding: const EdgeInsets.fromLTRB(5, 4, 12, 4),
+                    decoration: BoxDecoration(
+                      color: p.settingsCard,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        PeerAvatar(
+                          size: 22,
+                          colorIndex: colorIndex,
+                          initials: initials,
+                          store: store,
+                          peerId: peerId,
+                          hasAvatar: hasAvatar,
+                          avatarCorners: 11,
+                        ),
+                        const SizedBox(width: 7),
+                        Flexible(
+                          child: Text.rich(
+                            TextSpan(
+                              children: buildAppleEmojiSpans(
+                                peerTitle,
+                                style: TextStyle(
+                                  color: p.textPrimary,
+                                  fontSize: 13.0,
+                                  fontWeight: FontWeight.w600,
+                                  fontFamily: ff,
+                                  fontFamilyFallback:
+                                      ExteraTypography.fallbackChain,
+                                ),
+                              ),
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                detailsWidget,
+                const SizedBox(height: 18),
+                ExteraPrimaryButton(
+                  palette: p,
+                  fontFamily: ff,
+                  label: 'Learn More',
+                  radius: 999,
+                  height: 42,
+                  onTap: () {
+                    Navigator.of(dlgCtx).pop();
+                    unawaited(
+                      openExternalUrl(learnMoreUrl).then((ok) {
+                        if (!ok) {
+                          Clipboard.setData(ClipboardData(text: learnMoreUrl));
+                          store.showToast('Fragment link copied');
+                        }
+                      }),
+                    );
+                  },
+                ),
+                const SizedBox(height: 8),
+                ExteraTonalButton(
+                  palette: p,
+                  fontFamily: ff,
+                  label: 'Copy Link',
+                  radius: 999,
+                  height: 40,
+                  onTap: () {
+                    Clipboard.setData(ClipboardData(text: linkUrl));
+                    store.showToast('Link copied');
+                    Navigator.of(dlgCtx).pop();
+                  },
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    ),
+  );
+}
+
+Future<void> showEmojiStatusPopover(
+  BuildContext context,
+  ChatStore store, {
+  required Offset anchorGlobal,
+  required int peerId,
+  int currentDocId = 0,
+}) {
+  if (store.customEmojiSets.isEmpty) {
+    store.loadStickers();
+  }
+  store.loadStarGifts(peerId: peerId);
+  return showGeneralDialog<void>(
+    context: context,
+    barrierDismissible: true,
+    barrierLabel: 'Close emoji status picker',
+    barrierColor: Colors.transparent,
+    transitionDuration: const Duration(milliseconds: 180),
+    pageBuilder: (dlgCtx, _, __) => _EmojiStatusPopoverDialog(
+      store: store,
+      anchorGlobal: anchorGlobal,
+      peerId: peerId,
+      currentDocId: currentDocId,
+    ),
+    transitionBuilder: (_, anim, __, child) => FadeTransition(
+      opacity: CurvedAnimation(parent: anim, curve: Curves.easeOutCubic),
+      child: child,
+    ),
+  );
+}
+
+class _EmojiStatusPopoverDialog extends StatefulWidget {
+  const _EmojiStatusPopoverDialog({
+    required this.store,
+    required this.anchorGlobal,
+    required this.peerId,
+    required this.currentDocId,
+  });
+
+  final ChatStore store;
+  final Offset anchorGlobal;
+  final int peerId;
+  final int currentDocId;
+
+  @override
+  State<_EmojiStatusPopoverDialog> createState() =>
+      _EmojiStatusPopoverDialogState();
+}
+
+class _EmojiStatusPopoverDialogState extends State<_EmojiStatusPopoverDialog> {
+  final TextEditingController _searchCtrl = TextEditingController();
+  int _tabIndex = 0; // 0 = Recent, 1 = Collectibles
+  String _query = '';
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  void _applyStatus({
+    required int docId,
+    int until = 0,
+    int collectibleId = 0,
+  }) {
+    widget.store.updateEmojiStatus(
+      documentId: docId != 0 ? formatUint64Id(docId) : '0',
+      until: until,
+      collectibleId:
+          collectibleId != 0 ? formatUint64Id(collectibleId) : null,
+    );
+    widget.store.showToast(
+      docId == 0 && collectibleId == 0
+          ? 'Emoji status cleared'
+          : 'Emoji status updated',
+    );
+    Navigator.of(context).pop();
+  }
+
+  void _openDurationMenu(
+    Offset globalPos, {
+    required int docId,
+    int collectibleId = 0,
+  }) {
+    final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    showAnchoredGlassPopup(
+      context,
+      widget.store,
+      anchorGlobal: globalPos,
+      width: 170,
+      items: <({
+        String icon,
+        String label,
+        bool destructive,
+        bool trailingChevron,
+        VoidCallback onTap,
+      })>[
+        (
+          icon: 'history',
+          label: '1 hour',
+          destructive: false,
+          trailingChevron: false,
+          onTap: () => _applyStatus(
+            docId: docId,
+            until: nowSec + 3600,
+            collectibleId: collectibleId,
+          ),
+        ),
+        (
+          icon: 'history',
+          label: '2 hours',
+          destructive: false,
+          trailingChevron: false,
+          onTap: () => _applyStatus(
+            docId: docId,
+            until: nowSec + 7200,
+            collectibleId: collectibleId,
+          ),
+        ),
+        (
+          icon: 'history',
+          label: '8 hours',
+          destructive: false,
+          trailingChevron: false,
+          onTap: () => _applyStatus(
+            docId: docId,
+            until: nowSec + 28800,
+            collectibleId: collectibleId,
+          ),
+        ),
+        (
+          icon: 'history',
+          label: '1 day',
+          destructive: false,
+          trailingChevron: false,
+          onTap: () => _applyStatus(
+            docId: docId,
+            until: nowSec + 86400,
+            collectibleId: collectibleId,
+          ),
+        ),
+        (
+          icon: 'history',
+          label: '2 days',
+          destructive: false,
+          trailingChevron: false,
+          onTap: () => _applyStatus(
+            docId: docId,
+            until: nowSec + 172800,
+            collectibleId: collectibleId,
+          ),
+        ),
+        (
+          icon: 'check_circle',
+          label: 'Forever',
+          destructive: false,
+          trailingChevron: false,
+          onTap: () => _applyStatus(
+            docId: docId,
+            until: 0,
+            collectibleId: collectibleId,
+          ),
+        ),
+        (
+          icon: 'close',
+          label: 'Reset Status',
+          destructive: true,
+          trailingChevron: false,
+          onTap: () => _applyStatus(docId: 0, until: 0),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = widget.store;
+    final p = store.palette;
+    final cfg = store.config;
+    final ff = ExteraTypography.fontFamily(cfg.fontMode);
+    final screen = MediaQuery.sizeOf(context);
+    const popW = 304.0;
+    const popH = 344.0;
+    final left = (widget.anchorGlobal.dx - popW * 0.5)
+        .clamp(12.0, math.max(12.0, screen.width - popW - 12.0))
+        .toDouble();
+    final top = (widget.anchorGlobal.dy + 6.0)
+        .clamp(12.0, math.max(12.0, screen.height - popH - 12.0))
+        .toDouble();
+    final effectiveStyle = cfg.glassSurfaceStyle == GlassSurfaceStyle.solid
+        ? GlassSurfaceStyle.frosted
+        : cfg.glassSurfaceStyle;
+
+    return Material(
+      type: MaterialType.transparency,
+      child: Stack(
+        children: <Widget>[
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => Navigator.of(context).pop(),
+              onSecondaryTap: () => Navigator.of(context).pop(),
+            ),
+          ),
+          Positioned(
+            left: left,
+            top: top,
+            width: popW,
+            height: popH,
+            child: TweenAnimationBuilder<double>(
+              tween: Tween<double>(begin: 0.94, end: 1.0),
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeOutCubic,
+              builder: (_, s, child) => Transform.scale(
+                scale: s,
+                alignment: Alignment.topCenter,
+                child: child,
+              ),
+              child: GlassSurface(
+                palette: p,
+                baseColor: p.elevatedBg,
+                surfaceStyle: effectiveStyle,
+                outlineStyle: cfg.glassOutlineStyle,
+                borderRadius: BorderRadius.circular(22),
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                child: AnimatedBuilder(
+                  animation: store,
+                  builder: (context, _) {
+                    final q = _query.trim().toLowerCase();
+                    final recentEntries = <CustomEmojiEntryItem>[];
+                    final seenDocs = <int>{};
+                    if (widget.currentDocId != 0 &&
+                        seenDocs.add(widget.currentDocId)) {
+                      recentEntries.add(
+                        CustomEmojiEntryItem(
+                          docId: widget.currentDocId,
+                          emoji: '',
+                        ),
+                      );
+                    }
+                    for (final set in store.customEmojiSets) {
+                      final setMatches = q.isEmpty ||
+                          set.title.toLowerCase().contains(q) ||
+                          set.shortName.toLowerCase().contains(q);
+                      for (final item in set.items) {
+                        if (item.docId == 0 || !seenDocs.add(item.docId)) {
+                          continue;
+                        }
+                        if (setMatches ||
+                            item.emoji.toLowerCase().contains(q)) {
+                          recentEntries.add(item);
+                          if (recentEntries.length >= 96) {
+                            break;
+                          }
+                        }
+                      }
+                      if (recentEntries.length >= 96) {
+                        break;
+                      }
+                    }
+
+                    final collectibles = store
+                        .starGiftsFor(widget.peerId)
+                        .where((g) =>
+                            g.isUnique &&
+                            !g.refunded &&
+                            g.docId != 0 &&
+                            (q.isEmpty ||
+                                g.title.toLowerCase().contains(q) ||
+                                g.modelName.toLowerCase().contains(q) ||
+                                g.slug.toLowerCase().contains(q)))
+                        .toList(growable: false);
+
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        Row(
+                          children: <Widget>[
+                            Expanded(
+                              child: _PopoverTabChip(
+                                label: 'Recent',
+                                icon: 'emoji_recent',
+                                selected: _tabIndex == 0,
+                                palette: p,
+                                fontFamily: ff,
+                                onTap: () => setState(() => _tabIndex = 0),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: _PopoverTabChip(
+                                label: 'Collectibles',
+                                icon: 'star',
+                                selected: _tabIndex == 1,
+                                palette: p,
+                                fontFamily: ff,
+                                onTap: () => setState(() => _tabIndex = 1),
+                              ),
+                            ),
+                            if (widget.currentDocId != 0) ...<Widget>[
+                              const SizedBox(width: 6),
+                              _IconActionBtn(
+                                tooltip: 'Reset Status',
+                                palette: p,
+                                icon: 'close',
+                                iconColor: const Color(0xFFEF4444),
+                                onTap: () => _applyStatus(docId: 0, until: 0),
+                              ),
+                            ],
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Container(
+                          height: 34,
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          decoration: BoxDecoration(
+                            color: p.isDark
+                                ? Colors.white.withValues(alpha: 0.08)
+                                : Colors.black.withValues(alpha: 0.05),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Row(
+                            children: <Widget>[
+                              SolarIcon(
+                                'search',
+                                size: 15,
+                                color: p.iconSecondary,
+                              ),
+                              const SizedBox(width: 7),
+                              Expanded(
+                                child: TextField(
+                                  controller: _searchCtrl,
+                                  onChanged: (v) =>
+                                      setState(() => _query = v),
+                                  style: TextStyle(
+                                    color: p.textPrimary,
+                                    fontSize: 12.6,
+                                    fontFamily: ff,
+                                  ),
+                                  decoration: InputDecoration(
+                                    isDense: true,
+                                    border: InputBorder.none,
+                                    hintText: 'Search',
+                                    hintStyle: TextStyle(
+                                      color: p.textMuted,
+                                      fontSize: 12.6,
+                                      fontFamily: ff,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Right-click an emoji to set a timer',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: p.textMuted,
+                            fontSize: 11.2,
+                            fontFamily: ff,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Expanded(
+                          child: _tabIndex == 0
+                              ? (recentEntries.isEmpty
+                                  ? Center(
+                                      child: Text(
+                                        'No custom emojis found',
+                                        style: TextStyle(
+                                          color: p.textMuted,
+                                          fontSize: 12.2,
+                                          fontFamily: ff,
+                                        ),
+                                      ),
+                                    )
+                                  : GridView.builder(
+                                      padding: EdgeInsets.zero,
+                                      gridDelegate:
+                                          const SliverGridDelegateWithFixedCrossAxisCount(
+                                        crossAxisCount: 6,
+                                        crossAxisSpacing: 4,
+                                        mainAxisSpacing: 4,
+                                      ),
+                                      itemCount: recentEntries.length,
+                                      itemBuilder: (context, idx) {
+                                        final item = recentEntries[idx];
+                                        final isSelected =
+                                            item.docId == widget.currentDocId;
+                                        return RepaintBoundary(
+                                          child: GestureDetector(
+                                            behavior: HitTestBehavior.opaque,
+                                            onTap: () => _applyStatus(
+                                              docId: item.docId,
+                                              until: 0,
+                                            ),
+                                            onSecondaryTapUp: (d) =>
+                                                _openDurationMenu(
+                                              d.globalPosition,
+                                              docId: item.docId,
+                                            ),
+                                            onLongPressStart: (d) =>
+                                                _openDurationMenu(
+                                              d.globalPosition,
+                                              docId: item.docId,
+                                            ),
+                                            child: Container(
+                                              decoration: BoxDecoration(
+                                                color: isSelected
+                                                    ? p.accentSoft
+                                                    : Colors.transparent,
+                                                borderRadius:
+                                                    BorderRadius.circular(10),
+                                              ),
+                                              alignment: Alignment.center,
+                                              child: AnimatedCustomEmoji(
+                                                store: store,
+                                                docId: item.docId,
+                                                size: 30,
+                                                color: p.accent,
+                                              ),
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                    ))
+                              : (collectibles.isEmpty
+                                  ? Center(
+                                      child: Text(
+                                        'No collectible gifts yet',
+                                        style: TextStyle(
+                                          color: p.textMuted,
+                                          fontSize: 12.2,
+                                          fontFamily: ff,
+                                        ),
+                                      ),
+                                    )
+                                  : GridView.builder(
+                                      gridDelegate:
+                                          const SliverGridDelegateWithFixedCrossAxisCount(
+                                        crossAxisCount: 4,
+                                        crossAxisSpacing: 6,
+                                        mainAxisSpacing: 6,
+                                      ),
+                                      itemCount: collectibles.length,
+                                      itemBuilder: (context, idx) {
+                                        final g = collectibles[idx];
+                                        final cid = g.uniqueId != 0
+                                            ? g.uniqueId
+                                            : g.id;
+                                        return RepaintBoundary(
+                                          child: GestureDetector(
+                                            behavior: HitTestBehavior.opaque,
+                                            onTap: () => _applyStatus(
+                                              docId: g.docId,
+                                              until: 0,
+                                              collectibleId: cid,
+                                            ),
+                                            onSecondaryTapUp: (d) =>
+                                                _openDurationMenu(
+                                              d.globalPosition,
+                                              docId: g.docId,
+                                              collectibleId: cid,
+                                            ),
+                                            onLongPressStart: (d) =>
+                                                _openDurationMenu(
+                                              d.globalPosition,
+                                              docId: g.docId,
+                                              collectibleId: cid,
+                                            ),
+                                            child: Container(
+                                              decoration: _giftDecoration(
+                                                g,
+                                                p,
+                                                radius: 12,
+                                              ),
+                                              alignment: Alignment.center,
+                                              child: TelegramGiftStickerThumb(
+                                                store: store,
+                                                docId: g.docId,
+                                                size: 40,
+                                                animate: true,
+                                                streamKey:
+                                                    'status_col:${g.docId}:$idx',
+                                                fallbackColor: Colors.white,
+                                              ),
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                    )),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PopoverTabChip extends StatelessWidget {
+  const _PopoverTabChip({
+    required this.label,
+    required this.icon,
+    required this.selected,
+    required this.palette,
+    required this.fontFamily,
+    required this.onTap,
+  });
+
+  final String label;
+  final String icon;
+  final bool selected;
+  final ExteraPalette palette;
+  final String fontFamily;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Container(
+          height: 30,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(
+            color: selected
+                ? p.accentSoft
+                : (p.isDark
+                    ? Colors.white.withValues(alpha: 0.06)
+                    : Colors.black.withValues(alpha: 0.04)),
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: <Widget>[
+              SolarIcon(
+                icon,
+                size: 14,
+                color: selected ? p.accent : p.iconSecondary,
+              ),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: selected ? p.accent : p.textSecondary,
+                  fontSize: 12.0,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  fontFamily: fontFamily,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+Future<void> showAutoDeleteTtlDialog(
+  BuildContext context,
+  ChatStore store, {
+  required int peerId,
+  required int currentTtl,
+}) {
+  final p = store.palette;
+  final cfg = store.config;
+  final ff = ExteraTypography.fontFamily(cfg.fontMode);
+  const options = <({int value, String label})>[
+    (value: 0, label: 'Off'),
+    (value: 86400, label: '1 day'),
+    (value: 604800, label: '1 week'),
+    (value: 2592000, label: '1 month'),
+    (value: 7776000, label: '3 months'),
+    (value: 15552000, label: '6 months'),
+    (value: 31536000, label: '1 year'),
+  ];
+  return showExteraDialog<void>(
+    context: context,
+    barrierColor: Colors.black54,
+    builder: (ctx) => ExteraDialogShell(
+      palette: p,
+      config: cfg,
+      title: 'Auto-Delete Messages',
+      width: 350,
+      maxHeight: 440,
+      fontFamily: ff,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 6, 14, 16),
+        child: ExteraSectionCard(
+          palette: p,
+          margin: EdgeInsets.zero,
+          radius: cfg.sectionRadius,
+          dividerIndent: 48,
+          children: <Widget>[
+            for (final opt in options)
+              ExteraSettingsRow(
+                palette: p,
+                fontFamily: ff,
+                icon: 'autodelete',
+                iconColor: opt.value == currentTtl ? p.accent : p.iconSecondary,
+                title: opt.label,
+                trailing: opt.value == currentTtl
+                    ? SolarIcon('check', size: 17, color: p.accent)
+                    : null,
+                onTap: () {
+                  store.updateChatAdmin(
+                    peerId,
+                    'set_history_ttl',
+                    extra: <String, dynamic>{'period': opt.value},
+                  );
+                  store.showToast(
+                    opt.value == 0
+                        ? 'Auto-delete disabled'
+                        : 'Auto-delete set to ${opt.label}',
+                  );
+                  Navigator.of(ctx).pop();
+                },
+              ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+Future<void> showAddPeerToFolderDialog(
+  BuildContext context,
+  ChatStore store, {
+  required int peerId,
+  required String title,
+}) {
+  store.loadFoldersDetail();
+  final p = store.palette;
+  final cfg = store.config;
+  final ff = ExteraTypography.fontFamily(cfg.fontMode);
+
+  return showExteraDialog<void>(
+    context: context,
+    barrierColor: Colors.black54,
+    builder: (dialogCtx) => AnimatedBuilder(
+      animation: store,
+      builder: (context, _) {
+        final folders = store.foldersDetail;
+        return ExteraDialogShell(
+          palette: p,
+          config: cfg,
+          fontFamily: ff,
+          title: 'Add to Folder',
+          width: 360,
+          maxHeight: 460,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 6, 14, 14),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: p.textSecondary,
+                    fontSize: 12.5,
+                    fontFamily: ff,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                if (folders.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 20),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        SolarIcon('folder', size: 32, color: p.iconSecondary),
+                        const SizedBox(height: 8),
+                        Text(
+                          'No custom folders yet',
+                          style: TextStyle(
+                            color: p.textSecondary,
+                            fontSize: 13.0,
+                            fontFamily: ff,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        ExteraTonalButton(
+                          palette: p,
+                          fontFamily: ff,
+                          label: 'Manage Folders',
+                          onTap: () {
+                            Navigator.of(dialogCtx).pop();
+                            showExteraSettingsModal(
+                              context,
+                              store,
+                              initialPage: 'folders',
+                            );
+                          },
+                        ),
+                      ],
+                    ),
+                  )
+                else
+                  Flexible(
+                    child: SingleChildScrollView(
+                      child: ExteraSectionCard(
+                        palette: p,
+                        radius: cfg.sectionRadius,
+                        dividerIndent: 48.0,
+                        children: <Widget>[
+                          for (final f in folders)
+                            Builder(
+                              builder: (_) {
+                                final included =
+                                    f.includePeerIds.contains(peerId);
+                                return ExteraSettingsRow(
+                                  palette: p,
+                                  fontFamily: ff,
+                                  icon: f.icon.startsWith('filter_')
+                                      ? f.icon
+                                      : 'folder',
+                                  iconColor:
+                                      included ? p.accent : p.iconSecondary,
+                                  title: f.title,
+                                  trailing: SolarIcon(
+                                    included ? 'check_circle' : 'add',
+                                    size: 18,
+                                    color:
+                                        included ? p.accent : p.iconSecondary,
+                                  ),
+                                  onTap: () {
+                                    final nextInc =
+                                        List<int>.from(f.includePeerIds);
+                                    final nextExc =
+                                        List<int>.from(f.excludePeerIds);
+                                    if (included) {
+                                      nextInc.remove(peerId);
+                                    } else {
+                                      if (!nextInc.contains(peerId)) {
+                                        nextInc.add(peerId);
+                                      }
+                                      nextExc.remove(peerId);
+                                    }
+                                    store.bridge.saveFolder(<String, dynamic>{
+                                      'id': f.id,
+                                      'title': f.title,
+                                      'icon': f.iconEmoji.isNotEmpty
+                                          ? f.iconEmoji
+                                          : f.icon,
+                                      'contacts': f.contacts,
+                                      'nonContacts': f.nonContacts,
+                                      'groups': f.groups,
+                                      'channels': f.channels,
+                                      'bots': f.bots,
+                                      'excludeMuted': f.excludeMuted,
+                                      'excludeRead': f.excludeRead,
+                                      'excludeArchived': f.excludeArchived,
+                                      'includePeerIds': nextInc
+                                          .map((id) => '$id')
+                                          .toList(growable: false),
+                                      'excludePeerIds': nextExc
+                                          .map((id) => '$id')
+                                          .toList(growable: false),
+                                    });
+                                    store.loadFoldersDetail();
+                                    store.showToast(
+                                      included
+                                          ? 'Removed from "${f.title}"'
+                                          : 'Added to "${f.title}"',
+                                    );
+                                  },
+                                );
+                              },
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                const SizedBox(height: 12),
+                ExteraPrimaryButton(
+                  palette: p,
+                  fontFamily: ff,
+                  label: 'Done',
+                  onTap: () => Navigator.of(dialogCtx).pop(),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    ),
+  );
+}
+
+Future<void> showReportPeerDialog(
+  BuildContext context,
+  ChatStore store, {
+  required int peerId,
+  required String title,
+}) {
+  final p = store.palette;
+  final cfg = store.config;
+  final ff = ExteraTypography.fontFamily(cfg.fontMode);
+  const reasons = <String>[
+    'Spam',
+    'Violence',
+    'Pornography',
+    'Child Abuse',
+    'Copyright',
+    'Fake',
+    'Other',
+  ];
+  var selectedReason = reasons.first;
+  final noteCtrl = TextEditingController();
+
+  return showExteraDialog<void>(
+    context: context,
+    barrierColor: Colors.black54,
+    builder: (dialogCtx) => StatefulBuilder(
+      builder: (_, setModalState) => ExteraDialogShell(
+        palette: p,
+        config: cfg,
+        fontFamily: ff,
+        title: 'Report $title',
+        width: 390,
+        maxHeight: 540,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              ExteraSectionCard(
+                palette: p,
+                radius: cfg.sectionRadius,
+                dividerIndent: 16.0,
+                children: <Widget>[
+                  for (final reason in reasons)
+                    ExteraSettingsRow(
+                      palette: p,
+                      fontFamily: ff,
+                      title: reason,
+                      trailing: selectedReason == reason
+                          ? SolarIcon(
+                              'check_circle',
+                              size: 18,
+                              color: p.accent,
+                            )
+                          : null,
+                      onTap: () =>
+                          setModalState(() => selectedReason = reason),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              ExteraTextField(
+                controller: noteCtrl,
+                palette: p,
+                fontFamily: ff,
+                labelText: 'Additional details (optional)',
+                hintText: 'Describe the issue...',
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: ExteraTonalButton(
+                      palette: p,
+                      fontFamily: ff,
+                      label: 'Cancel',
+                      onTap: () => Navigator.of(dialogCtx).pop(),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: ExteraTonalButton(
+                      palette: p,
+                      fontFamily: ff,
+                      label: 'Report',
+                      danger: true,
+                      onTap: () {
+                        Navigator.of(dialogCtx).pop();
+                        store.showToast('Report submitted ($selectedReason)');
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  ).whenComplete(noteCtrl.dispose);
+}
+
+Future<void> showSearchMembersDialog(
+  BuildContext context,
+  ChatStore store, {
+  required int peerId,
+  required String title,
+}) {
+  final p = store.palette;
+  final cfg = store.config;
+  final ff = ExteraTypography.fontFamily(cfg.fontMode);
+  final searchCtrl = TextEditingController();
+  var query = '';
+  store.loadChatParticipants(peerId, 'recent');
+
+  return showExteraDialog<void>(
+    context: context,
+    barrierColor: Colors.black54,
+    builder: (dlgCtx) => StatefulBuilder(
+      builder: (ctx, setModalState) => ExteraDialogShell(
+        palette: p,
+        config: cfg,
+        title: 'Search Members',
+        width: 410,
+        maxHeight: 540,
+        fontFamily: ff,
+        child: Column(
+          children: <Widget>[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+              child: ExteraTextField(
+                controller: searchCtrl,
+                palette: p,
+                fontFamily: ff,
+                labelText: 'Search in $title',
+                prefixIcon: 'search',
+                onChanged: (v) {
+                  setModalState(() => query = v);
+                  store.loadChatParticipants(peerId, 'recent', query: v.trim());
+                },
+              ),
+            ),
+            Expanded(
+              child: AnimatedBuilder(
+                animation: store,
+                builder: (context, _) {
+                  final q = query.trim().toLowerCase();
+                  final all = store.chatParticipantsFor(peerId, 'recent');
+                  final filtered = q.isEmpty
+                      ? all
+                      : all
+                          .where((m) =>
+                              m.name.toLowerCase().contains(q) ||
+                              m.username.toLowerCase().contains(q))
+                          .toList(growable: false);
+                  if (filtered.isEmpty) {
+                    return Center(
+                      child: Text(
+                        'No matching members',
+                        style: TextStyle(
+                          color: p.textSecondary,
+                          fontSize: 13.0,
+                          fontFamily: ff,
+                        ),
+                      ),
+                    );
+                  }
+                  return ListView.builder(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    itemCount: filtered.length,
+                    itemBuilder: (context, i) {
+                      final member = filtered[i];
+                      return _ProfileMemberRow(
+                        store: store,
+                        palette: p,
+                        member: member,
+                        avatarCorners: cfg.avatarCorners,
+                        fontFamily: ff,
+                        onTap: () {
+                          Navigator.of(dlgCtx).pop();
+                          showPeerProfileModal(
+                            context,
+                            store,
+                            peerId: member.peerId,
+                          );
+                        },
+                      );
+                    },
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  ).whenComplete(searchCtrl.dispose);
+}
+
+Future<void> showChangeUsernameDialog(
+  BuildContext context,
+  ChatStore store,
+) async {
+  final p = store.palette;
+  final cfg = store.config;
+  final ff = ExteraTypography.fontFamily(cfg.fontMode);
+  final current = store.session.selfUsername.replaceFirst(RegExp(r'^@+'), '');
+  final ctrl = TextEditingController(text: current);
+
+  await showExteraDialog<void>(
+    context: context,
+    barrierColor: Colors.black54,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setModalState) {
+        final clean = ctrl.text.trim().replaceFirst(RegExp(r'^@+'), '');
+        return ExteraDialogShell(
+          palette: p,
+          config: cfg,
+          title: 'Change Username',
+          width: 390,
+          maxHeight: 330,
+          fontFamily: ff,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(18, 6, 18, 18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                ExteraTextField(
+                  controller: ctrl,
+                  palette: p,
+                  fontFamily: ff,
+                  labelText: 'Username',
+                  hintText: 'username',
+                  prefixIcon: 'profile',
+                  onChanged: (_) => setModalState(() {}),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  clean.isEmpty
+                      ? 'Leave empty to remove your public username.'
+                      : 'Public link: https://t.me/$clean',
+                  style: TextStyle(
+                    color: p.textSecondary,
+                    fontSize: 12.2,
+                    fontFamily: ff,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: ExteraTonalButton(
+                        palette: p,
+                        fontFamily: ff,
+                        label: 'Cancel',
+                        onTap: () => Navigator.of(ctx).pop(),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: ExteraPrimaryButton(
+                        palette: p,
+                        fontFamily: ff,
+                        icon: 'check',
+                        label: 'Save',
+                        onTap: () {
+                          final s = store.session;
+                          final firstName = s.selfFirstName.isNotEmpty
+                              ? s.selfFirstName
+                              : s.selfName;
+                          store.updateProfile(
+                            firstName: firstName,
+                            lastName: s.selfLastName,
+                            bio: s.selfBio,
+                            username: clean,
+                          );
+                          store.showToast('Username updated');
+                          Navigator.of(ctx).pop();
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    ),
+  );
+  ctrl.dispose();
+}
+
+Future<void> showChangeProfileColorDialog(
+  BuildContext context,
+  ChatStore store,
+) {
+  store.loadPeerColors();
+  final p = store.palette;
+  final cfg = store.config;
+  final ff = ExteraTypography.fontFamily(cfg.fontMode);
+  final selfProf = store.selfProfile;
+  var selectedIdx = selfProf != null && selfProf.profileColorIndex >= 0
+      ? selfProf.profileColorIndex
+      : store.peerColorsPalette.selfProfileColorIndex;
+
+  Color entryColor(PeerColorEntry e) {
+    final list = p.isDark && e.darkColors.isNotEmpty
+        ? e.darkColors
+        : (e.colors.isNotEmpty
+            ? e.colors
+            : (e.bgColors.isNotEmpty ? e.bgColors : e.palette));
+    final rgb = list.isNotEmpty ? list.first : null;
+    return rgb != null && rgb != 0
+        ? (rgb <= 0xFFFFFF ? Color(0xFF000000 | rgb) : Color(rgb))
+        : ExteraTokens.peerColor(e.index);
+  }
+
+  return showExteraDialog<void>(
+    context: context,
+    barrierColor: Colors.black54,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setModalState) => AnimatedBuilder(
+        animation: store,
+        builder: (context, _) {
+          final entries = store.peerColorsPalette.profileColors;
+          final swatches = entries.isNotEmpty
+              ? entries
+                  .map((e) => (index: e.index, color: entryColor(e)))
+                  .toList(growable: false)
+              : List<({int index, Color color})>.generate(
+                  ExteraTokens.peerColors.length,
+                  (i) => (index: i, color: ExteraTokens.peerColor(i)),
+                );
+          return ExteraDialogShell(
+            palette: p,
+            config: cfg,
+            title: 'Profile Color',
+            width: 380,
+            maxHeight: 420,
+            fontFamily: ff,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(18, 8, 18, 18),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: <Widget>[
+                      for (final sw in swatches)
+                        MouseRegion(
+                          cursor: SystemMouseCursors.click,
+                          child: GestureDetector(
+                            onTap: () =>
+                                setModalState(() => selectedIdx = sw.index),
+                            child: Container(
+                              width: 38,
+                              height: 38,
+                              decoration: BoxDecoration(
+                                color: sw.color,
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: selectedIdx == sw.index
+                                      ? Colors.white
+                                      : Colors.transparent,
+                                  width: 2.5,
+                                ),
+                              ),
+                              alignment: Alignment.center,
+                              child: selectedIdx == sw.index
+                                  ? const SolarIcon(
+                                      'check',
+                                      size: 18,
+                                      color: Colors.white,
+                                    )
+                                  : null,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: ExteraTonalButton(
+                          palette: p,
+                          fontFamily: ff,
+                          label: 'Reset',
+                          onTap: () {
+                            store.updatePeerColor(-1, isProfile: true);
+                            store.showToast('Profile color reset');
+                            Navigator.of(ctx).pop();
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: ExteraPrimaryButton(
+                          palette: p,
+                          fontFamily: ff,
+                          icon: 'check',
+                          label: 'Apply',
+                          onTap: () {
+                            store.updatePeerColor(selectedIdx, isProfile: true);
+                            store.showToast('Profile color updated');
+                            Navigator.of(ctx).pop();
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    ),
+  );
+}
+
+Future<void> confirmAndDeleteMyMessages(
+  BuildContext context,
+  ChatStore store, {
+  required int peerId,
+  required String title,
+}) async {
+  final p = store.palette;
+  final cfg = store.config;
+  final ff = ExteraTypography.fontFamily(cfg.fontMode);
+  final ok = await showExteraConfirmDialog(
+    context,
+    palette: p,
+    config: cfg,
+    title: 'Delete My Messages',
+    message: 'Delete all messages you sent in "$title"?',
+    confirmLabel: 'Delete',
+    destructive: true,
+    fontFamily: ff,
+  );
+  if (!ok) {
+    return;
+  }
+  store.clearChatHistory(peerId, revoke: true);
+  store.showToast('Messages deleted');
 }

@@ -1145,6 +1145,32 @@ class ChatMessage {
       mediaType == 'sticker_webm';
 }
 
+class SavedMusicTrack {
+  const SavedMusicTrack({
+    required this.docId,
+    this.title = '',
+    this.performer = '',
+    this.durationSec = 0,
+    this.fileName = '',
+  });
+
+  factory SavedMusicTrack.fromJson(Map<String, dynamic> json) {
+    return SavedMusicTrack(
+      docId: parseUint64Id(json['docId']),
+      title: _parseString(json['title']),
+      performer: _parseString(json['performer']),
+      durationSec: _parseInt(json['durationSec']),
+      fileName: _parseString(json['fileName']),
+    );
+  }
+
+  final int docId;
+  final String title;
+  final String performer;
+  final int durationSec;
+  final String fileName;
+}
+
 class PeerInfo {
   const PeerInfo({
     required this.peerId,
@@ -1171,7 +1197,12 @@ class PeerInfo {
     this.linkedChatId = 0,
     this.starsRatingLevel = 0,
     this.starsRatingStars = 0,
+    this.starsRatingThisLevelStars = 0,
     this.starsRatingNextStars = 0,
+    this.starsRatingPendingLevel = 0,
+    this.starsRatingPendingStars = 0,
+    this.starsRatingPendingNextStars = 0,
+    this.starsRatingPendingDate = 0,
     this.isArchived = false,
     this.botCommands = const <BotCommandItem>[],
     this.isSelf = false,
@@ -1204,7 +1235,10 @@ class PeerInfo {
     this.personalChannelPhotoId = 0,
     this.businessWorkHoursSummary = '',
     this.businessIsOpen,
+    this.businessHoursWeek = const <String>[],
     this.businessLocationAddress = '',
+    this.businessLocationLat,
+    this.businessLocationLon,
     this.starsPerMessage = 0,
     this.wornCollectibleId = 0,
     this.wornCollectibleSlug = '',
@@ -1217,6 +1251,10 @@ class PeerInfo {
     this.wornCollectibleTextColor = 0,
     this.isScam = false,
     this.isFake = false,
+    this.isContact = false,
+    this.canEditInfo = false,
+    this.personalChannelPostMsgId = 0,
+    this.savedMusic = const <SavedMusicTrack>[],
   });
 
   factory PeerInfo.fromJson(Map<String, dynamic> json) {
@@ -1227,6 +1265,13 @@ class PeerInfo {
         .whereType<Map<String, dynamic>>()
         .map(BotCommandItem.fromJson)
         .where((c) => c.command.isNotEmpty)
+        .toList(growable: false);
+    final rawSavedMusic = _parseList(json['savedMusic']);
+    final savedMusic = rawSavedMusic
+        .map(_parseMap)
+        .whereType<Map<String, dynamic>>()
+        .map(SavedMusicTrack.fromJson)
+        .where((t) => t.docId != 0)
         .toList(growable: false);
     return PeerInfo(
       peerId: parseUint64Id(json['peerId']),
@@ -1254,7 +1299,13 @@ class PeerInfo {
       linkedChatId: parseUint64Id(json['linkedChatId']),
       starsRatingLevel: _parseInt(json['starsRatingLevel']),
       starsRatingStars: _parseInt(json['starsRatingStars']),
+      starsRatingThisLevelStars: _parseInt(json['starsRatingThisLevelStars']),
       starsRatingNextStars: _parseInt(json['starsRatingNextStars']),
+      starsRatingPendingLevel: _parseInt(json['starsRatingPendingLevel']),
+      starsRatingPendingStars: _parseInt(json['starsRatingPendingStars']),
+      starsRatingPendingNextStars:
+          _parseInt(json['starsRatingPendingNextStars']),
+      starsRatingPendingDate: _parseInt(json['starsRatingPendingDate']),
       isArchived: _parseBool(json['isArchived']),
       botCommands: botCommands,
       isSelf: _parseBool(json['isSelf']),
@@ -1291,7 +1342,20 @@ class PeerInfo {
               json['businessIsOpen'] != null
           ? _parseBool(json['businessIsOpen'])
           : null,
+      businessHoursWeek: (json['businessHoursWeek'] is List)
+          ? (json['businessHoursWeek'] as List)
+              .map((e) => e.toString())
+              .toList(growable: false)
+          : const <String>[],
       businessLocationAddress: _parseString(json['businessLocationAddress']),
+      businessLocationLat: json.containsKey('businessLocationLat') &&
+              json['businessLocationLat'] != null
+          ? _parseDouble(json['businessLocationLat'])
+          : null,
+      businessLocationLon: json.containsKey('businessLocationLon') &&
+              json['businessLocationLon'] != null
+          ? _parseDouble(json['businessLocationLon'])
+          : null,
       starsPerMessage: _parseInt(json['starsPerMessage']),
       wornCollectibleId: parseUint64Id(json['wornCollectibleId']),
       wornCollectibleSlug: _parseString(json['wornCollectibleSlug']),
@@ -1307,6 +1371,11 @@ class PeerInfo {
       wornCollectibleTextColor: _parseInt(json['wornCollectibleTextColor']),
       isScam: _parseBool(json['isScam']),
       isFake: _parseBool(json['isFake']),
+      isContact: _parseBool(json['isContact']),
+      canEditInfo: _parseBool(json['canEditInfo']),
+      personalChannelPostMsgId:
+          parseUint64Id(json['personalChannelPostMsgId']),
+      savedMusic: savedMusic,
     );
   }
 
@@ -1334,7 +1403,12 @@ class PeerInfo {
   final int linkedChatId;
   final int starsRatingLevel;
   final int starsRatingStars;
+  final int starsRatingThisLevelStars;
   final int starsRatingNextStars;
+  final int starsRatingPendingLevel;
+  final int starsRatingPendingStars;
+  final int starsRatingPendingNextStars;
+  final int starsRatingPendingDate;
   final bool isArchived;
   final List<BotCommandItem> botCommands;
   final bool isSelf;
@@ -1367,7 +1441,10 @@ class PeerInfo {
   final int personalChannelPhotoId;
   final String businessWorkHoursSummary;
   final bool? businessIsOpen;
+  final List<String> businessHoursWeek;
   final String businessLocationAddress;
+  final double? businessLocationLat;
+  final double? businessLocationLon;
   final int starsPerMessage;
   final int wornCollectibleId;
   final String wornCollectibleSlug;
@@ -1380,6 +1457,33 @@ class PeerInfo {
   final int wornCollectibleTextColor;
   final bool isScam;
   final bool isFake;
+  final bool isContact;
+  final bool canEditInfo;
+  final int personalChannelPostMsgId;
+  final List<SavedMusicTrack> savedMusic;
+}
+
+class PeerPhotoItem {
+  const PeerPhotoItem({
+    required this.photoId,
+    required this.date,
+    required this.isVideo,
+    required this.isCurrent,
+  });
+
+  factory PeerPhotoItem.fromJson(Map<String, dynamic> json) {
+    return PeerPhotoItem(
+      photoId: parseUint64Id(json['photoId']),
+      date: _parseInt(json['date']),
+      isVideo: _parseBool(json['isVideo']),
+      isCurrent: _parseBool(json['isCurrent']),
+    );
+  }
+
+  final int photoId;
+  final int date;
+  final bool isVideo;
+  final bool isCurrent;
 }
 
 class GlobalSearchPeer {
@@ -9206,4 +9310,102 @@ class AyuSpyLogItem {
   final String peerName;
   final bool online;
   final int ts;
+}
+
+class CollectibleFragmentInfo {
+  const CollectibleFragmentInfo({
+    required this.entity,
+    this.ownerPeerId = 0,
+    this.purchaseDate = 0,
+    this.currency = '',
+    this.amount = 0,
+    this.cryptoCurrency = '',
+    this.cryptoAmount = 0,
+    this.url = '',
+    this.error = '',
+  });
+
+  factory CollectibleFragmentInfo.fromJson(Map<String, dynamic> json) {
+    return CollectibleFragmentInfo(
+      entity: _parseString(json['entity']),
+      ownerPeerId: parseUint64Id(json['ownerPeerId']),
+      purchaseDate: _parseInt(json['purchaseDate']),
+      currency: _parseString(json['currency']),
+      amount: _parseInt(json['amount']),
+      cryptoCurrency: _parseString(json['cryptoCurrency']),
+      cryptoAmount: _parseInt(json['cryptoAmount']),
+      url: _parseString(json['url']),
+      error: _parseString(json['error']),
+    );
+  }
+
+  final String entity;
+  final int ownerPeerId;
+  final int purchaseDate;
+  final String currency;
+  final int amount;
+  final String cryptoCurrency;
+  final int cryptoAmount;
+  final String url;
+  final String error;
+
+  bool get hasError => error.isNotEmpty;
+}
+
+class UniqueGiftValueInfo {
+  const UniqueGiftValueInfo({
+    required this.slug,
+    this.currency = '',
+    this.valuePrice = 0,
+    this.initialSaleDate = 0,
+    this.initialPriceStars = 0,
+    this.initialSalePrice = 0,
+    this.lastSaleDate = 0,
+    this.lastSalePrice = 0,
+    this.lastSaleFragment = false,
+    this.minimumPrice = 0,
+    this.averagePrice = 0,
+    this.forSaleOnTelegram = 0,
+    this.forSaleOnFragment = 0,
+    this.fragmentUrl = '',
+    this.error = '',
+  });
+
+  factory UniqueGiftValueInfo.fromJson(Map<String, dynamic> json) {
+    return UniqueGiftValueInfo(
+      slug: _parseString(json['slug']),
+      currency: _parseString(json['currency']),
+      valuePrice: _parseInt(json['valuePrice']),
+      initialSaleDate: _parseInt(json['initialSaleDate']),
+      initialPriceStars: _parseInt(json['initialPriceStars']),
+      initialSalePrice: _parseInt(json['initialSalePrice']),
+      lastSaleDate: _parseInt(json['lastSaleDate']),
+      lastSalePrice: _parseInt(json['lastSalePrice']),
+      lastSaleFragment: _parseBool(json['lastSaleFragment']),
+      minimumPrice: _parseInt(json['minimumPrice']),
+      averagePrice: _parseInt(json['averagePrice']),
+      forSaleOnTelegram: _parseInt(json['forSaleOnTelegram']),
+      forSaleOnFragment: _parseInt(json['forSaleOnFragment']),
+      fragmentUrl: _parseString(json['fragmentUrl']),
+      error: _parseString(json['error']),
+    );
+  }
+
+  final String slug;
+  final String currency;
+  final int valuePrice;
+  final int initialSaleDate;
+  final int initialPriceStars;
+  final int initialSalePrice;
+  final int lastSaleDate;
+  final int lastSalePrice;
+  final bool lastSaleFragment;
+  final int minimumPrice;
+  final int averagePrice;
+  final int forSaleOnTelegram;
+  final int forSaleOnFragment;
+  final String fragmentUrl;
+  final String error;
+
+  bool get hasError => error.isNotEmpty;
 }

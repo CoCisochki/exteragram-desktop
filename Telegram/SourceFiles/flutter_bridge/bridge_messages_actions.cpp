@@ -1011,7 +1011,7 @@ void CoreBridgeController::SubscribeHistoryViewer() {
 
 void CoreBridgeController::ScheduleHistoryEmit() {
 	if (!_historyTimer.isActive()) {
-		_historyTimer.callOnce(40);
+		_historyTimer.callOnce(120);
 	}
 }
 
@@ -2092,12 +2092,24 @@ QJsonObject CoreBridgeController::SerializeMessage(
 					break;
 				}
 			} else if (!f.pattern.empty() && !textForFilter.isEmpty()) {
-				const QRegularExpression re(
-					QString::fromStdString(f.pattern),
-					f.caseInsensitive
-						? QRegularExpression::CaseInsensitiveOption
-						: QRegularExpression::NoPatternOption);
-				if (re.isValid() && re.match(textForFilter).hasMatch()) {
+				const auto cacheKey = std::string(
+					f.caseInsensitive ? "i:" : "s:") + f.pattern;
+				auto it = _regexCache.find(cacheKey);
+				if (it == _regexCache.end()) {
+					if (_regexCache.size() >= 256) {
+						_regexCache.clear();
+					}
+					QRegularExpression compiled(
+						QString::fromStdString(f.pattern),
+						f.caseInsensitive
+							? QRegularExpression::CaseInsensitiveOption
+							: QRegularExpression::NoPatternOption);
+					it = _regexCache.emplace(
+						cacheKey,
+						std::move(compiled)).first;
+				}
+				if (it->second.isValid()
+						&& it->second.match(textForFilter).hasMatch()) {
 					ayuFiltered = true;
 					break;
 				}
@@ -5048,6 +5060,471 @@ void CoreBridgeController::MessageExtraAction(const std::string &jsonUtf8) {
 		}).send();
 		return;
 	}
+
+	if (action == u"release_custom_emoji"_q) {
+		const auto singleId = ParseJsonU64(obj, u"docId"_q);
+		if (singleId != 0) {
+			ReleaseCustomEmoji(static_cast<int64_t>(singleId));
+		}
+		const auto arr = obj.value(u"docIds"_q).toArray();
+		for (const auto &v : arr) {
+			uint64_t id = 0;
+			if (v.isString()) {
+				bool ok = false;
+				id = static_cast<uint64_t>(v.toString().toULongLong(&ok));
+				if (!ok) {
+					id = 0;
+				}
+			} else if (v.isDouble()) {
+				const auto d = v.toDouble();
+				if (d > 0) {
+					id = static_cast<uint64_t>(d);
+				}
+			}
+			if (id != 0) {
+				ReleaseCustomEmoji(static_cast<int64_t>(id));
+			}
+		}
+		return;
+	}
+
+	if (action == u"load_peer_photos"_q) {
+		const auto peerIdRaw = ParseJsonU64(obj, u"peerId"_q);
+		LoadPeerPhotos(peerIdRaw);
+		return;
+	}
+
+	if (action == u"delete_profile_photo"_q) {
+		const auto photoIdRaw = ParseJsonU64(obj, u"photoId"_q);
+		const auto photoId = static_cast<PhotoId>(photoIdRaw);
+		if (!photoId) {
+			return;
+		}
+		const auto self = _session->user();
+		const auto selfRaw = static_cast<uint64_t>(self->id.value);
+		if (self->userpicPhotoId() == photoId) {
+			_session->api().request(MTPphotos_UpdateProfilePhoto(
+				MTP_flags(0),
+				MTPInputUser(),
+				MTP_inputPhotoEmpty()
+			)).done([this, alive, capturedSession, selfRaw, photoId](
+					const MTPphotos_Photo &) {
+				if (!*alive || _session != capturedSession || !_session) {
+					return;
+				}
+				const auto me = _session->user();
+				me->setPhoto(MTP_userProfilePhotoEmpty());
+				_session->storage().remove(
+					Storage::UserPhotosRemoveOne(peerToUser(me->id), photoId));
+				_avatarViews.erase(selfRaw);
+				_pendingAvatars.erase(selfRaw);
+				me->updateFull();
+				RequestAvatar(static_cast<int64_t>(selfRaw), 88);
+				EmitSessionState();
+				LoadPeerPhotos(selfRaw);
+			}).send();
+			return;
+		}
+		const auto photo = _session->data().photo(photoId);
+		if (photo->isNull()) {
+			return;
+		}
+		_session->api().request(MTPphotos_DeletePhotos(
+			MTP_vector<MTPInputPhoto>(1, photo->mtpInput())
+		)).done([this, alive, capturedSession, selfRaw, photoId](
+				const auto &) {
+			if (!*alive || _session != capturedSession || !_session) {
+				return;
+			}
+			const auto me = _session->user();
+			_session->storage().remove(
+				Storage::UserPhotosRemoveOne(peerToUser(me->id), photoId));
+			_avatarViews.erase(selfRaw);
+			_pendingAvatars.erase(selfRaw);
+			me->updateFull();
+			RequestAvatar(static_cast<int64_t>(selfRaw), 88);
+			LoadPeerPhotos(selfRaw);
+		}).send();
+		return;
+	}
+
+	if (action == u"set_main_photo"_q) {
+		const auto photoIdRaw = ParseJsonU64(obj, u"photoId"_q);
+		const auto photoId = static_cast<PhotoId>(photoIdRaw);
+		if (!photoId) {
+			return;
+		}
+		const auto photo = _session->data().photo(photoId);
+		if (photo->isNull()) {
+			return;
+		}
+		const auto self = _session->user();
+		const auto selfRaw = static_cast<uint64_t>(self->id.value);
+		_session->api().request(MTPphotos_UpdateProfilePhoto(
+			MTP_flags(0),
+			MTPInputUser(),
+			photo->mtpInput()
+		)).done([this, alive, capturedSession, selfRaw, photoId](
+				const MTPphotos_Photo &result) {
+			if (!*alive || _session != capturedSession || !_session) {
+				return;
+			}
+			const auto me = _session->user();
+			const auto newPhoto = _session->data().processPhoto(
+				result.data().vphoto());
+			_session->data().processUsers(result.data().vusers());
+			_session->storage().replace(Storage::UserPhotosReplace(
+				peerToUser(me->id),
+				photoId,
+				newPhoto->id));
+			_avatarViews.erase(selfRaw);
+			_pendingAvatars.erase(selfRaw);
+			me->updateFull();
+			RequestAvatar(static_cast<int64_t>(selfRaw), 88);
+			EmitSessionState();
+			LoadPeerPhotos(selfRaw);
+		}).send();
+		return;
+	}
+
+	if (action == u"get_collectible_info"_q) {
+		auto entity = obj.value(u"arg1"_q).toString().trimmed();
+		if (entity.isEmpty()) {
+			entity = obj.value(u"entity"_q).toString().trimmed();
+		}
+		const auto ownerPeerIdRaw = ParseJsonU64(obj, u"peerId"_q);
+		const auto ownerPeerIdStr = QString::number(
+			static_cast<qulonglong>(ownerPeerIdRaw));
+		if (entity.isEmpty()) {
+			QJsonObject out;
+			out[u"entity"_q] = entity;
+			out[u"ownerPeerId"_q] = ownerPeerIdStr;
+			out[u"error"_q] = u"INVALID_ENTITY"_q;
+			PostJsonEvent("collectible_info", ToUtf8Json(out));
+			return;
+		}
+		const auto input = entity.startsWith(u'+')
+			? MTP_inputCollectiblePhone(MTP_string(entity))
+			: MTP_inputCollectibleUsername(MTP_string(
+				entity.startsWith(u'@') ? entity.mid(1) : entity));
+		_session->api().request(MTPfragment_GetCollectibleInfo(
+			input
+		)).done([alive, entity, ownerPeerIdStr](
+				const MTPfragment_CollectibleInfo &r) {
+			if (!*alive) {
+				return;
+			}
+			const auto &d = r.data();
+			QJsonObject out;
+			out[u"entity"_q] = entity;
+			out[u"ownerPeerId"_q] = ownerPeerIdStr;
+			out[u"purchaseDate"_q] = static_cast<qint64>(d.vpurchase_date().v);
+			out[u"currency"_q] = qs(d.vcurrency());
+			out[u"amount"_q] = static_cast<qint64>(d.vamount().v);
+			out[u"cryptoCurrency"_q] = qs(d.vcrypto_currency());
+			out[u"cryptoAmount"_q] = static_cast<qint64>(d.vcrypto_amount().v);
+			out[u"url"_q] = qs(d.vurl());
+			PostJsonEvent("collectible_info", ToUtf8Json(out));
+		}).fail([alive, entity, ownerPeerIdStr](const MTP::Error &e) {
+			if (!*alive) {
+				return;
+			}
+			QJsonObject out;
+			out[u"entity"_q] = entity;
+			out[u"ownerPeerId"_q] = ownerPeerIdStr;
+			out[u"error"_q] = e.type();
+			PostJsonEvent("collectible_info", ToUtf8Json(out));
+		}).send();
+		return;
+	}
+
+	if (action == u"get_unique_gift_value_info"_q) {
+		auto slug = obj.value(u"arg1"_q).toString().trimmed();
+		if (slug.isEmpty()) {
+			slug = obj.value(u"slug"_q).toString().trimmed();
+		}
+		if (slug.isEmpty()) {
+			QJsonObject out;
+			out[u"slug"_q] = slug;
+			out[u"error"_q] = u"INVALID_SLUG"_q;
+			PostJsonEvent("unique_gift_value_info", ToUtf8Json(out));
+			return;
+		}
+		_session->api().request(MTPpayments_GetUniqueStarGiftValueInfo(
+			MTP_string(slug)
+		)).done([alive, slug](const MTPpayments_UniqueStarGiftValueInfo &r) {
+			if (!*alive) {
+				return;
+			}
+			const auto &d = r.data();
+			QJsonObject out;
+			out[u"slug"_q] = slug;
+			out[u"currency"_q] = qs(d.vcurrency());
+			out[u"valuePrice"_q] = static_cast<qint64>(d.vvalue().v);
+			out[u"initialSaleDate"_q] = static_cast<qint64>(
+				d.vinitial_sale_date().v);
+			out[u"initialPriceStars"_q] = static_cast<qint64>(
+				d.vinitial_sale_stars().v);
+			out[u"initialSalePrice"_q] = static_cast<qint64>(
+				d.vinitial_sale_price().v);
+			out[u"lastSaleDate"_q] = static_cast<qint64>(
+				d.vlast_sale_date().value_or_empty());
+			out[u"lastSalePrice"_q] = static_cast<qint64>(
+				d.vlast_sale_price().value_or_empty());
+			out[u"lastSaleFragment"_q] = d.is_last_sale_on_fragment();
+			out[u"minimumPrice"_q] = static_cast<qint64>(
+				d.vfloor_price().value_or_empty());
+			out[u"averagePrice"_q] = static_cast<qint64>(
+				d.vaverage_price().value_or_empty());
+			out[u"forSaleOnTelegram"_q] = static_cast<int>(
+				d.vlisted_count().value_or_empty());
+			out[u"forSaleOnFragment"_q] = static_cast<int>(
+				d.vfragment_listed_count().value_or_empty());
+			out[u"fragmentUrl"_q] = qs(
+				d.vfragment_listed_url().value_or_empty());
+			PostJsonEvent("unique_gift_value_info", ToUtf8Json(out));
+		}).fail([alive, slug](const MTP::Error &e) {
+			if (!*alive) {
+				return;
+			}
+			QJsonObject out;
+			out[u"slug"_q] = slug;
+			out[u"error"_q] = e.type();
+			PostJsonEvent("unique_gift_value_info", ToUtf8Json(out));
+		}).send();
+		return;
+	}
+
+	if (action == u"update_emoji_status"_q) {
+		auto arg1 = obj.value(u"arg1"_q).toString().trimmed();
+		if (arg1.isEmpty()) {
+			arg1 = obj.value(u"documentId"_q).toString().trimmed();
+		}
+		auto arg2 = obj.value(u"arg2"_q).toString().trimmed();
+		if (arg2.isEmpty() && obj.contains(u"until"_q)) {
+			arg2 = QString::number(obj.value(u"until"_q).toInteger(0));
+		}
+		TimeId until = 0;
+		if (!arg2.isEmpty()) {
+			bool okUntil = false;
+			const auto parsedUntil = arg2.toLongLong(&okUntil);
+			if (okUntil && parsedUntil > 0) {
+				until = static_cast<TimeId>(parsedUntil);
+			}
+		}
+		using EFlag = MTPDemojiStatus::Flag;
+		using CFlag = MTPDinputEmojiStatusCollectible::Flag;
+		DocumentId docId = 0;
+		uint64_t collectibleId = 0;
+		bool isCollectible = false;
+		if (arg1.startsWith(u"collectible:"_q)) {
+			isCollectible = true;
+			bool okCol = false;
+			collectibleId = static_cast<uint64_t>(
+				arg1.mid(12).toULongLong(&okCol));
+			if (!okCol) {
+				collectibleId = 0;
+			}
+		} else if (!arg1.isEmpty() && arg1 != u"0"_q) {
+			bool okDoc = false;
+			docId = static_cast<DocumentId>(arg1.toULongLong(&okDoc));
+			if (!okDoc) {
+				docId = 0;
+			}
+		}
+		const auto status = isCollectible
+			? (collectibleId != 0
+				? MTP_inputEmojiStatusCollectible(
+					MTP_flags(until ? CFlag::f_until : CFlag()),
+					MTP_long(collectibleId),
+					MTP_int(until))
+				: MTP_emojiStatusEmpty())
+			: (docId != 0
+				? MTP_emojiStatus(
+					MTP_flags(until ? EFlag::f_until : EFlag()),
+					MTP_long(docId),
+					MTP_int(until))
+				: MTP_emojiStatusEmpty());
+		_session->api().request(MTPaccount_UpdateEmojiStatus(
+			status
+		)).done([this, alive, capturedSession, isCollectible, collectibleId, docId, until](
+				const MTPBool &) {
+			if (!*alive || _session != capturedSession || !_session) {
+				return;
+			}
+			const auto self = _session->user();
+			if (!isCollectible) {
+				self->setEmojiStatus(
+					docId ? EmojiStatusId{ .documentId = docId } : EmojiStatusId(),
+					until);
+			} else if (collectibleId == 0) {
+				self->setEmojiStatus(EmojiStatusId(), 0);
+			} else {
+				self->updateFull();
+			}
+			PostJsonEvent("profile_info", ToUtf8Json(BuildPeerInfoObject(self)));
+			if (_activePeerId == self->id) {
+				EmitPeerInfo();
+			}
+		}).fail([alive](const MTP::Error &) {
+			if (!*alive) {
+				return;
+			}
+		}).send();
+		return;
+	}
+}
+
+void CoreBridgeController::LoadPeerPhotos(uint64_t peerIdRaw) {
+	if (!_session) {
+		return;
+	}
+	auto *peer = (peerIdRaw == 0)
+		? _session->user().get()
+		: ResolvePeerForBridge(_session, peerIdRaw);
+	if (!peer) {
+		return;
+	}
+	const auto peerId = peer->id;
+	auto enqueuePhotoBytes = [this](
+			not_null<PeerData*> targetPeer,
+			not_null<PhotoData*> photo,
+			Data::FileOrigin origin) {
+		const auto key = "peer_photo:"
+			+ std::to_string(targetPeer->id.value)
+			+ ":"
+			+ std::to_string(static_cast<uint64>(photo->id));
+		auto media = photo->createMediaView();
+		media->wanted(Data::PhotoSize::Large, origin);
+		if (Image *img = media->image(Data::PhotoSize::Large)) {
+			const auto jpg = EncodePhotoForBridge(img->original(), true);
+			if (!jpg.isEmpty()) {
+				PostMediaBytesEvent(
+					key,
+					reinterpret_cast<const uint8_t*>(jpg.constData()),
+					static_cast<size_t>(jpg.size()));
+			}
+		} else {
+			if (_pendingPeerPhotos.size() >= 64) {
+				_pendingPeerPhotos.clear();
+			}
+			_pendingPeerPhotos[key] = PendingPeerPhoto{
+				.key = key,
+				.photoId = photo->id,
+				.media = std::move(media),
+			};
+		}
+	};
+
+	if (auto *user = peer->asUser()) {
+		const auto alive = _aliveToken;
+		auto *capturedSession = _session;
+		_session->api().request(MTPphotos_GetUserPhotos(
+			user->inputUser(),
+			MTP_int(0),
+			MTP_long(0),
+			MTP_int(20)
+		)).done([this, alive, capturedSession, peerId, enqueuePhotoBytes](
+				const MTPphotos_Photos &result) {
+			if (!*alive || _session != capturedSession || !_session) {
+				return;
+			}
+			auto *p = _session->data().peerLoaded(peerId);
+			auto *u = p ? p->asUser() : nullptr;
+			if (!u) {
+				return;
+			}
+			std::vector<PhotoData*> photos;
+			const auto collect = [&](const MTPVector<MTPPhoto> &vec) {
+				photos.reserve(vec.v.size());
+				for (const auto &single : vec.v) {
+					const auto ph = _session->data().processPhoto(single);
+					if (!ph->isNull()) {
+						photos.push_back(ph.get());
+					}
+				}
+			};
+			result.match([&](const MTPDphotos_photos &d) {
+				_session->data().processUsers(d.vusers());
+				collect(d.vphotos());
+			}, [&](const MTPDphotos_photosSlice &d) {
+				_session->data().processUsers(d.vusers());
+				collect(d.vphotos());
+			});
+			const auto currentId = u->userpicPhotoId();
+			if (!u->userpicPhotoUnknown() && u->hasPersonalPhoto() && currentId) {
+				const auto ph = _session->data().photo(currentId);
+				if (!ph->isNull()
+						&& std::find(photos.begin(), photos.end(), ph.get())
+							== photos.end()) {
+					photos.insert(photos.begin(), ph.get());
+				}
+			}
+			QJsonArray photosArr;
+			for (auto *ph : photos) {
+				QJsonObject po;
+				po[u"photoId"_q] = QString::number(
+					static_cast<qulonglong>(ph->id));
+				po[u"date"_q] = static_cast<qint64>(ph->date());
+				po[u"isVideo"_q] = ph->hasVideo();
+				po[u"isCurrent"_q] = (ph->id == currentId);
+				photosArr.append(po);
+				enqueuePhotoBytes(
+					u,
+					ph,
+					Data::FileOriginUserPhoto(peerToUser(u->id), ph->id));
+			}
+			QJsonObject out;
+			out[u"peerId"_q] = QString::number(peerId.value);
+			out[u"photos"_q] = photosArr;
+			PostJsonEvent("peer_photos", ToUtf8Json(out));
+		}).fail([alive, peerId](const MTP::Error &) {
+			if (!*alive) {
+				return;
+			}
+			QJsonObject out;
+			out[u"peerId"_q] = QString::number(peerId.value);
+			out[u"photos"_q] = QJsonArray();
+			PostJsonEvent("peer_photos", ToUtf8Json(out));
+		}).send();
+		return;
+	}
+
+	QJsonArray photosArr;
+	const auto currentId = peer->userpicPhotoId();
+	if (currentId != 0) {
+		const auto ph = _session->data().photo(currentId);
+		QJsonObject po;
+		po[u"photoId"_q] = QString::number(static_cast<qulonglong>(currentId));
+		po[u"date"_q] = (!ph->isNull()) ? static_cast<qint64>(ph->date()) : qint64(0);
+		po[u"isVideo"_q] = (!ph->isNull()) ? ph->hasVideo() : false;
+		po[u"isCurrent"_q] = true;
+		photosArr.append(po);
+		if (!ph->isNull()) {
+			enqueuePhotoBytes(peer, ph, Data::FileOriginPeerPhoto(peer->id));
+		} else if (peer->hasUserpic()) {
+			auto &av = TouchAvatarEntry(peer->id.value, peer);
+			peer->loadUserpic();
+			if (!Ui::PeerUserpicLoading(av.view)) {
+				const auto img = PeerData::GenerateUserpicImage(peer, av.view, 256);
+				const auto png = EncodeImagePng(img);
+				if (!png.isEmpty()) {
+					const auto key = "peer_photo:"
+						+ std::to_string(peer->id.value)
+						+ ":"
+						+ std::to_string(static_cast<uint64>(currentId));
+					PostMediaBytesEvent(
+						key,
+						reinterpret_cast<const uint8_t*>(png.constData()),
+						static_cast<size_t>(png.size()));
+				}
+			}
+		}
+	}
+	QJsonObject out;
+	out[u"peerId"_q] = QString::number(peerId.value);
+	out[u"photos"_q] = photosArr;
+	PostJsonEvent("peer_photos", ToUtf8Json(out));
 }
 
 } // namespace FlutterBridge::detail

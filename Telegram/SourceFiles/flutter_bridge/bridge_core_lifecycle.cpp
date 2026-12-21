@@ -2,6 +2,7 @@
 
 #include "chat_helpers/stickers_gift_box_pack.h"
 #include "data/data_birthday.h"
+#include "data/data_saved_music.h"
 #include "export/export_controller.h"
 #include "ui/widgets/fields/input_field.h"
 #include "window/window_controller.h"
@@ -13,6 +14,12 @@ Storage::SharedMediaType ParseSharedMediaKind(const std::string &kind) {
 		return Storage::SharedMediaType::Photo;
 	} else if (kind == "videos") {
 		return Storage::SharedMediaType::Video;
+	} else if (kind == "media") {
+		return Storage::SharedMediaType::PhotoVideo;
+	} else if (kind == "music") {
+		return Storage::SharedMediaType::MusicFile;
+	} else if (kind == "gifs") {
+		return Storage::SharedMediaType::GIF;
 	} else if (kind == "files") {
 		return Storage::SharedMediaType::File;
 	} else if (kind == "links") {
@@ -524,6 +531,9 @@ void CoreBridgeController::Shutdown() {
 	_docById.clear();
 	InvalidateDocLocalPath(0);
 	_emittedDialogPeers.clear();
+	_lastFoldersJson.clear();
+	_regexCache.clear();
+	_pendingPeerPhotos.clear();
 	_lastEmittedPeerStatus.clear();
 	_lastEmittedTyping.clear();
 	_exportCancel = true;
@@ -710,6 +720,9 @@ void CoreBridgeController::OnSessionChanged(Main::Session *session) {
 	_docById.clear();
 	InvalidateDocLocalPath(0);
 	_emittedDialogPeers.clear();
+	_lastFoldersJson.clear();
+	_regexCache.clear();
+	_pendingPeerPhotos.clear();
 	_lastEmittedPeerStatus.clear();
 	_lastEmittedTyping.clear();
 	_exportCancel = true;
@@ -1131,7 +1144,9 @@ void CoreBridgeController::OnSessionChanged(Main::Session *session) {
 		) | rpl::on_next([this](not_null<DocumentData*> doc) {
 			if (!doc->loading()) {
 				InvalidateDocLocalPath(doc->id);
-				FlushPendingMedia();
+				if (!_flushMediaTimer.isActive()) {
+					_flushMediaTimer.callOnce(24);
+				}
 			}
 		}, _sessionLifetime);
 
@@ -1226,6 +1241,26 @@ void CoreBridgeController::OnSessionChanged(Main::Session *session) {
 		_session->data().stories().stealthModeValue(
 		) | rpl::on_next([this](const Data::StealthMode &stealth) {
 			EmitStoryStealthState(stealth);
+		}, _sessionLifetime);
+
+		_session->data().savedMusic().changed(
+		) | rpl::on_next([this](PeerId peerId) {
+			if (!_session
+					|| (_activePeerId != peerId
+						&& _profilePeerId != peerId)) {
+				return;
+			}
+			if (auto *peer = _session->data().peerLoaded(peerId)) {
+				const auto payload = ToUtf8Json(BuildPeerInfoObject(peer));
+				if (_activePeerId == peerId) {
+					PostJsonEvent("peer_info", payload);
+				}
+				if (_profilePeerId == peerId) {
+					PostJsonEvent("profile_info", payload);
+				}
+			} else if (_activePeerId == peerId) {
+				EmitPeerInfo();
+			}
 		}, _sessionLifetime);
 	}
 

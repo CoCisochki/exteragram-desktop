@@ -423,7 +423,10 @@ class _PollResultsDialogState extends State<_PollResultsDialog> {
     final msg = widget.message;
     final poll = widget.poll;
     return ListenableBuilder(
-      listenable: store,
+      listenable: Listenable.merge(<Listenable>[
+        store.messagesTick,
+        store.shellTick,
+      ]),
       builder: (context, _) {
         final p = store.palette;
         final cfg = store.config;

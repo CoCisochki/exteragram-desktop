@@ -287,6 +287,7 @@ class GlassSurface extends StatefulWidget {
     this.liquidThickness = 11.0,
     this.refractIntensity = 0.75,
     this.shadows,
+    this.skipBackdropBlur = false,
   });
 
   final ExteraPalette palette;
@@ -303,6 +304,7 @@ class GlassSurface extends StatefulWidget {
   final double liquidThickness;
   final double refractIntensity;
   final List<BoxShadow>? shadows;
+  final bool skipBackdropBlur;
 
   @override
   State<GlassSurface> createState() => _GlassSurfaceState();
@@ -413,7 +415,7 @@ class _GlassSurfaceState extends State<GlassSurface> {
       );
     }
 
-    if (!isSolid && sigma > 0) {
+    if (!isSolid && !widget.skipBackdropBlur && sigma > 0) {
       surface = BackdropFilter(
         filter: _buildGlassFilter(
           sigma: sigma,
@@ -496,52 +498,18 @@ class GlassProgressiveFade extends StatelessWidget {
     final edgeAlpha = palette.isDark ? 0.86 : 0.90;
     final overlayColor = palette.chatCanvas;
 
-    const bands = <({double fraction, double sigma, double fadeStart})>[
-      (fraction: 0.42, sigma: 16.0, fadeStart: 0.55),
-      (fraction: 0.64, sigma: 10.0, fadeStart: 0.45),
-      (fraction: 0.84, sigma: 5.0, fadeStart: 0.35),
-      (fraction: 1.00, sigma: 2.0, fadeStart: 0.25),
-    ];
-
     return IgnorePointer(
       child: SizedBox(
         width: double.infinity,
         height: height,
-        child: Stack(
-          fit: StackFit.expand,
-          children: <Widget>[
-            for (var i = bands.length - 1; i >= 0; i--)
-              Positioned(
-                top: isBottom ? null : 0,
-                bottom: isBottom ? 0 : null,
-                left: 0,
-                right: 0,
-                height: height * bands[i].fraction,
-                child: ClipRect(
-                  child: ShaderMask(
-                    blendMode: BlendMode.dstIn,
-                    shaderCallback: (bounds) => LinearGradient(
-                      begin: begin,
-                      end: end,
-                      stops: <double>[0.0, bands[i].fadeStart, 1.0],
-                      colors: const <Color>[
-                        Colors.white,
-                        Colors.white,
-                        Colors.transparent,
-                      ],
-                    ).createShader(bounds),
-                    child: BackdropFilter(
-                      filter: ui.ImageFilter.blur(
-                        sigmaX: bands[i].sigma,
-                        sigmaY: bands[i].sigma,
-                        tileMode: TileMode.clamp,
-                      ),
-                      child: const SizedBox.expand(),
-                    ),
-                  ),
-                ),
-              ),
-            DecoratedBox(
+        child: ClipRect(
+          child: BackdropFilter(
+            filter: ui.ImageFilter.blur(
+              sigmaX: 14.0,
+              sigmaY: 14.0,
+              tileMode: TileMode.clamp,
+            ),
+            child: DecoratedBox(
               decoration: BoxDecoration(
                 gradient: LinearGradient(
                   begin: begin,
@@ -556,7 +524,7 @@ class GlassProgressiveFade extends StatelessWidget {
                 ),
               ),
             ),
-          ],
+          ),
         ),
       ),
     );

@@ -156,6 +156,7 @@
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
 #include <QtCore/QPointer>
+#include <QtCore/QRegularExpression>
 #include <QtCore/QStandardPaths>
 #include <QtCore/QString>
 #include <QtCore/QThread>
@@ -177,8 +178,8 @@ inline constexpr size_t kMaxAvatarCache = 250;
 inline constexpr size_t kMaxPhotoCache = 80;
 inline constexpr size_t kMaxDocCache = 80;
 inline constexpr size_t kMaxPickerDocCache = 180;
-inline constexpr size_t kMaxCustomEmojiCache = 512;
-inline constexpr size_t kMaxMediaStreams = 96;
+inline constexpr size_t kMaxCustomEmojiCache = 160;
+inline constexpr size_t kMaxMediaStreams = 16;
 
 Storage::SharedMediaType ParseSharedMediaKind(const std::string &kind);
 int64_t SteadyNowUs();
@@ -214,7 +215,13 @@ struct CustomEmojiEntry {
 	Data::CustomEmojiManager::SizeTag sizeTag =
 		Data::CustomEmojiManager::SizeTag::Isolated;
 	bool forceFirstFrame = true;
+	crl::time lastPaintMs = 0;
 	std::unique_ptr<Ui::Text::CustomEmoji> emoji;
+};
+struct PendingPeerPhoto {
+	std::string key;
+	PhotoId photoId = 0;
+	std::shared_ptr<Data::PhotoMedia> media;
 };
 struct MediaStreamEntry {
 	std::string key;
@@ -394,6 +401,7 @@ public:
 			bool loop);
 	void StopMediaStream(const std::string &streamKey);
 	void RequestCustomEmoji(int64_t docIdRaw, int32_t sizePx);
+	void ReleaseCustomEmoji(int64_t docIdRaw);
 	void ResumeCustomEmojis();
 	void EmitCustomEmojiSets();
 	void SearchGifs(
@@ -551,6 +559,7 @@ public:
 	void SendAsAction(const std::string &jsonUtf8);
 	void EmitSendAsPeers(PeerData *peer);
 	void MessageExtraAction(const std::string &jsonUtf8);
+	void LoadPeerPhotos(uint64_t peerIdRaw);
 	void LoadStarGifts(int64_t peerIdRaw);
 	void LoadStarGiftsPaged(
 			uint64_t peerIdRaw,
@@ -942,6 +951,9 @@ private:
 	base::Timer _stickerRefreshTimer;
 	std::unordered_map<DocumentId, not_null<DocumentData*>> _docById;
 	std::unordered_set<uint64> _emittedDialogPeers;
+	std::string _lastFoldersJson;
+	std::unordered_map<std::string, QRegularExpression> _regexCache;
+	std::unordered_map<std::string, PendingPeerPhoto> _pendingPeerPhotos;
 	std::unordered_map<uint64, std::pair<bool, QString>> _lastEmittedPeerStatus;
 	std::unordered_map<uint64, QString> _lastEmittedTyping;
 	rpl::lifetime _domainLifetime;

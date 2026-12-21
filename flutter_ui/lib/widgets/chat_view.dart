@@ -241,6 +241,7 @@ class _ChatViewState extends State<ChatView> {
   int _initialScrollPeerId = 0;
   bool _didMarkReadOnCurrentChat = false;
   int _jumpGeneration = 0;
+  int _lastJumpCheckMessagesTick = -1;
   VoidCallback? _activeSavePickerListener;
   Timer? _activeSavePickerTimeout;
 
@@ -249,7 +250,8 @@ class _ChatViewState extends State<ChatView> {
     super.initState();
     _scrollController.addListener(_onScroll);
     _composerController.addListener(_onComposerTextChanged);
-    widget.store.addListener(_onStoreChanged);
+    widget.store.messagesTick.addListener(_onStoreChanged);
+    widget.store.composerTick.addListener(_onStoreChanged);
     widget.store.closeEmojiPickerTick.addListener(_onCloseEmojiPickerTick);
     widget.store.jumpReadyNotifier.addListener(_onJumpReady);
     widget.store.clipboardPasteNotifier.addListener(_onClipboardPaste);
@@ -453,13 +455,15 @@ class _ChatViewState extends State<ChatView> {
   void didUpdateWidget(covariant ChatView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.store != widget.store) {
-      oldWidget.store.removeListener(_onStoreChanged);
+      oldWidget.store.messagesTick.removeListener(_onStoreChanged);
+      oldWidget.store.composerTick.removeListener(_onStoreChanged);
       oldWidget.store.closeEmojiPickerTick.removeListener(_onCloseEmojiPickerTick);
       oldWidget.store.jumpReadyNotifier.removeListener(_onJumpReady);
       oldWidget.store.clipboardPasteNotifier.removeListener(_onClipboardPaste);
       oldWidget.store.resolvedUsernameNotifier
           .removeListener(_onResolvedUsername);
-      widget.store.addListener(_onStoreChanged);
+      widget.store.messagesTick.addListener(_onStoreChanged);
+      widget.store.composerTick.addListener(_onStoreChanged);
       widget.store.closeEmojiPickerTick.addListener(_onCloseEmojiPickerTick);
       widget.store.jumpReadyNotifier.addListener(_onJumpReady);
       widget.store.clipboardPasteNotifier.addListener(_onClipboardPaste);
@@ -476,7 +480,8 @@ class _ChatViewState extends State<ChatView> {
   @override
   void dispose() {
     _cancelSavePicker();
-    widget.store.removeListener(_onStoreChanged);
+    widget.store.messagesTick.removeListener(_onStoreChanged);
+    widget.store.composerTick.removeListener(_onStoreChanged);
     widget.store.closeEmojiPickerTick.removeListener(_onCloseEmojiPickerTick);
     widget.store.jumpReadyNotifier.removeListener(_onJumpReady);
     widget.store.clipboardPasteNotifier.removeListener(_onClipboardPaste);
@@ -600,7 +605,9 @@ class _ChatViewState extends State<ChatView> {
       }
     }
 
-    if (_pendingJumpMsgId != null) {
+    if (_pendingJumpMsgId != null &&
+        _lastJumpCheckMessagesTick != store.messagesTick.value) {
+      _lastJumpCheckMessagesTick = store.messagesTick.value;
       final targetId = _pendingJumpMsgId!;
       final idx = store.visibleMessages.indexWhere((m) => m.msgId == targetId);
       if (idx >= 0) {
@@ -2220,6 +2227,8 @@ class _ChatViewState extends State<ChatView> {
                 targetLang: translateTargetLang,
                 floating: config.chatHeaderStyle != ChatHeaderStyle.classicBar,
                 borderless: config.chatHeaderStyle == ChatHeaderStyle.m3Minimal,
+                skipBackdropBlur:
+                    config.chatHeaderStyle != ChatHeaderStyle.classicBar,
                 onToggle: () {
                   store.translateChat(
                     store.activePeerId,
@@ -2740,21 +2749,23 @@ class _ChatViewState extends State<ChatView> {
           fit: StackFit.expand,
           children: <Widget>[
             Positioned.fill(
-              child: Builder(
-                builder: (_) {
-                  final wp = _resolveWallpaperForPeer(
-                    config,
-                    store.coreSettings,
-                    store.activePeerId,
-                  );
-                  return ChatWallpaper(
-                    palette: p,
-                    showPattern: wp.showPattern,
-                    patternIntensity: wp.intensity,
-                    presetId: wp.presetId,
-                    customWallpaperPath: wp.customPath,
-                  );
-                },
+              child: RepaintBoundary(
+                child: Builder(
+                  builder: (_) {
+                    final wp = _resolveWallpaperForPeer(
+                      config,
+                      store.coreSettings,
+                      store.activePeerId,
+                    );
+                    return ChatWallpaper(
+                      palette: p,
+                      showPattern: wp.showPattern,
+                      patternIntensity: wp.intensity,
+                      presetId: wp.presetId,
+                      customWallpaperPath: wp.customPath,
+                    );
+                  },
+                ),
               ),
             ),
             Column(
@@ -3810,6 +3821,7 @@ class _ChatHeaderChrome extends StatelessWidget {
                               outlineStyle: config.glassOutlineStyle,
                               borderRadius: BorderRadius.circular(23),
                               height: ExteraTokens.floatingPillHeight,
+                              skipBackdropBlur: true,
                               padding: EdgeInsets.only(
                                 left: showBack
                                     ? 4
@@ -3869,6 +3881,7 @@ class _ChatHeaderChrome extends StatelessWidget {
                     borderRadius: BorderRadius.circular(23),
                     height: ExteraTokens.floatingPillHeight,
                     padding: const EdgeInsets.symmetric(horizontal: 6),
+                    skipBackdropBlur: true,
                     child: _buildActionIcons(roundButtons: true),
                   ),
                 ],
@@ -3918,6 +3931,7 @@ class _ChatHeaderChrome extends StatelessWidget {
                           thumbBytes: pinnedThumb,
                           floating: true,
                           borderless: false,
+                          skipBackdropBlur: true,
                           onTap: onTapPinned,
                           onOpenSheet: onOpenPinnedSheet,
                           onUnpin: onUnpinPinned,
@@ -3949,6 +3963,7 @@ class _ChatHeaderChrome extends StatelessWidget {
                   jumpListOpen: jumpListOpen,
                   floating: true,
                   borderless: false,
+                  skipBackdropBlur: true,
                   onToggleJumpList: onToggleJumpList,
                   onChanged: onSearchChanged,
                   onClear: onClearSearch,
@@ -4019,6 +4034,7 @@ class _ChatHeaderChrome extends StatelessWidget {
                               shadows: const <BoxShadow>[],
                               borderRadius: BorderRadius.circular(22),
                               height: 44,
+                              skipBackdropBlur: true,
                               padding: EdgeInsets.only(
                                 left: showBack
                                     ? 4
@@ -4079,6 +4095,7 @@ class _ChatHeaderChrome extends StatelessWidget {
                     borderRadius: BorderRadius.circular(22),
                     height: 44,
                     padding: const EdgeInsets.symmetric(horizontal: 6),
+                    skipBackdropBlur: true,
                     child: _buildActionIcons(roundButtons: true),
                   ),
                 ],
@@ -4128,6 +4145,7 @@ class _ChatHeaderChrome extends StatelessWidget {
                           thumbBytes: pinnedThumb,
                           floating: true,
                           borderless: true,
+                          skipBackdropBlur: true,
                           onTap: onTapPinned,
                           onOpenSheet: onOpenPinnedSheet,
                           onUnpin: onUnpinPinned,
@@ -4159,6 +4177,7 @@ class _ChatHeaderChrome extends StatelessWidget {
                   jumpListOpen: jumpListOpen,
                   floating: true,
                   borderless: true,
+                  skipBackdropBlur: true,
                   onToggleJumpList: onToggleJumpList,
                   onChanged: onSearchChanged,
                   onClear: onClearSearch,
@@ -4620,6 +4639,7 @@ class _PinnedMessageBar extends StatefulWidget {
     required this.onTap,
     required this.onOpenSheet,
     this.onUnpin,
+    this.skipBackdropBlur = false,
   });
 
   final ChatStore store;
@@ -4634,6 +4654,7 @@ class _PinnedMessageBar extends StatefulWidget {
   final VoidCallback onTap;
   final VoidCallback onOpenSheet;
   final VoidCallback? onUnpin;
+  final bool skipBackdropBlur;
 
   @override
   State<_PinnedMessageBar> createState() => _PinnedMessageBarState();
@@ -4830,6 +4851,7 @@ class _PinnedMessageBarState extends State<_PinnedMessageBar> {
         borderRadius: BorderRadius.circular(16),
         height: 38,
         padding: const EdgeInsets.only(left: 12, right: 4),
+        skipBackdropBlur: widget.skipBackdropBlur,
         child: content,
       );
     }
@@ -4872,6 +4894,7 @@ class _InChatSearchBar extends StatelessWidget {
     this.onClearSender,
     this.onPickDate,
     this.onClearDate,
+    this.skipBackdropBlur = false,
   });
 
   final ExteraPalette palette;
@@ -4896,6 +4919,7 @@ class _InChatSearchBar extends StatelessWidget {
   final VoidCallback? onClearSender;
   final VoidCallback? onPickDate;
   final VoidCallback? onClearDate;
+  final bool skipBackdropBlur;
 
   @override
   Widget build(BuildContext context) {
@@ -5098,6 +5122,7 @@ class _InChatSearchBar extends StatelessWidget {
         borderRadius: BorderRadius.circular(21),
         height: 42,
         padding: const EdgeInsets.only(left: 14, right: 6),
+        skipBackdropBlur: skipBackdropBlur,
         child: row,
       );
     }
@@ -7546,6 +7571,7 @@ class _SelectionActionBar extends StatelessWidget {
               borderRadius: BorderRadius.circular(24),
               height: ExteraTokens.floatingComposerHeight,
               padding: const EdgeInsets.symmetric(horizontal: 8),
+              skipBackdropBlur: true,
               child: row,
             ),
           ),
@@ -7847,6 +7873,7 @@ class _ChannelBottomBarState extends State<_ChannelBottomBar> {
       borderRadius: BorderRadius.circular(widget.floating ? 24 : 0),
       height: 48,
       padding: const EdgeInsets.symmetric(horizontal: 8),
+      skipBackdropBlur: widget.floating,
       child: Row(
         children: <Widget>[
           _buildIconBtn(
@@ -8174,6 +8201,7 @@ class _ChatTranslationBar extends StatelessWidget {
     required this.onDismiss,
     this.floating = false,
     this.borderless = false,
+    this.skipBackdropBlur = false,
   });
 
   final ExteraPalette palette;
@@ -8184,6 +8212,7 @@ class _ChatTranslationBar extends StatelessWidget {
   final VoidCallback onDismiss;
   final bool floating;
   final bool borderless;
+  final bool skipBackdropBlur;
 
   @override
   Widget build(BuildContext context) {
@@ -8295,6 +8324,7 @@ class _ChatTranslationBar extends StatelessWidget {
         borderRadius: BorderRadius.circular(18),
         height: 36,
         padding: const EdgeInsets.fromLTRB(13, 0, 8, 0),
+        skipBackdropBlur: skipBackdropBlur,
         child: inner,
       ),
     );

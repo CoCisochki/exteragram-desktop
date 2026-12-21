@@ -32,6 +32,26 @@ typedef _NavEntry = ({
   int topicColorId,
 });
 
+class _PendingRgbaDecode {
+  const _PendingRgbaDecode({
+    required this.isCustomEmoji,
+    required this.docId,
+    required this.streamKey,
+    required this.isPushStream,
+    required this.rgba,
+    required this.width,
+    required this.height,
+  });
+
+  final bool isCustomEmoji;
+  final int docId;
+  final String streamKey;
+  final bool isPushStream;
+  final Uint8List rgba;
+  final int width;
+  final int height;
+}
+
 class ChatStore extends ChangeNotifier {
   ChatStore(this.bridge)
       : _config = ExteraConfig.loadSync(),
@@ -60,6 +80,9 @@ class ChatStore extends ChangeNotifier {
   final ValueNotifier<int> messagesTick = ValueNotifier<int>(0);
   final ValueNotifier<int> composerTick = ValueNotifier<int>(0);
   final ValueNotifier<int> peerInfoTick = ValueNotifier<int>(0);
+  final ValueNotifier<int> peerPhotosTick = ValueNotifier<int>(0);
+  final ValueNotifier<int> collectibleInfoTick = ValueNotifier<int>(0);
+  final ValueNotifier<int> uniqueGiftValueTick = ValueNotifier<int>(0);
   final ValueNotifier<double> dialogsWidthNotifier;
   final ValueNotifier<VoiceRecordState> voiceRecordNotifier =
       ValueNotifier<VoiceRecordState>(const VoiceRecordState.idle());
@@ -211,11 +234,20 @@ class ChatStore extends ChangeNotifier {
   ExteraThemeMode get lastDarkTheme => _lastDarkTheme;
   ExteraThemeMode _lastDarkTheme = ExteraThemeMode.darkBlue;
 
-  ExteraPalette get palette => ExteraPalette.resolve(
-        _config.themeMode,
-        monetSeedIndex: _config.monetSeedIndex,
-        customColors: _config.customThemeColors,
-      );
+  ExteraPalette? _cachedPalette;
+  ExteraConfig? _cachedPaletteConfig;
+
+  ExteraPalette get palette {
+    if (_cachedPalette != null && identical(_cachedPaletteConfig, _config)) {
+      return _cachedPalette!;
+    }
+    _cachedPaletteConfig = _config;
+    return _cachedPalette = ExteraPalette.resolve(
+      _config.themeMode,
+      monetSeedIndex: _config.monetSeedIndex,
+      customColors: _config.customThemeColors,
+    );
+  }
 
   SessionState _session = const SessionState.initial();
   SessionState get session => _session;
@@ -378,6 +410,11 @@ class ChatStore extends ChangeNotifier {
   final Set<int> _requestedDocIds = <int>{};
   final Map<int, DateTime> _requestedDocIdAt = <int, DateTime>{};
 
+  static const int _maxInFlightDecodes = 6;
+  int _inFlightDecodes = 0;
+  final LinkedHashMap<String, _PendingRgbaDecode> _pendingRgbaDecodes =
+      LinkedHashMap<String, _PendingRgbaDecode>();
+
   final LinkedHashMap<int, ui.Image> _customEmojiFrames =
       LinkedHashMap<int, ui.Image>();
   final Set<int> _decodingCustomEmojiFrames = <int>{};
@@ -385,8 +422,162 @@ class ChatStore extends ChangeNotifier {
   final Map<int, bool> _customEmojiColored = <int, bool>{};
   final Map<int, Timer> _customEmojiRetryTimers = <int, Timer>{};
   final Map<int, int> _customEmojiRetryCounts = <int, int>{};
+  final Map<int, int> _customEmojiRefCounts = <int, int>{};
+  final Map<int, Timer> _customEmojiReleaseTimers = <int, Timer>{};
   bool customEmojiIsColored(int docId) => _customEmojiColored[docId] ?? false;
   bool _disposed = false;
+
+  final Map<int, List<PeerPhotoItem>> _peerPhotos =
+      <int, List<PeerPhotoItem>>{};
+  final LinkedHashMap<String, Uint8List> _peerPhotoBytes =
+      LinkedHashMap<String, Uint8List>();
+  final Map<String, ValueNotifier<int>> _peerPhotoNotifiers =
+      <String, ValueNotifier<int>>{};
+  final Map<String, CollectibleFragmentInfo> _collectibleInfoCache =
+      <String, CollectibleFragmentInfo>{};
+  final Map<String, UniqueGiftValueInfo> _uniqueGiftValueCache =
+      <String, UniqueGiftValueInfo>{};
+
+  List<PeerPhotoItem> peerPhotosFor(int peerId) =>
+      _peerPhotos[peerId] ?? const <PeerPhotoItem>[];
+
+  static String _u64(int id) => BigInt.from(id).toUnsigned(64).toString();
+
+  void loadPeerPhotos(int peerId) {
+    if (peerId == 0) {
+      return;
+    }
+    bridge.messageExtraAction(<String, dynamic>{
+      'action': 'load_peer_photos',
+      'peerId': _u64(peerId),
+    });
+  }
+
+  ValueNotifier<int> peerPhotoNotifier(int peerId, int photoId) =>
+      _peerPhotoNotifiers.putIfAbsent(
+        '$peerId:$photoId',
+        () => ValueNotifier<int>(0),
+      );
+
+  Uint8List? peerPhotoBytesFor(int peerId, int photoId) =>
+      _peerPhotoBytes['$peerId:$photoId'];
+
+  void deleteProfilePhoto(int photoId) {
+    if (photoId == 0) {
+      return;
+    }
+    bridge.messageExtraAction(<String, dynamic>{
+      'action': 'delete_profile_photo',
+      'photoId': _u64(photoId),
+    });
+  }
+
+  void setMainProfilePhoto(int photoId) {
+    if (photoId == 0) {
+      return;
+    }
+    bridge.messageExtraAction(<String, dynamic>{
+      'action': 'set_main_photo',
+      'photoId': _u64(photoId),
+    });
+  }
+
+  CollectibleFragmentInfo? collectibleInfoFor(String entity) =>
+      _collectibleInfoCache[entity.trim()];
+
+  void requestCollectibleInfo(int ownerPeerId, String entity) {
+    final key = entity.trim();
+    if (key.isEmpty) {
+      return;
+    }
+    bridge.messageExtraAction(<String, dynamic>{
+      'action': 'get_collectible_info',
+      'arg1': key,
+      'peerId': _u64(ownerPeerId),
+    });
+  }
+
+  UniqueGiftValueInfo? uniqueGiftValueFor(String slug) =>
+      _uniqueGiftValueCache[slug.trim()];
+
+  void requestUniqueGiftValueInfo(String slug) {
+    final key = slug.trim();
+    if (key.isEmpty) {
+      return;
+    }
+    bridge.messageExtraAction(<String, dynamic>{
+      'action': 'get_unique_gift_value_info',
+      'arg1': key,
+    });
+  }
+
+  void updateEmojiStatus({
+    required String documentId,
+    int until = 0,
+    String? collectibleId,
+  }) {
+    final trimmedCol = collectibleId?.trim() ?? '';
+    final arg1 = (trimmedCol.isNotEmpty && trimmedCol != '0')
+        ? 'collectible:$trimmedCol'
+        : (documentId.trim().isEmpty ? '0' : documentId.trim());
+    bridge.messageExtraAction(<String, dynamic>{
+      'action': 'update_emoji_status',
+      'arg1': arg1,
+      'arg2': '$until',
+    });
+  }
+
+  void acquireCustomEmoji(int docId, {int sizePx = 64}) {
+    if (docId == 0 || _disposed) {
+      return;
+    }
+    _customEmojiReleaseTimers.remove(docId)?.cancel();
+    final prev = _customEmojiRefCounts[docId] ?? 0;
+    _customEmojiRefCounts[docId] = prev + 1;
+    if (prev == 0 && !_customEmojiFrames.containsKey(docId)) {
+      final now = DateTime.now();
+      final lastRequested = _requestedCustomEmojiAt[docId];
+      if (lastRequested == null ||
+          now.difference(lastRequested) >= const Duration(seconds: 3)) {
+        _requestedCustomEmojiAt[docId] = now;
+        bridge.requestCustomEmoji(docId, sizePx: sizePx);
+      }
+    }
+  }
+
+  void releaseCustomEmoji(int docId) {
+    if (docId == 0) {
+      return;
+    }
+    final curr = _customEmojiRefCounts[docId] ?? 0;
+    if (curr <= 1) {
+      _customEmojiRefCounts.remove(docId);
+      _customEmojiReleaseTimers.remove(docId)?.cancel();
+      _customEmojiReleaseTimers[docId] = Timer(
+        const Duration(milliseconds: 400),
+        () {
+          _customEmojiReleaseTimers.remove(docId);
+          if (_disposed || (_customEmojiRefCounts[docId] ?? 0) > 0) {
+            return;
+          }
+          _pendingRgbaDecodes.remove('ce:$docId');
+          _decodingCustomEmojiFrames.remove(docId);
+          _requestedCustomEmojiAt.remove(docId);
+          _customEmojiRetryTimers.remove(docId)?.cancel();
+          _customEmojiRetryCounts.remove(docId);
+          _customEmojiColored.remove(docId);
+          final stale = _customEmojiFrames.remove(docId);
+          _deferImageDispose(stale);
+          bridge.messageExtraAction(<String, dynamic>{
+            'action': 'release_custom_emoji',
+            'docId': '$docId',
+          });
+        },
+      );
+    } else {
+      _customEmojiRefCounts[docId] = curr - 1;
+    }
+  }
 
   final Map<String, ui.Image> _streamFrames = <String, ui.Image>{};
   final Map<String, int> _streamRefCounts = <String, int>{};
@@ -1127,6 +1318,8 @@ class ChatStore extends ChangeNotifier {
   }
 
   void _notifyShell() {
+    _cachedPalette = null;
+    _cachedPaletteConfig = null;
     shellTick.value++;
     _notify();
   }
@@ -1231,6 +1424,7 @@ class ChatStore extends ChangeNotifier {
   }
 
   void _clearStreamFrame(String key) {
+    _pendingRgbaDecodes.remove('st:$key');
     _decodingStreamFrames.remove(key);
     final stale = _streamFrames.remove(key);
     if (stale != null) {
@@ -1247,6 +1441,7 @@ class ChatStore extends ChangeNotifier {
       _clearStreamFrame(k);
     }
     _decodingStreamFrames.removeWhere((k) => k.startsWith(prefix));
+    _pendingRgbaDecodes.removeWhere((k, _) => k.startsWith('st:$prefix'));
   }
 
   void _scheduleConfigSave() {
@@ -1324,6 +1519,14 @@ class ChatStore extends ChangeNotifier {
           }
           _customEmojiRetryTimers.clear();
           _customEmojiRetryCounts.clear();
+          for (final t in _customEmojiReleaseTimers.values) {
+            t.cancel();
+          }
+          _customEmojiReleaseTimers.clear();
+          _customEmojiRefCounts.clear();
+          _pendingRgbaDecodes.clear();
+          _peerPhotos.clear();
+          _peerPhotoBytes.clear();
           _requestedDocIds.clear();
           _requestedDocIdAt.clear();
           _decodingCustomEmojiFrames.clear();
@@ -1527,6 +1730,8 @@ class ChatStore extends ChangeNotifier {
                   p.containsKey('selfProfileBackgroundEmojiId')
                       ? parseUint64Id(p['selfProfileBackgroundEmojiId'])
                       : (existing?.profileBackgroundEmojiId ?? 0),
+              savedMusic:
+                  existing?.savedMusic ?? const <SavedMusicTrack>[],
             );
             _selfProfile = seeded;
             _profileCache[next.selfId] = seeded;
@@ -1556,7 +1761,7 @@ class ChatStore extends ChangeNotifier {
         _folders = raw
             .map((e) => FolderItem.fromJson(e as Map<String, dynamic>))
             .toList(growable: false);
-        _notifyShell();
+        _notifyDialogs();
         break;
       case 'dialogs_snapshot':
         final raw = event.payload['dialogs'] as List<dynamic>? ?? const [];
@@ -1803,6 +2008,32 @@ class ChatStore extends ChangeNotifier {
                       event.payload.containsKey('personalChannelTitle')
                           ? parsed.personalChannelTitle
                           : existing.personalChannelTitle,
+                  personalChannelSubscribers:
+                      event.payload.containsKey('personalChannelSubscribers')
+                          ? parsed.personalChannelSubscribers
+                          : existing.personalChannelSubscribers,
+                  personalChannelPreview:
+                      event.payload.containsKey('personalChannelPreview')
+                          ? parsed.personalChannelPreview
+                          : existing.personalChannelPreview,
+                  personalChannelDate:
+                      event.payload.containsKey('personalChannelDate')
+                          ? parsed.personalChannelDate
+                          : existing.personalChannelDate,
+                  personalChannelPhotoId:
+                      event.payload.containsKey('personalChannelPhotoId')
+                          ? parsed.personalChannelPhotoId
+                          : existing.personalChannelPhotoId,
+                  personalChannelPostMsgId:
+                      event.payload.containsKey('personalChannelPostMsgId')
+                          ? parsed.personalChannelPostMsgId
+                          : existing.personalChannelPostMsgId,
+                  isContact: event.payload.containsKey('isContact')
+                      ? parsed.isContact
+                      : existing.isContact,
+                  canEditInfo: event.payload.containsKey('canEditInfo')
+                      ? parsed.canEditInfo
+                      : existing.canEditInfo,
                   birthdayDay: event.payload.containsKey('birthdayDay')
                       ? parsed.birthdayDay
                       : existing.birthdayDay,
@@ -1870,6 +2101,68 @@ class ChatStore extends ChangeNotifier {
                   isFake: event.payload.containsKey('isFake')
                       ? parsed.isFake
                       : existing.isFake,
+                  starsRatingLevel: event.payload.containsKey('starsRatingLevel')
+                      ? parsed.starsRatingLevel
+                      : existing.starsRatingLevel,
+                  starsRatingStars: event.payload.containsKey('starsRatingStars')
+                      ? parsed.starsRatingStars
+                      : existing.starsRatingStars,
+                  starsRatingThisLevelStars:
+                      event.payload.containsKey('starsRatingThisLevelStars')
+                          ? parsed.starsRatingThisLevelStars
+                          : existing.starsRatingThisLevelStars,
+                  starsRatingNextStars:
+                      event.payload.containsKey('starsRatingNextStars')
+                          ? parsed.starsRatingNextStars
+                          : existing.starsRatingNextStars,
+                  starsRatingPendingLevel:
+                      event.payload.containsKey('starsRatingPendingLevel')
+                          ? parsed.starsRatingPendingLevel
+                          : existing.starsRatingPendingLevel,
+                  starsRatingPendingStars:
+                      event.payload.containsKey('starsRatingPendingStars')
+                          ? parsed.starsRatingPendingStars
+                          : existing.starsRatingPendingStars,
+                  starsRatingPendingNextStars:
+                      event.payload.containsKey('starsRatingPendingNextStars')
+                          ? parsed.starsRatingPendingNextStars
+                          : existing.starsRatingPendingNextStars,
+                  starsRatingPendingDate:
+                      event.payload.containsKey('starsRatingPendingDate')
+                          ? parsed.starsRatingPendingDate
+                          : existing.starsRatingPendingDate,
+                  businessWorkHoursSummary:
+                      event.payload.containsKey('businessWorkHoursSummary')
+                          ? parsed.businessWorkHoursSummary
+                          : existing.businessWorkHoursSummary,
+                  businessIsOpen: event.payload.containsKey('businessIsOpen')
+                      ? parsed.businessIsOpen
+                      : existing.businessIsOpen,
+                  businessHoursWeek:
+                      event.payload.containsKey('businessHoursWeek')
+                          ? parsed.businessHoursWeek
+                          : existing.businessHoursWeek,
+                  businessLocationAddress:
+                      event.payload.containsKey('businessLocationAddress')
+                          ? parsed.businessLocationAddress
+                          : existing.businessLocationAddress,
+                  businessLocationLat:
+                      event.payload.containsKey('businessLocationLat')
+                          ? parsed.businessLocationLat
+                          : existing.businessLocationLat,
+                  businessLocationLon:
+                      event.payload.containsKey('businessLocationLon')
+                          ? parsed.businessLocationLon
+                          : existing.businessLocationLon,
+                  dcId: event.payload.containsKey('dcId')
+                      ? parsed.dcId
+                      : existing.dcId,
+                  dcLocation: event.payload.containsKey('dcLocation')
+                      ? parsed.dcLocation
+                      : existing.dcLocation,
+                  savedMusic: event.payload.containsKey('savedMusic')
+                      ? parsed.savedMusic
+                      : existing.savedMusic,
                 );
           _profileCache[peerId] = merged;
           _peerOnline[peerId] = parsed.isOnline;
@@ -1920,6 +2213,33 @@ class ChatStore extends ChangeNotifier {
             _selfProfile = info;
           }
           _notifyPeerInfo();
+        }
+        break;
+      case 'peer_photos':
+        final peerId = parseUint64Id(event.payload['peerId']);
+        if (peerId != 0) {
+          final raw = event.payload['photos'] as List<dynamic>? ?? const [];
+          _peerPhotos[peerId] = raw
+              .whereType<Map<String, dynamic>>()
+              .map(PeerPhotoItem.fromJson)
+              .where((p) => p.photoId != 0)
+              .toList(growable: false);
+          peerPhotosTick.value++;
+          notifyListeners();
+        }
+        break;
+      case 'collectible_info':
+        final info = CollectibleFragmentInfo.fromJson(event.payload);
+        if (info.entity.isNotEmpty) {
+          _collectibleInfoCache[info.entity] = info;
+          collectibleInfoTick.value++;
+        }
+        break;
+      case 'unique_gift_value_info':
+        final info = UniqueGiftValueInfo.fromJson(event.payload);
+        if (info.slug.isNotEmpty) {
+          _uniqueGiftValueCache[info.slug] = info;
+          uniqueGiftValueTick.value++;
         }
         break;
       case 'common_groups':
@@ -3919,6 +4239,148 @@ class ChatStore extends ChangeNotifier {
     }
   }
 
+  void _pumpPendingRgbaDecodes() {
+    if (_disposed) {
+      _pendingRgbaDecodes.clear();
+      return;
+    }
+    while (_inFlightDecodes < _maxInFlightDecodes &&
+        _pendingRgbaDecodes.isNotEmpty) {
+      String? nextMapKey;
+      _PendingRgbaDecode? nextItem;
+      for (final entry in _pendingRgbaDecodes.entries) {
+        final item = entry.value;
+        final busy = item.isCustomEmoji
+            ? _decodingCustomEmojiFrames.contains(item.docId)
+            : _decodingStreamFrames.contains(item.streamKey);
+        if (!busy) {
+          nextMapKey = entry.key;
+          nextItem = item;
+          break;
+        }
+      }
+      if (nextMapKey == null || nextItem == null) {
+        break;
+      }
+      _pendingRgbaDecodes.remove(nextMapKey);
+      if (nextItem.isCustomEmoji) {
+        final notifier = _customEmojiImageNotifiers[nextItem.docId];
+        if (notifier == null || !notifier.hasListeners) {
+          continue;
+        }
+        _decodeCustomEmojiRgba(
+          nextItem.docId,
+          nextItem.rgba,
+          nextItem.width,
+          nextItem.height,
+        );
+      } else {
+        final notifier = _streamImageNotifiers[nextItem.streamKey];
+        if ((!nextItem.isPushStream &&
+                (_streamRefCounts[nextItem.streamKey] ?? 0) <= 0) ||
+            notifier == null ||
+            !notifier.hasListeners) {
+          continue;
+        }
+        _decodeStreamRgba(
+          nextItem.streamKey,
+          nextItem.isPushStream,
+          nextItem.rgba,
+          nextItem.width,
+          nextItem.height,
+        );
+      }
+    }
+  }
+
+  void _decodeCustomEmojiRgba(
+    int docId,
+    Uint8List rgba,
+    int w,
+    int h,
+  ) {
+    _inFlightDecodes++;
+    _decodingCustomEmojiFrames.add(docId);
+    ui.decodeImageFromPixels(
+      rgba,
+      w,
+      h,
+      ui.PixelFormat.rgba8888,
+      (ui.Image img) {
+        _inFlightDecodes--;
+        _decodingCustomEmojiFrames.remove(docId);
+        final notifier = _customEmojiImageNotifiers[docId];
+        if (_disposed || notifier == null || !notifier.hasListeners) {
+          img.dispose();
+          _pumpPendingRgbaDecodes();
+          return;
+        }
+        _requestedCustomEmojiAt.remove(docId);
+        _customEmojiRetryTimers.remove(docId)?.cancel();
+        _customEmojiRetryCounts.remove(docId);
+        final prev = _customEmojiFrames.remove(docId);
+        while (_customEmojiFrames.length >= 128) {
+          int? evictCandidate;
+          for (final k in _customEmojiFrames.keys) {
+            if ((_customEmojiRefCounts[k] ?? 0) <= 0) {
+              evictCandidate = k;
+              break;
+            }
+          }
+          final evictedId = evictCandidate ?? _customEmojiFrames.keys.first;
+          final evictedImg = _customEmojiFrames.remove(evictedId);
+          _requestedCustomEmojiAt.remove(evictedId);
+          _customEmojiColored.remove(evictedId);
+          _customEmojiRetryTimers.remove(evictedId)?.cancel();
+          _customEmojiRetryCounts.remove(evictedId);
+          _customEmojiImageNotifiers[evictedId]?.value++;
+          _deferImageDispose(evictedImg);
+        }
+        _customEmojiFrames[docId] = img;
+        _deferImageDispose(prev);
+        notifier.value++;
+        _pumpPendingRgbaDecodes();
+      },
+      rowBytes: w * 4,
+    );
+  }
+
+  void _decodeStreamRgba(
+    String key,
+    bool isPushStream,
+    Uint8List rgba,
+    int w,
+    int h,
+  ) {
+    _inFlightDecodes++;
+    _decodingStreamFrames.add(key);
+    ui.decodeImageFromPixels(
+      rgba,
+      w,
+      h,
+      ui.PixelFormat.rgba8888,
+      (ui.Image img) {
+        _inFlightDecodes--;
+        _decodingStreamFrames.remove(key);
+        final notifier = _streamImageNotifiers[key];
+        if (_disposed ||
+            (!isPushStream && (_streamRefCounts[key] ?? 0) <= 0) ||
+            notifier == null ||
+            !notifier.hasListeners) {
+          img.dispose();
+          _pumpPendingRgbaDecodes();
+          return;
+        }
+        final prev = _streamFrames[key];
+        _streamFrames[key] = img;
+        _deferImageDispose(prev);
+        notifier.value++;
+        _pumpPendingRgbaDecodes();
+      },
+      rowBytes: w * 4,
+    );
+  }
+
   void _onMediaEvent(BridgeMediaEvent event) {
     if (event.key.startsWith('avatar:')) {
       final peerId = parseUint64Id(event.key.substring(7));
@@ -3970,15 +4432,29 @@ class ChatStore extends ChangeNotifier {
       _requestedDocIdAt.remove(docId);
       _docIdThumbs[docId] = event.bytes;
       _docThumbByIdNotifiers[docId]?.value++;
+    } else if (event.key.startsWith('peer_photo:')) {
+      final rawKey = event.key.substring(11);
+      final sep = rawKey.indexOf(':');
+      final key = sep > 0
+          ? '${parseUint64Id(rawKey.substring(0, sep))}:${parseUint64Id(rawKey.substring(sep + 1))}'
+          : rawKey;
+      _peerPhotoBytes.remove(key);
+      while (_peerPhotoBytes.length >= 96) {
+        _peerPhotoBytes.remove(_peerPhotoBytes.keys.first);
+      }
+      _peerPhotoBytes[key] = event.bytes;
+      _peerPhotoNotifiers[key]?.value++;
     } else if (event.key.startsWith('cemoji_frame:')) {
       final rest = event.key.substring(13);
       final colonIdx = rest.indexOf(':');
       final docIdStr = colonIdx >= 0 ? rest.substring(0, colonIdx) : rest;
       final coloredFlag = colonIdx >= 0 ? rest.substring(colonIdx + 1) : '';
       final docId = parseUint64Id(docIdStr);
-      if (docId == 0 ||
-          _decodingCustomEmojiFrames.contains(docId) ||
-          event.bytes.lengthInBytes <= 8) {
+      if (docId == 0 || event.bytes.lengthInBytes <= 8) {
+        return;
+      }
+      final notifier = _customEmojiImageNotifiers[docId];
+      if (notifier == null || !notifier.hasListeners) {
         return;
       }
       if (colonIdx >= 0) {
@@ -3996,38 +4472,20 @@ class ChatStore extends ChangeNotifier {
         return;
       }
       final rgba = Uint8List.sublistView(event.bytes, 8, 8 + (w * h * 4));
-      _decodingCustomEmojiFrames.add(docId);
-      ui.decodeImageFromPixels(
-        rgba,
-        w,
-        h,
-        ui.PixelFormat.rgba8888,
-        (ui.Image img) {
-          _decodingCustomEmojiFrames.remove(docId);
-          if (_disposed) {
-            img.dispose();
-            return;
-          }
-          _requestedCustomEmojiAt.remove(docId);
-          _customEmojiRetryTimers.remove(docId)?.cancel();
-          _customEmojiRetryCounts.remove(docId);
-          final prev = _customEmojiFrames.remove(docId);
-          while (_customEmojiFrames.length >= 512) {
-            final evictedId = _customEmojiFrames.keys.first;
-            final evictedImg = _customEmojiFrames.remove(evictedId);
-            _requestedCustomEmojiAt.remove(evictedId);
-            _customEmojiColored.remove(evictedId);
-            _customEmojiRetryTimers.remove(evictedId)?.cancel();
-            _customEmojiRetryCounts.remove(evictedId);
-            _customEmojiImageNotifiers[evictedId]?.value++;
-            _deferImageDispose(evictedImg);
-          }
-          _customEmojiFrames[docId] = img;
-          _deferImageDispose(prev);
-          _customEmojiImageNotifiers[docId]?.value++;
-        },
-        rowBytes: w * 4,
-      );
+      if (_decodingCustomEmojiFrames.contains(docId) ||
+          _inFlightDecodes >= _maxInFlightDecodes) {
+        _pendingRgbaDecodes['ce:$docId'] = _PendingRgbaDecode(
+          isCustomEmoji: true,
+          docId: docId,
+          streamKey: '',
+          isPushStream: false,
+          rgba: rgba,
+          width: w,
+          height: h,
+        );
+        return;
+      }
+      _decodeCustomEmojiRgba(docId, rgba, w, h);
     } else if (event.key.startsWith('story:')) {
       final key = event.key.substring(6);
       if (_storyMediaBytes.length >= 24) {
@@ -4047,8 +4505,11 @@ class ChatStore extends ChangeNotifier {
           key == 'story' ||
           key.startsWith('story:');
       if ((!isPushStream && (_streamRefCounts[key] ?? 0) <= 0) ||
-          _decodingStreamFrames.contains(key) ||
           event.bytes.lengthInBytes <= 8) {
+        return;
+      }
+      final notifier = _streamImageNotifiers[key];
+      if (notifier == null || !notifier.hasListeners) {
         return;
       }
       final bd = ByteData.sublistView(event.bytes, 0, 8);
@@ -4062,26 +4523,20 @@ class ChatStore extends ChangeNotifier {
         return;
       }
       final rgba = Uint8List.sublistView(event.bytes, 8, 8 + (w * h * 4));
-      _decodingStreamFrames.add(key);
-      ui.decodeImageFromPixels(
-        rgba,
-        w,
-        h,
-        ui.PixelFormat.rgba8888,
-        (ui.Image img) {
-          _decodingStreamFrames.remove(key);
-          if (_disposed ||
-              (!isPushStream && (_streamRefCounts[key] ?? 0) <= 0)) {
-            img.dispose();
-            return;
-          }
-          final prev = _streamFrames[key];
-          _streamFrames[key] = img;
-          _deferImageDispose(prev);
-          _streamImageNotifiers[key]?.value++;
-        },
-        rowBytes: w * 4,
-      );
+      if (_decodingStreamFrames.contains(key) ||
+          _inFlightDecodes >= _maxInFlightDecodes) {
+        _pendingRgbaDecodes['st:$key'] = _PendingRgbaDecode(
+          isCustomEmoji: false,
+          docId: 0,
+          streamKey: key,
+          isPushStream: isPushStream,
+          rgba: rgba,
+          width: w,
+          height: h,
+        );
+        return;
+      }
+      _decodeStreamRgba(key, isPushStream, rgba, w, h);
     }
   }
 
@@ -4109,7 +4564,19 @@ class ChatStore extends ChangeNotifier {
     }
     _customEmojiRetryTimers.clear();
     _customEmojiRetryCounts.clear();
+    for (final t in _customEmojiReleaseTimers.values) {
+      t.cancel();
+    }
+    _customEmojiReleaseTimers.clear();
+    _customEmojiRefCounts.clear();
+    _pendingRgbaDecodes.clear();
     _customEmojiColored.clear();
+    for (final n in _peerPhotoNotifiers.values) {
+      n.dispose();
+    }
+    _peerPhotoNotifiers.clear();
+    _peerPhotoBytes.clear();
+    _peerPhotos.clear();
     for (final n in _avatarNotifiers.values) {
       n.dispose();
     }
@@ -4151,6 +4618,9 @@ class ChatStore extends ChangeNotifier {
     messagesTick.dispose();
     composerTick.dispose();
     peerInfoTick.dispose();
+    peerPhotosTick.dispose();
+    collectibleInfoTick.dispose();
+    uniqueGiftValueTick.dispose();
     dialogsWidthNotifier.dispose();
     voiceRecordNotifier.dispose();
     voicePlaybackNotifier.dispose();

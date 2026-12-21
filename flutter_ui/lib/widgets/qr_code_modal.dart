@@ -1,20 +1,19 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
-import '../kit/extera_kit.dart';
 import '../state/chat_store.dart';
 import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
-import '../utils/url_launcher.dart';
-import 'apple_emoji_atlas.dart';
 import 'extera_m3_controls.dart';
-import 'peer_avatar.dart';
+import 'glass_surface.dart';
 import 'qr_matrix_painter.dart';
+import 'solar_icon.dart';
 
 Future<void> showProfileQrModal(
   BuildContext context,
@@ -31,7 +30,7 @@ Future<void> showProfileQrModal(
     context: context,
     barrierDismissible: true,
     barrierLabel: 'Close QR modal',
-    barrierColor: Colors.black.withValues(alpha: 0.54),
+    barrierColor: Colors.black.withValues(alpha: 0.62),
     builder: (dialogCtx) => _ProfileQrDialog(
       store: store,
       title: title,
@@ -48,43 +47,110 @@ Future<void> showProfileQrModal(
 class _QrThemePreset {
   const _QrThemePreset({
     required this.id,
-    required this.colors,
+    required this.lightModules,
+    required this.darkModules,
+    required this.lightInk,
+    required this.darkInk,
+    required this.emblemColor,
+    required this.backdropTop,
+    required this.backdropBottom,
+    required this.patternColors,
   });
 
   final String id;
-  final List<Color> colors;
+  final List<Color> lightModules;
+  final List<Color> darkModules;
+  final Color lightInk;
+  final Color darkInk;
+  final Color emblemColor;
+  final Color backdropTop;
+  final Color backdropBottom;
+  final List<Color> patternColors;
 
-  Gradient? get gradient => colors.length > 1
-      ? LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: colors,
-        )
-      : null;
+  Gradient? moduleGradient(bool darkCard) {
+    final colors = darkCard ? darkModules : lightModules;
+    if (colors.length < 2) {
+      return null;
+    }
+    return LinearGradient(
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+      colors: colors,
+    );
+  }
 
-  Color get solid => colors.first;
+  Color moduleSolid(bool darkCard) =>
+      darkCard ? darkModules.first : lightModules.first;
+
+  Color labelInk(bool darkCard) => darkCard ? darkInk : lightInk;
 }
 
 const List<_QrThemePreset> _kQrPresets = <_QrThemePreset>[
   _QrThemePreset(
-    id: 'ink',
-    colors: <Color>[Color(0xFF11161F)],
+    id: 'classic',
+    lightModules: <Color>[Color(0xFF000000)],
+    darkModules: <Color>[Color(0xFFFFFFFF)],
+    lightInk: Color(0xFF000000),
+    darkInk: Color(0xFFFFFFFF),
+    emblemColor: Color(0xFF229ED9),
+    backdropTop: Color(0xFF1D1D20),
+    backdropBottom: Color(0xFF141416),
+    patternColors: <Color>[Color(0xFF4BA8FF), Color(0xFF2D6CB5)],
   ),
   _QrThemePreset(
     id: 'telegram',
-    colors: <Color>[Color(0xFF1E9BF0), Color(0xFF0B62D6)],
+    lightModules: <Color>[Color(0xFF2AABEE), Color(0xFF1677D4)],
+    darkModules: <Color>[Color(0xFF4FC3FF), Color(0xFF258FF2)],
+    lightInk: Color(0xFF1882DC),
+    darkInk: Color(0xFF56C3FF),
+    emblemColor: Color(0xFF229ED9),
+    backdropTop: Color(0xFF172534),
+    backdropBottom: Color(0xFF101822),
+    patternColors: <Color>[Color(0xFF3CB5FF), Color(0xFF1A73CF)],
   ),
   _QrThemePreset(
     id: 'emerald',
-    colors: <Color>[Color(0xFF16B881), Color(0xFF0B7E68)],
+    lightModules: <Color>[Color(0xFF16B881), Color(0xFF0A7E64)],
+    darkModules: <Color>[Color(0xFF3AD99F), Color(0xFF16A67B)],
+    lightInk: Color(0xFF0E8F6D),
+    darkInk: Color(0xFF42DDA4),
+    emblemColor: Color(0xFF129E73),
+    backdropTop: Color(0xFF132620),
+    backdropBottom: Color(0xFF0E1A16),
+    patternColors: <Color>[Color(0xFF2CE0A1), Color(0xFF118B68)],
   ),
   _QrThemePreset(
     id: 'violet',
-    colors: <Color>[Color(0xFF7B61FF), Color(0xFF4C35C9)],
+    lightModules: <Color>[Color(0xFF7B61FF), Color(0xFF4C35C9)],
+    darkModules: <Color>[Color(0xFFA08BFF), Color(0xFF745BFF)],
+    lightInk: Color(0xFF5D43DE),
+    darkInk: Color(0xFFA794FF),
+    emblemColor: Color(0xFF6B52EC),
+    backdropTop: Color(0xFF1F1930),
+    backdropBottom: Color(0xFF14111F),
+    patternColors: <Color>[Color(0xFF9F8CFF), Color(0xFF5B43D6)],
+  ),
+  _QrThemePreset(
+    id: 'coral',
+    lightModules: <Color>[Color(0xFFFF6B57), Color(0xFFD93B6A)],
+    darkModules: <Color>[Color(0xFFFF8676), Color(0xFFFF5482)],
+    lightInk: Color(0xFFDF4662),
+    darkInk: Color(0xFFFF857E),
+    emblemColor: Color(0xFFE74E64),
+    backdropTop: Color(0xFF2A181D),
+    backdropBottom: Color(0xFF1A1115),
+    patternColors: <Color>[Color(0xFFFF7B72), Color(0xFFCF3C6B)],
   ),
   _QrThemePreset(
     id: 'amber',
-    colors: <Color>[Color(0xFFF5A623), Color(0xFFD96414)],
+    lightModules: <Color>[Color(0xFFF5A21D), Color(0xFFD96414)],
+    darkModules: <Color>[Color(0xFFFFB948), Color(0xFFF07B29)],
+    lightInk: Color(0xFFD87016),
+    darkInk: Color(0xFFFFBA49),
+    emblemColor: Color(0xFFE88219),
+    backdropTop: Color(0xFF261D13),
+    backdropBottom: Color(0xFF17130E),
+    patternColors: <Color>[Color(0xFFFFB33C), Color(0xFFCF6418)],
   ),
 ];
 
@@ -117,6 +183,8 @@ class _ProfileQrDialogState extends State<_ProfileQrDialog> {
   final GlobalKey _qrCaptureKey = GlobalKey();
   bool _copied = false;
   bool _saving = false;
+  bool _darkCard = false;
+  bool _showPattern = true;
   int _presetIndex = 0;
   Timer? _copiedTimer;
 
@@ -160,13 +228,6 @@ class _ProfileQrDialogState extends State<_ProfileQrDialog> {
     return true;
   }
 
-  static bool _isOpenableUrl(String raw) {
-    final lower = raw.trim().toLowerCase();
-    return lower.startsWith('http://') ||
-        lower.startsWith('https://') ||
-        lower.startsWith('tg://');
-  }
-
   static bool _looksLikeTonAddress(String raw, bool explicitFlag) {
     if (explicitFlag) {
       return true;
@@ -179,33 +240,27 @@ class _ProfileQrDialogState extends State<_ProfileQrDialog> {
             t.startsWith('0Q'));
   }
 
-  static String _initials(String name) {
-    final trimmed = name.trim();
-    if (trimmed.isEmpty) {
-      return '?';
-    }
-    final parts = trimmed.split(RegExp(r'\s+'));
-    if (parts.length == 1) {
-      return parts.first.characters.first.toUpperCase();
-    }
-    return '${parts.first.characters.first}${parts.last.characters.first}'
-        .toUpperCase();
-  }
-
   static String? _deriveUsernameCaption(String url, String? subtitle) {
     if (subtitle != null && subtitle.trim().isNotEmpty) {
       return subtitle.trim();
     }
     final match = RegExp(r'^https?://t\.me/([A-Za-z0-9_]+)').firstMatch(url);
     if (match != null) {
-      return '@${match.group(1)}';
+      final handle = match.group(1)!;
+      if (handle.toLowerCase() != 'joinchat') {
+        return '@$handle';
+      }
     }
     return null;
   }
 
-  void _copyLink(bool isTon) {
+  void _copyLink(bool isTon, {bool shareToast = false}) {
     Clipboard.setData(ClipboardData(text: widget.url));
-    widget.store.showToast(isTon ? 'TON address copied' : 'Link copied');
+    widget.store.showToast(
+      shareToast
+          ? (isTon ? 'TON address copied to share' : 'Link copied to share')
+          : (isTon ? 'TON address copied' : 'Link copied'),
+    );
     _copiedTimer?.cancel();
     setState(() => _copied = true);
     _copiedTimer = Timer(const Duration(milliseconds: 1400), () {
@@ -263,12 +318,7 @@ class _ProfileQrDialogState extends State<_ProfileQrDialog> {
     }
   }
 
-  Widget _buildCenterEmblem(
-    String displayTitle,
-    int resolvedPeerId,
-    bool isTon,
-    _QrThemePreset preset,
-  ) {
+  Widget _buildCenterEmblem(bool isTon, _QrThemePreset preset) {
     if (widget.centerEmblem != null) {
       return widget.centerEmblem!;
     }
@@ -284,36 +334,21 @@ class _ProfileQrDialogState extends State<_ProfileQrDialog> {
         ),
         alignment: Alignment.center,
         child: CustomPaint(
-          size: const Size(24, 24),
+          size: const Size(26, 26),
           painter: _QrTonGemPainter(),
         ),
-      );
-    }
-    if (resolvedPeerId != 0) {
-      return PeerAvatar(
-        size: 46,
-        colorIndex: widget.colorIndex,
-        initials: _initials(displayTitle),
-        store: widget.store,
-        peerId: resolvedPeerId,
-        hasAvatar: true,
-        avatarCorners: 23.0,
       );
     }
     return Container(
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        color: preset.solid,
-        gradient: preset.gradient,
+        color: preset.emblemColor,
       ),
       alignment: Alignment.center,
-      child: Text(
-        _initials(displayTitle),
-        style: const TextStyle(
-          color: Colors.white,
-          fontSize: 16,
-          fontWeight: FontWeight.w700,
-        ),
+      child: const SolarIcon(
+        'extera_filled',
+        size: 28,
+        color: Colors.white,
       ),
     );
   }
@@ -332,184 +367,323 @@ class _ProfileQrDialogState extends State<_ProfileQrDialog> {
         final displayTitle =
             widget.title.trim().isNotEmpty ? widget.title.trim() : 'QR Code';
         final caption = _deriveUsernameCaption(widget.url, widget.subtitle);
-        final resolvedPeerId = widget.peerId ?? 0;
+        final cardLabel =
+            ((caption != null && caption.isNotEmpty) ? caption : displayTitle)
+                .toUpperCase();
         final isTon = _looksLikeTonAddress(widget.url, widget.isTonAddress);
-        final canOpenUrl = _isOpenableUrl(widget.url);
         final preset = _kQrPresets[_presetIndex];
 
-        return ExteraDialogShell(
-          palette: p,
-          config: config,
-          title: 'QR Code',
-          width: 376,
-          maxHeight: 560,
-          fontFamily: fontFamily,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Container(
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(24),
-                    boxShadow: <BoxShadow>[
-                      BoxShadow(
-                        color: preset.solid.withValues(alpha: 0.18),
-                        blurRadius: 22,
-                        offset: const Offset(0, 8),
-                      ),
-                    ],
-                  ),
-                  child: RepaintBoundary(
-                    key: _qrCaptureKey,
-                    child: Container(
-                      width: 248,
-                      height: 248,
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(24),
-                      ),
-                      child: hasQr
-                          ? QrMatrixView(
-                              qrSize: qr.size,
-                              qrBits: qr.bits,
-                              dimension: 220,
-                              moduleColor: preset.solid,
-                              foregroundGradient: preset.gradient,
-                              backgroundColor: Colors.white,
-                              quietZone: 2,
-                              borderRadius: 16,
-                              showShadow: false,
-                              centerEmblemSize: 44,
-                              centerEmblem: _buildCenterEmblem(
-                                displayTitle,
-                                resolvedPeerId,
-                                isTon,
-                                preset,
-                              ),
-                            )
-                          : Center(
-                              child: ExteraM3Loader(
-                                color: p.accent,
-                                size: 28,
-                                enabled: config.newLoadingStyle,
-                              ),
-                            ),
+        final screen = MediaQuery.sizeOf(context);
+        final sheetWidth =
+            math.min(420.0, math.max(280.0, screen.width - 32.0));
+        final sheetHeight =
+            math.min(620.0, math.max(440.0, screen.height - 32.0));
+        final qrDimension =
+            math.min(248.0, math.max(176.0, sheetWidth - 124.0));
+        final cardBg = _darkCard ? const Color(0xFF1E2026) : Colors.white;
+        final sheetRadius = BorderRadius.circular(26);
+        final animDuration = ExteraMotion.duration(
+          context,
+          const Duration(milliseconds: 200),
+        );
+
+        return Material(
+          type: MaterialType.transparency,
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: sheetRadius,
+                  boxShadow: <BoxShadow>[
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.48),
+                      blurRadius: 34,
+                      offset: const Offset(0, 14),
                     ),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: <Widget>[
-                    for (var i = 0; i < _kQrPresets.length; i++)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 5),
-                        child: _QrPresetSwatch(
-                          preset: _kQrPresets[i],
-                          selected: i == _presetIndex,
-                          ringColor: p.textPrimary,
-                          onTap: () => setState(() => _presetIndex = i),
-                        ),
-                      ),
                   ],
                 ),
-                const SizedBox(height: 14),
-                RichText(
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  text: TextSpan(
-                    children: buildAppleEmojiSpans(
-                      displayTitle,
-                      style: TextStyle(
-                        color: p.textPrimary,
-                        fontSize: 16.0,
-                        fontWeight: FontWeight.w600,
-                        fontFamily: fontFamily,
-                        fontFamilyFallback: ExteraTypography.fallbackChain,
-                      ),
-                    ),
-                  ),
-                ),
-                if (caption != null && caption.isNotEmpty) ...<Widget>[
-                  const SizedBox(height: 3),
-                  Text(
-                    caption,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: p.accent,
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w500,
-                      fontFamily: fontFamily,
-                      fontFamilyFallback: ExteraTypography.fallbackChain,
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 4),
-                Text(
-                  widget.url,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: p.textSecondary,
-                    fontSize: 12.2,
-                    fontFamily: isTon ? 'RobotoMono' : fontFamily,
-                    fontFamilyFallback: ExteraTypography.fallbackChain,
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    ExteraPrimaryButton(
-                      palette: p,
-                      label: _copied
-                          ? 'Copied'
-                          : (isTon ? 'Copy Address' : 'Copy Link'),
-                      icon: _copied ? 'check' : 'copy',
-                      fontFamily: fontFamily,
-                      onTap: () => _copyLink(isTon),
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
+                child: ClipRRect(
+                  borderRadius: sheetRadius,
+                  child: SizedBox(
+                    width: sheetWidth,
+                    height: sheetHeight,
+                    child: Stack(
+                      fit: StackFit.expand,
                       children: <Widget>[
-                        Expanded(
-                          child: ExteraTonalButton(
-                            palette: p,
-                            label: _saving ? 'Saving...' : 'Save PNG',
-                            icon: 'download',
-                            fontFamily: fontFamily,
-                            onTap: (hasQr && !_saving)
-                                ? () => unawaited(_savePng(displayTitle))
-                                : null,
-                          ),
-                        ),
-                        if (canOpenUrl) ...<Widget>[
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: ExteraTonalButton(
-                              palette: p,
-                              label: 'Open',
-                              icon: 'external',
-                              fontFamily: fontFamily,
-                              onTap: () {
-                                Navigator.of(context).pop();
-                                unawaited(openExternalUrl(widget.url));
-                              },
+                        AnimatedContainer(
+                          duration: animDuration,
+                          curve: Curves.easeOutCubic,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF18181A),
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: <Color>[
+                                preset.backdropTop,
+                                const Color(0xFF18181A),
+                                preset.backdropBottom,
+                              ],
+                              stops: const <double>[0.0, 0.52, 1.0],
                             ),
                           ),
-                        ],
+                        ),
+                        Positioned.fill(
+                          child: IgnorePointer(
+                            child: AnimatedOpacity(
+                              opacity: _showPattern ? 1.0 : 0.0,
+                              duration: animDuration,
+                              curve: Curves.easeOutCubic,
+                              child: ShaderMask(
+                                blendMode: BlendMode.srcIn,
+                                shaderCallback: (Rect bounds) {
+                                  return LinearGradient(
+                                    begin: Alignment.topLeft,
+                                    end: Alignment.bottomRight,
+                                    colors: <Color>[
+                                      preset.patternColors.first
+                                          .withValues(alpha: 0.22),
+                                      preset.patternColors.last
+                                          .withValues(alpha: 0.14),
+                                    ],
+                                  ).createShader(bounds);
+                                },
+                                child: Image.asset(
+                                  'assets/wallpapers/default_pattern.png',
+                                  repeat: ImageRepeat.repeat,
+                                  scale: 1.55,
+                                  filterQuality: FilterQuality.medium,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        Positioned.fill(
+                          child: IgnorePointer(
+                            child: CustomPaint(
+                              painter: GlassRimPainter(
+                                borderRadius: sheetRadius,
+                                outlineStyle: config.glassOutlineStyle,
+                                isDark: true,
+                                topWidth: 0.75,
+                                bottomWidth: 0.55,
+                              ),
+                            ),
+                          ),
+                        ),
+                        Column(
+                          children: <Widget>[
+                            Padding(
+                              padding:
+                                  const EdgeInsets.fromLTRB(18, 18, 18, 0),
+                              child: Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: <Widget>[
+                                  _QrGlassCircleButton(
+                                    size: 40,
+                                    tooltip: 'Close',
+                                    onTap: () => Navigator.of(context).pop(),
+                                    child: const SolarIcon(
+                                      'close',
+                                      size: 18,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                  _QrGlassPillButton(
+                                    tooltip: isTon
+                                        ? 'Copy TON address'
+                                        : 'Copy link',
+                                    onTap: () => _copyLink(isTon),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: <Widget>[
+                                        SolarIcon(
+                                          _copied ? 'check' : 'copy',
+                                          size: 16,
+                                          color: Colors.white,
+                                        ),
+                                        const SizedBox(width: 7),
+                                        Text(
+                                          _copied
+                                              ? 'Copied'
+                                              : (isTon
+                                                  ? 'Copy Address'
+                                                  : 'Copy Link'),
+                                          style: TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 13.5,
+                                            fontWeight: FontWeight.w600,
+                                            fontFamily: fontFamily,
+                                            fontFamilyFallback: ExteraTypography
+                                                .fallbackChain,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Expanded(
+                              child: Center(
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(28),
+                                    boxShadow: <BoxShadow>[
+                                      BoxShadow(
+                                        color: Colors.black
+                                            .withValues(alpha: 0.36),
+                                        blurRadius: 28,
+                                        offset: const Offset(0, 12),
+                                      ),
+                                    ],
+                                  ),
+                                  child: RepaintBoundary(
+                                    key: _qrCaptureKey,
+                                    child: ClipRRect(
+                                      borderRadius: BorderRadius.circular(28),
+                                      child: AnimatedContainer(
+                                        duration: animDuration,
+                                        curve: Curves.easeOutCubic,
+                                        padding: const EdgeInsets.all(24),
+                                        decoration: BoxDecoration(
+                                          color: cardBg,
+                                          borderRadius:
+                                              BorderRadius.circular(28),
+                                        ),
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: <Widget>[
+                                            SizedBox.square(
+                                              dimension: qrDimension,
+                                              child: hasQr
+                                                  ? QrMatrixView(
+                                                      qrSize: qr.size,
+                                                      qrBits: qr.bits,
+                                                      dimension: qrDimension,
+                                                      moduleColor: preset
+                                                          .moduleSolid(_darkCard),
+                                                      foregroundGradient: preset
+                                                          .moduleGradient(
+                                                              _darkCard),
+                                                      backgroundColor: cardBg,
+                                                      quietZone: 2,
+                                                      borderRadius: 12,
+                                                      showShadow: false,
+                                                      centerEmblemSize: 52,
+                                                      centerEmblem:
+                                                          _buildCenterEmblem(
+                                                        isTon,
+                                                        preset,
+                                                      ),
+                                                    )
+                                                  : Center(
+                                                      child: ExteraM3Loader(
+                                                        color: p.accent,
+                                                        size: 28,
+                                                        enabled: config
+                                                            .newLoadingStyle,
+                                                      ),
+                                                    ),
+                                            ),
+                                            const SizedBox(height: 18),
+                                            ConstrainedBox(
+                                              constraints: BoxConstraints(
+                                                maxWidth: qrDimension,
+                                              ),
+                                              child: Text(
+                                                cardLabel,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                textAlign: TextAlign.center,
+                                                style: TextStyle(
+                                                  color:
+                                                      preset.labelInk(_darkCard),
+                                                  fontSize: 19.0,
+                                                  fontWeight: FontWeight.w700,
+                                                  letterSpacing: 0.6,
+                                                  height: 1.15,
+                                                  fontFamily: isTon
+                                                      ? 'RobotoMono'
+                                                      : fontFamily,
+                                                  fontFamilyFallback:
+                                                      ExteraTypography
+                                                          .fallbackChain,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            Padding(
+                              padding:
+                                  const EdgeInsets.fromLTRB(20, 0, 20, 20),
+                              child: Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: <Widget>[
+                                  _QrGlassCircleButton(
+                                    size: 46,
+                                    tooltip: 'Share',
+                                    onTap: () =>
+                                        _copyLink(isTon, shareToast: true),
+                                    child: const SolarIcon(
+                                      'share',
+                                      size: 20,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                  _QrModeCapsule(
+                                    presetColor: preset.emblemColor,
+                                    darkCard: _darkCard,
+                                    showPattern: _showPattern,
+                                    onCyclePreset: () => setState(() {
+                                      _presetIndex = (_presetIndex + 1) %
+                                          _kQrPresets.length;
+                                    }),
+                                    onToggleDarkCard: () => setState(
+                                      () => _darkCard = !_darkCard,
+                                    ),
+                                    onTogglePattern: () => setState(
+                                      () => _showPattern = !_showPattern,
+                                    ),
+                                  ),
+                                  _QrGlassCircleButton(
+                                    size: 46,
+                                    tooltip:
+                                        _saving ? 'Saving...' : 'Save PNG',
+                                    enabled: hasQr && !_saving,
+                                    onTap: (hasQr && !_saving)
+                                        ? () => unawaited(_savePng(displayTitle))
+                                        : null,
+                                    child: _saving
+                                        ? ExteraM3Loader(
+                                            color: Colors.white,
+                                            size: 18,
+                                            enabled: config.newLoadingStyle,
+                                          )
+                                        : const SolarIcon(
+                                            'download',
+                                            size: 20,
+                                            color: Colors.white,
+                                          ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
                       ],
                     ),
-                  ],
+                  ),
                 ),
-              ],
+              ),
             ),
           ),
         );
@@ -518,56 +692,252 @@ class _ProfileQrDialogState extends State<_ProfileQrDialog> {
   }
 }
 
-class _QrPresetSwatch extends StatefulWidget {
-  const _QrPresetSwatch({
-    required this.preset,
-    required this.selected,
-    required this.ringColor,
-    required this.onTap,
+class _QrGlassCircleButton extends StatefulWidget {
+  const _QrGlassCircleButton({
+    required this.size,
+    required this.child,
+    this.tooltip,
+    this.enabled = true,
+    this.onTap,
   });
 
-  final _QrThemePreset preset;
-  final bool selected;
-  final Color ringColor;
-  final VoidCallback onTap;
+  final double size;
+  final Widget child;
+  final String? tooltip;
+  final bool enabled;
+  final VoidCallback? onTap;
 
   @override
-  State<_QrPresetSwatch> createState() => _QrPresetSwatchState();
+  State<_QrGlassCircleButton> createState() => _QrGlassCircleButtonState();
 }
 
-class _QrPresetSwatchState extends State<_QrPresetSwatch> {
+class _QrGlassCircleButtonState extends State<_QrGlassCircleButton> {
   bool _hovered = false;
 
   @override
   Widget build(BuildContext context) {
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
-          width: 26,
-          height: 26,
-          padding: const EdgeInsets.all(2.5),
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            border: Border.all(
-              color: widget.selected
-                  ? widget.ringColor
-                  : (_hovered
-                      ? widget.ringColor.withValues(alpha: 0.35)
-                      : Colors.transparent),
-              width: 1.8,
-            ),
+    final bgAlpha = !widget.enabled
+        ? 0.07
+        : (_hovered ? 0.22 : 0.14);
+    final btn = ExteraSpringTap(
+      enabled: widget.enabled && widget.onTap != null,
+      pressScale: 0.92,
+      onTap: widget.onTap,
+      onHoverChanged: (h) {
+        if (_hovered != h) {
+          setState(() => _hovered = h);
+        }
+      },
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 140),
+        curve: Curves.easeOutCubic,
+        width: widget.size,
+        height: widget.size,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: Colors.white.withValues(alpha: bgAlpha),
+          border: Border.all(
+            color: Colors.white.withValues(alpha: _hovered ? 0.24 : 0.14),
+            width: 1.0,
           ),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: widget.preset.solid,
-              gradient: widget.preset.gradient,
-            ),
+        ),
+        alignment: Alignment.center,
+        child: Opacity(
+          opacity: widget.enabled ? 1.0 : 0.45,
+          child: widget.child,
+        ),
+      ),
+    );
+    return widget.tooltip != null
+        ? Tooltip(message: widget.tooltip!, child: btn)
+        : btn;
+  }
+}
+
+class _QrGlassPillButton extends StatefulWidget {
+  const _QrGlassPillButton({
+    required this.child,
+    this.tooltip,
+    this.onTap,
+  });
+
+  final Widget child;
+  final String? tooltip;
+  final VoidCallback? onTap;
+
+  @override
+  State<_QrGlassPillButton> createState() => _QrGlassPillButtonState();
+}
+
+class _QrGlassPillButtonState extends State<_QrGlassPillButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final btn = ExteraSpringTap(
+      pressScale: 0.95,
+      onTap: widget.onTap,
+      onHoverChanged: (h) {
+        if (_hovered != h) {
+          setState(() => _hovered = h);
+        }
+      },
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 140),
+        curve: Curves.easeOutCubic,
+        height: 40,
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(999),
+          color: Colors.white.withValues(alpha: _hovered ? 0.22 : 0.14),
+          border: Border.all(
+            color: Colors.white.withValues(alpha: _hovered ? 0.24 : 0.14),
+            width: 1.0,
+          ),
+        ),
+        alignment: Alignment.center,
+        child: widget.child,
+      ),
+    );
+    return widget.tooltip != null
+        ? Tooltip(message: widget.tooltip!, child: btn)
+        : btn;
+  }
+}
+
+class _QrModeCapsule extends StatelessWidget {
+  const _QrModeCapsule({
+    required this.presetColor,
+    required this.darkCard,
+    required this.showPattern,
+    required this.onCyclePreset,
+    required this.onToggleDarkCard,
+    required this.onTogglePattern,
+  });
+
+  final Color presetColor;
+  final bool darkCard;
+  final bool showPattern;
+  final VoidCallback onCyclePreset;
+  final VoidCallback onToggleDarkCard;
+  final VoidCallback onTogglePattern;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 46,
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(999),
+        color: Colors.black.withValues(alpha: 0.36),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.14),
+          width: 1.0,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          _QrCapsuleTab(
+            tooltip: 'Change QR color',
+            active: false,
+            accentDot: presetColor,
+            onTap: onCyclePreset,
+            icon: 'palette',
+          ),
+          const SizedBox(width: 2),
+          _QrCapsuleTab(
+            tooltip: darkCard ? 'Light QR card' : 'Dark QR card',
+            active: darkCard,
+            onTap: onToggleDarkCard,
+            icon: darkCard ? 'sun' : 'moon',
+          ),
+          const SizedBox(width: 2),
+          _QrCapsuleTab(
+            tooltip: showPattern ? 'Hide pattern' : 'Show pattern',
+            active: showPattern,
+            onTap: onTogglePattern,
+            icon: 'gift',
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _QrCapsuleTab extends StatefulWidget {
+  const _QrCapsuleTab({
+    required this.icon,
+    required this.tooltip,
+    required this.active,
+    required this.onTap,
+    this.accentDot,
+  });
+
+  final String icon;
+  final String tooltip;
+  final bool active;
+  final VoidCallback onTap;
+  final Color? accentDot;
+
+  @override
+  State<_QrCapsuleTab> createState() => _QrCapsuleTabState();
+}
+
+class _QrCapsuleTabState extends State<_QrCapsuleTab> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final fillAlpha = widget.active ? 0.20 : (_hovered ? 0.12 : 0.0);
+    return Tooltip(
+      message: widget.tooltip,
+      child: ExteraSpringTap(
+        pressScale: 0.90,
+        onTap: widget.onTap,
+        onHoverChanged: (h) {
+          if (_hovered != h) {
+            setState(() => _hovered = h);
+          }
+        },
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 140),
+          curve: Curves.easeOutCubic,
+          width: 44,
+          height: 36,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(999),
+            color: Colors.white.withValues(alpha: fillAlpha),
+          ),
+          alignment: Alignment.center,
+          child: Stack(
+            clipBehavior: Clip.none,
+            alignment: Alignment.center,
+            children: <Widget>[
+              SolarIcon(
+                widget.icon,
+                size: 20,
+                color: Colors.white
+                    .withValues(alpha: widget.active || _hovered ? 1.0 : 0.84),
+              ),
+              if (widget.accentDot != null)
+                Positioned(
+                  right: -3,
+                  bottom: -2,
+                  child: Container(
+                    width: 7,
+                    height: 7,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: widget.accentDot,
+                      border: Border.all(
+                        color: const Color(0xFF18181A),
+                        width: 1.2,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
           ),
         ),
       ),
