@@ -1131,7 +1131,6 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
           fontFamily: fontFamily,
           onNavigate: _pushPage,
           onPickPhoto: _pickProfilePhoto,
-          onExportData: () => showFullAccountExportModal(context, store),
           scrollController: _rootScrollCtrl,
         );
       case SettingsPageId.myAccount:
@@ -1232,6 +1231,7 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
           config: config,
           fontFamily: fontFamily,
           onNavigate: _pushPage,
+          onExportData: () => showFullAccountExportModal(context, store),
         );
       case SettingsPageId.speakersAndCamera:
         return SpeakersAndCameraPage(

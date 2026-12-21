@@ -20,6 +20,70 @@ extension ChatStoreDialogs on ChatStore {
     bridge.loadMoreDialogs();
   }
 
+  _NavEntry _currentNavEntry() => (
+        peerId: _activePeerId,
+        topicRootId: _activeTopicRootId,
+        topicTitle: _activeTopicTitle,
+        topicColorId: _activeTopicColorId,
+      );
+
+  void _pushNavEntry(List<_NavEntry> stack, _NavEntry entry) {
+    if (entry.peerId == 0) {
+      return;
+    }
+    if (stack.isEmpty ||
+        stack.last.peerId != entry.peerId ||
+        stack.last.topicRootId != entry.topicRootId) {
+      stack.add(entry);
+      if (stack.length > 64) {
+        stack.removeAt(0);
+      }
+    }
+  }
+
+  void _recordNavTransition(int targetPeerId, int targetTopicRootId) {
+    if (_navigatingHistory) {
+      return;
+    }
+    if (_activePeerId != 0 &&
+        (_activePeerId != targetPeerId ||
+            _activeTopicRootId != targetTopicRootId)) {
+      _pushNavEntry(_navBackStack, _currentNavEntry());
+    }
+    _navForwardStack.clear();
+  }
+
+  void _restoreNavEntry(_NavEntry entry) {
+    _navigatingHistory = true;
+    try {
+      if (entry.topicRootId != 0) {
+        final match = forumTopicsFor(entry.peerId)
+            .where((t) => t.rootId == entry.topicRootId);
+        final topic = match.isNotEmpty
+            ? match.first
+            : ForumTopicItem(
+                rootId: entry.topicRootId,
+                title: entry.topicTitle,
+                colorId: entry.topicColorId,
+                iconId: 0,
+                isGeneral: entry.topicRootId == 1,
+                closed: false,
+                isPinned: false,
+                unreadCount: 0,
+                isMuted: false,
+                lastPreview: '',
+                lastDate: 0,
+                lastFromName: '',
+              );
+        openForumTopic(entry.peerId, topic);
+      } else {
+        openChat(entry.peerId);
+      }
+    } finally {
+      _navigatingHistory = false;
+    }
+  }
+
   void openChat(int peerId) {
     if (peerId == 0) {
       return;
@@ -37,17 +101,7 @@ extension ChatStoreDialogs on ChatStore {
       }
       return;
     }
-    if (!_navigatingHistory) {
-      if (_activePeerId != 0 &&
-          _activePeerId != peerId &&
-          (_navBackStack.isEmpty || _navBackStack.last != _activePeerId)) {
-        _navBackStack.add(_activePeerId);
-        if (_navBackStack.length > 64) {
-          _navBackStack.removeAt(0);
-        }
-      }
-      _navForwardStack.clear();
-    }
+    _recordNavTransition(peerId, 0);
     _activePeerId = peerId;
     _activeTopicRootId = 0;
     _activeTopicTitle = '';
@@ -110,6 +164,7 @@ extension ChatStoreDialogs on ChatStore {
     if (_mruPeers.length > 32) {
       _mruPeers.removeLast();
     }
+    _recordNavTransition(peerId, topic.rootId);
     _activePeerId = peerId;
     _activeTopicRootId = topic.rootId;
     _activeTopicTitle = topic.title;
@@ -143,6 +198,7 @@ extension ChatStoreDialogs on ChatStore {
     if (peerId == 0) {
       return;
     }
+    _recordNavTransition(peerId, 0);
     _activePeerId = peerId;
     _activeTopicRootId = 0;
     _activeTopicTitle = '';
@@ -197,30 +253,17 @@ extension ChatStoreDialogs on ChatStore {
   bool navigateBack() {
     if (_navBackStack.isNotEmpty) {
       final prev = _navBackStack.removeLast();
-      if (_activePeerId != 0 &&
-          _activePeerId != prev &&
-          (_navForwardStack.isEmpty ||
-              _navForwardStack.last != _activePeerId)) {
-        _navForwardStack.add(_activePeerId);
-        if (_navForwardStack.length > 64) {
-          _navForwardStack.removeAt(0);
-        }
+      final curr = _currentNavEntry();
+      if (curr.peerId != 0 &&
+          (curr.peerId != prev.peerId ||
+              curr.topicRootId != prev.topicRootId)) {
+        _pushNavEntry(_navForwardStack, curr);
       }
-      _navigatingHistory = true;
-      try {
-        openChat(prev);
-      } finally {
-        _navigatingHistory = false;
-      }
+      _restoreNavEntry(prev);
       return true;
     }
     if (_activePeerId != 0) {
-      if (_navForwardStack.isEmpty || _navForwardStack.last != _activePeerId) {
-        _navForwardStack.add(_activePeerId);
-        if (_navForwardStack.length > 64) {
-          _navForwardStack.removeAt(0);
-        }
-      }
+      _pushNavEntry(_navForwardStack, _currentNavEntry());
       closeActiveChat();
       return true;
     }
@@ -232,20 +275,13 @@ extension ChatStoreDialogs on ChatStore {
       return false;
     }
     final next = _navForwardStack.removeLast();
-    if (_activePeerId != 0 &&
-        _activePeerId != next &&
-        (_navBackStack.isEmpty || _navBackStack.last != _activePeerId)) {
-      _navBackStack.add(_activePeerId);
-      if (_navBackStack.length > 64) {
-        _navBackStack.removeAt(0);
-      }
+    final curr = _currentNavEntry();
+    if (curr.peerId != 0 &&
+        (curr.peerId != next.peerId ||
+            curr.topicRootId != next.topicRootId)) {
+      _pushNavEntry(_navBackStack, curr);
     }
-    _navigatingHistory = true;
-    try {
-      openChat(next);
-    } finally {
-      _navigatingHistory = false;
-    }
+    _restoreNavEntry(next);
     return true;
   }
 

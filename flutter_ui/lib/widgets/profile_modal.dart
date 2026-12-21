@@ -13,6 +13,7 @@ import '../state/extera_config.dart';
 import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import '../utils/url_launcher.dart';
+import 'animated_custom_emoji.dart';
 import 'animated_media_frame.dart';
 import 'apple_emoji_atlas.dart';
 import 'chat_admin_modal.dart';
@@ -132,6 +133,9 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
     final resolved = _resolveProfileData();
     final info = resolved.info;
     final isSelf = pid == widget.store.session.selfId || (info?.isSelf ?? false);
+    if (isSelf) {
+      widget.store.loadWalletState();
+    }
     final kind = resolved.peerKind;
     if (kind == 'group' || kind == 'channel') {
       _adminLoaded = true;
@@ -994,21 +998,10 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
         final showLineDivider = config.dividerStyle == DividerStyle.line;
         final useBlur = config.headerBlurStyle != HeaderBlurStyle.solid;
 
-        // Collectible / accent radial backdrop resolution
-        StarGiftItem? backdropGift;
-        for (final g in gifts) {
-          if (g.isUnique &&
-              (g.backdropCenterColor != 0 ||
-                  g.backdropEdgeColor != 0 ||
-                  g.backdropCenter != 0 ||
-                  g.backdropEdge != 0)) {
-            if (g.worn) {
-              backdropGift = g;
-              break;
-            }
-            backdropGift ??= g;
-          }
-        }
+        // Collectible / accent radial backdrop resolution (prioritizing pinned & worn)
+        final giftPriority = prioritizeProfileGifts(gifts);
+        final backdropGift = giftPriority.backdropGift;
+        final badgeGift = giftPriority.badgeGift;
         final Color heroCenter;
         final Color heroEdge;
         if (backdropGift != null) {
@@ -1034,10 +1027,7 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
         }
         _syncMuteTicker(data.muteUntil);
 
-        final floatingUniqueGifts = gifts
-            .where((g) => g.isUnique && g.docId != 0)
-            .take(4)
-            .toList(growable: false);
+        final floatingUniqueGifts = giftPriority.orbitingGifts;
 
         final infoRows = <Widget>[];
         if (data.phone.isNotEmpty) {
@@ -1088,14 +1078,14 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
 
         if (data.username.isNotEmpty) {
           final formattedUsername = '@${data.username}';
+          final secondary = secondaryUsernamesFor(data.info, data.username);
           final isCopied = _copiedField == _CopyField.username;
           infoRows.add(
-            ExteraSettingsRow(
+            ProfileUsernameRow(
               palette: p,
               fontFamily: fontFamily,
-              title: formattedUsername,
-              titleColor: p.accent,
-              subtitle: 'Username',
+              primaryUsername: formattedUsername,
+              secondaryUsernames: secondary,
               onTap: () => _copyValue(
                 formattedUsername,
                 _CopyField.username,
@@ -1124,12 +1114,18 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
           final maskId = config.ayuStreamerMode && !_revealId;
           final isCopied = _copiedField == _CopyField.peerId;
           final idLabel = data.peerKind == 'user' ? 'User ID' : 'Peer ID';
+          final dcLoc = data.info?.dcLocation.trim() ?? '';
+          final idSubtitle = maskId
+              ? (dcLoc.isNotEmpty
+                  ? '$dcLoc · Tap to reveal'
+                  : '$idLabel · Tap to reveal')
+              : (dcLoc.isNotEmpty ? dcLoc : idLabel);
           infoRows.add(
             ExteraSettingsRow(
               palette: p,
               fontFamily: fontFamily,
               title: maskId ? '••••••••' : data.displayId,
-              subtitle: maskId ? '$idLabel · Tap to reveal' : idLabel,
+              subtitle: idSubtitle,
               onTap: () {
                 if (maskId) {
                   setState(() => _revealId = true);
@@ -1167,29 +1163,15 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
           );
         }
 
-        if (data.personalChannelId != 0) {
-          final chTitle = data.personalChannelTitle.isNotEmpty
-              ? data.personalChannelTitle
-              : 'Personal Channel';
+        if (data.info != null &&
+            (data.info!.businessWorkHoursSummary.trim().isNotEmpty ||
+                data.info!.businessIsOpen != null)) {
           infoRows.add(
-            ExteraSettingsRow(
+            ProfileBusinessHoursRow(
               palette: p,
               fontFamily: fontFamily,
-              leading: PeerAvatar(
-                size: 30,
-                colorIndex: data.colorIndex,
-                initials: _initials(chTitle),
-                store: store,
-                peerId: data.personalChannelId,
-                avatarCorners: config.avatarCorners,
-              ),
-              title: chTitle,
-              subtitle: 'Personal Channel',
-              showChevron: true,
-              onTap: () {
-                Navigator.of(context).pop();
-                store.openChat(data.personalChannelId);
-              },
+              summary: data.info!.businessWorkHoursSummary.trim(),
+              isOpen: data.info!.businessIsOpen,
             ),
           );
         }
@@ -1519,23 +1501,14 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
                           child: Stack(
                             children: <Widget>[
                               Positioned.fill(
-                                child: CustomPaint(
-                                  painter: _ProfileBackdropPatternPainter(
-                                    color: Colors.white.withValues(alpha: 0.08),
-                                  ),
+                                child: ProfileBackgroundEmojiLayer(
+                                  store: store,
+                                  emojiId:
+                                      data.info?.profileBackgroundEmojiId ?? 0,
+                                  heroCenter: heroCenter,
+                                  heroEdge: heroEdge,
                                 ),
                               ),
-                              if (floatingUniqueGifts.isNotEmpty)
-                                Positioned.fill(
-                                  child: IgnorePointer(
-                                    child: _FloatingGiftAccents(
-                                      store: store,
-                                      gifts: floatingUniqueGifts,
-                                      animate: animateGifts,
-                                      palette: p,
-                                    ),
-                                  ),
-                                ),
                               Padding(
                                 padding: const EdgeInsets.fromLTRB(
                                   16,
@@ -1545,65 +1518,71 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
                                 ),
                                 child: Column(
                                   children: <Widget>[
-                                    ValueListenableBuilder<int>(
-                                      valueListenable: store.avatarNotifier(pid),
-                                      builder: (context, _, __) {
-                                        final bytes = store.avatarFor(
-                                          pid,
-                                          hasAvatar: data.hasAvatar,
-                                        );
-                                        return MouseRegion(
-                                          cursor: SystemMouseCursors.click,
-                                          child: GestureDetector(
-                                            onTap: () => _openAvatarPreview(
-                                              data.title,
-                                              data.colorIndex,
-                                              data.initials,
-                                              bytes,
-                                              config.avatarCorners,
-                                              fontFamily,
+                                    SizedBox(
+                                      width: double.infinity,
+                                      height: badgeGift != null ? 108 : 96,
+                                      child: Stack(
+                                        clipBehavior: Clip.none,
+                                        alignment: Alignment.topCenter,
+                                        children: <Widget>[
+                                          if (floatingUniqueGifts.isNotEmpty)
+                                            Positioned.fill(
+                                              child: IgnorePointer(
+                                                child:
+                                                    ProfileFloatingGiftsOverlay(
+                                                  store: store,
+                                                  gifts: floatingUniqueGifts,
+                                                  animate: animateGifts,
+                                                  palette: p,
+                                                ),
+                                              ),
                                             ),
-                                            child: PeerAvatar(
-                                              size: 88,
-                                              colorIndex: data.colorIndex,
-                                              initials: data.initials,
-                                              imageBytes: bytes,
-                                              avatarCorners: 44,
+                                          ValueListenableBuilder<int>(
+                                            valueListenable:
+                                                store.avatarNotifier(pid),
+                                            builder: (context, _, __) {
+                                              final bytes = store.avatarFor(
+                                                pid,
+                                                hasAvatar: data.hasAvatar,
+                                              );
+                                              return MouseRegion(
+                                                cursor:
+                                                    SystemMouseCursors.click,
+                                                child: GestureDetector(
+                                                  onTap: () =>
+                                                      _openAvatarPreview(
+                                                    data.title,
+                                                    data.colorIndex,
+                                                    data.initials,
+                                                    bytes,
+                                                    config.avatarCorners,
+                                                    fontFamily,
+                                                  ),
+                                                  child: PeerAvatar(
+                                                    size: 88,
+                                                    colorIndex: data.colorIndex,
+                                                    initials: data.initials,
+                                                    imageBytes: bytes,
+                                                    avatarCorners: 44,
+                                                  ),
+                                                ),
+                                              );
+                                            },
+                                          ),
+                                          if (badgeGift != null)
+                                            Positioned(
+                                              bottom: 0,
+                                              child: Transform.translate(
+                                                offset: const Offset(48, 0),
+                                                child: ProfilePinnedGiftBadge(
+                                                  gift: badgeGift,
+                                                  fontFamily: fontFamily,
+                                                ),
+                                              ),
                                             ),
-                                          ),
-                                        );
-                                      },
-                                    ),
-                                    if (backdropGift != null &&
-                                        backdropGift.worn) ...<Widget>[
-                                      const SizedBox(height: 8),
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 10,
-                                          vertical: 3,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: Colors.black
-                                              .withValues(alpha: 0.28),
-                                          borderRadius:
-                                              BorderRadius.circular(999),
-                                        ),
-                                        child: Text(
-                                          (backdropGift.num > 0
-                                                  ? backdropGift.num
-                                                  : backdropGift.number) >
-                                              0
-                                              ? '${backdropGift.title} #${backdropGift.num > 0 ? backdropGift.num : backdropGift.number}'
-                                              : backdropGift.title,
-                                          style: TextStyle(
-                                            color: Colors.white,
-                                            fontSize: 11.2,
-                                            fontWeight: FontWeight.w600,
-                                            fontFamily: fontFamily,
-                                          ),
-                                        ),
+                                        ],
                                       ),
-                                    ],
+                                    ),
                                     const SizedBox(height: 10),
                                     Row(
                                       mainAxisSize: MainAxisSize.min,
@@ -1737,7 +1716,7 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
                                     ),
                                     if (data.isSelf) ...<Widget>[
                                       const SizedBox(height: 12),
-                                      _SelfBalancePill(
+                                      ProfileBalancePill(
                                         tonNano: store.walletState.balanceNano,
                                         fontFamily: fontFamily,
                                         onTap: () =>
@@ -1751,6 +1730,30 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
                           ),
                         ),
                         const SizedBox(height: 8),
+                        if (data.personalChannelId != 0)
+                          PersonalChannelCard(
+                            store: store,
+                            palette: p,
+                            fontFamily: fontFamily,
+                            channelId: data.personalChannelId,
+                            title: data.personalChannelTitle.isNotEmpty
+                                ? data.personalChannelTitle
+                                : 'Personal Channel',
+                            subscribersCount:
+                                data.info?.personalChannelSubscribers ?? 0,
+                            preview: data.info?.personalChannelPreview ?? '',
+                            dateUnix: data.info?.personalChannelDate ?? 0,
+                            colorIndex: data.colorIndex,
+                            margin: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 6,
+                            ),
+                            radius: 20,
+                            onTap: () {
+                              Navigator.of(context).pop();
+                              store.openChat(data.personalChannelId);
+                            },
+                          ),
                         if (infoRows.isNotEmpty)
                           ExteraSectionCard(
                             palette: p,
@@ -3880,8 +3883,9 @@ class _ProfileMemberRowState extends State<_ProfileMemberRow> {
   }
 }
 
-class _SelfBalancePill extends StatefulWidget {
-  const _SelfBalancePill({
+class ProfileBalancePill extends StatefulWidget {
+  const ProfileBalancePill({
+    super.key,
     required this.tonNano,
     required this.fontFamily,
     required this.onTap,
@@ -3892,10 +3896,10 @@ class _SelfBalancePill extends StatefulWidget {
   final VoidCallback onTap;
 
   @override
-  State<_SelfBalancePill> createState() => _SelfBalancePillState();
+  State<ProfileBalancePill> createState() => _ProfileBalancePillState();
 }
 
-class _SelfBalancePillState extends State<_SelfBalancePill> {
+class _ProfileBalancePillState extends State<ProfileBalancePill> {
   bool _hovered = false;
 
   @override
@@ -3936,7 +3940,7 @@ class _SelfBalancePillState extends State<_SelfBalancePill> {
               ),
               const SizedBox(width: 4),
               Text(
-                _PeerProfileModalState._formatTon(widget.tonNano),
+                formatTonCompact(widget.tonNano),
                 style: TextStyle(
                   color: Colors.white,
                   fontSize: 12.4,
@@ -3984,6 +3988,111 @@ class _ProfileTonPainter extends CustomPainter {
   bool shouldRepaint(covariant _ProfileTonPainter oldDelegate) => false;
 }
 
+class ProfileBackgroundEmojiLayer extends StatelessWidget {
+  const ProfileBackgroundEmojiLayer({
+    super.key,
+    required this.store,
+    required this.emojiId,
+    required this.heroCenter,
+    required this.heroEdge,
+  });
+
+  final ChatStore store;
+  final int emojiId;
+  final Color heroCenter;
+  final Color heroEdge;
+
+  static const List<({double fx, double fy, double size, double alpha, double angle})>
+      _slots = <({double fx, double fy, double size, double alpha, double angle})>[
+    (fx: 0.08, fy: 0.18, size: 22, alpha: 0.24, angle: -0.25),
+    (fx: 0.23, fy: 0.10, size: 18, alpha: 0.18, angle: 0.18),
+    (fx: 0.36, fy: 0.14, size: 20, alpha: 0.20, angle: -0.14),
+    (fx: 0.64, fy: 0.12, size: 20, alpha: 0.20, angle: 0.22),
+    (fx: 0.78, fy: 0.10, size: 18, alpha: 0.18, angle: -0.18),
+    (fx: 0.91, fy: 0.22, size: 22, alpha: 0.24, angle: 0.28),
+    (fx: 0.14, fy: 0.44, size: 20, alpha: 0.22, angle: 0.16),
+    (fx: 0.28, fy: 0.34, size: 18, alpha: 0.16, angle: -0.22),
+    (fx: 0.72, fy: 0.34, size: 18, alpha: 0.16, angle: 0.20),
+    (fx: 0.86, fy: 0.44, size: 20, alpha: 0.22, angle: -0.16),
+    (fx: 0.06, fy: 0.68, size: 18, alpha: 0.18, angle: 0.26),
+    (fx: 0.22, fy: 0.62, size: 16, alpha: 0.15, angle: -0.15),
+    (fx: 0.78, fy: 0.62, size: 16, alpha: 0.15, angle: 0.14),
+    (fx: 0.93, fy: 0.70, size: 18, alpha: 0.18, angle: -0.24),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    if (emojiId == 0) {
+      return CustomPaint(
+        painter: _ProfileBackdropPatternPainter(
+          color: Colors.white.withValues(alpha: 0.08),
+        ),
+      );
+    }
+    final isVeryDark =
+        heroCenter.computeLuminance() < 0.08 && heroEdge.computeLuminance() < 0.06;
+    final tint = isVeryDark
+        ? Colors.white.withValues(alpha: 0.85)
+        : Colors.black.withValues(alpha: 0.85);
+    return ValueListenableBuilder<int>(
+      valueListenable: store.docThumbByIdNotifier(emojiId),
+      builder: (context, _, __) {
+        store.ensureDocThumbById(emojiId);
+        final thumb = store.docThumbById(emojiId);
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final w = constraints.maxWidth;
+            final h = constraints.maxHeight;
+            if (!w.isFinite || !h.isFinite || w <= 0 || h <= 0) {
+              return const SizedBox.shrink();
+            }
+            return Stack(
+              fit: StackFit.expand,
+              children: <Widget>[
+                for (final slot in _slots)
+                  Positioned(
+                    left: (w * slot.fx) - (slot.size / 2),
+                    top: (h * slot.fy) - (slot.size / 2),
+                    child: IgnorePointer(
+                      child: Transform.rotate(
+                        angle: slot.angle,
+                        child: Opacity(
+                          opacity: slot.alpha,
+                          child: ColorFiltered(
+                            colorFilter: ColorFilter.mode(
+                              tint,
+                              BlendMode.srcIn,
+                            ),
+                            child: thumb != null
+                                ? Image.memory(
+                                    thumb,
+                                    width: slot.size,
+                                    height: slot.size,
+                                    cacheWidth: 64,
+                                    cacheHeight: 64,
+                                    fit: BoxFit.contain,
+                                    gaplessPlayback: true,
+                                  )
+                                : AnimatedCustomEmoji(
+                                    store: store,
+                                    docId: emojiId,
+                                    size: slot.size,
+                                    animate: false,
+                                  ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
 class _ProfileBackdropPatternPainter extends CustomPainter {
   const _ProfileBackdropPatternPainter({required this.color});
 
@@ -4025,8 +4134,59 @@ class _ProfileBackdropPatternPainter extends CustomPainter {
       oldDelegate.color != color;
 }
 
-class _FloatingGiftAccents extends StatelessWidget {
-  const _FloatingGiftAccents({
+({
+  StarGiftItem? backdropGift,
+  StarGiftItem? badgeGift,
+  List<StarGiftItem> orbitingGifts,
+}) prioritizeProfileGifts(List<StarGiftItem> gifts) {
+  StarGiftItem? wornBackdrop;
+  StarGiftItem? pinnedBackdrop;
+  StarGiftItem? anyBackdrop;
+  StarGiftItem? pinnedUnique;
+  StarGiftItem? wornUnique;
+  StarGiftItem? anyPinned;
+  StarGiftItem? anyWorn;
+
+  for (final g in gifts) {
+    final hasBackdrop = g.isUnique &&
+        (g.backdropCenterColor != 0 ||
+            g.backdropEdgeColor != 0 ||
+            g.backdropCenter != 0 ||
+            g.backdropEdge != 0);
+    if (hasBackdrop) {
+      if (g.worn && wornBackdrop == null) wornBackdrop = g;
+      if (g.pinned && pinnedBackdrop == null) pinnedBackdrop = g;
+      anyBackdrop ??= g;
+    }
+    if (g.pinned && g.isUnique && pinnedUnique == null) pinnedUnique = g;
+    if (g.worn && g.isUnique && wornUnique == null) wornUnique = g;
+    if (g.pinned && g.title.isNotEmpty && anyPinned == null) anyPinned = g;
+    if (g.worn && g.title.isNotEmpty && anyWorn == null) anyWorn = g;
+  }
+
+  int priority(StarGiftItem g) {
+    if (g.pinned && g.isUnique) return 0;
+    if (g.worn && g.isUnique) return 1;
+    if (g.pinned) return 2;
+    if (g.worn) return 3;
+    return 4;
+  }
+
+  final orbiting = gifts
+      .where((g) => g.docId != 0 && (g.pinned || g.worn || g.isUnique))
+      .toList(growable: false)
+    ..sort((a, b) => priority(a).compareTo(priority(b)));
+
+  return (
+    backdropGift: pinnedBackdrop ?? wornBackdrop ?? anyBackdrop,
+    badgeGift: pinnedUnique ?? wornUnique ?? anyPinned ?? anyWorn,
+    orbitingGifts: orbiting.take(6).toList(growable: false),
+  );
+}
+
+class ProfileFloatingGiftsOverlay extends StatelessWidget {
+  const ProfileFloatingGiftsOverlay({
+    super.key,
     required this.store,
     required this.gifts,
     required this.animate,
@@ -4040,54 +4200,566 @@ class _FloatingGiftAccents extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const slots = <Alignment>[
-      Alignment(-0.68, -0.52),
-      Alignment(0.72, -0.42),
-      Alignment(-0.56, -0.10),
-      Alignment(0.60, -0.06),
-    ];
-    return Stack(
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final w = constraints.maxWidth;
+        final cx = w * 0.5;
+        final compact = w < 300;
+        final r1 = compact ? 74.0 : 94.0;
+        final r2 = compact ? 98.0 : 138.0;
+        final size = compact ? 24.0 : 28.0;
+        final slots = <Offset>[
+          Offset(cx - r2, 10),
+          Offset(cx + r1, 2),
+          Offset(cx - r1 + 6, 52),
+          Offset(cx + r2, 34),
+          Offset(cx - r2 - 6, 50),
+          Offset(cx + r1 - 2, 68),
+        ];
+        return Stack(
+          clipBehavior: Clip.none,
+          children: <Widget>[
+            for (var i = 0; i < gifts.length && i < slots.length; i++)
+              Positioned(
+                left: (slots[i].dx - size / 2).clamp(4.0, math.max(4.0, w - size - 4.0)),
+                top: slots[i].dy,
+                child: Opacity(
+                  opacity: 0.92,
+                  child: _GiftStickerPreview(
+                    store: store,
+                    gift: gifts[i],
+                    size: size,
+                    animate: animate,
+                    palette: palette,
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class ProfilePinnedGiftBadge extends StatelessWidget {
+  const ProfilePinnedGiftBadge({
+    super.key,
+    required this.gift,
+    required this.fontFamily,
+  });
+
+  final StarGiftItem gift;
+  final String? fontFamily;
+
+  @override
+  Widget build(BuildContext context) {
+    final number = gift.num > 0 ? gift.num : gift.number;
+    final label = number > 0 ? '${gift.title} #$number' : gift.title;
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 190),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.30),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: Colors.white.withValues(alpha: 0.14),
+            width: 0.75,
+          ),
+        ),
+        child: Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: Colors.white,
+            fontSize: 11.2,
+            fontWeight: FontWeight.w600,
+            fontFamily: fontFamily,
+            fontFamilyFallback: ExteraTypography.fallbackChain,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+List<String> secondaryUsernamesFor(PeerInfo? info, String primaryUsername) {
+  if (info == null || info.usernames.isEmpty) {
+    return const <String>[];
+  }
+  final primary = primaryUsername.trim().replaceFirst(RegExp(r'^@+'), '').toLowerCase();
+  final seen = <String>{if (primary.isNotEmpty) primary};
+  final result = <String>[];
+  for (final raw in info.usernames) {
+    final clean = raw.trim().replaceFirst(RegExp(r'^@+'), '');
+    if (clean.isEmpty) {
+      continue;
+    }
+    final key = clean.toLowerCase();
+    if (seen.add(key)) {
+      result.add('@$clean');
+    }
+  }
+  return result;
+}
+
+class ProfileUsernameRow extends StatefulWidget {
+  const ProfileUsernameRow({
+    super.key,
+    required this.palette,
+    required this.fontFamily,
+    required this.primaryUsername,
+    required this.secondaryUsernames,
+    required this.onTap,
+    this.trailing,
+  });
+
+  final ExteraPalette palette;
+  final String? fontFamily;
+  final String primaryUsername;
+  final List<String> secondaryUsernames;
+  final VoidCallback onTap;
+  final Widget? trailing;
+
+  @override
+  State<ProfileUsernameRow> createState() => _ProfileUsernameRowState();
+}
+
+class _ProfileUsernameRowState extends State<ProfileUsernameRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final hasSecondary = widget.secondaryUsernames.isNotEmpty;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 50),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+          color: _hovered ? p.hoverRow : Colors.transparent,
+          child: Row(
+            children: <Widget>[
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Text(
+                      widget.primaryUsername,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: hasSecondary ? p.textPrimary : p.accent,
+                        fontSize: 14.2,
+                        fontWeight: FontWeight.w500,
+                        fontFamily: widget.fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    if (hasSecondary)
+                      Text.rich(
+                        TextSpan(
+                          children: <InlineSpan>[
+                            TextSpan(
+                              text: 'also ',
+                              style: TextStyle(
+                                color: p.textSecondary,
+                                fontSize: 12.2,
+                                fontFamily: widget.fontFamily,
+                                fontFamilyFallback:
+                                    ExteraTypography.fallbackChain,
+                              ),
+                            ),
+                            TextSpan(
+                              text: widget.secondaryUsernames.join(', '),
+                              style: TextStyle(
+                                color: p.accent,
+                                fontSize: 12.2,
+                                fontFamily: widget.fontFamily,
+                                fontFamilyFallback:
+                                    ExteraTypography.fallbackChain,
+                              ),
+                            ),
+                          ],
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      )
+                    else
+                      Text(
+                        'Username',
+                        style: TextStyle(
+                          color: p.textSecondary,
+                          fontSize: 12.2,
+                          fontFamily: widget.fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              if (widget.trailing != null) ...<Widget>[
+                const SizedBox(width: 8),
+                widget.trailing!,
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class ProfileBusinessHoursRow extends StatelessWidget {
+  const ProfileBusinessHoursRow({
+    super.key,
+    required this.palette,
+    required this.fontFamily,
+    required this.summary,
+    this.isOpen,
+  });
+
+  final ExteraPalette palette;
+  final String? fontFamily;
+  final String summary;
+  final bool? isOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final statusText = isOpen == null
+        ? 'Business Hours'
+        : (isOpen! ? 'Open' : 'Closed');
+    final statusColor = isOpen == null
+        ? palette.textPrimary
+        : (isOpen! ? palette.onlineDot : palette.textMuted);
+
+    return Container(
+      constraints: const BoxConstraints(minHeight: 50),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+      child: Row(
+        children: <Widget>[
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Text(
+                  statusText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: statusColor,
+                    fontSize: 14.2,
+                    fontWeight: FontWeight.w500,
+                    fontFamily: fontFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'Business Hours',
+                  style: TextStyle(
+                    color: palette.textSecondary,
+                    fontSize: 12.2,
+                    fontFamily: fontFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (summary.isNotEmpty) ...<Widget>[
+            const SizedBox(width: 10),
+            Flexible(
+              child: Text(
+                summary,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.right,
+                style: TextStyle(
+                  color: palette.textSecondary,
+                  fontSize: 12.2,
+                  fontFamily: fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class PersonalChannelCard extends StatefulWidget {
+  const PersonalChannelCard({
+    super.key,
+    required this.store,
+    required this.palette,
+    required this.fontFamily,
+    required this.channelId,
+    required this.title,
+    required this.subscribersCount,
+    required this.preview,
+    required this.dateUnix,
+    required this.colorIndex,
+    required this.onTap,
+    this.margin = const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+    this.radius = 20.0,
+  });
+
+  final ChatStore store;
+  final ExteraPalette palette;
+  final String? fontFamily;
+  final int channelId;
+  final String title;
+  final int subscribersCount;
+  final String preview;
+  final int dateUnix;
+  final int colorIndex;
+  final VoidCallback onTap;
+  final EdgeInsetsGeometry margin;
+  final double radius;
+
+  @override
+  State<PersonalChannelCard> createState() => _PersonalChannelCardState();
+}
+
+class _PersonalChannelCardState extends State<PersonalChannelCard> {
+  bool _hovered = false;
+
+  String _initials(String name) {
+    final t = name.trim();
+    if (t.isEmpty) return '#';
+    return t.characters.first.toUpperCase();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final subLabel = widget.subscribersCount > 0
+        ? '${widget.subscribersCount} ${widget.subscribersCount == 1 ? 'subscriber' : 'subscribers'}'
+        : '';
+    final dateLabel = formatChannelPostDate(widget.dateUnix);
+    final previewText =
+        widget.preview.trim().isNotEmpty ? widget.preview.trim() : 'Open channel';
+
+    return ExteraSectionCard(
+      palette: p,
+      margin: widget.margin,
+      radius: widget.radius,
+      showDividers: false,
       children: <Widget>[
-        for (var i = 0; i < gifts.length && i < slots.length; i++)
-          Align(
-            alignment: slots[i],
-            child: Opacity(
-              opacity: 0.88,
-              child: _GiftStickerPreview(
-                store: store,
-                gift: gifts[i],
-                size: 28,
-                animate: animate,
-                palette: palette,
+        MouseRegion(
+          cursor: SystemMouseCursors.click,
+          onEnter: (_) => setState(() => _hovered = true),
+          onExit: (_) => setState(() => _hovered = false),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.onTap,
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 13),
+              color: _hovered ? p.hoverRow : Colors.transparent,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      Text(
+                        'Channel',
+                        style: TextStyle(
+                          color: p.accent,
+                          fontSize: 13.0,
+                          fontWeight: FontWeight.w600,
+                          fontFamily: widget.fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                      if (subLabel.isNotEmpty) ...<Widget>[
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: p.accent.withValues(alpha: p.isDark ? 0.18 : 0.12),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            subLabel,
+                            style: TextStyle(
+                              color: p.accent,
+                              fontSize: 10.8,
+                              fontWeight: FontWeight.w600,
+                              fontFamily: widget.fontFamily,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: <Widget>[
+                      PeerAvatar(
+                        size: 44,
+                        colorIndex: widget.colorIndex,
+                        initials: _initials(widget.title),
+                        store: widget.store,
+                        peerId: widget.channelId,
+                        avatarCorners: 22,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Row(
+                              children: <Widget>[
+                                Expanded(
+                                  child: Text.rich(
+                                    TextSpan(
+                                      children: buildAppleEmojiSpans(
+                                        widget.title,
+                                        style: TextStyle(
+                                          color: p.textPrimary,
+                                          fontSize: 14.2,
+                                          fontWeight: FontWeight.w600,
+                                          fontFamily: widget.fontFamily,
+                                          fontFamilyFallback:
+                                              ExteraTypography.fallbackChain,
+                                        ),
+                                      ),
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                                if (dateLabel.isNotEmpty) ...<Widget>[
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    dateLabel,
+                                    style: TextStyle(
+                                      color: p.textMuted,
+                                      fontSize: 11.4,
+                                      fontFamily: widget.fontFamily,
+                                      fontFamilyFallback:
+                                          ExteraTypography.fallbackChain,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                            const SizedBox(height: 3),
+                            Text.rich(
+                              TextSpan(
+                                children: buildAppleEmojiSpans(
+                                  previewText,
+                                  style: TextStyle(
+                                    color: p.textSecondary,
+                                    fontSize: 12.8,
+                                    fontFamily: widget.fontFamily,
+                                    fontFamilyFallback:
+                                        ExteraTypography.fallbackChain,
+                                  ),
+                                ),
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
               ),
             ),
           ),
+        ),
       ],
     );
   }
 }
 
+String formatTonCompact(int nano) => _PeerProfileModalState._formatTon(nano);
+
+String formatChannelPostDate(int unixSec) {
+  if (unixSec <= 0) {
+    return '';
+  }
+  final dt = DateTime.fromMillisecondsSinceEpoch(unixSec * 1000).toLocal();
+  final now = DateTime.now();
+  if (dt.year == now.year && dt.month == now.month && dt.day == now.day) {
+    final hh = dt.hour.toString().padLeft(2, '0');
+    final mm = dt.minute.toString().padLeft(2, '0');
+    return '$hh:$mm';
+  }
+  const months = <String>[
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+  final m = months[(dt.month - 1).clamp(0, 11)];
+  if (dt.year == now.year) {
+    return '$m ${dt.day}';
+  }
+  return '$m ${dt.day}, ${dt.year}';
+}
+
 String formatPeerBirthday(PeerInfo? info, {String fallback = ''}) {
   if (info != null && info.birthdayDay != 0 && info.birthdayMonth != 0) {
     const months = <String>[
-      'January',
-      'February',
-      'March',
-      'April',
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
       'May',
-      'June',
-      'July',
-      'August',
-      'September',
-      'October',
-      'November',
-      'December',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
     ];
     final monthName = (info.birthdayMonth >= 1 && info.birthdayMonth <= 12)
         ? months[info.birthdayMonth - 1]
         : '${info.birthdayMonth}';
     if (info.birthdayYear > 0) {
-      return '$monthName ${info.birthdayDay}, ${info.birthdayYear}';
+      final now = DateTime.now();
+      var age = now.year - info.birthdayYear;
+      if (now.month < info.birthdayMonth ||
+          (now.month == info.birthdayMonth && now.day < info.birthdayDay)) {
+        age--;
+      }
+      final base = '$monthName ${info.birthdayDay}, ${info.birthdayYear}';
+      if (age > 0 && age < 150) {
+        return '$base ($age ${age == 1 ? 'year' : 'years'} old)';
+      }
+      return base;
     }
     return '$monthName ${info.birthdayDay}';
   }

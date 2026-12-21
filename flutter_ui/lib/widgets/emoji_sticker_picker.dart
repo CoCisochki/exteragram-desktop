@@ -68,6 +68,8 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker>
     '🫡',
   ];
 
+  static final List<CustomEmojiEntryItem> _sessionRecentCustomEmojis =
+      <CustomEmojiEntryItem>[];
   static final Map<String, String> _skinTonePrefs = <String, String>{};
 
   static const Map<String, String> _kEmojiKeywords = <String, String>{
@@ -194,10 +196,12 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker>
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
   final ScrollController _emojiScrollController = ScrollController();
+  final ScrollController _customScrollController = ScrollController();
   final ScrollController _packRailController = ScrollController();
   final ScrollController _customPackRailController = ScrollController();
   final GlobalKey _pickerBoxKey = GlobalKey();
   final GlobalKey _recentSectionKey = GlobalKey();
+  final GlobalKey _recentCustomSectionKey = GlobalKey();
   final List<GlobalKey> _categorySectionKeys = List<GlobalKey>.generate(
     kAppleEmojiCategories.length,
     (_) => GlobalKey(),
@@ -207,7 +211,7 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker>
   _PickerTab _activeTab = _PickerTab.emoji;
   String _query = '';
   int _selectedSetIndex = 0;
-  int _selectedCustomSetIndex = 0;
+  int _selectedCustomPackId = -1; // -1 = recent
   int _activeCategoryNavIndex = 0; // -2=recent, 0..7=apple, >=100=custom pack
   Timer? _gifDebounce;
   Timer? _stickerSearchDebounce;
@@ -263,6 +267,7 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker>
     _searchController.dispose();
     _searchFocus.dispose();
     _emojiScrollController.dispose();
+    _customScrollController.dispose();
     _packRailController.dispose();
     _customPackRailController.dispose();
     super.dispose();
@@ -340,6 +345,16 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker>
   }
 
   void _pickCustomEmoji(CustomEmojiEntryItem item) {
+    if (item.docId != 0) {
+      _sessionRecentCustomEmojis.removeWhere((e) => e.docId == item.docId);
+      _sessionRecentCustomEmojis.insert(0, item);
+      if (_sessionRecentCustomEmojis.length > 24) {
+        _sessionRecentCustomEmojis.removeRange(
+          24,
+          _sessionRecentCustomEmojis.length,
+        );
+      }
+    }
     final fallback = item.emoji.isNotEmpty ? item.emoji : '✨';
     if (widget.onCustomEmojiSelected != null) {
       widget.onCustomEmojiSelected!(item.docId, fallback);
@@ -737,6 +752,8 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker>
               shortName: set.shortName,
               thumbDocId: set.thumbDocId,
               items: matchedItems,
+              isInstalled: set.isInstalled,
+              isFeatured: set.isFeatured,
             ),
           );
         }
@@ -1034,17 +1051,141 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker>
     );
   }
 
+  static final RegExp _invisiblePackTitleChars = RegExp(
+    r'[\p{Z}\p{Cf}\p{Cc}\p{Cn}\u034F\u115F\u1160\u17B4\u17B5\u180E\u2800\u3164\uFE00-\uFE0F\uFFA0]+',
+    unicode: true,
+  );
+
+  static bool _hasVisiblePackTitle(String title) {
+    return title.replaceAll(_invisiblePackTitleChars, '').isNotEmpty;
+  }
+
+  ({
+    List<_CustomEmojiPackSection> installed,
+    List<_CustomEmojiPackSection> featured,
+  }) _collectCustomEmojiPacks() {
+    final byId = <int, _CustomEmojiPackSection>{};
+    final order = <int>[];
+
+    // Seed from stickerSets(isEmoji) first to capture isInstalled/isFeatured metadata.
+    for (final s in widget.store.stickerSets) {
+      if (!s.isEmoji || s.stickers.isEmpty || !_hasVisiblePackTitle(s.title)) {
+        continue;
+      }
+      final items = s.stickers
+          .where((st) => st.docId != 0)
+          .map(
+            (st) => CustomEmojiEntryItem(
+              docId: st.docId,
+              emoji: st.emoji,
+            ),
+          )
+          .toList(growable: false);
+      if (items.isEmpty) {
+        continue;
+      }
+      if (!byId.containsKey(s.id)) {
+        order.add(s.id);
+      }
+      byId[s.id] = _CustomEmojiPackSection(
+        id: s.id,
+        accessHash: s.accessHash,
+        title: s.title,
+        shortName: s.shortName,
+        thumbDocId: s.thumbDocId != 0 ? s.thumbDocId : items.first.docId,
+        items: items,
+        isInstalled: s.isInstalled,
+        isFeatured: s.isFeatured,
+      );
+    }
+
+    for (final c in widget.store.customEmojiSets) {
+      final validItems = c.items
+          .where((it) => it.docId != 0)
+          .toList(growable: false);
+      if (validItems.isEmpty) {
+        continue;
+      }
+      final existing = byId[c.id];
+      if (existing != null) {
+        final mergedItems = validItems.length >= existing.items.length
+            ? validItems
+            : existing.items;
+        byId[c.id] = _CustomEmojiPackSection(
+          id: existing.id,
+          accessHash: existing.accessHash,
+          title: _hasVisiblePackTitle(c.title) ? c.title : existing.title,
+          shortName: c.shortName.isNotEmpty ? c.shortName : existing.shortName,
+          thumbDocId: c.thumbDocId != 0 ? c.thumbDocId : existing.thumbDocId,
+          items: mergedItems,
+          isInstalled: existing.isInstalled,
+          isFeatured: existing.isFeatured,
+        );
+      } else {
+        if (!_hasVisiblePackTitle(c.title)) {
+          continue;
+        }
+        order.add(c.id);
+        byId[c.id] = _CustomEmojiPackSection(
+          id: c.id,
+          accessHash: 0,
+          title: c.title,
+          shortName: c.shortName,
+          thumbDocId:
+              c.thumbDocId != 0 ? c.thumbDocId : validItems.first.docId,
+          items: validItems,
+          isInstalled: c.isInstalled,
+          isFeatured: c.isFeatured,
+        );
+      }
+    }
+
+    final installed = <_CustomEmojiPackSection>[];
+    final featured = <_CustomEmojiPackSection>[];
+    for (final id in order) {
+      final pack = byId[id]!;
+      if (!_hasVisiblePackTitle(pack.title) || pack.items.isEmpty) {
+        continue;
+      }
+      if (pack.isInstalled) {
+        installed.add(pack);
+      } else if (pack.isFeatured) {
+        featured.add(pack);
+      } else {
+        installed.add(pack);
+      }
+    }
+    return (installed: installed, featured: featured);
+  }
+
+  void _scrollToCustomSection(GlobalKey key, int packId) {
+    setState(() => _selectedCustomPackId = packId);
+    final ctx = key.currentContext;
+    if (ctx != null) {
+      Scrollable.ensureVisible(
+        ctx,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+        alignment: 0.0,
+      );
+    }
+  }
+
   Widget _buildCustomTab(
     ExteraPalette p,
     ExteraConfig config,
     String fontFamily,
   ) {
-    final customSets = widget.store.customEmojiSets;
+    final grouped = _collectCustomEmojiPacks();
+    final installed = grouped.installed;
+    final featured = grouped.featured;
+    final allPacks = <_CustomEmojiPackSection>[...installed, ...featured];
+    final recent = _sessionRecentCustomEmojis;
     final animatePanel = widget.store.coreSettings
         .isAnimationEnabled(PowerSavingBits.stickersPanel);
     final normalized = _query.trim().toLowerCase();
 
-    if (customSets.isEmpty) {
+    if (allPacks.isEmpty && recent.isEmpty) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
@@ -1066,117 +1207,304 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker>
       );
     }
 
-    final safeIdx = _selectedCustomSetIndex.clamp(0, customSets.length - 1);
-    final activeSet = customSets[safeIdx];
-    final matchingItems = normalized.isEmpty
-        ? activeSet.items
-        : <CustomEmojiEntryItem>[
-            for (final s in customSets)
-              for (final item in s.items)
-                if (s.title.toLowerCase().contains(normalized) ||
-                    s.shortName.toLowerCase().contains(normalized) ||
-                    item.emoji.contains(normalized))
-                  item,
-          ];
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        _buildSearchField(p, fontFamily, hintText: 'Search custom emoji'),
-        const SizedBox(height: 8),
-        if (normalized.isEmpty) ...<Widget>[
-          SizedBox(
-            height: 36,
-            child: ListView.separated(
-              controller: _customPackRailController,
-              scrollDirection: Axis.horizontal,
-              itemCount: customSets.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 4),
-              itemBuilder: (context, idx) {
-                final set = customSets[idx];
-                final thumbDocId = set.thumbDocId != 0
-                    ? set.thumbDocId
-                    : (set.items.isNotEmpty ? set.items.first.docId : 0);
-                final fallbackEmoji =
-                    set.items.isNotEmpty ? set.items.first.emoji : '';
-                return _CustomPackJumpThumb(
-                  palette: p,
-                  store: widget.store,
-                  docId: thumbDocId,
-                  fallbackEmoji: fallbackEmoji,
-                  tooltip: set.title,
-                  selected: idx == safeIdx,
-                  onTap: () => setState(() => _selectedCustomSetIndex = idx),
-                );
-              },
+    if (normalized.isNotEmpty) {
+      final seenIds = <int>{};
+      final matchingItems = <CustomEmojiEntryItem>[];
+      for (final pack in allPacks) {
+        final packMatch = pack.title.toLowerCase().contains(normalized) ||
+            pack.shortName.toLowerCase().contains(normalized);
+        for (final item in pack.items) {
+          if (item.docId == 0 || seenIds.contains(item.docId)) {
+            continue;
+          }
+          if (packMatch || item.emoji.contains(normalized)) {
+            seenIds.add(item.docId);
+            matchingItems.add(item);
+          }
+        }
+      }
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          _buildSearchField(p, fontFamily, hintText: 'Search custom emoji'),
+          const SizedBox(height: 8),
+          Text(
+            'Matches (${matchingItems.length})',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: p.textSecondary,
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
+              fontFamily: fontFamily,
+              fontFamilyFallback: ExteraTypography.fallbackChain,
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
+          Expanded(
+            child: matchingItems.isEmpty
+                ? Center(
+                    child: Text(
+                      'No matching custom emoji',
+                      style: TextStyle(
+                        color: p.textSecondary,
+                        fontSize: 12.5,
+                        fontFamily: fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                  )
+                : GridView.builder(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    itemCount: matchingItems.length,
+                    gridDelegate:
+                        const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 8,
+                      mainAxisSpacing: 2,
+                      crossAxisSpacing: 2,
+                    ),
+                    itemBuilder: (context, index) {
+                      final item = matchingItems[index];
+                      return _CustomEmojiCell(
+                        store: widget.store,
+                        item: item,
+                        palette: p,
+                        animate: animatePanel,
+                        onTap: () => _pickCustomEmoji(item),
+                      );
+                    },
+                  ),
+          ),
         ],
-        Row(
+      );
+    }
+
+    final activePackId = _selectedCustomPackId == -1 && recent.isEmpty && allPacks.isNotEmpty
+        ? allPacks.first.id
+        : _selectedCustomPackId;
+
+    Widget buildPackHeader(_CustomEmojiPackSection pack, {required bool isFeatured}) {
+      return Padding(
+        key: _keyForCustomPack(pack.id),
+        padding: const EdgeInsets.only(top: 10, bottom: 5),
+        child: Row(
           children: <Widget>[
             Expanded(
               child: Text(
-                normalized.isEmpty
-                    ? activeSet.title
-                    : 'Matches (${matchingItems.length})',
+                pack.title,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  color: p.textSecondary,
-                  fontSize: 11.5,
+                  color: p.textPrimary,
+                  fontSize: 12,
                   fontWeight: FontWeight.w600,
                   fontFamily: fontFamily,
                   fontFamilyFallback: ExteraTypography.fallbackChain,
                 ),
               ),
             ),
-            if (normalized.isEmpty)
-              Text(
-                '${activeSet.items.length}',
-                style: TextStyle(
-                  color: p.textMuted,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w500,
-                  fontFamily: fontFamily,
-                  fontFamilyFallback: ExteraTypography.fallbackChain,
+            const SizedBox(width: 6),
+            Text(
+              '${pack.items.length}',
+              style: TextStyle(
+                color: p.textMuted,
+                fontSize: 11,
+                fontWeight: FontWeight.w500,
+                fontFamily: fontFamily,
+                fontFamilyFallback: ExteraTypography.fallbackChain,
+              ),
+            ),
+            if (isFeatured && pack.accessHash != 0) ...<Widget>[
+              const SizedBox(width: 8),
+              MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => widget.store.toggleStickerSetInstalled(
+                    pack.id,
+                    pack.accessHash,
+                    true,
+                  ),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 2.5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: p.accentSoft,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      'Add',
+                      style: TextStyle(
+                        color: p.accent,
+                        fontSize: 10.8,
+                        fontWeight: FontWeight.w600,
+                        fontFamily: fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                  ),
                 ),
               ),
+            ],
           ],
+        ),
+      );
+    }
+
+    Widget buildEmojiGridSliver(List<CustomEmojiEntryItem> items) {
+      return SliverGrid(
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: 8,
+          mainAxisSpacing: 2,
+          crossAxisSpacing: 2,
+        ),
+        delegate: SliverChildBuilderDelegate(
+          (context, index) {
+            final item = items[index];
+            return _CustomEmojiCell(
+              store: widget.store,
+              item: item,
+              palette: p,
+              animate: animatePanel,
+              onTap: () => _pickCustomEmoji(item),
+            );
+          },
+          childCount: items.length,
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        _buildSearchField(p, fontFamily, hintText: 'Search custom emoji'),
+        const SizedBox(height: 8),
+        SizedBox(
+          height: 36,
+          child: ListView(
+            controller: _customPackRailController,
+            scrollDirection: Axis.horizontal,
+            children: <Widget>[
+              if (recent.isNotEmpty) ...<Widget>[
+                _CategoryJumpIcon(
+                  icon: 'emoji_recent',
+                  tooltip: 'Recent',
+                  palette: p,
+                  selected: activePackId == -1,
+                  onTap: () => _scrollToCustomSection(
+                    _recentCustomSectionKey,
+                    -1,
+                  ),
+                ),
+                const SizedBox(width: 4),
+              ],
+              for (final pack in installed) ...<Widget>[
+                _CustomPackJumpThumb(
+                  palette: p,
+                  store: widget.store,
+                  docId: pack.thumbDocId,
+                  fallbackEmoji:
+                      pack.items.isNotEmpty ? pack.items.first.emoji : '',
+                  tooltip: pack.title,
+                  selected: activePackId == pack.id,
+                  onTap: () => _scrollToCustomSection(
+                    _keyForCustomPack(pack.id),
+                    pack.id,
+                  ),
+                ),
+                const SizedBox(width: 4),
+              ],
+              if (installed.isNotEmpty && featured.isNotEmpty)
+                Container(
+                  width: 1,
+                  margin: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+                  color: p.divider.withValues(alpha: 0.6),
+                ),
+              for (final pack in featured) ...<Widget>[
+                _CustomPackJumpThumb(
+                  palette: p,
+                  store: widget.store,
+                  docId: pack.thumbDocId,
+                  fallbackEmoji:
+                      pack.items.isNotEmpty ? pack.items.first.emoji : '',
+                  tooltip: pack.title,
+                  selected: activePackId == pack.id,
+                  onTap: () => _scrollToCustomSection(
+                    _keyForCustomPack(pack.id),
+                    pack.id,
+                  ),
+                ),
+                const SizedBox(width: 4),
+              ],
+            ],
+          ),
         ),
         const SizedBox(height: 6),
         Expanded(
-          child: matchingItems.isEmpty
-              ? Center(
-                  child: Text(
-                    'No matching custom emoji',
-                    style: TextStyle(
-                      color: p.textSecondary,
-                      fontSize: 12.5,
+          child: CustomScrollView(
+            controller: _customScrollController,
+            slivers: <Widget>[
+              if (recent.isNotEmpty) ...<Widget>[
+                SliverToBoxAdapter(
+                  child: Padding(
+                    key: _recentCustomSectionKey,
+                    padding: const EdgeInsets.only(top: 2, bottom: 5),
+                    child: _SectionLabel(
+                      title: 'Recent',
+                      palette: p,
                       fontFamily: fontFamily,
-                      fontFamilyFallback: ExteraTypography.fallbackChain,
                     ),
                   ),
-                )
-              : GridView.builder(
-                  padding: const EdgeInsets.only(bottom: 4),
-                  itemCount: matchingItems.length,
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 8,
-                    mainAxisSpacing: 2,
-                    crossAxisSpacing: 2,
-                  ),
-                  itemBuilder: (context, index) {
-                    final item = matchingItems[index];
-                    return _CustomEmojiCell(
-                      store: widget.store,
-                      item: item,
-                      palette: p,
-                      animate: animatePanel,
-                      onTap: () => _pickCustomEmoji(item),
-                    );
-                  },
                 ),
+                buildEmojiGridSliver(recent),
+              ],
+              if (installed.isNotEmpty) ...<Widget>[
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: EdgeInsets.only(
+                      top: recent.isNotEmpty ? 12 : 2,
+                      bottom: 2,
+                    ),
+                    child: _SectionLabel(
+                      title: 'Installed Packs',
+                      palette: p,
+                      fontFamily: fontFamily,
+                    ),
+                  ),
+                ),
+                for (final pack in installed) ...<Widget>[
+                  SliverToBoxAdapter(
+                    child: buildPackHeader(pack, isFeatured: false),
+                  ),
+                  buildEmojiGridSliver(pack.items),
+                ],
+              ],
+              if (featured.isNotEmpty) ...<Widget>[
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: EdgeInsets.only(
+                      top: (recent.isNotEmpty || installed.isNotEmpty) ? 14 : 2,
+                      bottom: 2,
+                    ),
+                    child: _SectionLabel(
+                      title: 'Trending / Featured',
+                      palette: p,
+                      fontFamily: fontFamily,
+                    ),
+                  ),
+                ),
+                for (final pack in featured) ...<Widget>[
+                  SliverToBoxAdapter(
+                    child: buildPackHeader(pack, isFeatured: true),
+                  ),
+                  buildEmojiGridSliver(pack.items),
+                ],
+              ],
+              const SliverToBoxAdapter(child: SizedBox(height: 8)),
+            ],
+          ),
         ),
       ],
     );
@@ -2874,4 +3202,26 @@ class _EmptyMediaTab extends StatelessWidget {
       ),
     );
   }
+}
+
+class _CustomEmojiPackSection {
+  const _CustomEmojiPackSection({
+    required this.id,
+    required this.accessHash,
+    required this.title,
+    required this.shortName,
+    required this.thumbDocId,
+    required this.items,
+    required this.isInstalled,
+    required this.isFeatured,
+  });
+
+  final int id;
+  final int accessHash;
+  final String title;
+  final String shortName;
+  final int thumbDocId;
+  final List<CustomEmojiEntryItem> items;
+  final bool isInstalled;
+  final bool isFeatured;
 }

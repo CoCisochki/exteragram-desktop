@@ -545,6 +545,10 @@ void CoreBridgeController::Shutdown() {
 	_premiumLifetime.destroy();
 	_creditsStatus.reset();
 	_creditsHistory.reset();
+	_starsTxHistory.reset();
+	_sendAsLifetime.destroy();
+	_activeSendAsPeerId = PeerId();
+	_requestedPersonalChannelMsgPeers.clear();
 	if (_authApi && _authRequestId) {
 		_authApi->request(base::take(_authRequestId)).cancel();
 	}
@@ -723,6 +727,10 @@ void CoreBridgeController::OnSessionChanged(Main::Session *session) {
 	_premiumLifetime.destroy();
 	_creditsStatus.reset();
 	_creditsHistory.reset();
+	_starsTxHistory.reset();
+	_sendAsLifetime.destroy();
+	_activeSendAsPeerId = PeerId();
+	_requestedPersonalChannelMsgPeers.clear();
 	FlutterBridge::HostCloseAllWebAppWindows();
 	_historyLifetime.destroy();
 	_forumTopicsLifetime.destroy();

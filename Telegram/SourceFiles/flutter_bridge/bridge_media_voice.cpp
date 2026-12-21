@@ -1386,6 +1386,12 @@ void CoreBridgeController::StartMediaStream(
 			}
 			doc->save(origin, dst, LoadFromCloudOrLocal, false);
 		}
+		if (!doc->loading() && TryCreateStreamGenerator(*entry, doc)) {
+			_mediaStreamOrder.push_back(streamKey);
+			_mediaStreams.emplace(streamKey, std::move(entry));
+			TickMediaStream(streamKey);
+			return;
+		}
 		_pendingStreamInit.insert(streamKey);
 		_mediaStreamOrder.push_back(streamKey);
 		_mediaStreams.emplace(streamKey, std::move(entry));
@@ -1719,38 +1725,76 @@ bool CoreBridgeController::EmitDocThumbForDoc(
 	const auto *sticker = doc->sticker();
 	if (sticker) {
 		if (sticker->isStatic()) {
+			entry.media->thumbnailWanted(effectiveOrigin);
 			if (Image *img = entry.media->getStickerLarge()) {
 				outBytes = EncodeImagePng(img->original());
+			} else if (Image *thumb = entry.media->thumbnail()) {
+				outBytes = EncodeImagePng(thumb->original());
 			} else {
-				doc->save(effectiveOrigin, QString());
-				if (Image *thumb = entry.media->thumbnail()) {
-					outBytes = EncodeImagePng(thumb->original());
+				const auto bytes = entry.media->bytes();
+				const auto fp = ResolveDocLocalPath(doc);
+				if (!bytes.isEmpty()) {
+					QImage decoded;
+					if (decoded.loadFromData(bytes)) {
+						outBytes = EncodeImagePng(decoded);
+					}
+				} else if (!fp.isEmpty()) {
+					QImage decoded(fp);
+					if (!decoded.isNull()) {
+						outBytes = EncodeImagePng(decoded);
+					}
+				} else if (!doc->loading()) {
+					doc->save(effectiveOrigin, QString());
 				}
 			}
 		} else if (sticker->isLottie()) {
 			entry.media->goodThumbnailWanted();
-			if (Image *good = entry.media->goodThumbnail()) {
-				outBytes = EncodeImagePng(good->original());
-			} else {
-				const auto bytes = entry.media->bytes();
-				const auto fp = ResolveDocLocalPath(doc);
-				if (!bytes.isEmpty() || !fp.isEmpty()) {
-					const auto frame = Lottie::ReadThumbnail(
-						Lottie::ReadContent(bytes, fp));
-					outBytes = EncodeImagePng(frame);
-				}
-				if (outBytes.isEmpty()) {
+			entry.media->thumbnailWanted(effectiveOrigin);
+			const auto bytes = entry.media->bytes();
+			const auto fp = ResolveDocLocalPath(doc);
+			if (!bytes.isEmpty() || !fp.isEmpty()) {
+				const auto frame = Lottie::ReadThumbnail(
+					Lottie::ReadContent(bytes, fp));
+				outBytes = EncodeImagePng(frame);
+			}
+			if (outBytes.isEmpty()) {
+				if (Image *good = entry.media->goodThumbnail()) {
+					outBytes = EncodeImagePng(good->original());
+				} else if (Image *thumb = entry.media->thumbnail()) {
+					outBytes = EncodeImagePng(thumb->original());
+				} else if (!doc->loading()) {
 					doc->save(effectiveOrigin, QString());
 				}
 			}
 		} else {
 			entry.media->goodThumbnailWanted();
+			entry.media->thumbnailWanted(effectiveOrigin);
 			if (Image *good = entry.media->goodThumbnail()) {
 				outBytes = EncodeImagePng(good->original());
+			} else if (Image *thumb = entry.media->thumbnail()) {
+				outBytes = EncodeImagePng(thumb->original());
 			} else {
-				entry.media->thumbnailWanted(effectiveOrigin);
-				if (Image *thumb = entry.media->thumbnail()) {
-					outBytes = EncodeImagePng(thumb->original());
+				const auto bytes = entry.media->bytes();
+				const auto fp = ResolveDocLocalPath(doc);
+				if (!fp.isEmpty() || !bytes.isEmpty()) {
+					std::unique_ptr<FFmpeg::FrameGenerator> gen;
+					if (!fp.isEmpty()) {
+						gen = std::make_unique<FFmpeg::FrameGenerator>(fp);
+					} else {
+						gen = std::make_unique<FFmpeg::FrameGenerator>(bytes);
+					}
+					if (gen) {
+						auto frame = gen->renderNext(
+							QImage(),
+							QSize(256, 256),
+							Qt::KeepAspectRatio);
+						if (!frame.image.isNull()) {
+							outBytes = EncodeImagePng(frame.image);
+						}
+					}
+				} else if (!doc->loading()
+						&& (!doc->hasThumbnail() || doc->thumbnailFailed())) {
+					doc->save(effectiveOrigin, QString());
 				}
 			}
 		}
@@ -1789,10 +1833,17 @@ bool CoreBridgeController::TryCreateStreamGenerator(
 			return true;
 		}
 	}
+	const auto memBytes = entry.media ? entry.media->bytes() : QByteArray();
 	const auto fp = ResolveDocLocalPath(doc);
-	if (!fp.isEmpty()) {
-		if (const auto *sticker = doc->sticker();
-				sticker && sticker->isLottie()) {
+	if (const auto *sticker = doc->sticker(); sticker && sticker->isLottie()) {
+		if (!memBytes.isEmpty()) {
+			const auto bytes = Lottie::ReadContent(memBytes, fp);
+			if (!bytes.isEmpty()) {
+				entry.generator =
+					std::make_unique<Lottie::FrameGenerator>(bytes);
+				return true;
+			}
+		} else if (!fp.isEmpty()) {
 			QFile f(fp);
 			if (f.open(QIODevice::ReadOnly)) {
 				const auto bytes = Lottie::ReadContent(f.readAll(), fp);
@@ -1802,11 +1853,17 @@ bool CoreBridgeController::TryCreateStreamGenerator(
 					return true;
 				}
 			}
-		} else if (doc->isGifv()
-				|| doc->isVideoFile()
-				|| doc->isVideoMessage()
-				|| (doc->sticker() && doc->sticker()->isWebm())) {
+		}
+	} else if (doc->isGifv()
+			|| doc->isVideoFile()
+			|| doc->isVideoMessage()
+			|| (doc->sticker() && doc->sticker()->isWebm())) {
+		if (!fp.isEmpty()) {
 			entry.generator = std::make_unique<FFmpeg::FrameGenerator>(fp);
+			return true;
+		} else if (!memBytes.isEmpty()) {
+			entry.generator =
+				std::make_unique<FFmpeg::FrameGenerator>(memBytes);
 			return true;
 		}
 	}
@@ -1819,7 +1876,7 @@ void CoreBridgeController::TickMediaStream(const std::string &streamKey) {
 		return;
 	}
 	auto &entry = *it->second;
-	if (!FlutterBridge::IsHostWindowActive()) {
+	if (entry.emittedFirstFrame && !FlutterBridge::IsHostWindowActive()) {
 		if (entry.timer) {
 			entry.timer->callOnce(250);
 		}
@@ -1841,6 +1898,7 @@ void CoreBridgeController::TickMediaStream(const std::string &streamKey) {
 		return;
 	}
 	EmitRgbaFrame("frame:" + streamKey, frame.image);
+	entry.emittedFirstFrame = true;
 	entry.storage = std::move(frame.image);
 	if (frame.last) {
 		if (!entry.loop) {
@@ -2088,6 +2146,10 @@ void CoreBridgeController::EmitCustomEmojiSets() {
 		setObj[u"title"_q] = set->title;
 		setObj[u"shortName"_q] = set->shortName;
 		setObj[u"thumbDocId"_q] = QString::number(thumbId);
+		setObj[u"isInstalled"_q] = static_cast<bool>(
+			set->flags & Data::StickersSetFlag::Installed);
+		setObj[u"isFeatured"_q] = static_cast<bool>(
+			set->flags & Data::StickersSetFlag::Featured);
 		setObj[u"items"_q] = itemsArr;
 		setsArr.append(setObj);
 		emittedSets++;
@@ -2219,6 +2281,7 @@ void CoreBridgeController::SearchGifs(
 						const auto doc = _session->data().processDocument(
 							*docOpt);
 						if (!doc->isNull()) {
+							RegisterDoc(doc);
 							QJsonObject o;
 							o[u"id"_q] = qs(mediaRes.vid());
 							o[u"queryId"_q] = queryIdStr;
@@ -2627,6 +2690,7 @@ void CoreBridgeController::EmitSavedGifs() {
 		if (!doc || count >= 80) {
 			break;
 		}
+		RegisterDoc(const_cast<DocumentData*>(doc));
 		QJsonObject o;
 		o[u"docId"_q] = QString::number(doc->id);
 		o[u"w"_q] = doc->dimensions.width();
@@ -2712,7 +2776,7 @@ void CoreBridgeController::FlushPendingMedia() {
 	if (!_session) {
 		return;
 	}
-	constexpr int kMaxItemsPerFlush = 4;
+	constexpr int kMaxItemsPerFlush = 16;
 	int processed = 0;
 	bool anyMadeProgress = false;
 

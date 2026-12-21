@@ -1869,4 +1869,30 @@ void tg_bridge_repost_story(
 		pinned != 0);
 }
 
+void tg_bridge_load_stars_transactions(
+		const char *filter_utf8,
+		const char *offset_utf8) {
+	FlutterBridge::DispatchLoadStarsTransactions(
+		std::string(filter_utf8 ? filter_utf8 : ""),
+		std::string(offset_utf8 ? offset_utf8 : ""));
+}
+
+void tg_bridge_load_affiliate_programs(
+		const char *mode_utf8,
+		const char *offset_utf8) {
+	FlutterBridge::DispatchLoadAffiliatePrograms(
+		std::string(mode_utf8 ? mode_utf8 : ""),
+		std::string(offset_utf8 ? offset_utf8 : ""));
+}
+
+void tg_bridge_send_as_action(const char *json_utf8) {
+	FlutterBridge::DispatchSendAsAction(
+		std::string(json_utf8 ? json_utf8 : ""));
+}
+
+void tg_bridge_message_extra_action(const char *json_utf8) {
+	FlutterBridge::DispatchMessageExtraAction(
+		std::string(json_utf8 ? json_utf8 : ""));
+}
+
 } // extern "C"

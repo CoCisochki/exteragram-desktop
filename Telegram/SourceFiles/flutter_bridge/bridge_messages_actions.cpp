@@ -1032,6 +1032,53 @@ QJsonObject CoreBridgeController::SerializeMessage(
 	mObj[u"fromName"_q] = sender->name();
 	mObj[u"fromColorIndex"_q] = static_cast<int>(sender->colorIndex());
 	mObj[u"fromHasAvatar"_q] = sender->hasUserpic();
+	mObj[u"senderAccentColorIndex"_q] = static_cast<int>(sender->colorIndex());
+	mObj[u"senderBackgroundEmojiId"_q] = QString::number(
+		static_cast<qulonglong>(sender->backgroundEmojiId()));
+	{
+		const auto senderStatus = sender->emojiStatusId();
+		const auto senderStatusDocId = senderStatus.collectible
+			? senderStatus.collectible->documentId
+			: senderStatus.documentId;
+		mObj[u"senderEmojiStatusDocId"_q] = QString::number(
+			static_cast<qulonglong>(senderStatusDocId));
+	}
+	{
+		QString adminTitle;
+		const auto authorUser = item->author()->asUser();
+		const auto ctxPeer = item->history()->peer;
+		if (const auto mg = ctxPeer->asMegagroup()) {
+			if (authorUser && mg->mgInfo) {
+				const auto uid = peerToUser(authorUser->id);
+				const bool isCreator = (mg->mgInfo->creator == authorUser);
+				const bool isAdmin = mg->mgInfo->admins.contains(uid);
+				if (isCreator || isAdmin) {
+					const auto it = mg->mgInfo->memberRanks.find(uid);
+					if (it != mg->mgInfo->memberRanks.end() && !it->second.isEmpty()) {
+						adminTitle = it->second;
+					} else {
+						adminTitle = isCreator ? u"Owner"_q : u"Admin"_q;
+					}
+				} else {
+					adminTitle = item->fromRank();
+				}
+			}
+		} else if (const auto ch = ctxPeer->asChat()) {
+			if (authorUser) {
+				const auto uid = peerToUser(authorUser->id);
+				const auto it = ch->memberRanks.find(uid);
+				if (it != ch->memberRanks.end() && !it->second.isEmpty()) {
+					adminTitle = it->second;
+				} else if (uid == ch->creator) {
+					adminTitle = u"Owner"_q;
+				} else if (ch->admins.contains(authorUser)) {
+					adminTitle = u"Admin"_q;
+				}
+			}
+		}
+		mObj[u"senderAdminTitle"_q] = adminTitle;
+	}
+	mObj[u"starsPaid"_q] = item->starsPaid();
 	mObj[u"date"_q] = static_cast<qint64>(item->date());
 	const auto *edited = item->Get<HistoryMessageEdited>();
 	mObj[u"editDate"_q] = static_cast<qint64>(edited ? edited->date : 0);
@@ -1098,7 +1145,12 @@ QJsonObject CoreBridgeController::SerializeMessage(
 		&& (replied != nullptr || !replyQuoteText.isEmpty())) {
 		mObj[u"replyToMsgId"_q] = QString::number(replyId.bare);
 		if (replied) {
-			mObj[u"replyToAuthor"_q] = replied->from()->name();
+			const auto repliedSender = replied->from();
+			mObj[u"replyToAuthor"_q] = repliedSender->name();
+			mObj[u"replyToAccentColorIndex"_q] =
+				static_cast<int>(repliedSender->colorIndex());
+			mObj[u"replyToBackgroundEmojiId"_q] = QString::number(
+				static_cast<qulonglong>(repliedSender->backgroundEmojiId()));
 			mObj[u"replyToPreview"_q] = !replyQuoteText.isEmpty()
 				? replyQuoteText.left(120)
 				: replied->notificationText().text.left(120);
@@ -1106,11 +1158,15 @@ QJsonObject CoreBridgeController::SerializeMessage(
 				(replied->media() && replied->media()->photo() != nullptr);
 		} else {
 			mObj[u"replyToAuthor"_q] = u"Quote"_q;
+			mObj[u"replyToAccentColorIndex"_q] = -1;
+			mObj[u"replyToBackgroundEmojiId"_q] = u"0"_q;
 			mObj[u"replyToPreview"_q] = replyQuoteText.left(120);
 			mObj[u"replyHasPhoto"_q] = false;
 		}
 	} else {
 		mObj[u"replyToMsgId"_q] = u"0"_q;
+		mObj[u"replyToAccentColorIndex"_q] = -1;
+		mObj[u"replyToBackgroundEmojiId"_q] = u"0"_q;
 	}
 	mObj[u"replyQuote"_q] = replyQuoteText;
 
@@ -3563,10 +3619,44 @@ void CoreBridgeController::StarsSubscriptionsAction(
 					so[u"untilDate"_q] = static_cast<qint64>(
 						s.vuntil_date().v);
 					so[u"canceled"_q] = s.is_canceled();
+					so[u"botCanceled"_q] = s.is_bot_canceled();
+					so[u"expired"_q] = (base::unixtime::now() > s.vuntil_date().v);
 					so[u"canRefulfill"_q] = s.is_can_refulfill();
 					so[u"missingBalance"_q] = s.is_missing_balance();
 					so[u"chatInviteHash"_q] = qs(
 						s.vchat_invite_hash().value_or_empty());
+					QString photoDocId = u"0"_q;
+					if (const auto photo = s.vphoto()) {
+						static std::map<
+							std::pair<Main::Session*, QString>,
+							DocumentId> kSubPhotoDocCache;
+						const auto cacheKey = std::make_pair(
+							capturedSession,
+							qs(s.vid()));
+						DocumentData *webDoc = nullptr;
+						if (const auto it = kSubPhotoDocCache.find(cacheKey);
+								it != kSubPhotoDocCache.end()
+								&& it->second != 0) {
+							webDoc = LookupDocById(it->second);
+						}
+						if (!webDoc) {
+							if (auto *created =
+									capturedSession->data().documentFromWeb(
+										*photo,
+										ImageLocation(),
+										ImageLocation());
+									created && !created->isNull()) {
+								webDoc = created;
+								kSubPhotoDocCache[cacheKey] = webDoc->id;
+							}
+						}
+						if (webDoc && !webDoc->isNull()) {
+							RegisterDoc(webDoc);
+							photoDocId = QString::number(
+								static_cast<qulonglong>(webDoc->id));
+						}
+					}
+					so[u"photoDocId"_q] = photoDocId;
 					subsArr.append(so);
 				}
 			}
@@ -4492,6 +4582,132 @@ void CoreBridgeController::SearchSavedByTag(
 		}).send();
 }
 
+void CoreBridgeController::MessageExtraAction(const std::string &jsonUtf8) {
+	if (!_session) {
+		return;
+	}
+	const auto doc = QJsonDocument::fromJson(
+		QByteArray::fromStdString(jsonUtf8));
+	if (!doc.isObject()) {
+		return;
+	}
+	const auto obj = doc.object();
+	const auto action = obj.value(u"action"_q).toString();
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+
+	if (action == u"save_gif"_q) {
+		const auto docIdRaw = ParseJsonU64(obj, u"docId"_q);
+		const bool saved = obj.value(u"saved"_q).toBool(true);
+		const auto emitRes = [docIdRaw, saved](bool ok, const QString &err) {
+			QJsonObject out;
+			out[u"docId"_q] = QString::number(
+				static_cast<qulonglong>(docIdRaw));
+			out[u"saved"_q] = saved;
+			out[u"ok"_q] = ok;
+			out[u"error"_q] = err;
+			PostJsonEvent("save_gif_result", ToUtf8Json(out));
+		};
+		auto *gifDoc = LookupDocById(static_cast<DocumentId>(docIdRaw));
+		if (!gifDoc || gifDoc->isNull()) {
+			emitRes(false, u"DOC_NOT_FOUND"_q);
+			return;
+		}
+		const DocumentId gifDocId = gifDoc->id;
+		_session->api().request(MTPmessages_SaveGif(
+			gifDoc->mtpInput(),
+			MTP_bool(!saved)
+		)).done([this, alive, capturedSession, gifDocId, saved, emitRes](
+				const MTPBool &) {
+			if (!*alive || _session != capturedSession || !_session) {
+				return;
+			}
+			auto &stickers = _session->data().stickers();
+			auto &savedList = stickers.savedGifsRef();
+			if (auto *resolvedDoc = LookupDocById(gifDocId);
+					resolvedDoc && !resolvedDoc->isNull()) {
+				const auto idx = savedList.indexOf(resolvedDoc);
+				if (saved) {
+					if (idx < 0) {
+						savedList.prepend(resolvedDoc);
+					} else if (idx > 0) {
+						savedList.remove(idx);
+						savedList.prepend(resolvedDoc);
+					}
+				} else if (idx >= 0) {
+					savedList.remove(idx);
+				}
+				stickers.notifySavedGifsUpdated();
+			}
+			_session->api().updateSavedGifs();
+			emitRes(true, QString());
+			EmitSavedGifs();
+		}).fail([alive, emitRes](const MTP::Error &error) {
+			if (!*alive) {
+				return;
+			}
+			emitRes(false, error.type());
+		}).send();
+		return;
+	}
+
+	if (action == u"load_read_participants"_q) {
+		const auto peerIdRaw = ParseJsonU64(obj, u"peerId"_q);
+		const auto msgId = obj.value(u"msgId"_q).isString()
+			? obj.value(u"msgId"_q).toString().toLongLong()
+			: static_cast<qint64>(obj.value(u"msgId"_q).toDouble());
+		auto *peer = ResolvePeerForBridge(_session, peerIdRaw);
+		const auto emitFail = [peerIdRaw, msgId](const QString &err) {
+			QJsonObject out;
+			out[u"peerId"_q] = QString::number(
+				static_cast<qulonglong>(peerIdRaw));
+			out[u"msgId"_q] = static_cast<qint64>(msgId);
+			out[u"readers"_q] = QJsonArray();
+			out[u"error"_q] = err;
+			PostJsonEvent("message_read_participants", ToUtf8Json(out));
+		};
+		if (!peer || msgId <= 0) {
+			emitFail(u"INVALID_TARGET"_q);
+			return;
+		}
+		_session->api().request(MTPmessages_GetMessageReadParticipants(
+			peer->input(),
+			MTP_int(static_cast<int32>(msgId))
+		)).done([this, alive, capturedSession, resolvedId = peer->id.value, msgId](
+				const MTPVector<MTPReadParticipantDate> &result) {
+			if (!*alive || _session != capturedSession || !_session) {
+				return;
+			}
+			QJsonArray readers;
+			for (const auto &entry : result.v) {
+				const auto &d = entry.data();
+				const auto uPeerId = peerFromUser(UserId(d.vuser_id().v));
+				auto *p = capturedSession->data().peerLoaded(uPeerId);
+				QJsonObject ro;
+				ro[u"peerId"_q] = QString::number(
+					static_cast<qulonglong>(uPeerId.value));
+				ro[u"name"_q] = p
+					? p->name()
+					: QString::number(static_cast<qulonglong>(d.vuser_id().v));
+				ro[u"date"_q] = static_cast<qint64>(d.vdate().v);
+				readers.append(ro);
+			}
+			QJsonObject out;
+			out[u"peerId"_q] = QString::number(
+				static_cast<qulonglong>(resolvedId));
+			out[u"msgId"_q] = static_cast<qint64>(msgId);
+			out[u"readers"_q] = readers;
+			PostJsonEvent("message_read_participants", ToUtf8Json(out));
+		}).fail([alive, emitFail](const MTP::Error &error) {
+			if (!*alive) {
+				return;
+			}
+			emitFail(error.type());
+		}).send();
+		return;
+	}
+}
+
 } // namespace FlutterBridge::detail
 
 
@@ -5024,6 +5240,14 @@ void DispatchSearchSavedByTag(
 				reactionDocId,
 				offsetId,
 				limit);
+		}
+	});
+}
+
+void DispatchMessageExtraAction(std::string jsonUtf8) {
+	DispatchOnQtMain([jsonUtf8 = std::move(jsonUtf8)] {
+		if (auto *c = TryController()) {
+			c->MessageExtraAction(jsonUtf8);
 		}
 	});
 }

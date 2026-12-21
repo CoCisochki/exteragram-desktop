@@ -1,17 +1,189 @@
 #include "flutter_bridge/bridge_controller.h"
 
 #include "api/api_chat_filters.h"
+#include "data/business/data_business_common.h"
 #include "data/data_birthday.h"
 #include "data/data_saved_messages.h"
 #include "data/data_saved_sublist.h"
 #include "ui/filter_icons.h"
 
+#include <QDateTime>
+#include <QTimeZone>
+
 namespace FlutterBridge::detail {
 namespace {
 
+QString DcLocationLabel(int dcId) {
+	switch (dcId) {
+	case 1:
+	case 3:
+		return QStringLiteral("DC%1, Miami, US").arg(dcId);
+	case 2:
+	case 4:
+		return QStringLiteral("DC%1, Amsterdam, NL").arg(dcId);
+	case 5:
+		return QStringLiteral("DC5, Singapore, SG");
+	default:
+		return (dcId > 0) ? QStringLiteral("DC%1").arg(dcId) : QString();
+	}
+}
+
+void ComputeBusinessHoursSummary(
+		const Data::WorkingHours &hours,
+		QString &outSummary,
+		bool &outIsOpen) {
+	outSummary.clear();
+	outIsOpen = false;
+	if (!hours) {
+		return;
+	}
+	QTimeZone tz(hours.timezoneId.toUtf8());
+	if (!tz.isValid()) {
+		tz = QTimeZone::utc();
+	}
+	const auto nowInTz = QDateTime::currentDateTimeUtc().toTimeZone(tz);
+	const int dayIdx = nowInTz.date().dayOfWeek() - 1;
+	const TimeId nowSec = dayIdx * Data::WorkingInterval::kDay
+		+ nowInTz.time().msecsSinceStartOfDay() / 1000;
+	const auto normalized = hours.normalized();
+	for (const auto &iv : normalized.intervals.list) {
+		if (!iv) {
+			continue;
+		}
+		if ((nowSec >= iv.start && nowSec < iv.end)
+				|| (nowSec + Data::WorkingInterval::kWeek >= iv.start
+					&& nowSec + Data::WorkingInterval::kWeek < iv.end)) {
+			outIsOpen = true;
+			break;
+		}
+	}
+	const auto today = Data::ExtractDayIntervals(normalized.intervals, dayIdx);
+	if (Data::IsFullOpen(today)) {
+		outSummary = u"Open 24 hours"_q;
+		return;
+	}
+	if (!today) {
+		outSummary = u"Closed today"_q;
+		return;
+	}
+	QStringList parts;
+	const auto fmtTime = [](TimeId sec) {
+		const int totalMins = std::clamp(int(sec / 60), 0, 24 * 60);
+		return QStringLiteral("%1:%2")
+			.arg(totalMins / 60, 2, 10, QLatin1Char('0'))
+			.arg(totalMins % 60, 2, 10, QLatin1Char('0'));
+	};
+	const Data::WorkingInterval dayRange{ 0, Data::WorkingInterval::kDay };
+	for (const auto &iv : today.list) {
+		if (const auto clipped = iv.intersected(dayRange)) {
+			parts.append(fmtTime(clipped.start) + u"–"_q + fmtTime(clipped.end));
+		}
+	}
+	outSummary = parts.isEmpty() ? u"Closed today"_q : parts.join(u", "_q);
+}
+
+void PopulateLastMessageExtras(
+		CoreBridgeController &ctrl,
+		not_null<Main::Session*> session,
+		HistoryItem *last,
+		QJsonObject &obj) {
+	if (!last) {
+		obj[u"lastMessageEntities"_q] = QJsonArray();
+		obj[u"lastMediaKind"_q] = QString();
+		obj[u"lastMediaDocId"_q] = u"0"_q;
+		obj[u"lastMediaMsgId"_q] = u"0"_q;
+		obj[u"lastSenderId"_q] = u"0"_q;
+		obj[u"lastSenderName"_q] = QString();
+		return;
+	}
+	QJsonArray entArr;
+	if (!last->isService()) {
+		for (const auto &entity : last->originalText().entities) {
+			if (entity.type() != EntityType::CustomEmoji) {
+				continue;
+			}
+			const auto docId = Data::ParseCustomEmojiData(entity.data());
+			if (auto *doc = session->data().document(docId).get();
+					doc && !doc->isNull()) {
+				ctrl.RegisterDoc(doc);
+			}
+			const auto docIdStr = QString::number(
+				static_cast<qulonglong>(docId));
+			QJsonObject eo;
+			eo[u"type"_q] = u"custom_emoji"_q;
+			eo[u"offset"_q] = entity.offset();
+			eo[u"length"_q] = entity.length();
+			eo[u"data"_q] = docIdStr;
+			eo[u"documentId"_q] = docIdStr;
+			entArr.append(eo);
+		}
+	}
+	obj[u"lastMessageEntities"_q] = entArr;
+
+	QString mediaKind;
+	QString mediaDocId = u"0"_q;
+	QString mediaMsgId = u"0"_q;
+	if (const auto *media = last->media()) {
+		if (media->photo()) {
+			mediaKind = u"photo"_q;
+			mediaMsgId = QString::number(last->id.bare);
+		} else if (auto *doc = media->document()) {
+			ctrl.RegisterDoc(doc);
+			if (doc->sticker()) {
+				mediaKind = u"sticker"_q;
+			} else if (doc->isGifv()) {
+				mediaKind = u"gif"_q;
+			} else if (doc->isVideoFile() || doc->isVideoMessage()) {
+				mediaKind = u"video"_q;
+			}
+			if (!mediaKind.isEmpty()) {
+				mediaDocId = QString::number(
+					static_cast<qulonglong>(doc->id));
+				mediaMsgId = QString::number(last->id.bare);
+			}
+		}
+	}
+	obj[u"lastMediaKind"_q] = mediaKind;
+	obj[u"lastMediaDocId"_q] = mediaDocId;
+	obj[u"lastMediaMsgId"_q] = mediaMsgId;
+
+	if (const auto sender = last->from()) {
+		obj[u"lastSenderId"_q] = QString::number(sender->id.value);
+		obj[u"lastSenderName"_q] = sender->shortName().isEmpty()
+			? sender->name()
+			: sender->shortName();
+	} else {
+		obj[u"lastSenderId"_q] = u"0"_q;
+		obj[u"lastSenderName"_q] = QString();
+	}
+}
+
 QString FilterIconKey(const Data::ChatFilter &f) {
 	using Icon = Ui::FilterIcon;
-	switch (Ui::ComputeFilterIcon(f)) {
+	auto icon = Ui::ComputeFilterIcon(f);
+	if (icon == Icon::Custom && f.iconEmoji().isEmpty()) {
+		using Flag = Data::ChatFilter::Flag;
+		const auto fl = f.flags();
+		const bool hasContacts = (fl & Flag::Contacts) || (fl & Flag::NonContacts);
+		const bool hasGroups = (fl & Flag::Groups);
+		const bool hasChannels = (fl & Flag::Channels);
+		const bool hasBots = (fl & Flag::Bots);
+		const int kinds = (hasContacts ? 1 : 0)
+			+ (hasGroups ? 1 : 0)
+			+ (hasChannels ? 1 : 0)
+			+ (hasBots ? 1 : 0);
+		if (kinds == 1) {
+			if (hasContacts) icon = Icon::Private;
+			else if (hasGroups) icon = Icon::Groups;
+			else if (hasChannels) icon = Icon::Channels;
+			else if (hasBots) icon = Icon::Bots;
+		} else if (fl & Flag::NoRead) {
+			icon = Icon::Unread;
+		} else if (fl & Flag::NoMuted) {
+			icon = Icon::Unmuted;
+		}
+	}
+	switch (icon) {
 	case Icon::All: return u"filter_all"_q;
 	case Icon::Private: return u"filter_private"_q;
 	case Icon::Groups: return u"filter_group"_q;
@@ -41,7 +213,7 @@ QString FilterIconKey(const Data::ChatFilter &f) {
 	case Icon::Party: return u"filter_party"_q;
 	case Icon::Trade: return u"filter_trade"_q;
 	case Icon::Work: return u"filter_work"_q;
-	case Icon::Setup: return u"settings"_q;
+	case Icon::Setup: return u"filter_setup"_q;
 	case Icon::Edit: return u"filter_custom"_q;
 	}
 	return u"filter_custom"_q;
@@ -84,6 +256,7 @@ QString FilterEmojiFromIconInput(const QString &icon) {
 		{ u"filter_party", Icon::Party },
 		{ u"filter_trade", Icon::Trade },
 		{ u"filter_work", Icon::Work },
+		{ u"filter_setup", Icon::Setup },
 		{ u"settings", Icon::Setup },
 	};
 	for (const auto &m : kMap) {
@@ -804,6 +977,28 @@ void CoreBridgeController::EmitFoldersAndDialogs() {
 				dObj[u"peerKind"_q] = PeerKindString(peer);
 				dObj[u"isVerified"_q] = peer->isVerified();
 				dObj[u"isForum"_q] = peer->isForum();
+				if (peer->isForum()) {
+					QJsonArray recentTopicsArr;
+					if (auto *forum = peer->forum()) {
+						for (const auto &topic : forum->recentTopics()) {
+							if (!topic || topic->dying()) {
+								continue;
+							}
+							QJsonObject to;
+							to[u"rootMsgId"_q] = QString::number(
+								topic->rootId().bare);
+							to[u"title"_q] = topic->title();
+							to[u"iconEmojiId"_q] = QString::number(
+								static_cast<qulonglong>(topic->iconId()));
+							to[u"iconColor"_q] = topic->colorId();
+							recentTopicsArr.append(to);
+							if (recentTopicsArr.size() >= 3) {
+								break;
+							}
+						}
+					}
+					dObj[u"recentTopics"_q] = recentTopicsArr;
+				}
 				const auto emojiStatus = peer->emojiStatusId();
 				const auto emojiStatusDocId = emojiStatus.collectible
 					? emojiStatus.collectible->documentId
@@ -837,12 +1032,9 @@ void CoreBridgeController::EmitFoldersAndDialogs() {
 					dObj[u"lastOut"_q] = last->out();
 					dObj[u"lastRead"_q] = !last->unread(h);
 					dObj[u"lastPreview"_q] = last->notificationText().text.left(140);
+					PopulateLastMessageExtras(*this, _session, last, dObj);
 					if (peer->isChat() || peer->isMegagroup()) {
 						const auto sender = last->from();
-						dObj[u"lastSenderId"_q] = QString::number(sender->id.value);
-						dObj[u"lastSenderName"_q] = sender->shortName().isEmpty()
-							? sender->name()
-							: sender->shortName();
 						dObj[u"lastSenderColorIndex"_q] = static_cast<int>(sender->colorIndex());
 						dObj[u"lastSenderHasAvatar"_q] = sender->hasUserpic();
 					}
@@ -851,6 +1043,7 @@ void CoreBridgeController::EmitFoldersAndDialogs() {
 					dObj[u"lastOut"_q] = false;
 					dObj[u"lastRead"_q] = true;
 					dObj[u"lastPreview"_q] = QString();
+					PopulateLastMessageExtras(*this, _session, nullptr, dObj);
 				}
 
 				dialogsArray.append(dObj);
@@ -925,6 +1118,31 @@ QJsonObject CoreBridgeController::BuildPeerInfoObject(
 	obj[u"botApiId"_q] = botApiId;
 	obj[u"title"_q] = peer->name();
 	obj[u"username"_q] = peer->username();
+	{
+		QJsonArray usernamesArr;
+		for (const auto &u : peer->usernames()) {
+			if (!u.isEmpty()) {
+				usernamesArr.append(u);
+			}
+		}
+		if (usernamesArr.isEmpty() && !peer->username().isEmpty()) {
+			usernamesArr.append(peer->username());
+		}
+		obj[u"usernames"_q] = usernamesArr;
+	}
+	{
+		const auto loc = peer->userpicLocation();
+		int dcId = 0;
+		if (loc.valid()) {
+			if (const auto *storage = std::get_if<StorageFileLocation>(
+					&loc.file().data)) {
+				dcId = storage->dcId();
+			}
+		}
+		obj[u"dcId"_q] = dcId;
+		obj[u"dcLocation"_q] = DcLocationLabel(dcId);
+	}
+	obj[u"starsPerMessage"_q] = peer->starsPerMessage();
 	obj[u"subtitle"_q] = subtitle;
 	obj[u"isOnline"_q] = isOnline;
 	obj[u"about"_q] = peer->about();
@@ -953,15 +1171,76 @@ QJsonObject CoreBridgeController::BuildPeerInfoObject(
 		? peerFromChannel(user->personalChannelId()).value
 		: uint64(0);
 	QString personalChannelTitle;
+	int personalChannelSubscribers = 0;
+	QString personalChannelPreview;
+	qint64 personalChannelDate = 0;
+	QString personalChannelPhotoId = u"0"_q;
 	if (user && user->personalChannelId()) {
-		if (auto *ch = _session->data().peerLoaded(
-				peerFromChannel(user->personalChannelId()))) {
+		const auto chPeerId = peerFromChannel(user->personalChannelId());
+		if (auto *ch = _session->data().peerLoaded(chPeerId)) {
 			personalChannelTitle = ch->name();
+			if (auto *chData = ch->asChannel()) {
+				personalChannelSubscribers = chData->membersCount();
+			}
+			if (const auto photoId = ch->userpicPhotoId()) {
+				personalChannelPhotoId = QString::number(
+					static_cast<qulonglong>(photoId));
+			}
+			if (const auto msgId = user->personalChannelMessageId(); msgId > 0) {
+				const auto fullId = FullMsgId(chPeerId, msgId);
+				if (auto *msg = _session->data().message(fullId)) {
+					personalChannelPreview = msg->notificationText().text.left(160);
+					personalChannelDate = static_cast<qint64>(msg->date());
+				} else if (auto *chData = ch->asChannel()) {
+					if (_requestedPersonalChannelMsgPeers.insert(peer->id.value).second) {
+						const auto alive = _aliveToken;
+						auto *capturedSession = _session;
+						_session->api().requestMessageData(
+							chData,
+							msgId,
+							[this, alive, capturedSession, targetPeerId = peer->id] {
+								if (!*alive || _session != capturedSession || !_session) {
+									return;
+								}
+								if (_profilePeerId != targetPeerId
+										&& _activePeerId != targetPeerId) {
+									return;
+								}
+								if (auto *p = _session->data().peerLoaded(targetPeerId)) {
+									const auto payload = ToUtf8Json(BuildPeerInfoObject(p));
+									if (_profilePeerId == targetPeerId) {
+										PostJsonEvent("profile_info", payload);
+									}
+									if (_activePeerId == targetPeerId) {
+										PostJsonEvent("peer_info", payload);
+									}
+								}
+							});
+					}
+				}
+			}
 		}
 	}
 	obj[u"personalChannelId"_q] = QString::number(
 		static_cast<qulonglong>(personalChannelIdVal));
 	obj[u"personalChannelTitle"_q] = personalChannelTitle;
+	obj[u"personalChannelSubscribers"_q] = personalChannelSubscribers;
+	obj[u"personalChannelPreview"_q] = personalChannelPreview;
+	obj[u"personalChannelDate"_q] = personalChannelDate;
+	obj[u"personalChannelPhotoId"_q] = personalChannelPhotoId;
+	{
+		QString businessHoursSummary;
+		bool businessIsOpen = false;
+		QString businessLocationAddress;
+		if (user) {
+			const auto &bd = user->businessDetails();
+			ComputeBusinessHoursSummary(bd.hours, businessHoursSummary, businessIsOpen);
+			businessLocationAddress = bd.location.address;
+		}
+		obj[u"businessWorkHoursSummary"_q] = businessHoursSummary;
+		obj[u"businessIsOpen"_q] = businessIsOpen;
+		obj[u"businessLocationAddress"_q] = businessLocationAddress;
+	}
 	obj[u"isMuted"_q] = _session->data().notifySettings().isMuted(peer);
 	obj[u"muteUntil"_q] = static_cast<qint64>(
 		peer->notify().muteUntil().value_or(0));
@@ -1309,6 +1588,7 @@ void CoreBridgeController::EmitForumTopics(PeerId peerId) {
 			o[u"lastDate"_q] = static_cast<qint64>(last->date());
 			o[u"lastMsgOut"_q] = last->out();
 			o[u"lastMsgRead"_q] = !last->unread(topic);
+			PopulateLastMessageExtras(*this, _session, last, o);
 			const auto sender = last->from();
 			o[u"lastMsgSenderIsSelf"_q] = sender ? sender->isSelf() : false;
 			o[u"lastFromName"_q] = sender->shortName().isEmpty()
@@ -1319,6 +1599,7 @@ void CoreBridgeController::EmitForumTopics(PeerId peerId) {
 			o[u"lastDate"_q] = static_cast<qint64>(topic->creationDate());
 			o[u"lastMsgOut"_q] = false;
 			o[u"lastMsgRead"_q] = true;
+			PopulateLastMessageExtras(*this, _session, nullptr, o);
 			o[u"lastMsgSenderIsSelf"_q] = false;
 			o[u"lastFromName"_q] = QString();
 		}
@@ -1927,6 +2208,113 @@ void ResetDialogsFoldersBridgeStateImpl() {
 	gSavedSublistsSubToken.reset();
 }
 
+void CoreBridgeController::EmitSendAsPeers(PeerData *peer) {
+	if (!_session || !peer) {
+		return;
+	}
+	const auto key = Main::SendAsKey{ peer, Main::SendAsType::Message };
+	const auto &list = _session->sendAsPeers().list(key);
+	const auto chosen = list.empty()
+		? _session->sendAsPeers().chosen(peer)
+		: _session->sendAsPeers().resolveChosen(peer)->id;
+	QJsonArray peersArr;
+	for (const auto &entry : list) {
+		const auto p = entry.peer;
+		QString subtitle;
+		if (!p->username().isEmpty()) {
+			subtitle = u"@"_q + p->username();
+		} else if (const auto *ch = p->asChannel()) {
+			const int count = ch->membersCount();
+			if (count > 0) {
+				subtitle = ch->isMegagroup()
+					? QStringLiteral("%1 members").arg(count)
+					: QStringLiteral("%1 subscribers").arg(count);
+			} else {
+				subtitle = ch->isMegagroup() ? u"Group"_q : u"Channel"_q;
+			}
+		} else if (p->isSelf()) {
+			subtitle = u"Personal account"_q;
+		}
+		QJsonObject po;
+		po[u"peerId"_q] = QString::number(p->id.value);
+		po[u"title"_q] = p->name();
+		po[u"subtitle"_q] = subtitle;
+		po[u"isPremiumRequired"_q] = entry.premiumRequired;
+		peersArr.append(po);
+	}
+	QJsonObject out;
+	out[u"peerId"_q] = QString::number(peer->id.value);
+	out[u"chosenPeerId"_q] = QString::number(chosen.value);
+	out[u"peers"_q] = peersArr;
+	PostJsonEvent("send_as_peers", ToUtf8Json(out));
+}
+
+void CoreBridgeController::SendAsAction(const std::string &jsonUtf8) {
+	if (!_session) {
+		return;
+	}
+	const auto doc = QJsonDocument::fromJson(
+		QByteArray::fromStdString(jsonUtf8));
+	if (!doc.isObject()) {
+		return;
+	}
+	const auto o = doc.object();
+	const auto action = o.value(u"action"_q).toString();
+	const auto parsePeerId = [](const QJsonObject &obj, const QString &k) {
+		const auto v = obj.value(k);
+		if (v.isString()) {
+			bool ok = false;
+			const auto n = v.toString().toULongLong(&ok);
+			return ok ? uint64(n) : uint64(0);
+		}
+		if (v.isDouble()) {
+			return static_cast<uint64>(v.toDouble());
+		}
+		return uint64(0);
+	};
+	const auto peerIdRaw = parsePeerId(o, u"peerId"_q);
+	auto *peer = peerIdRaw
+		? _session->data().peerLoaded(PeerId(peerIdRaw))
+		: nullptr;
+	if (!peer) {
+		return;
+	}
+	if (action == u"load"_q) {
+		_activeSendAsPeerId = peer->id;
+		_sendAsLifetime.destroy();
+		const auto alive = _aliveToken;
+		auto *capturedSession = _session;
+		_session->sendAsPeers().updated() | rpl::on_next(
+			[this, alive, capturedSession, targetId = peer->id](
+					const Main::SendAsKey &key) {
+				if (!*alive || _session != capturedSession || !_session) {
+					return;
+				}
+				if (key.type != Main::SendAsType::Message
+						|| key.peer->id != targetId
+						|| _activeSendAsPeerId != targetId) {
+					return;
+				}
+				EmitSendAsPeers(key.peer);
+			},
+			_sendAsLifetime);
+		_session->sendAsPeers().refresh(
+			{ peer, Main::SendAsType::Message },
+			false);
+		EmitSendAsPeers(peer);
+	} else if (action == u"set"_q) {
+		const auto sendAsRaw = parsePeerId(o, u"sendAsPeerId"_q);
+		auto *chosenPeer = sendAsRaw
+			? _session->data().peerLoaded(PeerId(sendAsRaw))
+			: nullptr;
+		if (!chosenPeer) {
+			return;
+		}
+		_session->sendAsPeers().saveChosen(peer, chosenPeer);
+		EmitSendAsPeers(peer);
+	}
+}
+
 } // namespace FlutterBridge::detail
 
 
@@ -2118,6 +2506,14 @@ void DispatchLoadCommonGroups(uint64_t peerIdRaw) {
 	DispatchOnQtMain([peerIdRaw] {
 		if (auto *c = TryController()) {
 			c->LoadCommonGroups(peerIdRaw);
+		}
+	});
+}
+
+void DispatchSendAsAction(std::string jsonUtf8) {
+	DispatchOnQtMain([jsonUtf8 = std::move(jsonUtf8)] {
+		if (auto *c = TryController()) {
+			c->SendAsAction(jsonUtf8);
 		}
 	});
 }

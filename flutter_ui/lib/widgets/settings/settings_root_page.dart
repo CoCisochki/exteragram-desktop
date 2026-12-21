@@ -1,21 +1,17 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../../kit/extera_kit.dart';
 import '../../state/chat_store.dart';
 import '../../state/extera_config.dart';
 import '../../theme/extera_motion.dart';
 import '../../theme/extera_theme.dart';
-import '../../utils/url_launcher.dart';
 import '../apple_emoji_atlas.dart';
 import '../extera_m3_controls.dart';
+import '../instant_view_modal.dart';
 import '../peer_avatar.dart';
 import '../solar_icon.dart';
 import '../star_gift_shop_modal.dart';
 import '../wallet_modal.dart';
-import 'business_security_extra_pages.dart';
 import 'settings_routes.dart';
 
 class SettingsRootPage extends StatelessWidget {
@@ -27,7 +23,6 @@ class SettingsRootPage extends StatelessWidget {
     required this.fontFamily,
     required this.onNavigate,
     required this.onPickPhoto,
-    this.onExportData,
     this.scrollController,
   });
 
@@ -37,7 +32,6 @@ class SettingsRootPage extends StatelessWidget {
   final String? fontFamily;
   final ValueChanged<SettingsPageId> onNavigate;
   final VoidCallback onPickPhoto;
-  final VoidCallback? onExportData;
   final ScrollController? scrollController;
 
   static String _initials(String name) {
@@ -61,7 +55,10 @@ class SettingsRootPage extends StatelessWidget {
     return trimmed.startsWith('+') ? trimmed : '+$trimmed';
   }
 
-  String _activeLanguageLabel() {
+  String? _activeLanguageLabel() {
+    if (store.languages.isEmpty) {
+      return null;
+    }
     for (final lang in store.languages) {
       if (lang.isCurrent || lang.id == store.currentLanguageId) {
         if (lang.name.isNotEmpty) {
@@ -73,7 +70,7 @@ class SettingsRootPage extends StatelessWidget {
       }
     }
     final id = store.currentLanguageId.trim();
-    return id.isEmpty ? 'EN' : id.toUpperCase();
+    return id.isEmpty ? null : id.toUpperCase();
   }
 
   Future<void> _openPhotoMenu(BuildContext anchorContext) async {
@@ -161,6 +158,19 @@ class SettingsRootPage extends StatelessWidget {
       buf.write(s[i]);
     }
     return value < 0 ? '-${buf.toString()}' : buf.toString();
+  }
+
+  static String _formatStarsBalanceCompact(int whole, int nano) {
+    final base = _formatGroupedInt(whole);
+    if (nano <= 0) {
+      return base;
+    }
+    final padded = nano.abs().toString().padLeft(9, '0');
+    var frac = padded.substring(0, 4).replaceFirst(RegExp(r'0+$'), '');
+    if (frac.isEmpty) {
+      return base;
+    }
+    return '$base.$frac';
   }
 
   Future<void> _openSendGiftModal(BuildContext context) {
@@ -388,6 +398,12 @@ class SettingsRootPage extends StatelessWidget {
               trailingText: _activeLanguageLabel(),
               onTap: () => onNavigate(SettingsPageId.language),
             ),
+            _row(
+              icon: 'settings_advanced',
+              color: const Color(0xFF5C7CFA),
+              title: 'Advanced',
+              onTap: () => onNavigate(SettingsPageId.advanced),
+            ),
           ],
         ),
         const SizedBox(height: 4),
@@ -417,36 +433,18 @@ class SettingsRootPage extends StatelessWidget {
               icon: 'settings_premium',
               color: const Color(0xFF8B5CF6),
               title: 'Telegram Premium',
-              trailing: store.premiumStars.isPremium
-                  ? Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF8B5CF6).withValues(alpha: 0.16),
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Text(
-                        'Active',
-                        style: TextStyle(
-                          color: const Color(0xFF8B5CF6),
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w600,
-                          fontFamily: fontFamily,
-                          fontFamilyFallback: ExteraTypography.fallbackChain,
-                        ),
-                      ),
-                    )
-                  : null,
               onTap: () => onNavigate(SettingsPageId.premium),
             ),
             _row(
               icon: 'settings_stars',
               color: const Color(0xFFF59E0B),
               title: 'Telegram Stars',
-              trailingText: store.premiumStars.starsBalance > 0
-                  ? _formatGroupedInt(store.premiumStars.starsBalance)
+              trailingText: (store.premiumStars.starsBalance > 0 ||
+                      store.premiumStars.starsBalanceNano > 0)
+                  ? _formatStarsBalanceCompact(
+                      store.premiumStars.starsBalance,
+                      store.premiumStars.starsBalanceNano,
+                    )
                   : null,
               onTap: () => onNavigate(SettingsPageId.stars),
             ),
@@ -461,33 +459,6 @@ class SettingsRootPage extends StatelessWidget {
               color: const Color(0xFFF97316),
               title: 'Send a Gift',
               onTap: () => _openSendGiftModal(context),
-            ),
-          ],
-        ),
-        const SizedBox(height: 4),
-        ExteraSectionCard(
-          palette: p,
-          radius: config.sectionRadius,
-          showDividers: false,
-          children: <Widget>[
-            _row(
-              icon: 'code',
-              color: const Color(0xFF5C7CFA),
-              title: 'Keyboard Shortcuts',
-              onTap: () => onNavigate(SettingsPageId.hotkeys),
-            ),
-            _row(
-              icon: 'translate',
-              color: const Color(0xFF20C997),
-              title: 'Spellcheck Dictionaries',
-              onTap: () => onNavigate(SettingsPageId.spellcheckDictionaries),
-            ),
-            _row(
-              icon: 'download',
-              color: const Color(0xFF399EF3),
-              title: 'Export Telegram Data',
-              onTap: onExportData ??
-                  () => showFullAccountExportModal(context, store),
             ),
           ],
         ),
@@ -506,71 +477,45 @@ class SettingsRootPage extends StatelessWidget {
               color: const Color(0xFFF5A623),
               title: 'Ask a Question',
               onTap: () {
-                const url = 'https://t.me/Telegram';
-                unawaited(
-                  openExternalUrl(url).then((ok) {
-                    if (!ok) {
-                      Clipboard.setData(const ClipboardData(text: url));
-                      store.showToast('Support link copied');
-                    }
-                  }),
-                );
+                store.resolveUsername('Telegram');
+                store.showToast('Opening @Telegram');
               },
             ),
             _row(
               icon: 'settings_faq',
               color: const Color(0xFF2EA6FF),
               title: 'Telegram FAQ',
-              onTap: () {
-                const url = 'https://telegram.org/faq';
-                unawaited(
-                  openExternalUrl(url).then((ok) {
-                    if (!ok) {
-                      Clipboard.setData(const ClipboardData(text: url));
-                      store.showToast('Telegram FAQ link copied');
-                    }
-                  }),
-                );
-              },
+              onTap: () => InstantViewModal.show(
+                context,
+                store,
+                'https://telegram.org/faq',
+              ),
             ),
             _row(
               icon: 'settings_features',
               color: const Color(0xFF9C5BFF),
               title: 'Telegram Features',
               onTap: () {
-                const url = 'https://t.me/TelegramTips';
-                unawaited(
-                  openExternalUrl(url).then((ok) {
-                    if (!ok) {
-                      Clipboard.setData(const ClipboardData(text: url));
-                      store.showToast('Telegram Features link copied');
-                    }
-                  }),
-                );
+                store.resolveUsername('TelegramTips');
+                store.showToast('Opening @TelegramTips');
               },
             ),
             _row(
               icon: 'settings_policy',
               color: const Color(0xFF34C759),
               title: 'Privacy Policy',
-              onTap: () {
-                const url = 'https://telegram.org/privacy';
-                unawaited(
-                  openExternalUrl(url).then((ok) {
-                    if (!ok) {
-                      Clipboard.setData(const ClipboardData(text: url));
-                      store.showToast('Privacy Policy link copied');
-                    }
-                  }),
-                );
-              },
+              onTap: () => InstantViewModal.show(
+                context,
+                store,
+                'https://telegram.org/privacy',
+              ),
             ),
           ],
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 18),
           child: Text(
-            'exteraGram Desktop',
+            'exteraGram Desktop 13.4.6',
             textAlign: TextAlign.center,
             style: TextStyle(
               color: p.textMuted,
@@ -705,12 +650,19 @@ class _SendGiftRecipientDialogState extends State<_SendGiftRecipientDialog> {
     super.dispose();
   }
 
-  List<({int peerId, String title, int colorIndex, String initials, bool hasAvatar})>
-      _collectRecipients(String q) {
+  List<({
+    int peerId,
+    String title,
+    String subtitle,
+    int colorIndex,
+    String initials,
+    bool hasAvatar,
+  })> _collectRecipients(String q) {
     final seen = <int>{};
     final out = <({
       int peerId,
       String title,
+      String subtitle,
       int colorIndex,
       String initials,
       bool hasAvatar,
@@ -720,6 +672,7 @@ class _SendGiftRecipientDialogState extends State<_SendGiftRecipientDialog> {
     void addPeer({
       required int peerId,
       required String title,
+      required String subtitle,
       required int colorIndex,
       required String initials,
       required bool hasAvatar,
@@ -727,12 +680,17 @@ class _SendGiftRecipientDialogState extends State<_SendGiftRecipientDialog> {
       if (peerId == 0 || peerId == selfId || !seen.add(peerId)) {
         return;
       }
-      if (q.isNotEmpty && !title.toLowerCase().contains(q)) {
+      final trimmed = title.trim();
+      if (trimmed.isEmpty) {
+        return;
+      }
+      if (q.isNotEmpty && !trimmed.toLowerCase().contains(q)) {
         return;
       }
       out.add((
         peerId: peerId,
-        title: title,
+        title: trimmed,
+        subtitle: subtitle,
         colorIndex: colorIndex,
         initials: initials,
         hasAvatar: hasAvatar,
@@ -746,6 +704,7 @@ class _SendGiftRecipientDialogState extends State<_SendGiftRecipientDialog> {
       addPeer(
         peerId: d.peerId,
         title: d.title,
+        subtitle: d.isOnline ? 'online' : 'last seen recently',
         colorIndex: d.colorIndex,
         initials: d.initials,
         hasAvatar: d.hasAvatar,
@@ -755,6 +714,7 @@ class _SendGiftRecipientDialogState extends State<_SendGiftRecipientDialog> {
       addPeer(
         peerId: c.peerId,
         title: c.name,
+        subtitle: c.isOnline ? 'online' : 'last seen recently',
         colorIndex: c.colorIndex,
         initials: c.initials,
         hasAvatar: c.hasAvatar,
@@ -768,12 +728,14 @@ class _SendGiftRecipientDialogState extends State<_SendGiftRecipientDialog> {
         addPeer(
           peerId: g.peerId,
           title: g.title,
+          subtitle: 'last seen recently',
           colorIndex: g.colorIndex,
           initials: g.initials,
           hasAvatar: g.hasAvatar,
         );
       }
     }
+    out.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
     return out;
   }
 
@@ -786,19 +748,40 @@ class _SendGiftRecipientDialogState extends State<_SendGiftRecipientDialog> {
     final selfId = widget.store.session.selfId;
     final selfName = widget.store.session.selfName.trim().isNotEmpty
         ? widget.store.session.selfName.trim()
-        : 'Myself';
+        : 'Yourself';
 
     return ListenableBuilder(
       listenable: widget.store,
       builder: (context, _) {
         final users = _collectRecipients(q);
+        final grouped = <String,
+            List<({
+              int peerId,
+              String title,
+              String subtitle,
+              int colorIndex,
+              String initials,
+              bool hasAvatar,
+            })>>{};
+        for (final u in users) {
+          final first = u.title.characters.first.toUpperCase();
+          final isLetter = RegExp(r'^[A-ZА-ЯЁ0-9]$').hasMatch(first);
+          final key = isLetter ? first : '#';
+          grouped.putIfAbsent(key, () => []).add(u);
+        }
+        final sortedKeys = grouped.keys.toList()
+          ..sort((a, b) {
+            if (a == '#') return 1;
+            if (b == '#') return -1;
+            return a.compareTo(b);
+          });
 
         return ExteraDialogShell(
           palette: p,
           config: cfg,
           title: 'Send a Gift',
-          width: 400,
-          maxHeight: 560,
+          width: 416,
+          maxHeight: 600,
           fontFamily: fontFamily,
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -820,70 +803,110 @@ class _SendGiftRecipientDialogState extends State<_SendGiftRecipientDialog> {
                   },
                 ),
               ),
-              ExteraSectionCard(
-                palette: p,
-                radius: cfg.sectionRadius,
-                margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                children: <Widget>[
-                  if (selfId != 0)
-                    ExteraSettingsRow(
-                      palette: p,
-                      fontFamily: fontFamily,
-                      leading: ExteraIconBadge(
-                        icon: 'gift',
-                        color: const Color(0xFFFF4D6D),
-                        palette: p,
-                        style: cfg.settingsIconStyle,
-                      ),
-                      title: 'Gift to Myself',
-                      subtitle: 'Send a Star Gift to your own profile',
-                      onTap: () {
-                        final navCtx = Navigator.of(context).context;
-                        Navigator.of(context).pop();
-                        showSendStarGiftModal(
-                          navCtx,
-                          widget.store,
-                          peerId: selfId,
-                          peerTitle: selfName,
-                        );
-                      },
-                    ),
-                  ExteraSettingsRow(
-                    palette: p,
-                    fontFamily: fontFamily,
-                    leading: ExteraIconBadge(
-                      icon: 'settings_premium',
-                      color: const Color(0xFF8B5CF6),
-                      palette: p,
-                      style: cfg.settingsIconStyle,
-                    ),
-                    title: 'Gift Telegram Premium',
-                    subtitle: 'Open @PremiumBot',
-                    onTap: () {
-                      Navigator.of(context).pop();
-                      unawaited(openExternalUrl('https://t.me/PremiumBot'));
-                    },
-                  ),
-                  ExteraSettingsRow(
-                    palette: p,
-                    fontFamily: fontFamily,
-                    leading: ExteraIconBadge(
-                      icon: 'settings_stars',
-                      color: const Color(0xFFF59E0B),
-                      palette: p,
-                      style: cfg.settingsIconStyle,
-                    ),
-                    title: 'View My Stars & Gifts',
-                    onTap: () {
-                      Navigator.of(context).pop();
-                      widget.onOpenStars();
-                    },
-                  ),
-                ],
-              ),
               Flexible(
-                child: users.isEmpty
-                    ? Padding(
+                child: ListView(
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.fromLTRB(14, 2, 14, 14),
+                  children: <Widget>[
+                    if (selfId != 0 &&
+                        (q.isEmpty ||
+                            selfName.toLowerCase().contains(q) ||
+                            'yourself'.contains(q))) ...<Widget>[
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(6, 4, 6, 6),
+                        child: Text(
+                          'This is You',
+                          style: TextStyle(
+                            color: p.accent,
+                            fontSize: 13.0,
+                            fontWeight: FontWeight.w600,
+                            fontFamily: fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                      ),
+                      ExteraSectionCard(
+                        palette: p,
+                        radius: 18,
+                        margin: EdgeInsets.zero,
+                        showDividers: false,
+                        children: <Widget>[
+                          ExteraSettingsRow(
+                            palette: p,
+                            fontFamily: fontFamily,
+                            leading: PeerAvatar(
+                              size: 40,
+                              colorIndex: widget.store.session.selfColorIndex,
+                              initials: SettingsRootPage._initials(selfName),
+                              store: widget.store,
+                              peerId: selfId,
+                              hasAvatar: true,
+                              avatarCorners: 999,
+                            ),
+                            title: selfName,
+                            subtitle: 'buy yourself a gift',
+                            minHeight: 58,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 8,
+                            ),
+                            onTap: () {
+                              final navCtx = Navigator.of(context).context;
+                              Navigator.of(context).pop();
+                              showSendStarGiftModal(
+                                navCtx,
+                                widget.store,
+                                peerId: selfId,
+                                peerTitle: selfName,
+                              );
+                            },
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                    ],
+                    if (q.isEmpty) ...<Widget>[
+                      ExteraSectionCard(
+                        palette: p,
+                        radius: 18,
+                        margin: const EdgeInsets.only(bottom: 10),
+                        children: <Widget>[
+                          ExteraSettingsRow(
+                            palette: p,
+                            fontFamily: fontFamily,
+                            leading: ExteraIconBadge(
+                              icon: 'settings_premium',
+                              color: const Color(0xFF8B5CF6),
+                              palette: p,
+                              style: cfg.settingsIconStyle,
+                            ),
+                            title: 'Gift Telegram Premium',
+                            subtitle: 'Open @PremiumBot',
+                            onTap: () {
+                              Navigator.of(context).pop();
+                              widget.store.resolveUsername('PremiumBot');
+                            },
+                          ),
+                          ExteraSettingsRow(
+                            palette: p,
+                            fontFamily: fontFamily,
+                            leading: ExteraIconBadge(
+                              icon: 'settings_stars',
+                              color: const Color(0xFFF59E0B),
+                              palette: p,
+                              style: cfg.settingsIconStyle,
+                            ),
+                            title: 'View My Stars & Gifts',
+                            onTap: () {
+                              Navigator.of(context).pop();
+                              widget.onOpenStars();
+                            },
+                          ),
+                        ],
+                      ),
+                    ],
+                    if (sortedKeys.isEmpty)
+                      Padding(
                         padding: const EdgeInsets.fromLTRB(20, 22, 20, 26),
                         child: Text(
                           q.isEmpty
@@ -898,48 +921,74 @@ class _SendGiftRecipientDialogState extends State<_SendGiftRecipientDialog> {
                           ),
                         ),
                       )
-                    : ListView.builder(
-                        shrinkWrap: true,
-                        padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
-                        itemCount: users.length,
-                        itemBuilder: (context, index) {
-                          final d = users[index];
-                          return ExteraSettingsRow(
-                            palette: p,
-                            fontFamily: fontFamily,
-                            leading: PeerAvatar(
-                              size: 36,
-                              colorIndex: d.colorIndex,
-                              initials: d.initials,
-                              store: widget.store,
-                              peerId: d.peerId,
-                              hasAvatar: d.hasAvatar,
-                              avatarCorners: cfg.avatarCorners,
+                    else
+                      for (final key in sortedKeys) ...<Widget>[
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(6, 4, 6, 6),
+                          child: Text(
+                            key,
+                            style: TextStyle(
+                              color: p.accent,
+                              fontSize: 13.0,
+                              fontWeight: FontWeight.w600,
+                              fontFamily: fontFamily,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
                             ),
-                            title: d.title,
-                            trailing: const SolarIcon(
-                              'gift',
-                              size: 17,
-                              color: Color(0xFFFF4D6D),
+                          ),
+                        ),
+                        for (final d in grouped[key]!)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 6),
+                            child: ExteraSectionCard(
+                              palette: p,
+                              radius: 18,
+                              margin: EdgeInsets.zero,
+                              showDividers: false,
+                              children: <Widget>[
+                                ExteraSettingsRow(
+                                  palette: p,
+                                  fontFamily: fontFamily,
+                                  leading: PeerAvatar(
+                                    size: 40,
+                                    colorIndex: d.colorIndex,
+                                    initials: d.initials,
+                                    store: widget.store,
+                                    peerId: d.peerId,
+                                    hasAvatar: d.hasAvatar,
+                                    avatarCorners: 999,
+                                  ),
+                                  title: d.title,
+                                  subtitle: d.subtitle,
+                                  trailing: SolarIcon(
+                                    'more',
+                                    size: 17,
+                                    color: p.iconSecondary,
+                                  ),
+                                  minHeight: 56,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 8,
+                                  ),
+                                  onTap: () {
+                                    final navCtx =
+                                        Navigator.of(context).context;
+                                    Navigator.of(context).pop();
+                                    showSendStarGiftModal(
+                                      navCtx,
+                                      widget.store,
+                                      peerId: d.peerId,
+                                      peerTitle: d.title,
+                                    );
+                                  },
+                                ),
+                              ],
                             ),
-                            minHeight: 50,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 6,
-                            ),
-                            onTap: () {
-                              final navCtx = Navigator.of(context).context;
-                              Navigator.of(context).pop();
-                              showSendStarGiftModal(
-                                navCtx,
-                                widget.store,
-                                peerId: d.peerId,
-                                peerTitle: d.title,
-                              );
-                            },
-                          );
-                        },
-                      ),
+                          ),
+                        const SizedBox(height: 4),
+                      ],
+                  ],
+                ),
               ),
             ],
           ),

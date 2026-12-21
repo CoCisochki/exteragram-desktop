@@ -56,6 +56,9 @@ class _BubbleReplyQuoteState extends State<BubbleReplyQuote> {
     if (!widget.config.replyColors) {
       return widget.textColor.withValues(alpha: 0.65);
     }
+    if (msg.replyToAccentColorIndex >= 0) {
+      return ExteraTokens.peerColor(msg.replyToAccentColorIndex);
+    }
     if (widget.isOut) {
       return p.outReplyLine;
     }
@@ -134,6 +137,20 @@ class _BubbleReplyQuoteState extends State<BubbleReplyQuote> {
                     width: 3,
                     child: ColoredBox(color: barColor),
                   ),
+                  if (msg.replyToBackgroundEmojiId != 0 && config.replyBackground)
+                    Positioned(
+                      right: 0,
+                      top: 0,
+                      bottom: 0,
+                      width: 118,
+                      child: IgnorePointer(
+                        child: _ReplyBackgroundPattern(
+                          store: widget.store,
+                          docId: msg.replyToBackgroundEmojiId,
+                          tintColor: accentColor,
+                        ),
+                      ),
+                    ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(10, 5, 10, 5),
                     child: Row(
@@ -255,6 +272,77 @@ class _BubbleReplyQuoteState extends State<BubbleReplyQuote> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _ReplyBackgroundPattern extends StatelessWidget {
+  const _ReplyBackgroundPattern({
+    required this.store,
+    required this.docId,
+    required this.tintColor,
+  });
+
+  final ChatStore store;
+  final int docId;
+  final Color tintColor;
+
+  static const List<({double right, double top, double size, double angle, double opacity})>
+      _placements = <({double right, double top, double size, double angle, double opacity})>[
+    (right: 6, top: -2, size: 15, angle: 0.24, opacity: 0.24),
+    (right: 32, top: 10, size: 14, angle: -0.32, opacity: 0.20),
+    (right: 14, top: 24, size: 13, angle: 0.14, opacity: 0.22),
+    (right: 58, top: 2, size: 13, angle: -0.18, opacity: 0.15),
+    (right: 48, top: 23, size: 12, angle: 0.28, opacity: 0.14),
+    (right: 84, top: 12, size: 12, angle: -0.22, opacity: 0.09),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    store.ensureDocThumbById(docId);
+    return ValueListenableBuilder<int>(
+      valueListenable: store.docThumbByIdNotifier(docId),
+      builder: (context, _, __) {
+        final bytes = store.docThumbById(docId);
+        if (bytes == null || bytes.isEmpty) {
+          return const SizedBox.shrink();
+        }
+        return ShaderMask(
+          blendMode: BlendMode.dstIn,
+          shaderCallback: (bounds) => const LinearGradient(
+            begin: Alignment.centerLeft,
+            end: Alignment.centerRight,
+            colors: <Color>[Colors.transparent, Colors.white, Colors.white],
+            stops: <double>[0.0, 0.45, 1.0],
+          ).createShader(bounds),
+          child: ClipRect(
+            child: Stack(
+              fit: StackFit.expand,
+              children: <Widget>[
+                for (final spot in _placements)
+                  Positioned(
+                    right: spot.right,
+                    top: spot.top,
+                    child: Transform.rotate(
+                      angle: spot.angle,
+                      child: Image.memory(
+                        bytes,
+                        width: spot.size,
+                        height: spot.size,
+                        cacheWidth: 32,
+                        cacheHeight: 32,
+                        fit: BoxFit.contain,
+                        gaplessPlayback: true,
+                        color: tintColor.withValues(alpha: spot.opacity),
+                        colorBlendMode: BlendMode.srcIn,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }

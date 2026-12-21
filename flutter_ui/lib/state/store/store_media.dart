@@ -19,6 +19,19 @@ extension ChatStoreMedia on ChatStore {
     bridge.loadStickers();
   }
 
+  static const Duration _docThumbRetryCooldown = Duration(milliseconds: 2500);
+
+  void _requestDocThumbIfNeeded(int docId) {
+    final now = DateTime.now();
+    final last = _requestedDocIdAt[docId];
+    if (last != null && now.difference(last) < _docThumbRetryCooldown) {
+      return;
+    }
+    _requestedDocIds.add(docId);
+    _requestedDocIdAt[docId] = now;
+    bridge.requestDocThumb(docId);
+  }
+
   Uint8List? docThumbById(int docId) {
     if (docId == 0) {
       return null;
@@ -27,9 +40,7 @@ extension ChatStoreMedia on ChatStore {
     if (cached != null) {
       return cached;
     }
-    if (_requestedDocIds.add(docId)) {
-      bridge.requestDocThumb(docId);
-    }
+    _requestDocThumbIfNeeded(docId);
     return null;
   }
 
@@ -37,8 +48,7 @@ extension ChatStoreMedia on ChatStore {
     if (docId == 0 || _docIdThumbs.containsKey(docId)) {
       return;
     }
-    _requestedDocIds.add(docId);
-    bridge.requestDocThumb(docId);
+    _requestDocThumbIfNeeded(docId);
   }
 
   ui.Image? customEmojiFrameFor(int docId, {int sizePx = 28}) {
@@ -404,5 +414,16 @@ extension ChatStoreMedia on ChatStore {
       return;
     }
     bridge.voicePlayPause(msg.peerId, msg.msgId);
+  }
+
+  void saveGif(int docId, bool saved) {
+    if (docId == 0) {
+      return;
+    }
+    bridge.messageExtraAction(<String, dynamic>{
+      'action': 'save_gif',
+      'docId': formatUint64Id(docId),
+      'saved': saved,
+    });
   }
 }

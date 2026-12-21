@@ -466,6 +466,46 @@ class _FolderItemButtonState extends State<_FolderItemButton> {
     }
   }
 
+  static const Map<String, String> _kFolderIconAliases = <String, String>{
+    'filter_setup': 'settings',
+    'settings': 'settings',
+    'filter_groups': 'filter_group',
+    'filter': 'filter',
+    'folder': 'folder',
+    'archive': 'archive',
+    '📁': 'filter_custom',
+    '👤': 'filter_private',
+    '👥': 'filter_group',
+    '📢': 'filter_channels',
+    '🤖': 'filter_bots',
+    '✅': 'filter_unread',
+    '🔔': 'filter_unmuted',
+    '⭐': 'filter_favorite',
+    '❤': 'filter_love',
+    '👌': 'filter_like',
+    '💼': 'filter_work',
+    '🎓': 'filter_study',
+    '🏠': 'filter_home',
+    '🎮': 'filter_game',
+    '✈': 'filter_travel',
+    '💰': 'filter_money',
+    '🎵': 'filter_note',
+    '📕': 'filter_book',
+    '🐱': 'filter_cat',
+    '👑': 'filter_crown',
+    '🌹': 'filter_flower',
+    '💡': 'filter_light',
+    '🎭': 'filter_mask',
+    '🎨': 'filter_palette',
+    '🍸': 'filter_party',
+    '⚽': 'filter_sport',
+    '📈': 'filter_trade',
+    '🛫': 'filter_airplane',
+    '💬': 'filter_all',
+    '⚙': 'settings',
+    '🛠': 'settings',
+  };
+
   String _resolveIconName(bool active) {
     if (widget.folder.kind == 0) {
       return active ? 'all_chats_active' : 'all_chats';
@@ -473,9 +513,17 @@ class _FolderItemButtonState extends State<_FolderItemButton> {
     if (widget.folder.kind == 1) {
       return 'archive';
     }
-    final icon = widget.folder.icon;
-    if (icon.startsWith('filter_') && _kFilterIcons.contains(icon)) {
-      return icon;
+    final raw = widget.folder.icon.trim();
+    if (raw == 'filter_setup' || raw == 'settings') {
+      return 'settings';
+    }
+    final clean = raw.replaceAll('\uFE0F', '');
+    final alias = _kFolderIconAliases[raw] ?? _kFolderIconAliases[clean];
+    if (alias != null) {
+      return alias;
+    }
+    if (raw.startsWith('filter_') && _kFilterIcons.contains(raw)) {
+      return raw;
     }
     return 'filter_custom';
   }

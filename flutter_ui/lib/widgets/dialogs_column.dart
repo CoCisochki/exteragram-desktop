@@ -248,6 +248,9 @@ class _DialogsColumnState extends State<DialogsColumn> {
     for (final f in store.folders) {
       if (f.kind == store.activeFolderKind &&
           f.filterId == store.activeFilterId) {
+        if (f.icon == 'filter_setup' || f.icon == 'settings') {
+          return 'settings';
+        }
         if (f.icon.startsWith('filter_')) {
           return f.icon;
         }
@@ -268,7 +271,7 @@ class _DialogsColumnState extends State<DialogsColumn> {
         ? ExteraTokens.dialogRowThreeLineHeight
         : ExteraTokens.dialogRowTwoLineHeight;
 
-    final isCompact = widget.width < 110.0;
+    final isCompact = widget.width < 110.0 && store.activeForumPeerId == 0;
     final inSearchMode =
         !isCompact && (_searchActive || store.dialogSearch.trim().isNotEmpty);
 
@@ -321,10 +324,22 @@ class _DialogsColumnState extends State<DialogsColumn> {
             );
           },
           child: store.activeForumPeerId != 0
-              ? ForumTopicsPane(
+              ? Row(
                   key: ValueKey<int>(store.activeForumPeerId),
-                  store: store,
-                  forumPeerId: store.activeForumPeerId,
+                  children: <Widget>[
+                    _ForumRecentChatsRail(
+                      store: store,
+                      palette: p,
+                      config: config,
+                      fontFamily: fontFamily,
+                    ),
+                    Expanded(
+                      child: ForumTopicsPane(
+                        store: store,
+                        forumPeerId: store.activeForumPeerId,
+                      ),
+                    ),
+                  ],
                 )
               : Column(
                   key: const ValueKey<String>('dialogs_root'),
@@ -1091,8 +1106,17 @@ class _DialogsColumnState extends State<DialogsColumn> {
             ),
           ),
         if (store.dialogs.isNotEmpty)
-          SliverFixedExtentList(
-            itemExtent: rowHeight,
+          SliverVariedExtentList(
+            itemExtentBuilder: (index, _) {
+              if (index < 0 || index >= store.dialogs.length) {
+                return null;
+              }
+              final d = store.dialogs[index];
+              if (d.isForum && d.recentTopics.isNotEmpty) {
+                return 94.0;
+              }
+              return rowHeight;
+            },
             delegate: SliverChildBuilderDelegate(
               (context, index) {
                 final dialog = store.dialogs[index];
@@ -2078,8 +2102,13 @@ class _DialogRowState extends State<_DialogRow> {
     final checkColor =
         selectedSolid ? Colors.white : (d.lastRead ? p.accent : p.textMuted);
 
-    final previewMaxLines = c.useThreeLinesLayout ? 2 : 1;
+    final isThreeLineForum = d.isForum && d.recentTopics.isNotEmpty;
+    final previewMaxLines =
+        isThreeLineForum ? 1 : (c.useThreeLinesLayout ? 2 : 1);
     final hasSender = d.lastSenderName.isNotEmpty;
+    final animateCe = widget.store.coreSettings
+        .isAnimationEnabled(PowerSavingBits.emojiChat);
+    final showMediaThumb = !c.ayuStreamerMode && d.lastMediaKind.isNotEmpty;
     final rawDraft = d.draftText.replaceAll(RegExp(r'\s+'), ' ').trim();
     final draftSnippet = rawDraft.isEmpty
         ? ''
@@ -2130,14 +2159,42 @@ class _DialogRowState extends State<_DialogRow> {
           overflow: TextOverflow.ellipsis,
         );
       }
+      final richPreviewSpans = c.ayuStreamerMode
+          ? buildAppleEmojiSpans(previewText, style: previewStyle)
+          : buildRichPreviewSpans(
+              store: widget.store,
+              text: previewText,
+              entities: d.lastMessageEntities,
+              style: previewStyle,
+              animate: animateCe,
+            );
+      final miniThumb = showMediaThumb
+          ? Padding(
+              padding: const EdgeInsets.only(right: 4, top: 1),
+              child: DialogMediaMiniThumb(
+                store: widget.store,
+                palette: p,
+                peerId: d.peerId,
+                mediaKind: d.lastMediaKind,
+                docId: d.lastMediaDocId,
+                msgId: d.lastMediaMsgId,
+                size: 16,
+                radius: 4,
+                iconColor: previewColor,
+              ),
+            )
+          : null;
       if (hasSender && c.senderMiniAvatars) {
+        final miniSize = isThreeLineForum ? 16.0 : 18.0;
         return Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: isThreeLineForum
+              ? CrossAxisAlignment.center
+              : CrossAxisAlignment.start,
           children: <Widget>[
             Padding(
-              padding: const EdgeInsets.only(top: 1),
+              padding: EdgeInsets.only(top: isThreeLineForum ? 0 : 1),
               child: PeerAvatar(
-                size: 18,
+                size: miniSize,
                 colorIndex: d.lastSenderColorIndex,
                 initials: _initialsFor(d.lastSenderName),
                 store: widget.store,
@@ -2147,6 +2204,7 @@ class _DialogRowState extends State<_DialogRow> {
               ),
             ),
             const SizedBox(width: 5),
+            if (miniThumb != null) miniThumb,
             Expanded(
               child: Text.rich(
                 TextSpan(
@@ -2155,10 +2213,7 @@ class _DialogRowState extends State<_DialogRow> {
                       '${d.lastSenderName}: ',
                       style: senderPrefixStyle,
                     ),
-                    ...buildAppleEmojiSpans(
-                      previewText,
-                      style: previewStyle,
-                    ),
+                    ...richPreviewSpans,
                   ],
                 ),
                 maxLines: previewMaxLines,
@@ -2168,30 +2223,49 @@ class _DialogRowState extends State<_DialogRow> {
           ],
         );
       } else if (hasSender) {
-        return Text.rich(
-          TextSpan(
-            children: <InlineSpan>[
-              ...buildAppleEmojiSpans(
-                '${d.lastSenderName}: ',
-                style: senderPrefixStyle,
+        return Row(
+          crossAxisAlignment: isThreeLineForum
+              ? CrossAxisAlignment.center
+              : CrossAxisAlignment.start,
+          children: <Widget>[
+            if (miniThumb != null) miniThumb,
+            Expanded(
+              child: Text.rich(
+                TextSpan(
+                  children: <InlineSpan>[
+                    ...buildAppleEmojiSpans(
+                      '${d.lastSenderName}: ',
+                      style: senderPrefixStyle,
+                    ),
+                    ...richPreviewSpans,
+                  ],
+                ),
+                maxLines: previewMaxLines,
+                overflow: TextOverflow.ellipsis,
               ),
-              ...buildAppleEmojiSpans(
-                previewText,
-                style: previewStyle,
+            ),
+          ],
+        );
+      }
+      if (miniThumb != null) {
+        return Row(
+          crossAxisAlignment: isThreeLineForum
+              ? CrossAxisAlignment.center
+              : CrossAxisAlignment.start,
+          children: <Widget>[
+            miniThumb,
+            Expanded(
+              child: Text.rich(
+                TextSpan(children: richPreviewSpans),
+                maxLines: previewMaxLines,
+                overflow: TextOverflow.ellipsis,
               ),
-            ],
-          ),
-          maxLines: previewMaxLines,
-          overflow: TextOverflow.ellipsis,
+            ),
+          ],
         );
       }
       return Text.rich(
-        TextSpan(
-          children: buildAppleEmojiSpans(
-            previewText,
-            style: previewStyle,
-          ),
-        ),
+        TextSpan(children: richPreviewSpans),
         maxLines: previewMaxLines,
         overflow: TextOverflow.ellipsis,
       );
@@ -2426,9 +2500,20 @@ class _DialogRowState extends State<_DialogRow> {
                         trailingTimeCluster,
                       ],
                     ),
-                    SizedBox(height: c.useThreeLinesLayout ? 4 : 5),
+                    if (isThreeLineForum) ...<Widget>[
+                      const SizedBox(height: 3),
+                      _ForumRecentTopicsStrip(
+                        store: widget.store,
+                        palette: p,
+                        fontFamily: widget.fontFamily,
+                        topics: d.recentTopics,
+                        selectedSolid: selectedSolid,
+                      ),
+                      const SizedBox(height: 3),
+                    ] else
+                      SizedBox(height: c.useThreeLinesLayout ? 4 : 5),
                     Row(
-                      crossAxisAlignment: c.useThreeLinesLayout
+                      crossAxisAlignment: (!isThreeLineForum && c.useThreeLinesLayout)
                           ? CrossAxisAlignment.start
                           : CrossAxisAlignment.center,
                       children: <Widget>[
@@ -3200,6 +3285,232 @@ class _DialogContextMenuRowState extends State<_DialogContextMenuRow> {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _ForumRecentTopicsStrip extends StatelessWidget {
+  const _ForumRecentTopicsStrip({
+    required this.store,
+    required this.palette,
+    required this.fontFamily,
+    required this.topics,
+    required this.selectedSolid,
+  });
+
+  final ChatStore store;
+  final ExteraPalette palette;
+  final String? fontFamily;
+  final List<DialogRecentTopicItem> topics;
+  final bool selectedSolid;
+
+  @override
+  Widget build(BuildContext context) {
+    final visible = topics.take(3).toList(growable: false);
+    final animateCe = store.coreSettings
+        .isAnimationEnabled(PowerSavingBits.emojiChat);
+    final textColor = selectedSolid
+        ? Colors.white.withValues(alpha: 0.92)
+        : palette.textSecondary;
+    final pillBg = selectedSolid
+        ? Colors.white.withValues(alpha: 0.16)
+        : palette.textSecondary.withValues(alpha: palette.isDark ? 0.12 : 0.08);
+
+    return SizedBox(
+      height: 20,
+      child: Row(
+        children: <Widget>[
+          for (var i = 0; i < visible.length; i++) ...<Widget>[
+            if (i > 0) const SizedBox(width: 4),
+            Flexible(
+              child: Container(
+                height: 20,
+                padding: const EdgeInsets.symmetric(horizontal: 5),
+                decoration: BoxDecoration(
+                  color: pillBg,
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    if (visible[i].iconEmojiId != 0)
+                      AnimatedCustomEmoji(
+                        store: store,
+                        docId: visible[i].iconEmojiId,
+                        size: 13,
+                        animate: animateCe,
+                      )
+                    else
+                      Text(
+                        '#',
+                        style: TextStyle(
+                          color: selectedSolid
+                              ? Colors.white
+                              : forumTopicColorFor(visible[i].iconColor),
+                          fontSize: 12.0,
+                          fontWeight: FontWeight.w700,
+                          height: 1.0,
+                          fontFamily: fontFamily,
+                        ),
+                      ),
+                    const SizedBox(width: 3),
+                    Flexible(
+                      child: Text(
+                        visible[i].title.isEmpty
+                            ? 'General'
+                            : visible[i].title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: textColor,
+                          fontSize: 11.4,
+                          fontWeight: FontWeight.w500,
+                          height: 1.0,
+                          fontFamily: fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _ForumRecentChatsRail extends StatelessWidget {
+  const _ForumRecentChatsRail({
+    required this.store,
+    required this.palette,
+    required this.config,
+    required this.fontFamily,
+  });
+
+  final ChatStore store;
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final String? fontFamily;
+
+  @override
+  Widget build(BuildContext context) {
+    final dialogs = store.dialogs;
+    return Container(
+      width: 58.0,
+      decoration: BoxDecoration(
+        color: palette.windowBg,
+        border: Border(
+          right: BorderSide(
+            color: palette.divider.withValues(alpha: palette.isDark ? 0.32 : 0.65),
+            width: 0.75,
+          ),
+        ),
+      ),
+      child: ListView.builder(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        itemCount: dialogs.length,
+        itemBuilder: (context, index) {
+          final d = dialogs[index];
+          final active = d.peerId == store.activeForumPeerId ||
+              (d.peerId == store.activePeerId && d.isForum);
+          final badgeCount =
+              d.unreadCount > 0 ? d.unreadCount : d.unreadMentions;
+          final badgeText = badgeCount > 99
+              ? '99+'
+              : (!config.disableNumberRounding && badgeCount >= 10000
+                  ? '${(badgeCount / 1000).toStringAsFixed(0)}K'
+                  : '$badgeCount');
+          final badgeColor = d.isMuted ? palette.mutedBadge : palette.unreadBadge;
+
+          return Tooltip(
+            message: badgeCount > 0 ? '${d.title} ($badgeCount)' : d.title,
+            child: MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: ExteraSpringTap(
+                pressScale: 0.94,
+                onTap: () {
+                  if (d.isForum) {
+                    store.openForumPane(d.peerId);
+                  } else {
+                    store.closeForumPane();
+                    store.openChat(d.peerId);
+                  }
+                },
+                child: SizedBox(
+                  height: 54,
+                  child: Center(
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: <Widget>[
+                        Container(
+                          padding: const EdgeInsets.all(2),
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: active
+                                  ? palette.accent
+                                  : Colors.transparent,
+                              width: 2.0,
+                            ),
+                          ),
+                          child: PeerAvatar(
+                            size: 38,
+                            colorIndex: d.colorIndex,
+                            initials: d.initials,
+                            store: store,
+                            peerId: d.peerId,
+                            hasAvatar: d.hasAvatar,
+                            avatarCorners: 19,
+                          ),
+                        ),
+                        if (badgeCount > 0)
+                          Positioned(
+                            right: -2,
+                            bottom: 0,
+                            child: Container(
+                              height: 16,
+                              constraints: const BoxConstraints(minWidth: 16),
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 4),
+                              decoration: BoxDecoration(
+                                color: badgeColor,
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(
+                                  color: palette.windowBg,
+                                  width: 1.5,
+                                ),
+                              ),
+                              alignment: Alignment.center,
+                              child: Text(
+                                badgeText,
+                                textHeightBehavior: const TextHeightBehavior(
+                                  applyHeightToFirstAscent: false,
+                                  applyHeightToLastDescent: false,
+                                ),
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 9.0,
+                                  fontWeight: FontWeight.w600,
+                                  height: 1.0,
+                                  fontFamily: fontFamily,
+                                  fontFamilyFallback:
+                                      ExteraTypography.fallbackChain,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
       ),
     );
   }

@@ -800,4 +800,50 @@ extension ChatStoreMessages on ChatStore {
         break;
     }
   }
+
+  void loadSendAsPeers(int peerId) {
+    if (peerId == 0) {
+      return;
+    }
+    bridge.sendAsAction(<String, dynamic>{
+      'action': 'load',
+      'peerId': formatUint64Id(peerId),
+    });
+  }
+
+  void setSendAsPeer(int peerId, int sendAsPeerId) {
+    if (peerId == 0 || sendAsPeerId == 0) {
+      return;
+    }
+    _sendAsChosenByPeer[peerId] = sendAsPeerId;
+    _notifyComposer();
+    bridge.sendAsAction(<String, dynamic>{
+      'action': 'set',
+      'peerId': formatUint64Id(peerId),
+      'sendAsPeerId': formatUint64Id(sendAsPeerId),
+    });
+  }
+
+  void loadReadParticipants(int peerId, int msgId) {
+    if (peerId == 0 || msgId == 0) {
+      return;
+    }
+    _readParticipants = const <MessageReadParticipantItem>[];
+    _readParticipantsLoading = true;
+    _notifyMessages();
+    bridge.messageExtraAction(<String, dynamic>{
+      'action': 'load_read_participants',
+      'peerId': formatUint64Id(peerId),
+      'msgId': formatUint64Id(msgId),
+    });
+  }
+
+  void clearReadParticipants() {
+    if (_readParticipants.isEmpty && !_readParticipantsLoading) {
+      return;
+    }
+    _readParticipants = const <MessageReadParticipantItem>[];
+    _readParticipantsLoading = false;
+    _notifyMessages();
+  }
 }

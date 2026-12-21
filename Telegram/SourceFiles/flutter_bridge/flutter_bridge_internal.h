@@ -579,6 +579,16 @@ void DispatchRepostStory(
 	int32_t periodSec,
 	bool pinned);
 
+// Overhaul dispatches.
+void DispatchLoadStarsTransactions(
+	std::string filterUtf8,
+	std::string offsetUtf8);
+void DispatchLoadAffiliatePrograms(
+	std::string modeUtf8,
+	std::string offsetUtf8);
+void DispatchSendAsAction(std::string jsonUtf8);
+void DispatchMessageExtraAction(std::string jsonUtf8);
+
 // Host window activity tracking (for online/idle handling under -new-ui).
 void SetHostWindowActive(bool active);
 bool IsHostWindowActive();

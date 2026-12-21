@@ -37,6 +37,81 @@ String _formatCompactGiftCount(int count, bool disableRounding) {
   return '${formatted.endsWith('.0') ? formatted.substring(0, formatted.length - 2) : formatted}M';
 }
 
+class _GiftStickerFrame extends StatefulWidget {
+  const _GiftStickerFrame({
+    required this.store,
+    required this.streamKey,
+    required this.docId,
+    required this.size,
+    required this.placeholder,
+  });
+
+  final ChatStore store;
+  final String streamKey;
+  final int docId;
+  final double size;
+  final Widget placeholder;
+
+  @override
+  State<_GiftStickerFrame> createState() => _GiftStickerFrameState();
+}
+
+class _GiftStickerFrameState extends State<_GiftStickerFrame> {
+  @override
+  void initState() {
+    super.initState();
+    if (widget.docId != 0) {
+      widget.store.ensureDocThumbById(widget.docId);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _GiftStickerFrame oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.docId != 0 &&
+        (oldWidget.store != widget.store || oldWidget.docId != widget.docId)) {
+      widget.store.ensureDocThumbById(widget.docId);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.docId == 0) {
+      return widget.placeholder;
+    }
+    return ValueListenableBuilder<int>(
+      valueListenable: widget.store.docThumbByIdNotifier(widget.docId),
+      builder: (context, _, __) {
+        final thumb = widget.store.docThumbById(widget.docId);
+        final fallback = thumb != null
+            ? Image.memory(
+                thumb,
+                width: widget.size,
+                height: widget.size,
+                cacheWidth: (widget.size * 2).round(),
+                cacheHeight: (widget.size * 2).round(),
+                fit: BoxFit.contain,
+                gaplessPlayback: true,
+              )
+            : widget.placeholder;
+        return AnimatedMediaFrame(
+          store: widget.store,
+          streamKey: widget.streamKey,
+          docId: widget.docId,
+          targetSize: (widget.size * 2).round(),
+          loop: true,
+          enabled: true,
+          width: widget.size,
+          height: widget.size,
+          fit: BoxFit.contain,
+          fallbackBytes: thumb,
+          placeholder: fallback,
+        );
+      },
+    );
+  }
+}
+
 class BubbleGiftCard extends StatelessWidget {
   const BubbleGiftCard({
     super.key,
@@ -149,17 +224,12 @@ class BubbleGiftCard extends StatelessWidget {
       width: 112,
       height: 112,
       child: !forPreview && gift.stickerDocId != 0
-          ? AnimatedMediaFrame(
+          ? _GiftStickerFrame(
               store: store,
               streamKey:
                   'gift:${message.peerId}:${message.msgId}:${gift.stickerDocId}',
               docId: gift.stickerDocId,
-              targetSize: 112,
-              loop: true,
-              enabled: true,
-              width: 112,
-              height: 112,
-              fit: BoxFit.contain,
+              size: 112,
               placeholder: Center(
                 child: SolarIcon(
                   'gift',
@@ -521,17 +591,19 @@ class _GiftDetailsDialogState extends State<_GiftDetailsDialog> {
                       width: 120,
                       height: 120,
                       child: gift.stickerDocId != 0
-                          ? AnimatedMediaFrame(
+                          ? _GiftStickerFrame(
                               store: store,
                               streamKey:
                                   'gift_dlg:${message.peerId}:${message.msgId}:${gift.stickerDocId}',
                               docId: gift.stickerDocId,
-                              targetSize: 120,
-                              loop: true,
-                              enabled: true,
-                              width: 120,
-                              height: 120,
-                              fit: BoxFit.contain,
+                              size: 120,
+                              placeholder: Center(
+                                child: SolarIcon(
+                                  'gift',
+                                  size: 52,
+                                  color: isUnique ? Colors.white : p.accent,
+                                ),
+                              ),
                             )
                           : Center(
                               child: SolarIcon(

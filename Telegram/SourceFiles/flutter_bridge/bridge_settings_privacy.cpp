@@ -346,6 +346,7 @@ void EmitBusinessState(not_null<Main::Session*> session) {
 
 	QJsonObject out;
 	out[u"isPremium"_q] = session->premium();
+	out[u"folderTags"_q] = session->data().chatsFilters().tagsEnabled();
 	out[u"hours"_q] = hoursObj;
 	out[u"location"_q] = locObj;
 	out[u"intro"_q] = introObj;
@@ -1646,6 +1647,9 @@ void CoreBridgeController::BusinessAction(const std::string &jsonUtf8) {
 		links.updates() | rpl::on_next(
 			[refresh](const Api::ChatLinkUpdate &) { refresh(); },
 			gBusinessLifetime);
+		_session->data().chatsFilters().tagsEnabledChanges() | rpl::on_next(
+			[refresh](bool) { refresh(); },
+			gBusinessLifetime);
 
 		binfo.preload();
 		bots.preload();
@@ -1666,6 +1670,13 @@ void CoreBridgeController::BusinessAction(const std::string &jsonUtf8) {
 			}
 		}
 		binfo.saveWorkingHours(std::move(hours), makeFail);
+		EmitBusinessActionResult(action, true);
+		EmitBusinessState(_session);
+	} else if (action == u"toggle_folder_tags"_q) {
+		const bool enabled = o.value(u"enabled"_q).toBool(false);
+		_session->data().chatsFilters().requestToggleTags(
+			enabled,
+			[makeFail] { makeFail(u"TOGGLE_TAGS_FAILED"_q); });
 		EmitBusinessActionResult(action, true);
 		EmitBusinessState(_session);
 	} else if (action == u"save_location"_q) {

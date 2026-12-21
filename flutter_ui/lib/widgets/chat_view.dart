@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'dart:ui';
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -3213,6 +3214,8 @@ class _ChatHeaderChrome extends StatelessWidget {
     required PeerInfo info,
     required double avatarSize,
     required bool compact,
+    required VoidCallback onTapAvatar,
+    required VoidCallback onTapTitle,
   }) {
     final p = palette;
     final fontFamily = ExteraTypography.fontFamily(config.fontMode);
@@ -3221,23 +3224,35 @@ class _ChatHeaderChrome extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
         if (config.showChatHeaderAvatar) ...<Widget>[
-          TickerMode(
-            enabled: store.coreSettings
-                .isAnimationEnabled(PowerSavingBits.chatUserpics),
-            child: PeerAvatar(
-              size: avatarSize,
-              colorIndex: info.colorIndex,
-              initials: info.initials,
-              avatarCorners: config.avatarCorners,
-              store: store,
-              peerId: info.peerId,
-              hasAvatar: info.hasAvatar,
+          MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onTapAvatar,
+              child: TickerMode(
+                enabled: store.coreSettings
+                    .isAnimationEnabled(PowerSavingBits.chatUserpics),
+                child: PeerAvatar(
+                  size: avatarSize,
+                  colorIndex: info.colorIndex,
+                  initials: info.initials,
+                  avatarCorners: config.avatarCorners,
+                  store: store,
+                  peerId: info.peerId,
+                  hasAvatar: info.hasAvatar,
+                ),
+              ),
             ),
           ),
           SizedBox(width: compact ? 9 : 10),
         ],
         Flexible(
-          child: Column(
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onTapTitle,
+              child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             crossAxisAlignment: config.centerTitle
                 ? CrossAxisAlignment.center
@@ -3354,6 +3369,8 @@ class _ChatHeaderChrome extends StatelessWidget {
               ),
             ],
           ),
+            ),
+          ),
         ),
       ],
     );
@@ -3460,32 +3477,27 @@ class _ChatHeaderChrome extends StatelessWidget {
                         ? const SizedBox(height: ExteraTokens.floatingPillHeight)
                         : Align(
                             alignment: Alignment.centerLeft,
-                            child: MouseRegion(
-                              cursor: SystemMouseCursors.click,
-                              child: GestureDetector(
-                                behavior: HitTestBehavior.opaque,
-                                onTap: () => showPeerProfileModal(
+                            child: GlassSurface(
+                              palette: p,
+                              baseColor: p.headerBg,
+                              surfaceStyle: config.glassSurfaceStyle,
+                              outlineStyle: config.glassOutlineStyle,
+                              borderRadius: BorderRadius.circular(23),
+                              height: ExteraTokens.floatingPillHeight,
+                              padding: EdgeInsets.only(
+                                left: config.showChatHeaderAvatar ? 7 : 16,
+                                right: 16,
+                              ),
+                              child: _buildPeerIdentity(
+                                info: info,
+                                avatarSize: 32,
+                                compact: false,
+                                onTapAvatar: () => showPeerProfileModal(
                                   context,
                                   store,
                                   peerId: info.peerId,
                                 ),
-                                child: GlassSurface(
-                                  palette: p,
-                                  baseColor: p.headerBg,
-                                  surfaceStyle: config.glassSurfaceStyle,
-                                  outlineStyle: config.glassOutlineStyle,
-                                  borderRadius: BorderRadius.circular(23),
-                                  height: ExteraTokens.floatingPillHeight,
-                                  padding: EdgeInsets.only(
-                                    left: config.showChatHeaderAvatar ? 7 : 16,
-                                    right: 16,
-                                  ),
-                                  child: _buildPeerIdentity(
-                                    info: info,
-                                    avatarSize: 32,
-                                    compact: false,
-                                  ),
-                                ),
+                                onTapTitle: store.toggleInfoPanel,
                               ),
                             ),
                           ),
@@ -3632,33 +3644,28 @@ class _ChatHeaderChrome extends StatelessWidget {
                     child: info == null
                         ? const SizedBox(height: 44)
                         : Center(
-                            child: MouseRegion(
-                              cursor: SystemMouseCursors.click,
-                              child: GestureDetector(
-                                behavior: HitTestBehavior.opaque,
-                                onTap: () => showPeerProfileModal(
+                            child: GlassSurface(
+                              palette: p,
+                              baseColor: p.headerBg,
+                              surfaceStyle: config.glassSurfaceStyle,
+                              outlineStyle: GlassOutlineStyle.hidden,
+                              shadows: const <BoxShadow>[],
+                              borderRadius: BorderRadius.circular(22),
+                              height: 44,
+                              padding: EdgeInsets.only(
+                                left: config.showChatHeaderAvatar ? 7 : 16,
+                                right: 16,
+                              ),
+                              child: _buildPeerIdentity(
+                                info: info,
+                                avatarSize: 30,
+                                compact: true,
+                                onTapAvatar: () => showPeerProfileModal(
                                   context,
                                   store,
                                   peerId: info.peerId,
                                 ),
-                                child: GlassSurface(
-                                  palette: p,
-                                  baseColor: p.headerBg,
-                                  surfaceStyle: config.glassSurfaceStyle,
-                                  outlineStyle: GlassOutlineStyle.hidden,
-                                  shadows: const <BoxShadow>[],
-                                  borderRadius: BorderRadius.circular(22),
-                                  height: 44,
-                                  padding: EdgeInsets.only(
-                                    left: config.showChatHeaderAvatar ? 7 : 16,
-                                    right: 16,
-                                  ),
-                                  child: _buildPeerIdentity(
-                                    info: info,
-                                    avatarSize: 30,
-                                    compact: true,
-                                  ),
-                                ),
+                                onTapTitle: store.toggleInfoPanel,
                               ),
                             ),
                           ),
@@ -3782,19 +3789,19 @@ class _ChatHeaderChrome extends StatelessWidget {
             Expanded(
               child: info == null
                   ? const SizedBox.expand()
-                  : MouseRegion(
-                      cursor: SystemMouseCursors.click,
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () => showPeerProfileModal(
-                          context,
-                          store,
-                          peerId: info.peerId,
-                        ),
-                        child: Row(
-                          children: <Widget>[
-                            if (config.showChatHeaderAvatar) ...<Widget>[
-                              PeerAvatar(
+                  : Row(
+                      children: <Widget>[
+                        if (config.showChatHeaderAvatar) ...<Widget>[
+                          MouseRegion(
+                            cursor: SystemMouseCursors.click,
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () => showPeerProfileModal(
+                                context,
+                                store,
+                                peerId: info.peerId,
+                              ),
+                              child: PeerAvatar(
                                 size: 36,
                                 colorIndex: info.colorIndex,
                                 initials: info.initials,
@@ -3803,9 +3810,16 @@ class _ChatHeaderChrome extends StatelessWidget {
                                 peerId: info.peerId,
                                 hasAvatar: info.hasAvatar,
                               ),
-                              const SizedBox(width: 11),
-                            ],
-                            Expanded(
+                            ),
+                          ),
+                          const SizedBox(width: 11),
+                        ],
+                        Expanded(
+                          child: MouseRegion(
+                            cursor: SystemMouseCursors.click,
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: store.toggleInfoPanel,
                               child: Column(
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 crossAxisAlignment: config.centerTitle
@@ -3923,9 +3937,9 @@ class _ChatHeaderChrome extends StatelessWidget {
                                 ],
                               ),
                             ),
-                          ],
+                          ),
                         ),
-                      ),
+                      ],
                     ),
             ),
             _buildActionIcons(roundButtons: false),
@@ -6514,9 +6528,30 @@ class _DoubleClickRowWrapperState extends State<_DoubleClickRowWrapper> {
   DateTime? _lastTapAt;
   Offset? _lastTapPos;
 
+  bool _hitsInteractiveOrText(PointerDownEvent event) {
+    final result = HitTestResult();
+    WidgetsBinding.instance.hitTestInView(result, event.position, event.viewId);
+    for (final entry in result.path) {
+      final target = entry.target;
+      if (target is RenderParagraph || target is RenderEditable) {
+        return true;
+      }
+      if (target is RenderMouseRegion &&
+          target.cursor == SystemMouseCursors.click) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   void _onPointerDown(PointerDownEvent event) {
     final isMouse = event.kind == PointerDeviceKind.mouse;
     if (isMouse && (event.buttons & kPrimaryMouseButton) == 0) {
+      return;
+    }
+    if (_hitsInteractiveOrText(event)) {
+      _lastTapAt = null;
+      _lastTapPos = null;
       return;
     }
     final now = DateTime.now();

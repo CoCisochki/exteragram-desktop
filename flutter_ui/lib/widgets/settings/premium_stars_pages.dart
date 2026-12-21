@@ -71,22 +71,6 @@ String _formatGroupedInt(int value) {
   return negative ? '-$buf' : buf.toString();
 }
 
-String _formatStarsBalance(int whole, int nano) {
-  final base = _formatGroupedInt(whole);
-  if (nano <= 0) {
-    return base;
-  }
-  final padded = nano.abs().toString().padLeft(9, '0');
-  var frac = padded.replaceFirst(RegExp(r'0+$'), '');
-  if (frac.isEmpty) {
-    return base;
-  }
-  if (frac.length > 4) {
-    frac = frac.substring(0, 4).replaceFirst(RegExp(r'0+$'), '');
-  }
-  return frac.isEmpty ? base : '$base.$frac';
-}
-
 String _formatMinorCurrency(int amount, String currency) {
   final cur = currency.trim().toUpperCase();
   if (cur == 'XTR') {
@@ -139,6 +123,586 @@ String _formatTimestamp(int unixSeconds) {
   return '$month ${dt.day}, ${dt.year}';
 }
 
+String _formatTxTimestamp(int unixSeconds) {
+  if (unixSeconds <= 0) {
+    return '';
+  }
+  final dt = DateTime.fromMillisecondsSinceEpoch(unixSeconds * 1000).toLocal();
+  final now = DateTime.now();
+  final month = _kShortMonths[dt.month - 1];
+  final hour12 = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
+  final amPm = dt.hour >= 12 ? 'PM' : 'AM';
+  final time = '$hour12:${_twoDigits(dt.minute)} $amPm';
+  if (dt.year == now.year) {
+    return '$month ${dt.day}, $time';
+  }
+  return '$month ${dt.day}, ${dt.year}';
+}
+
+String _formatShortMonthDay(int unixSeconds) {
+  if (unixSeconds <= 0) {
+    return '';
+  }
+  final dt = DateTime.fromMillisecondsSinceEpoch(unixSeconds * 1000).toLocal();
+  const fullMonths = <String>[
+    'January',
+    'February',
+    'March',
+    'April',
+    'May',
+    'June',
+    'July',
+    'August',
+    'September',
+    'October',
+    'November',
+    'December',
+  ];
+  final now = DateTime.now();
+  final label = '${fullMonths[dt.month - 1]} ${dt.day}';
+  return dt.year == now.year ? label : '$label, ${dt.year}';
+}
+
+({String whole, String frac}) _splitStarsBalance(int whole, int nano) {
+  final wholeText = _formatGroupedInt(whole);
+  if (nano <= 0) {
+    return (whole: wholeText, frac: '');
+  }
+  final padded = nano.abs().toString().padLeft(9, '0');
+  final trimmed = padded.substring(0, 4).replaceFirst(RegExp(r'0+$'), '');
+  return (whole: wholeText, frac: trimmed.isEmpty ? '' : '.$trimmed');
+}
+
+const List<Color> _kRainbowStops = <Color>[
+  Color(0xFFF5821F),
+  Color(0xFFF05845),
+  Color(0xFFE6447D),
+  Color(0xFFC242C9),
+  Color(0xFF8A56F4),
+  Color(0xFF537AF8),
+  Color(0xFF389FF6),
+];
+
+Color _spectrumColor(int index, int total) {
+  if (total <= 1) {
+    return _kRainbowStops.first;
+  }
+  final t = (index / (total - 1)).clamp(0.0, 1.0);
+  final scaled = t * (_kRainbowStops.length - 1);
+  final low = scaled.floor().clamp(0, _kRainbowStops.length - 2);
+  final frac = scaled - low;
+  return Color.lerp(_kRainbowStops[low], _kRainbowStops[low + 1], frac) ??
+      _kRainbowStops[low];
+}
+
+class _EconomyStarryHero extends StatefulWidget {
+  const _EconomyStarryHero({
+    required this.palette,
+    required this.fontFamily,
+    required this.title,
+    required this.subtitle,
+    required this.isGold,
+    required this.animate,
+  });
+
+  final ExteraPalette palette;
+  final String? fontFamily;
+  final String title;
+  final Widget subtitle;
+  final bool isGold;
+  final bool animate;
+
+  @override
+  State<_EconomyStarryHero> createState() => _EconomyStarryHeroState();
+}
+
+class _EconomyStarryHeroState extends State<_EconomyStarryHero>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _twinkleCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _twinkleCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 3600),
+    );
+    if (widget.animate) {
+      _twinkleCtrl.repeat();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _EconomyStarryHero oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.animate != widget.animate) {
+      if (widget.animate) {
+        _twinkleCtrl.repeat();
+      } else {
+        _twinkleCtrl.stop();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _twinkleCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final topBg = p.isDark
+        ? (widget.isGold ? const Color(0xFF0A0803) : const Color(0xFF070713))
+        : (widget.isGold
+            ? Color.lerp(p.settingsCanvas, const Color(0xFFFFF4D6), 0.65)!
+            : Color.lerp(p.settingsCanvas, const Color(0xFFEDE8FF), 0.60)!);
+
+    return SizedBox(
+      height: 278,
+      child: Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                stops: const <double>[0.0, 0.72, 1.0],
+                colors: <Color>[
+                  topBg,
+                  Color.lerp(topBg, p.settingsCanvas, 0.52)!,
+                  p.settingsCanvas,
+                ],
+              ),
+            ),
+          ),
+          AnimatedBuilder(
+            animation: _twinkleCtrl,
+            builder: (context, _) => CustomPaint(
+              painter: _EconomyStarryBgPainter(
+                phase: _twinkleCtrl.value,
+                isDark: p.isDark,
+                isGold: widget.isGold,
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(26, 48, 26, 12),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: <Widget>[
+                SizedBox(
+                  width: 112,
+                  height: 112,
+                  child: CustomPaint(
+                    painter: _TelegramCurvedStarPainter(
+                      isGold: widget.isGold,
+                      isDark: p.isDark,
+                      drawOrbit: false,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  widget.title,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: p.textPrimary,
+                    fontSize: 23.5,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.25,
+                    fontFamily: widget.fontFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+                const SizedBox(height: 7),
+                widget.subtitle,
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _EconomyStarryBgPainter extends CustomPainter {
+  const _EconomyStarryBgPainter({
+    required this.phase,
+    required this.isDark,
+    required this.isGold,
+  });
+
+  final double phase;
+  final bool isDark;
+  final bool isGold;
+
+  static const List<({double nx, double ny, double r, double speed, double offset})>
+      _sparkles = <({double nx, double ny, double r, double speed, double offset})>[
+    (nx: 0.08, ny: 0.16, r: 5.2, speed: 1.0, offset: 0.1),
+    (nx: 0.14, ny: 0.38, r: 4.0, speed: 1.4, offset: 1.2),
+    (nx: 0.21, ny: 0.20, r: 6.8, speed: 0.85, offset: 2.3),
+    (nx: 0.26, ny: 0.56, r: 5.2, speed: 1.2, offset: 3.1),
+    (nx: 0.30, ny: 0.13, r: 4.6, speed: 1.5, offset: 0.7),
+    (nx: 0.34, ny: 0.42, r: 3.8, speed: 1.1, offset: 4.1),
+    (nx: 0.40, ny: 0.11, r: 4.2, speed: 1.35, offset: 2.6),
+    (nx: 0.60, ny: 0.12, r: 4.4, speed: 1.25, offset: 0.9),
+    (nx: 0.66, ny: 0.17, r: 5.6, speed: 1.3, offset: 1.8),
+    (nx: 0.70, ny: 0.40, r: 4.5, speed: 0.95, offset: 2.8),
+    (nx: 0.76, ny: 0.23, r: 6.5, speed: 1.15, offset: 0.4),
+    (nx: 0.82, ny: 0.54, r: 5.0, speed: 1.4, offset: 3.8),
+    (nx: 0.87, ny: 0.20, r: 4.2, speed: 1.05, offset: 5.0),
+    (nx: 0.92, ny: 0.39, r: 5.5, speed: 1.3, offset: 2.1),
+    (nx: 0.17, ny: 0.62, r: 4.0, speed: 1.1, offset: 1.6),
+    (nx: 0.86, ny: 0.64, r: 4.4, speed: 1.0, offset: 4.6),
+    (nx: 0.31, ny: 0.68, r: 3.5, speed: 1.2, offset: 3.4),
+    (nx: 0.69, ny: 0.66, r: 3.8, speed: 1.3, offset: 1.5),
+  ];
+
+  void _drawSparkle(Canvas canvas, Offset c, double r, Paint paint) {
+    final inner = r * 0.24;
+    final path = Path()
+      ..moveTo(c.dx, c.dy - r)
+      ..lineTo(c.dx + inner, c.dy - inner)
+      ..lineTo(c.dx + r, c.dy)
+      ..lineTo(c.dx + inner, c.dy + inner)
+      ..lineTo(c.dx, c.dy + r)
+      ..lineTo(c.dx - inner, c.dy + inner)
+      ..lineTo(c.dx - r, c.dy)
+      ..lineTo(c.dx - inner, c.dy - inner)
+      ..close();
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width * 0.5, 108.0);
+    final glowRect = Rect.fromCircle(center: center, radius: 138.0);
+    canvas.drawCircle(
+      center,
+      138.0,
+      Paint()
+        ..shader = RadialGradient(
+          colors: isGold
+              ? <Color>[
+                  const Color(0xFFFFC107).withValues(alpha: isDark ? 0.28 : 0.20),
+                  const Color(0xFFFF8F00).withValues(alpha: isDark ? 0.14 : 0.08),
+                  Colors.transparent,
+                ]
+              : <Color>[
+                  const Color(0xFF9B6BFF).withValues(alpha: isDark ? 0.28 : 0.18),
+                  const Color(0xFF537AF8).withValues(alpha: isDark ? 0.16 : 0.10),
+                  Colors.transparent,
+                ],
+          stops: const <double>[0.0, 0.48, 1.0],
+        ).createShader(glowRect),
+    );
+
+    final primary = isGold
+        ? (isDark ? const Color(0xFFFFD54F) : const Color(0xFFF59E0B))
+        : (isDark ? const Color(0xFFC4B5FD) : const Color(0xFF7C3AED));
+    final secondary = isGold
+        ? (isDark ? const Color(0xFFFFA726) : const Color(0xFFD97706))
+        : (isDark ? const Color(0xFF93C5FD) : const Color(0xFF4F46E5));
+
+    for (var i = 0; i < _sparkles.length; i++) {
+      final s = _sparkles[i];
+      final pulse = 0.42 +
+          0.58 *
+              (0.5 + 0.5 * math.sin(phase * 2.0 * math.pi * s.speed + s.offset));
+      final color = (i.isEven ? primary : secondary)
+          .withValues(alpha: (isDark ? 0.72 : 0.44) * pulse);
+      _drawSparkle(
+        canvas,
+        Offset(size.width * s.nx, size.height * s.ny),
+        s.r * (0.80 + 0.22 * pulse),
+        Paint()
+          ..color = color
+          ..isAntiAlias = true,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _EconomyStarryBgPainter oldDelegate) {
+    return oldDelegate.phase != phase ||
+        oldDelegate.isDark != isDark ||
+        oldDelegate.isGold != isGold;
+  }
+}
+
+class _TelegramCurvedStarPainter extends CustomPainter {
+  const _TelegramCurvedStarPainter({
+    required this.isGold,
+    required this.isDark,
+    this.drawOrbit = false,
+  });
+
+  final bool isGold;
+  final bool isDark;
+  final bool drawOrbit;
+
+  Path _buildStarPath(Size size) {
+    final sx = size.width / 100.0;
+    final sy = size.height / 100.0;
+    Offset p(double x, double y) => Offset(x * sx, y * sy);
+
+    // Smooth Telegram curved 5-point ribbon star silhouette matching v13.4.6.
+    return Path()
+      ..moveTo(p(50, 9).dx, p(50, 9).dy)
+      ..cubicTo(
+        p(54.5, 9).dx,
+        p(54.5, 9).dy,
+        p(58.5, 19.5).dx,
+        p(58.5, 19.5).dy,
+        p(62.5, 29.0).dx,
+        p(62.5, 29.0).dy,
+      )
+      ..cubicTo(
+        p(72.0, 29.5).dx,
+        p(72.0, 29.5).dy,
+        p(86.5, 31.0).dx,
+        p(86.5, 31.0).dy,
+        p(89.0, 35.8).dx,
+        p(89.0, 35.8).dy,
+      )
+      ..cubicTo(
+        p(91.2, 40.2).dx,
+        p(91.2, 40.2).dy,
+        p(82.0, 49.0).dx,
+        p(82.0, 49.0).dy,
+        p(74.8, 55.5).dx,
+        p(74.8, 55.5).dy,
+      )
+      ..cubicTo(
+        p(76.8, 66.0).dx,
+        p(76.8, 66.0).dy,
+        p(79.5, 80.5).dx,
+        p(79.5, 80.5).dy,
+        p(75.5, 84.5).dx,
+        p(75.5, 84.5).dy,
+      )
+      ..cubicTo(
+        p(71.5, 88.4).dx,
+        p(71.5, 88.4).dy,
+        p(60.0, 81.2).dx,
+        p(60.0, 81.2).dy,
+        p(50.5, 76.2).dx,
+        p(50.5, 76.2).dy,
+      )
+      ..cubicTo(
+        p(41.0, 81.2).dx,
+        p(41.0, 81.2).dy,
+        p(30.0, 88.8).dx,
+        p(30.0, 88.8).dy,
+        p(25.8, 84.8).dx,
+        p(25.8, 84.8).dy,
+      )
+      ..cubicTo(
+        p(21.8, 80.8).dx,
+        p(21.8, 80.8).dy,
+        p(27.0, 65.5).dx,
+        p(27.0, 65.5).dy,
+        p(35.0, 56.5).dx,
+        p(35.0, 56.5).dy,
+      )
+      ..cubicTo(
+        p(40.2, 50.8).dx,
+        p(40.2, 50.8).dy,
+        p(48.8, 45.8).dx,
+        p(48.8, 45.8).dy,
+        p(47.2, 43.4).dx,
+        p(47.2, 43.4).dy,
+      )
+      ..cubicTo(
+        p(45.2, 40.6).dx,
+        p(45.2, 40.6).dy,
+        p(23.5, 45.5).dx,
+        p(23.5, 45.5).dy,
+        p(16.0, 44.2).dx,
+        p(16.0, 44.2).dy,
+      )
+      ..cubicTo(
+        p(10.0, 43.0).dx,
+        p(10.0, 43.0).dy,
+        p(9.5, 37.8).dx,
+        p(9.5, 37.8).dy,
+        p(12.2, 34.4).dx,
+        p(12.2, 34.4).dy,
+      )
+      ..cubicTo(
+        p(15.5, 30.2).dx,
+        p(15.5, 30.2).dy,
+        p(28.5, 29.5).dx,
+        p(28.5, 29.5).dy,
+        p(37.5, 29.0).dx,
+        p(37.5, 29.0).dy,
+      )
+      ..cubicTo(
+        p(41.5, 19.5).dx,
+        p(41.5, 19.5).dy,
+        p(45.5, 9).dx,
+        p(45.5, 9).dy,
+        p(50, 9).dx,
+        p(50, 9).dy,
+      )
+      ..close();
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    final path = _buildStarPath(size);
+
+    if (drawOrbit) {
+      canvas.save();
+      canvas.translate(size.width * 0.5, size.height * 0.5);
+      canvas.rotate(-0.32);
+      canvas.drawOval(
+        Rect.fromCenter(
+          center: Offset.zero,
+          width: size.width * 1.12,
+          height: size.height * 0.34,
+        ),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.6
+          ..color = const Color(0xFFF5A623).withValues(alpha: 0.48),
+      );
+      canvas.restore();
+    }
+
+    // Soft outer bloom.
+    canvas.drawShadow(
+      path,
+      isGold ? const Color(0xFFF59E0B) : const Color(0xFF7C3AED),
+      isDark ? 16 : 10,
+      false,
+    );
+
+    final bodyPaint = Paint()
+      ..isAntiAlias = true
+      ..shader = LinearGradient(
+        begin: Alignment.topRight,
+        end: Alignment.bottomLeft,
+        stops: const <double>[0.0, 0.42, 0.78, 1.0],
+        colors: isGold
+            ? const <Color>[
+                Color(0xFFFFEE8A),
+                Color(0xFFFFD036),
+                Color(0xFFF5A623),
+                Color(0xFFE07A00),
+              ]
+            : const <Color>[
+                Color(0xFFC77DFF),
+                Color(0xFF9B6BFF),
+                Color(0xFF6B8BFF),
+                Color(0xFF4C9BFF),
+              ],
+      ).createShader(rect);
+    canvas.drawPath(path, bodyPaint);
+
+    // Subtle 3D specular highlight on the upper face.
+    final bevelPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = size.width * 0.025
+      ..shader = LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: <Color>[
+          Colors.white.withValues(alpha: isGold ? 0.65 : 0.48),
+          Colors.white.withValues(alpha: 0.0),
+        ],
+      ).createShader(rect);
+    canvas.save();
+    canvas.clipPath(path);
+    canvas.drawPath(path, bevelPaint);
+    // Tiny inner glint dots.
+    final glintPaint = Paint()..color = Colors.white.withValues(alpha: 0.55);
+    canvas.drawCircle(Offset(size.width * 0.62, size.height * 0.36), 1.3, glintPaint);
+    canvas.drawCircle(Offset(size.width * 0.44, size.height * 0.25), 1.0, glintPaint);
+    canvas.drawCircle(Offset(size.width * 0.66, size.height * 0.66), 1.1, glintPaint);
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _TelegramCurvedStarPainter oldDelegate) {
+    return oldDelegate.isGold != isGold ||
+        oldDelegate.isDark != isDark ||
+        oldDelegate.drawOrbit != drawOrbit;
+  }
+}
+
+class _FragmentLogoPainter extends CustomPainter {
+  const _FragmentLogoPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final paint = Paint()
+      ..color = Colors.white
+      ..isAntiAlias = true;
+    final leftWing = Path()
+      ..moveTo(w * 0.24, h * 0.32)
+      ..lineTo(w * 0.76, h * 0.32)
+      ..lineTo(w * 0.50, h * 0.76)
+      ..close();
+    canvas.drawPath(leftWing, paint);
+    final cutPaint = Paint()
+      ..color = const Color(0xFF101318)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = w * 0.07
+      ..strokeJoin = StrokeJoin.round;
+    canvas.drawLine(Offset(w * 0.50, h * 0.30), Offset(w * 0.50, h * 0.62), cutPaint);
+    canvas.drawLine(Offset(w * 0.34, h * 0.42), Offset(w * 0.66, h * 0.42), cutPaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+class _MiniBarChartPainter extends CustomPainter {
+  const _MiniBarChartPainter(this.color);
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final p = Paint()
+      ..color = color
+      ..isAntiAlias = true;
+    final r = Radius.circular(size.width * 0.10);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(size.width * 0.12, size.height * 0.42, size.width * 0.20, size.height * 0.48),
+        r,
+      ),
+      p,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(size.width * 0.41, size.height * 0.14, size.width * 0.20, size.height * 0.76),
+        r,
+      ),
+      p,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(size.width * 0.70, size.height * 0.32, size.width * 0.20, size.height * 0.58),
+        r,
+      ),
+      p,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _MiniBarChartPainter oldDelegate) =>
+      oldDelegate.color != color;
+}
+
 String _formatSubscriptionPeriod(int seconds) {
   if (seconds <= 0) {
     return 'month';
@@ -155,6 +719,14 @@ String _formatSubscriptionPeriod(int seconds) {
   }
   return '$days d';
 }
+
+typedef _PremiumFeatureSpec = ({
+  String? icon,
+  String? badgeText,
+  String title,
+  String subtitle,
+  String detail,
+});
 
 class TelegramPremiumPage extends StatefulWidget {
   const TelegramPremiumPage({
@@ -175,72 +747,204 @@ class TelegramPremiumPage extends StatefulWidget {
 }
 
 class _TelegramPremiumPageState extends State<TelegramPremiumPage> {
-  static const String _kFallbackBotUrl = 'https://t.me/PremiumBot';
-
-  static const List<
-      ({
-        String icon,
-        String title,
-        String subtitle,
-        String badge,
-        Color startColor,
-        Color endColor,
-      })> _kFeatures = <({
-    String icon,
-    String title,
-    String subtitle,
-    String badge,
-    Color startColor,
-    Color endColor,
-  })>[
+  static const List<_PremiumFeatureSpec> _kFeatures = <_PremiumFeatureSpec>[
     (
-      icon: 'settings_folders',
-      title: 'Doubled Limits',
+      icon: 'play',
+      badgeText: null,
+      title: 'Stories',
       subtitle:
-          'Up to 1,000 channels, 20 folders, 10 pinned chats, and 4 GB uploads.',
-      badge: '2x Capacity',
-      startColor: Color(0xFF3A82F6),
-      endColor: Color(0xFF225AD6),
+          'Unlimited posting, priority order, stealth mode, permanent view history and more.',
+      detail:
+          'Post more stories daily, keep them visible in priority order, browse others in stealth mode, and preserve full view history.',
     ),
     (
-      icon: 'speed',
-      title: 'Faster Downloads',
-      subtitle: 'Download media and large files at full available bandwidth.',
-      badge: 'Uncapped',
-      startColor: Color(0xFF0EA5E9),
-      endColor: Color(0xFF0369A1),
+      icon: 'file',
+      badgeText: null,
+      title: 'Unlimited Cloud Storage',
+      subtitle:
+          '4 GB per each document, unlimited storage for your chats and media overall.',
+      detail:
+          'Send files up to 4 GB each with unlimited cloud storage across all chats, channels, and Saved Messages.',
+    ),
+    (
+      icon: null,
+      badgeText: 'X2',
+      title: 'Doubled Limits',
+      subtitle:
+          'Up to 1000 channels, 30 folders, 10 pins, 20 public links, 4 accounts and more.',
+      detail:
+          'Double nearly every Telegram account limit across channels, folders, pinned chats, links, bios, and saved media.',
+    ),
+    (
+      icon: 'settings_business',
+      badgeText: null,
+      title: 'Telegram Business',
+      subtitle:
+          'Upgrade your account with business features such as location, opening hours and quick replies.',
+      detail:
+          'Add opening hours, location, automated greeting and away messages, quick replies, chat links, chatbots, and folder tags.',
+    ),
+    (
+      icon: 'eye',
+      badgeText: null,
+      title: 'Last Seen Times',
+      subtitle:
+          'View the last seen and read times of others even if you hide yours.',
+      detail:
+          'Check when contacts were last online and when messages were read while keeping your own last seen and read receipts private.',
     ),
     (
       icon: 'mic',
-      title: 'Voice-to-Text',
-      subtitle: 'Transcribe incoming voice and video messages on demand.',
-      badge: 'Unlimited',
-      startColor: Color(0xFF10B981),
-      endColor: Color(0xFF047857),
+      badgeText: null,
+      title: 'Voice-to-Text Conversion',
+      subtitle:
+          'Ability to read the transcript of any incoming voice message.',
+      detail:
+          'Transcribe incoming voice and video messages into readable text on demand with no weekly quota.',
+    ),
+    (
+      icon: 'speed',
+      badgeText: null,
+      title: 'Faster Download Speed',
+      subtitle:
+          'No more limits on the speed with which media and documents are downloaded.',
+      detail:
+          'Download large documents, videos, and media archives at the full speed supported by your network connection.',
+    ),
+    (
+      icon: 'translate',
+      badgeText: null,
+      title: 'Real-Time Chat Translation',
+      subtitle:
+          'Automatically translate entire chats, groups and channels into other languages.',
+      detail:
+          'Translate incoming messages across full chats, groups, and channels directly in the timeline without switching apps.',
     ),
     (
       icon: 'emoji',
-      title: 'Custom Emoji & Status',
-      subtitle: 'Use animated custom emoji in messages, reactions, and bio.',
-      badge: 'Unlimited',
-      startColor: Color(0xFFF59E0B),
-      endColor: Color(0xFFD97706),
+      badgeText: null,
+      title: 'Animated Emoji',
+      subtitle:
+          'Include animated emoji from different sets in any message you send.',
+      detail:
+          'Insert animated custom emoji from any pack directly into messages, captions, and replies.',
     ),
     (
-      icon: 'settings_features',
-      title: 'Stories Perks',
-      subtitle: 'Priority placement, stealth viewing, and longer story captions.',
-      badge: 'Stealth Mode',
-      startColor: Color(0xFF6366F1),
-      endColor: Color(0xFF4338CA),
+      icon: 'emoji_smileys',
+      badgeText: null,
+      title: 'Emoji Statuses',
+      subtitle:
+          'Choose from thousands of emoji to display current activity next to your name.',
+      detail:
+          'Show an animated custom emoji or collectible status badge next to your name across chats and profiles.',
+    ),
+    (
+      icon: 'saved',
+      badgeText: null,
+      title: 'Tags in Saved Messages',
+      subtitle:
+          'Organize your Saved Messages with tags for quicker access.',
+      detail:
+          'Attach emoji tags to notes and forwarded posts inside Saved Messages so you can filter them instantaneously.',
+    ),
+    (
+      icon: 'palette',
+      badgeText: null,
+      title: 'Name and Profile Colors',
+      subtitle:
+          'Choose a color and logo for your profile and replies to your messages.',
+      detail:
+          'Customize the accent color and background icon used for your name, link previews, quotes, and profile header.',
+    ),
+    (
+      icon: 'photo',
+      badgeText: null,
+      title: 'Wallpaper for Both Sides',
+      subtitle:
+          'Set custom wallpapers for you and your chat partner.',
+      detail:
+          'Apply a shared custom chat background visible on both sides of any private conversation.',
+    ),
+    (
+      icon: 'settings_premium',
+      badgeText: null,
+      title: 'Profile Badge',
+      subtitle:
+          'An exclusive badge next to your name showing that you subscribe to Telegram Premium.',
+      detail:
+          'Display the Telegram Premium star badge next to your name in chat lists, groups, and profiles.',
+    ),
+    (
+      icon: 'filter_money',
+      badgeText: null,
+      title: 'Paid Messages',
+      subtitle:
+          'Charge a fee for messages from non-contacts or new senders.',
+      detail:
+          'Require a Telegram Stars fee before unknown senders can reach your inbox, reducing unsolicited spam.',
+    ),
+    (
+      icon: 'incognito',
+      badgeText: null,
+      title: 'Disable Sharing',
+      subtitle:
+          'Prevent forwarding, saving and copying content in private chats.',
+      detail:
+          'Protect sensitive conversations by restricting copying, saving media, and forwarding messages out of private chats.',
+    ),
+    (
+      icon: 'settings_folders',
+      badgeText: null,
+      title: 'Advanced Chat Management',
+      subtitle:
+          'Tools to set the default folder, auto-archive and hide new chats from non-contacts.',
+      detail:
+          'Automatically archive and mute new chats from unknown senders and select your default opening folder.',
     ),
     (
       icon: 'block',
+      badgeText: null,
       title: 'No Ads',
-      subtitle: 'Hide sponsored messages across all public channels.',
-      badge: 'Clean Feed',
-      startColor: Color(0xFFEC4899),
-      endColor: Color(0xFFBE185D),
+      subtitle:
+          'Hide sponsored messages that are sometimes shown in public channels.',
+      detail:
+          'Remove sponsored channel messages across public Telegram channels for an uninterrupted feed.',
+    ),
+    (
+      icon: 'reactions',
+      badgeText: null,
+      title: 'Unique Reactions',
+      subtitle:
+          'React to messages with even more emoji, including custom sets.',
+      detail:
+          'Use exclusive animated reactions and attach up to three reactions per message in supported chats.',
+    ),
+    (
+      icon: 'sticker',
+      badgeText: null,
+      title: 'Premium Stickers',
+      subtitle:
+          'Dozens of stickers with impressive full-screen animations, updated monthly.',
+      detail:
+          'Unlock stickers with large full-screen animations inside chats, refreshed regularly by Telegram artists.',
+    ),
+    (
+      icon: 'emoji_custom',
+      badgeText: null,
+      title: 'Message Effects',
+      subtitle:
+          'Send messages with spectacular animated effects in private chats.',
+      detail:
+          'Attach full-screen animated effects when sending messages in 1-on-1 conversations.',
+    ),
+    (
+      icon: 'camera',
+      badgeText: null,
+      title: 'Animated Profile Pictures',
+      subtitle:
+          'Your profile video will animate for everyone in chats and the chat list.',
+      detail:
+          'Play your animated profile video continuously in chat headers, message timelines, and chat lists.',
     ),
   ];
 
@@ -248,9 +952,10 @@ class _TelegramPremiumPageState extends State<TelegramPremiumPage> {
       _kComparisonLimits =
       <({String feature, String freeVal, String premVal})>[
     (feature: 'Channels & Supergroups', freeVal: '500', premVal: '1,000'),
-    (feature: 'Chat Folders', freeVal: '10', premVal: '20'),
+    (feature: 'Chat Folders', freeVal: '10', premVal: '30'),
     (feature: 'Pinned Chats', freeVal: '5', premVal: '10'),
     (feature: 'Public Links', freeVal: '10', premVal: '20'),
+    (feature: 'Accounts', freeVal: '3', premVal: '4'),
     (feature: 'File Upload Limit', freeVal: '2 GB', premVal: '4 GB'),
     (feature: 'Download Speed', freeVal: 'Standard', premVal: 'Unlimited'),
     (feature: 'Bio Length', freeVal: '70 chars', premVal: '140 chars'),
@@ -260,49 +965,17 @@ class _TelegramPremiumPageState extends State<TelegramPremiumPage> {
     (feature: 'Channel Ads', freeVal: 'Shown', premVal: 'Hidden'),
   ];
 
-  late final PageController _carouselCtrl;
-  int _carouselIndex = 0;
+  int _selectedPlanIndex = 0;
 
   @override
   void initState() {
     super.initState();
-    _carouselCtrl = PageController(viewportFraction: 0.90);
     widget.store.loadPremiumStars();
   }
 
-  @override
-  void dispose() {
-    _carouselCtrl.dispose();
-    super.dispose();
-  }
-
-  void _openPlan(PremiumOptionItem opt) {
-    final url = opt.botUrl.trim();
-    if (url.isNotEmpty) {
-      unawaited(
-        openExternalUrl(url).then((ok) {
-          if (!ok) {
-            Clipboard.setData(ClipboardData(text: url));
-            widget.store.showToast('Subscription link copied');
-          }
-        }),
-      );
-      return;
-    }
-    Clipboard.setData(const ClipboardData(text: _kFallbackBotUrl));
-    widget.store.showToast('Premium link copied');
-  }
-
-  void _stepCarousel(int delta) {
-    final next = (_carouselIndex + delta).clamp(0, _kFeatures.length - 1);
-    if (next == _carouselIndex) {
-      return;
-    }
-    _carouselCtrl.animateToPage(
-      next,
-      duration: const Duration(milliseconds: 260),
-      curve: Curves.easeOutCubic,
-    );
+  void _openPremiumBot() {
+    widget.store.resolveUsername('PremiumBot');
+    widget.store.showToast('Opening @PremiumBot');
   }
 
   void _openGiftPremiumModal() {
@@ -321,288 +994,93 @@ class _TelegramPremiumPageState extends State<TelegramPremiumPage> {
     );
   }
 
-  Widget _buildHeroCard(
-    ExteraPalette p,
-    ExteraConfig cfg,
-    PremiumStarsState ps,
-  ) {
-    final active = ps.isPremium;
-    final statusLabel = !ps.loaded
-        ? 'Checking status...'
-        : (active ? 'Active' : 'Not subscribed');
-    final badgeBg = active
-        ? _kIncomingGreen.withValues(alpha: 0.15)
-        : p.accent.withValues(alpha: 0.13);
-    final badgeFg = active ? _kIncomingGreen : p.accent;
-    final summaryText = ps.statusText.trim().isNotEmpty
-        ? ps.statusText.trim()
-        : (active
-            ? 'Telegram Premium is active on this account.'
-            : 'Subscribe to unlock doubled limits, faster downloads, and custom emoji.');
-
-    return ExteraSectionCard(
-      palette: p,
-      radius: cfg.sectionRadius,
-      showDividers: false,
-      padding: const EdgeInsets.all(18),
-      children: <Widget>[
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Container(
-              width: 50,
-              height: 50,
-              decoration: BoxDecoration(
-                color: p.accent.withValues(alpha: 0.14),
-                borderRadius: BorderRadius.circular(15),
-              ),
-              child: Center(
-                child: SolarIcon(
-                  'settings_premium',
-                  size: 27,
-                  color: p.accent,
-                ),
-              ),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  Row(
-                    children: <Widget>[
-                      Flexible(
-                        child: Text(
-                          'Telegram Premium',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: p.textPrimary,
-                            fontSize: 16.5,
-                            fontWeight: FontWeight.w600,
-                            fontFamily: widget.fontFamily,
-                            fontFamilyFallback: ExteraTypography.fallbackChain,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 2.5,
-                        ),
-                        decoration: BoxDecoration(
-                          color: badgeBg,
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          statusLabel,
-                          style: TextStyle(
-                            color: badgeFg,
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w600,
-                            fontFamily: widget.fontFamily,
-                            fontFamilyFallback: ExteraTypography.fallbackChain,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    summaryText,
-                    style: TextStyle(
-                      color: p.textSecondary,
-                      fontSize: 13.0,
-                      height: 1.35,
-                      fontFamily: widget.fontFamily,
-                      fontFamilyFallback: ExteraTypography.fallbackChain,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-
-  Widget _buildFeatureCarousel(ExteraPalette p) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        SizedBox(
-          height: 158,
-          child: PageView.builder(
-            controller: _carouselCtrl,
-            itemCount: _kFeatures.length,
-            onPageChanged: (idx) => setState(() => _carouselIndex = idx),
-            itemBuilder: (context, index) {
-              final feat = _kFeatures[index];
-              final isActive = index == _carouselIndex;
-              return AnimatedScale(
-                scale: isActive ? 1.0 : 0.94,
-                duration: const Duration(milliseconds: 220),
-                curve: Curves.easeOutCubic,
-                child: AnimatedOpacity(
-                  opacity: isActive ? 1.0 : 0.72,
-                  duration: const Duration(milliseconds: 220),
-                  child: Container(
-                    margin: const EdgeInsets.symmetric(
-                      horizontal: 5,
-                      vertical: 4,
-                    ),
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: <Color>[feat.startColor, feat.endColor],
-                      ),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Row(
-                          children: <Widget>[
-                            Container(
-                              width: 40,
-                              height: 40,
-                              decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: 0.22),
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Center(
-                                child: SolarIcon(
-                                  feat.icon,
-                                  size: 21,
-                                  color: Colors.white,
-                                ),
-                              ),
-                            ),
-                            const Spacer(),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 9,
-                                vertical: 3.5,
-                              ),
-                              decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: 0.20),
-                                borderRadius: BorderRadius.circular(999),
-                              ),
-                              child: Text(
-                                feat.badge,
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 11.0,
-                                  fontWeight: FontWeight.w600,
-                                  fontFamily: widget.fontFamily,
-                                  fontFamilyFallback:
-                                      ExteraTypography.fallbackChain,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const Spacer(),
-                        Text(
-                          feat.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 16.0,
-                            fontWeight: FontWeight.w600,
-                            fontFamily: widget.fontFamily,
-                            fontFamilyFallback: ExteraTypography.fallbackChain,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          feat.subtitle,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: Colors.white.withValues(alpha: 0.90),
-                            fontSize: 12.4,
-                            height: 1.3,
-                            fontFamily: widget.fontFamily,
-                            fontFamilyFallback: ExteraTypography.fallbackChain,
-                          ),
-                        ),
+  void _openFeatureDetail(_PremiumFeatureSpec feat, Color badgeColor) {
+    final p = widget.palette;
+    final cfg = widget.config;
+    showExteraDialog<void>(
+      context: context,
+      barrierColor: Colors.black54,
+      builder: (ctx) => ExteraDialogShell(
+        palette: p,
+        config: cfg,
+        title: feat.title,
+        fontFamily: widget.fontFamily,
+        width: 410,
+        maxHeight: 560,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(18, 8, 18, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Center(
+                child: Container(
+                  width: 60,
+                  height: 60,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: <Color>[
+                        Color.lerp(badgeColor, Colors.white, 0.16) ?? badgeColor,
+                        badgeColor,
                       ],
                     ),
                   ),
+                  child: Center(
+                    child: feat.badgeText != null
+                        ? Text(
+                            feat.badgeText!,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 20,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          )
+                        : SolarIcon(feat.icon!, size: 28, color: Colors.white),
+                  ),
                 ),
-              );
-            },
-          ),
-        ),
-        const SizedBox(height: 8),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: <Widget>[
-              _SmallIconPillButton(
-                palette: p,
-                icon: 'back',
-                enabled: _carouselIndex > 0,
-                onTap: () => _stepCarousel(-1),
               ),
-              const SizedBox(width: 10),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  for (var i = 0; i < _kFeatures.length; i++)
-                    GestureDetector(
-                      onTap: () => _carouselCtrl.animateToPage(
-                        i,
-                        duration: const Duration(milliseconds: 240),
-                        curve: Curves.easeOutCubic,
-                      ),
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 180),
-                        margin: const EdgeInsets.symmetric(horizontal: 3),
-                        width: i == _carouselIndex ? 18 : 6,
-                        height: 6,
-                        decoration: BoxDecoration(
-                          color: i == _carouselIndex
-                              ? p.accent
-                              : p.textMuted.withValues(alpha: 0.35),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                      ),
-                    ),
-                ],
+              const SizedBox(height: 14),
+              Text(
+                feat.detail,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: p.textSecondary,
+                  fontSize: 13.5,
+                  height: 1.4,
+                  fontFamily: widget.fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
               ),
-              const SizedBox(width: 10),
-              _SmallIconPillButton(
+              if (feat.title == 'Doubled Limits') ...<Widget>[
+                const SizedBox(height: 14),
+                _buildComparisonTable(p, cfg),
+              ],
+              const SizedBox(height: 16),
+              ExteraPrimaryButton(
                 palette: p,
-                icon: 'chevron_right',
-                enabled: _carouselIndex < _kFeatures.length - 1,
-                onTap: () => _stepCarousel(1),
+                fontFamily: widget.fontFamily,
+                label: 'Done',
+                onTap: () => Navigator.of(ctx).pop(),
               ),
             ],
           ),
         ),
-      ],
+      ),
     );
   }
 
-  Widget _buildOptionRow(ExteraPalette p, PremiumOptionItem opt) {
-    final durationLabel =
-        opt.duration.isNotEmpty ? opt.duration : '${opt.months} months';
-    final hasDiscount = opt.discount.trim().isNotEmpty;
-    final hasNoDiscount = opt.costNoDiscount.trim().isNotEmpty &&
-        opt.costNoDiscount.trim() != opt.total.trim();
-
+  Widget _buildFeatureRow(
+    ExteraPalette p,
+    _PremiumFeatureSpec feat,
+    int index,
+  ) {
+    final badgeColor = _spectrumColor(index, _kFeatures.length);
     return _InteractiveCardRow(
       palette: p,
-      onTap: () => _openPlan(opt),
+      onTap: () => _openFeatureDetail(feat, badgeColor),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       child: Row(
         children: <Widget>[
@@ -610,14 +1088,121 @@ class _TelegramPremiumPageState extends State<TelegramPremiumPage> {
             width: 34,
             height: 34,
             decoration: BoxDecoration(
-              color: p.accent.withValues(alpha: 0.13),
-              borderRadius: BorderRadius.circular(10),
+              shape: BoxShape.circle,
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: <Color>[
+                  Color.lerp(badgeColor, Colors.white, 0.14) ?? badgeColor,
+                  badgeColor,
+                ],
+              ),
             ),
             child: Center(
-              child: SolarIcon('premium', size: 18, color: p.accent),
+              child: feat.badgeText != null
+                  ? Text(
+                      feat.badgeText!,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 12.0,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.3,
+                      ),
+                    )
+                  : SolarIcon(
+                      feat.icon!,
+                      size: 18,
+                      color: Colors.white,
+                    ),
             ),
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Text(
+                  feat.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: p.textPrimary,
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w600,
+                    height: 1.22,
+                    fontFamily: widget.fontFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+                const SizedBox(height: 2.5),
+                Text(
+                  feat.subtitle,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: p.textSecondary,
+                    fontSize: 12.5,
+                    height: 1.28,
+                    fontFamily: widget.fontFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          SolarIcon(
+            'chevron_right',
+            size: 16,
+            color: p.textSecondary.withValues(alpha: 0.6),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildOptionRow(
+    ExteraPalette p,
+    PremiumOptionItem opt,
+    int index,
+    bool selected,
+  ) {
+    final durationLabel =
+        opt.duration.isNotEmpty ? opt.duration : '${opt.months} months';
+    final hasDiscount = opt.discount.trim().isNotEmpty;
+    final hasNoDiscount = opt.costNoDiscount.trim().isNotEmpty &&
+        opt.costNoDiscount.trim() != opt.total.trim();
+    final rightPrice = opt.costPerYear.trim().isNotEmpty
+        ? opt.costPerYear.trim()
+        : opt.total.trim();
+
+    return _InteractiveCardRow(
+      palette: p,
+      onTap: () => setState(() => _selectedPlanIndex = index),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+      child: Row(
+        children: <Widget>[
+          Container(
+            width: 22,
+            height: 22,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: selected ? const Color(0xFF7B61FF) : Colors.transparent,
+              border: Border.all(
+                color: selected
+                    ? const Color(0xFF7B61FF)
+                    : p.textMuted.withValues(alpha: 0.55),
+                width: 2,
+              ),
+            ),
+            child: selected
+                ? const Center(
+                    child: SolarIcon('check', size: 13, color: Colors.white),
+                  )
+                : null,
+          ),
+          const SizedBox(width: 13),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -633,7 +1218,7 @@ class _TelegramPremiumPageState extends State<TelegramPremiumPage> {
                         style: TextStyle(
                           color: p.textPrimary,
                           fontSize: 14.5,
-                          fontWeight: FontWeight.w500,
+                          fontWeight: FontWeight.w600,
                           fontFamily: widget.fontFamily,
                           fontFamilyFallback: ExteraTypography.fallbackChain,
                         ),
@@ -647,17 +1232,21 @@ class _TelegramPremiumPageState extends State<TelegramPremiumPage> {
                           vertical: 2,
                         ),
                         decoration: BoxDecoration(
-                          color: p.accent,
+                          gradient: const LinearGradient(
+                            colors: <Color>[
+                              Color(0xFF7B61FF),
+                              Color(0xFF3E8EF7),
+                            ],
+                          ),
                           borderRadius: BorderRadius.circular(6),
                         ),
                         child: Text(
                           opt.discount.trim(),
                           style: TextStyle(
-                            color: p.onAccent,
+                            color: Colors.white,
                             fontSize: 11.0,
-                            fontWeight: FontWeight.w600,
+                            fontWeight: FontWeight.w700,
                             fontFamily: widget.fontFamily,
-                            fontFamilyFallback: ExteraTypography.fallbackChain,
                           ),
                         ),
                       ),
@@ -707,25 +1296,19 @@ class _TelegramPremiumPageState extends State<TelegramPremiumPage> {
               ],
             ),
           ),
-          if (opt.total.trim().isNotEmpty) ...<Widget>[
+          if (rightPrice.isNotEmpty) ...<Widget>[
             const SizedBox(width: 10),
             Text(
-              opt.total.trim(),
+              rightPrice,
               style: TextStyle(
-                color: p.accent,
-                fontSize: 14.0,
+                color: selected ? const Color(0xFF8B7BFF) : p.textPrimary,
+                fontSize: 13.8,
                 fontWeight: FontWeight.w600,
                 fontFamily: widget.fontFamily,
                 fontFamilyFallback: ExteraTypography.fallbackChain,
               ),
             ),
           ],
-          const SizedBox(width: 6),
-          SolarIcon(
-            opt.botUrl.trim().isNotEmpty ? 'external' : 'copy',
-            size: 16,
-            color: p.textSecondary,
-          ),
         ],
       ),
     );
@@ -734,11 +1317,12 @@ class _TelegramPremiumPageState extends State<TelegramPremiumPage> {
   Widget _buildComparisonTable(ExteraPalette p, ExteraConfig cfg) {
     return ExteraSectionCard(
       palette: p,
-      radius: cfg.sectionRadius,
-      dividerIndent: 16,
+      radius: 16,
+      margin: EdgeInsets.zero,
+      dividerIndent: 14,
       children: <Widget>[
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 11, 16, 11),
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
           child: Row(
             children: <Widget>[
               Expanded(
@@ -747,7 +1331,7 @@ class _TelegramPremiumPageState extends State<TelegramPremiumPage> {
                   'Limit / Feature',
                   style: TextStyle(
                     color: p.textSecondary,
-                    fontSize: 12.0,
+                    fontSize: 11.8,
                     fontWeight: FontWeight.w600,
                     fontFamily: widget.fontFamily,
                   ),
@@ -760,7 +1344,7 @@ class _TelegramPremiumPageState extends State<TelegramPremiumPage> {
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     color: p.textSecondary,
-                    fontSize: 12.0,
+                    fontSize: 11.8,
                     fontWeight: FontWeight.w600,
                     fontFamily: widget.fontFamily,
                   ),
@@ -773,7 +1357,7 @@ class _TelegramPremiumPageState extends State<TelegramPremiumPage> {
                   textAlign: TextAlign.end,
                   style: TextStyle(
                     color: p.accent,
-                    fontSize: 12.0,
+                    fontSize: 11.8,
                     fontWeight: FontWeight.w700,
                     fontFamily: widget.fontFamily,
                   ),
@@ -784,7 +1368,7 @@ class _TelegramPremiumPageState extends State<TelegramPremiumPage> {
         ),
         for (final row in _kComparisonLimits)
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
             child: Row(
               children: <Widget>[
                 Expanded(
@@ -793,7 +1377,7 @@ class _TelegramPremiumPageState extends State<TelegramPremiumPage> {
                     row.feature,
                     style: TextStyle(
                       color: p.textPrimary,
-                      fontSize: 13.2,
+                      fontSize: 12.6,
                       fontWeight: FontWeight.w500,
                       fontFamily: widget.fontFamily,
                       fontFamilyFallback: ExteraTypography.fallbackChain,
@@ -807,7 +1391,7 @@ class _TelegramPremiumPageState extends State<TelegramPremiumPage> {
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       color: p.textSecondary,
-                      fontSize: 12.6,
+                      fontSize: 12.2,
                       fontFamily: widget.fontFamily,
                       fontFamilyFallback: ExteraTypography.fallbackChain,
                     ),
@@ -820,7 +1404,7 @@ class _TelegramPremiumPageState extends State<TelegramPremiumPage> {
                     textAlign: TextAlign.end,
                     style: TextStyle(
                       color: p.accent,
-                      fontSize: 12.8,
+                      fontSize: 12.2,
                       fontWeight: FontWeight.w600,
                       fontFamily: widget.fontFamily,
                       fontFamilyFallback: ExteraTypography.fallbackChain,
@@ -842,114 +1426,235 @@ class _TelegramPremiumPageState extends State<TelegramPremiumPage> {
         final p = widget.palette;
         final cfg = widget.config;
         final ps = widget.store.premiumStars;
+        final opts = ps.options;
+        final clampedIdx = opts.isEmpty
+            ? 0
+            : _selectedPlanIndex.clamp(0, opts.length - 1);
+        final selectedOpt = opts.isEmpty ? null : opts[clampedIdx];
+        final ctaLabel = ps.isPremium
+            ? 'Manage Subscription'
+            : (selectedOpt != null && selectedOpt.total.trim().isNotEmpty
+                ? 'Subscribe for ${selectedOpt.total.trim()}'
+                : 'Subscribe to Premium');
 
-        return ListView(
-          padding: const EdgeInsets.fromLTRB(0, 66, 0, 24),
+        return Stack(
           children: <Widget>[
-            _buildHeroCard(p, cfg, ps),
-            const SizedBox(height: 10),
-            _buildFeatureCarousel(p),
-            ExteraSectionHeader(
-              title: 'Gifts & Codes',
-              palette: p,
-              fontFamily: widget.fontFamily,
-            ),
-            ExteraSectionCard(
-              palette: p,
-              radius: cfg.sectionRadius,
-              dividerIndent: 58,
+            ListView(
+              padding: const EdgeInsets.fromLTRB(0, 0, 0, 92),
               children: <Widget>[
-                ExteraSettingsRow(
+                _EconomyStarryHero(
                   palette: p,
                   fontFamily: widget.fontFamily,
-                  icon: 'gift',
-                  iconColor: p.accent,
-                  title: 'Gift Premium to a Friend',
-                  subtitle: 'Send a 3, 6, or 12-month subscription using Stars',
-                  trailing: SolarIcon(
-                    'chevron_right',
-                    size: 16,
-                    color: p.textSecondary,
+                  title: 'Telegram Premium',
+                  isGold: false,
+                  animate: cfg.transitionMode == TransitionMode.spring,
+                  subtitle: Text.rich(
+                    TextSpan(
+                      style: TextStyle(
+                        color: p.textSecondary,
+                        fontSize: 13.5,
+                        height: 1.35,
+                        fontFamily: widget.fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                      children: ps.isPremium
+                          ? const <InlineSpan>[
+                              TextSpan(text: 'Thank you for subscribing to '),
+                              TextSpan(
+                                text: 'Telegram Premium',
+                                style: TextStyle(fontWeight: FontWeight.w700),
+                              ),
+                              TextSpan(text: '.\nHere\'s what is now unlocked.'),
+                            ]
+                          : const <InlineSpan>[
+                              TextSpan(
+                                text:
+                                    'Go beyond the limits and unlock dozens of exclusive features with ',
+                              ),
+                              TextSpan(
+                                text: 'Telegram Premium',
+                                style: TextStyle(fontWeight: FontWeight.w700),
+                              ),
+                              TextSpan(text: '.'),
+                            ],
+                    ),
+                    textAlign: TextAlign.center,
                   ),
-                  onTap: _openGiftPremiumModal,
                 ),
-                ExteraSettingsRow(
+                ExteraSectionCard(
+                  palette: p,
+                  radius: 20.0,
+                  dividerIndent: 64,
+                  children: <Widget>[
+                    for (var i = 0; i < _kFeatures.length; i++)
+                      _buildFeatureRow(p, _kFeatures[i], i),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                ExteraSectionCard(
+                  palette: p,
+                  radius: 20.0,
+                  dividerIndent: 64,
+                  children: <Widget>[
+                    ExteraSettingsRow(
+                      palette: p,
+                      fontFamily: widget.fontFamily,
+                      leading: Container(
+                        width: 34,
+                        height: 34,
+                        decoration: const BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: <Color>[
+                              Color(0xFFA855F7),
+                              Color(0xFF6366F1),
+                            ],
+                          ),
+                        ),
+                        child: const Center(
+                          child: SolarIcon('gift', size: 18, color: Colors.white),
+                        ),
+                      ),
+                      title: 'Gift Premium to a Friend',
+                      subtitle:
+                          'Send a 3, 6, or 12-month subscription using Stars',
+                      trailing: SolarIcon(
+                        'chevron_right',
+                        size: 16,
+                        color: p.textSecondary.withValues(alpha: 0.6),
+                      ),
+                      onTap: _openGiftPremiumModal,
+                    ),
+                    ExteraSettingsRow(
+                      palette: p,
+                      fontFamily: widget.fontFamily,
+                      leading: Container(
+                        width: 34,
+                        height: 34,
+                        decoration: const BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: <Color>[
+                              Color(0xFFFFB74D),
+                              Color(0xFFF59E0B),
+                            ],
+                          ),
+                        ),
+                        child: const Center(
+                          child: SolarIcon('code', size: 18, color: Colors.white),
+                        ),
+                      ),
+                      title: 'Redeem Gift Code',
+                      subtitle: 'Activate a Telegram Premium gift link',
+                      trailing: SolarIcon(
+                        'chevron_right',
+                        size: 16,
+                        color: p.textSecondary.withValues(alpha: 0.6),
+                      ),
+                      onTap: _openRedeemCodeModal,
+                    ),
+                  ],
+                ),
+                if (opts.isNotEmpty) ...<Widget>[
+                  ExteraSectionHeader(
+                    title: 'Subscription Plans',
+                    palette: p,
+                    fontFamily: widget.fontFamily,
+                  ),
+                  ExteraSectionCard(
+                    palette: p,
+                    radius: 20.0,
+                    dividerIndent: 52,
+                    children: <Widget>[
+                      for (var i = 0; i < opts.length; i++)
+                        _buildOptionRow(p, opts[i], i, i == clampedIdx),
+                    ],
+                  ),
+                ],
+                ExteraSectionCaption(
+                  text:
+                      'Subscriptions are billed through @PremiumBot and sync automatically across all devices.',
                   palette: p,
                   fontFamily: widget.fontFamily,
-                  icon: 'code',
-                  iconColor: _kStarsGold,
-                  title: 'Redeem Gift Code',
-                  subtitle: 'Check and activate a Telegram Premium gift link',
-                  trailing: SolarIcon(
-                    'chevron_right',
-                    size: 16,
-                    color: p.textSecondary,
-                  ),
-                  onTap: _openRedeemCodeModal,
                 ),
               ],
             ),
-            ExteraSectionHeader(
-              title: 'Subscription Options',
-              palette: p,
-              fontFamily: widget.fontFamily,
-            ),
-            ExteraSectionCard(
-              palette: p,
-              radius: cfg.sectionRadius,
-              dividerIndent: 62,
-              children: ps.options.isNotEmpty
-                  ? ps.options
-                      .map((opt) => _buildOptionRow(p, opt))
-                      .toList(growable: false)
-                  : <Widget>[
-                      ExteraSettingsRow(
-                        palette: p,
-                        fontFamily: widget.fontFamily,
-                        icon: 'info',
-                        title: ps.loaded
-                            ? 'No plans available'
-                            : 'Loading subscription options...',
-                        subtitle: ps.loaded
-                            ? 'Open @PremiumBot to view or manage your subscription.'
-                            : null,
-                        trailing: ps.loaded
-                            ? SolarIcon(
-                                'external',
-                                size: 16,
-                                color: p.textSecondary,
-                              )
-                            : null,
-                        onTap: ps.loaded
-                            ? () {
-                                unawaited(
-                                  openExternalUrl(_kFallbackBotUrl).then((ok) {
-                                    if (!ok) {
-                                      Clipboard.setData(
-                                        const ClipboardData(
-                                          text: _kFallbackBotUrl,
-                                        ),
-                                      );
-                                      widget.store.showToast('Link copied');
-                                    }
-                                  }),
-                                );
-                              }
-                            : null,
-                      ),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: <Color>[
+                      p.settingsCanvas.withValues(alpha: 0.0),
+                      p.settingsCanvas.withValues(alpha: 0.92),
+                      p.settingsCanvas,
                     ],
-            ),
-            ExteraSectionHeader(
-              title: 'Free vs Premium Limits',
-              palette: p,
-              fontFamily: widget.fontFamily,
-            ),
-            _buildComparisonTable(p, cfg),
-            ExteraSectionCaption(
-              text:
-                  'Subscriptions are billed through Telegram and sync automatically across all devices.',
-              palette: p,
-              fontFamily: widget.fontFamily,
+                    stops: const <double>[0.0, 0.35, 1.0],
+                  ),
+                ),
+                child: MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: _openPremiumBot,
+                    child: Container(
+                      height: 48,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        gradient: const LinearGradient(
+                          begin: Alignment.centerLeft,
+                          end: Alignment.centerRight,
+                          colors: <Color>[
+                            Color(0xFF4D94FF),
+                            Color(0xFF8B5CF6),
+                            Color(0xFFB55CE8),
+                          ],
+                        ),
+                        borderRadius: BorderRadius.circular(999),
+                        boxShadow: <BoxShadow>[
+                          BoxShadow(
+                            color: const Color(0xFF7B61FF)
+                                .withValues(alpha: p.isDark ? 0.35 : 0.24),
+                            blurRadius: 16,
+                            offset: const Offset(0, 6),
+                          ),
+                        ],
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          const SolarIcon(
+                            'settings_premium',
+                            size: 18,
+                            color: Colors.white,
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            ctaLabel,
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w700,
+                              fontFamily: widget.fontFamily,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             ),
           ],
         );
@@ -1870,8 +2575,6 @@ class _PeerStarGiftsDialogState extends State<_PeerStarGiftsDialog> {
   }
 }
 
-enum _StarsTab { transactions, gifts, subscriptions, revenue }
-
 class TelegramStarsPage extends StatefulWidget {
   const TelegramStarsPage({
     super.key,
@@ -1893,8 +2596,8 @@ class TelegramStarsPage extends StatefulWidget {
 }
 
 class _TelegramStarsPageState extends State<TelegramStarsPage> {
-  _StarsTab _tab = _StarsTab.transactions;
-  bool _revenueIsTon = false;
+  final ScrollController _scrollCtrl = ScrollController();
+  String _txFilter = 'all';
   int _lastEconomySeq = 0;
 
   int get _targetPeerId =>
@@ -1907,15 +2610,30 @@ class _TelegramStarsPageState extends State<TelegramStarsPage> {
         (widget.store.economyActionNotifier.value?['seq'] as num?)?.toInt() ??
             0;
     widget.store.economyActionNotifier.addListener(_onEconomyEvent);
+    _scrollCtrl.addListener(_onScroll);
     widget.store.loadPremiumStars();
     widget.store.loadStarGifts(peerId: widget.peerId);
     widget.store.loadStarsOptions();
+    widget.store.loadStarsTransactions('all', offset: '');
+    _loadSubscriptions();
   }
 
   @override
   void dispose() {
+    _scrollCtrl.removeListener(_onScroll);
+    _scrollCtrl.dispose();
     widget.store.economyActionNotifier.removeListener(_onEconomyEvent);
     super.dispose();
+  }
+
+  void _onScroll() {
+    if (!_scrollCtrl.hasClients) {
+      return;
+    }
+    final pos = _scrollCtrl.position;
+    if (pos.pixels >= pos.maxScrollExtent - 260) {
+      _loadMoreTransactions();
+    }
   }
 
   void _onEconomyEvent() {
@@ -1944,20 +2662,78 @@ class _TelegramStarsPageState extends State<TelegramStarsPage> {
     });
   }
 
-  void _loadRevenue() {
-    final pid = _targetPeerId;
-    if (pid != 0) {
-      widget.store.loadStarsRevenue(pid, isTon: _revenueIsTon);
+  void _selectTxFilter(String filter) {
+    if (_txFilter == filter) {
+      return;
     }
+    setState(() => _txFilter = filter);
+    widget.store.loadStarsTransactions(filter, offset: '');
   }
 
-  void _selectTab(_StarsTab next) {
-    setState(() => _tab = next);
-    if (next == _StarsTab.subscriptions) {
-      _loadSubscriptions();
-    } else if (next == _StarsTab.revenue) {
-      _loadRevenue();
+  void _loadMoreTransactions() {
+    if (widget.store.starsTransactionsLoading ||
+        widget.store.starsTransactionsAllLoaded) {
+      return;
     }
+    final offset = widget.store.starsTransactionsNextOffset;
+    if (offset.isEmpty) {
+      return;
+    }
+    widget.store.loadStarsTransactions(_txFilter, offset: offset);
+  }
+
+  void _openAboutStarsModal() {
+    final p = widget.palette;
+    final cfg = widget.config;
+    showExteraDialog<void>(
+      context: context,
+      barrierColor: Colors.black54,
+      builder: (ctx) => ExteraDialogShell(
+        palette: p,
+        config: cfg,
+        title: 'About Telegram Stars',
+        fontFamily: widget.fontFamily,
+        width: 400,
+        maxHeight: 420,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 10, 18, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Text(
+                'Telegram Stars pay for digital goods and services inside bots and mini apps, star reactions, paid messages, channel subscriptions, and Star Gifts.',
+                style: TextStyle(
+                  color: p.textSecondary,
+                  fontSize: 13.5,
+                  height: 1.4,
+                  fontFamily: widget.fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                'Creators and affiliate participants can track revenue inside Stats and withdraw eligible balances via Fragment.',
+                style: TextStyle(
+                  color: p.textSecondary,
+                  fontSize: 13.5,
+                  height: 1.4,
+                  fontFamily: widget.fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+              const SizedBox(height: 16),
+              ExteraPrimaryButton(
+                palette: p,
+                fontFamily: widget.fontFamily,
+                label: 'Got It',
+                onTap: () => Navigator.of(ctx).pop(),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   void _openTopupModal() {
@@ -1976,15 +2752,166 @@ class _TelegramStarsPageState extends State<TelegramStarsPage> {
     );
   }
 
-  void _openWithdrawSheet(StarsRevenueStatsData stats) {
+  void _openStatsModal() {
     showExteraDialog<void>(
       context: context,
       barrierColor: Colors.black54,
-      builder: (_) => _WithdrawRevenueDialog(
+      builder: (_) => _StarsStatsDialog(
         store: widget.store,
         peerId: _targetPeerId,
-        isTon: _revenueIsTon,
-        stats: stats,
+        fontFamily: widget.fontFamily,
+      ),
+    );
+  }
+
+  void _openAffiliateModal() {
+    showExteraDialog<void>(
+      context: context,
+      barrierColor: Colors.black54,
+      builder: (_) => _AffiliateProgramsDialog(
+        store: widget.store,
+        fontFamily: widget.fontFamily,
+      ),
+    );
+  }
+
+  void _openSubscriptionDetail(StarSubscriptionItem sub) {
+    final p = widget.palette;
+    final cfg = widget.config;
+    final name = sub.title.trim().isNotEmpty
+        ? sub.title.trim()
+        : (sub.peerName.trim().isNotEmpty
+            ? sub.peerName.trim()
+            : 'Subscription');
+    final periodLabel = _formatSubscriptionPeriod(sub.period);
+    final dateText = _formatShortMonthDay(sub.untilDate);
+    final isCanceled = sub.canceled || sub.botCanceled;
+
+    showExteraDialog<void>(
+      context: context,
+      barrierColor: Colors.black54,
+      builder: (ctx) => ExteraDialogShell(
+        palette: p,
+        config: cfg,
+        title: name,
+        fontFamily: widget.fontFamily,
+        width: 390,
+        maxHeight: 420,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 8, 18, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Center(
+                child: PeerAvatar(
+                  size: 56,
+                  colorIndex: sub.peerId.abs(),
+                  initials: name.isNotEmpty ? name[0].toUpperCase() : '?',
+                  avatarCorners: 999,
+                  store: widget.store,
+                  peerId: sub.peerId,
+                  hasAvatar: sub.peerId != 0,
+                ),
+              ),
+              const SizedBox(height: 12),
+              ExteraSectionCard(
+                palette: p,
+                radius: 16,
+                margin: EdgeInsets.zero,
+                dividerIndent: 14,
+                children: <Widget>[
+                  _RevenueKpiRow(
+                    palette: p,
+                    label: 'Status',
+                    value: isCanceled
+                        ? 'Canceled'
+                        : (sub.missingBalance ? 'Low Balance' : 'Active'),
+                    valueColor: isCanceled
+                        ? p.danger
+                        : (sub.missingBalance ? _kStarsGold : _kIncomingGreen),
+                    fontFamily: widget.fontFamily,
+                  ),
+                  _RevenueKpiRow(
+                    palette: p,
+                    label: 'Price',
+                    value: '${_formatGroupedInt(sub.stars)} Stars / $periodLabel',
+                    valueColor: _kStarsGold,
+                    fontFamily: widget.fontFamily,
+                  ),
+                  if (dateText.isNotEmpty)
+                    _RevenueKpiRow(
+                      palette: p,
+                      label: isCanceled ? 'Expires on' : 'Renews on',
+                      value: dateText,
+                      fontFamily: widget.fontFamily,
+                    ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: <Widget>[
+                  if (sub.canRefulfill || sub.missingBalance) ...<Widget>[
+                    Expanded(
+                      child: ExteraPrimaryButton(
+                        palette: p,
+                        fontFamily: widget.fontFamily,
+                        label: 'Fulfill',
+                        height: 40,
+                        onTap: () {
+                          widget.store.starsSubscriptionsAction(
+                            <String, dynamic>{
+                              'action': 'fulfill',
+                              'peerId': _targetPeerId,
+                              'subscriptionId': sub.id,
+                            },
+                          );
+                          Navigator.of(ctx).pop();
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                  ],
+                  Expanded(
+                    child: isCanceled
+                        ? ExteraTonalButton(
+                            palette: p,
+                            fontFamily: widget.fontFamily,
+                            label: 'Renew',
+                            height: 40,
+                            onTap: () {
+                              widget.store.starsSubscriptionsAction(
+                                <String, dynamic>{
+                                  'action': 'renew',
+                                  'peerId': _targetPeerId,
+                                  'subscriptionId': sub.id,
+                                },
+                              );
+                              Navigator.of(ctx).pop();
+                            },
+                          )
+                        : ExteraDangerButton(
+                            palette: p,
+                            fontFamily: widget.fontFamily,
+                            label: 'Cancel',
+                            height: 40,
+                            onTap: () {
+                              widget.store.starsSubscriptionsAction(
+                                <String, dynamic>{
+                                  'action': 'cancel',
+                                  'peerId': _targetPeerId,
+                                  'subscriptionId': sub.id,
+                                },
+                              );
+                              Navigator.of(ctx).pop();
+                            },
+                          ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -1994,252 +2921,285 @@ class _TelegramStarsPageState extends State<TelegramStarsPage> {
     ExteraConfig cfg,
     PremiumStarsState ps,
   ) {
-    final balanceText = _formatStarsBalance(
-      ps.starsBalance,
-      ps.starsBalanceNano,
-    );
-    final totalStars = ps.starsBalance + (ps.starsBalanceNano / 1e9);
-    final hasUsd = ps.usdRate > 0 && totalStars > 0;
-    final usdText =
-        hasUsd ? '≈ \$${(totalStars * ps.usdRate).toStringAsFixed(2)} USD' : null;
+    final bal = _splitStarsBalance(ps.starsBalance, ps.starsBalanceNano);
 
     return ExteraSectionCard(
       palette: p,
-      radius: cfg.sectionRadius,
+      radius: 20.0,
       showDividers: false,
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.fromLTRB(18, 22, 18, 18),
       children: <Widget>[
-        Row(
-          children: <Widget>[
-            Container(
-              width: 50,
-              height: 50,
-              decoration: BoxDecoration(
-                color: _kStarsGold.withValues(alpha: 0.15),
-                borderRadius: BorderRadius.circular(15),
-              ),
-              child: const Center(
-                child: SolarIcon(
-                  'settings_stars',
-                  size: 27,
-                  color: _kStarsGold,
+        Center(
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: <Widget>[
+              const SizedBox(
+                width: 40,
+                height: 40,
+                child: CustomPaint(
+                  painter: _TelegramCurvedStarPainter(
+                    isGold: true,
+                    isDark: true,
+                    drawOrbit: true,
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  Text(
-                    'Stars Balance',
+              const SizedBox(width: 10),
+              if (!ps.loaded)
+                Text(
+                  '—',
+                  style: TextStyle(
+                    color: p.textPrimary,
+                    fontSize: 34.0,
+                    fontWeight: FontWeight.w700,
+                    height: 1.05,
+                    fontFamily: widget.fontFamily,
+                  ),
+                )
+              else
+                RichText(
+                  text: TextSpan(
                     style: TextStyle(
-                      color: p.textSecondary,
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w500,
                       fontFamily: widget.fontFamily,
                       fontFamilyFallback: ExteraTypography.fallbackChain,
                     ),
-                  ),
-                  const SizedBox(height: 2),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.baseline,
-                    textBaseline: TextBaseline.alphabetic,
-                    children: <Widget>[
-                      Flexible(
-                        child: Text(
-                          ps.loaded ? balanceText : '—',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                    children: <InlineSpan>[
+                      TextSpan(
+                        text: bal.whole,
+                        style: TextStyle(
+                          color: p.textPrimary,
+                          fontSize: 35.0,
+                          fontWeight: FontWeight.w700,
+                          height: 1.05,
+                        ),
+                      ),
+                      if (bal.frac.isNotEmpty)
+                        TextSpan(
+                          text: bal.frac,
                           style: TextStyle(
-                            color: p.textPrimary,
-                            fontSize: 24.0,
-                            fontWeight: FontWeight.w600,
-                            height: 1.15,
-                            fontFamily: widget.fontFamily,
-                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                            color: p.textSecondary,
+                            fontSize: 22.0,
+                            fontWeight: FontWeight.w500,
+                            height: 1.05,
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        'Stars',
-                        style: TextStyle(
-                          color: p.textSecondary,
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w500,
-                          fontFamily: widget.fontFamily,
-                          fontFamilyFallback: ExteraTypography.fallbackChain,
-                        ),
-                      ),
                     ],
                   ),
-                  if (usdText != null) ...<Widget>[
-                    const SizedBox(height: 3),
-                    Text(
-                      usdText,
-                      style: TextStyle(
-                        color: p.textSecondary,
-                        fontSize: 12.2,
-                        fontFamily: widget.fontFamily,
-                        fontFamilyFallback: ExteraTypography.fallbackChain,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ],
+                ),
+            ],
+          ),
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 4),
+        Text(
+          'your balance',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            color: p.textSecondary,
+            fontSize: 13.5,
+            fontFamily: widget.fontFamily,
+            fontFamilyFallback: ExteraTypography.fallbackChain,
+          ),
+        ),
+        const SizedBox(height: 18),
         Row(
           children: <Widget>[
             Expanded(
-              child: ExteraPrimaryButton(
-                palette: p,
+              child: _PillActionButton(
+                label: 'Top Up',
+                color: const Color(0xFF2EA6FF),
                 fontFamily: widget.fontFamily,
-                icon: 'star',
-                label: 'Top Up Stars',
-                height: 40,
+                leading: Container(
+                  width: 18,
+                  height: 18,
+                  decoration: const BoxDecoration(
+                    color: Colors.white,
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Center(
+                    child: SolarIcon(
+                      'add',
+                      size: 13,
+                      color: Color(0xFF2EA6FF),
+                    ),
+                  ),
+                ),
                 onTap: _openTopupModal,
               ),
             ),
             const SizedBox(width: 10),
             Expanded(
-              child: ExteraTonalButton(
-                palette: p,
+              child: _PillActionButton(
+                label: 'Stats',
+                color: const Color(0xFF2EA6FF),
                 fontFamily: widget.fontFamily,
-                icon: 'gift',
-                label: 'Gift Stars',
-                height: 40,
-                onTap: _openGiftStarsModal,
+                leading: const SizedBox(
+                  width: 17,
+                  height: 17,
+                  child: CustomPaint(
+                    painter: _MiniBarChartPainter(Colors.white),
+                  ),
+                ),
+                onTap: _openStatsModal,
               ),
             ),
           ],
+        ),
+        const SizedBox(height: 14),
+        Center(
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: _openGiftStarsModal,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    SolarIcon('gift', size: 17, color: p.accent),
+                    const SizedBox(width: 7),
+                    Text(
+                      'Gift Stars to Friends',
+                      style: TextStyle(
+                        color: p.accent,
+                        fontSize: 13.8,
+                        fontWeight: FontWeight.w500,
+                        fontFamily: widget.fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
         ),
       ],
     );
   }
 
-  Widget _buildTransactionRow(ExteraPalette p, StarsTransactionItem tx) {
-    final sign = tx.incoming ? '+' : '-';
-    final amountText = '$sign${_formatGroupedInt(tx.amount.abs())}';
-    final amountColor = tx.failed
-        ? p.danger
-        : (tx.incoming ? _kIncomingGreen : p.textPrimary);
-
-    final statusTags = <String>[];
-    if (tx.pending) statusTags.add('Pending');
-    if (tx.refunded) statusTags.add('Refunded');
-    if (tx.failed) statusTags.add('Failed');
-    final statusLabel = statusTags.join(' · ');
-
-    final dateStr = _formatTimestamp(tx.date);
-    final subtitleParts = <String>[];
-    if (tx.description.trim().isNotEmpty) {
-      subtitleParts.add(tx.description.trim());
-    }
-    if (dateStr.isNotEmpty) {
-      subtitleParts.add(dateStr);
-    }
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: <Widget>[
-          Container(
-            width: 34,
-            height: 34,
-            decoration: BoxDecoration(
-              color: (tx.incoming ? _kIncomingGreen : p.accent)
-                  .withValues(alpha: 0.13),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Center(
-              child: SolarIcon(
-                tx.incoming ? 'settings_stars' : 'star',
-                size: 18,
-                color: tx.incoming ? _kIncomingGreen : p.accent,
-              ),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Text(
-                  tx.title.isNotEmpty ? tx.title : 'Transaction',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: p.textPrimary,
-                    fontSize: 14.2,
-                    fontWeight: FontWeight.w500,
-                    fontFamily: widget.fontFamily,
-                    fontFamilyFallback: ExteraTypography.fallbackChain,
-                  ),
-                ),
-                if (subtitleParts.isNotEmpty) ...<Widget>[
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitleParts.join(' · '),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: p.textSecondary,
-                      fontSize: 12.2,
-                      height: 1.25,
-                      fontFamily: widget.fontFamily,
-                      fontFamilyFallback: ExteraTypography.fallbackChain,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          const SizedBox(width: 10),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            mainAxisSize: MainAxisSize.min,
+  Widget _buildEarnStarsCard(ExteraPalette p) {
+    return ExteraSectionCard(
+      palette: p,
+      radius: 20.0,
+      showDividers: false,
+      children: <Widget>[
+        _InteractiveCardRow(
+          palette: p,
+          onTap: _openAffiliateModal,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+          child: Row(
             children: <Widget>[
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  Text(
-                    amountText,
-                    style: TextStyle(
-                      color: amountColor,
-                      fontSize: 14.2,
-                      fontWeight: FontWeight.w600,
-                      fontFamily: widget.fontFamily,
-                      fontFamilyFallback: ExteraTypography.fallbackChain,
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  const SolarIcon('star', size: 13, color: _kStarsGold),
-                ],
-              ),
-              if (statusLabel.isNotEmpty) ...<Widget>[
-                const SizedBox(height: 2),
-                Text(
-                  statusLabel,
-                  style: TextStyle(
-                    color: tx.failed ? p.danger : p.textMuted,
-                    fontSize: 11.2,
-                    fontWeight: FontWeight.w500,
-                    fontFamily: widget.fontFamily,
-                    fontFamilyFallback: ExteraTypography.fallbackChain,
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: const Color(0xFF2FC852),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Center(
+                  child: SolarIcon(
+                    'reactions',
+                    size: 19,
+                    color: Colors.white,
                   ),
                 ),
-              ],
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Row(
+                      children: <Widget>[
+                        Text(
+                          'Earn Stars',
+                          style: TextStyle(
+                            color: p.textPrimary,
+                            fontSize: 14.8,
+                            fontWeight: FontWeight.w600,
+                            fontFamily: widget.fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                        const SizedBox(width: 7),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF2EA6FF),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: const Text(
+                            'NEW',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 9.8,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.4,
+                              height: 1.0,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      'Distribute links to mini apps and earn a share of their revenue in Stars.',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: p.textSecondary,
+                        fontSize: 12.6,
+                        height: 1.3,
+                        fontFamily: widget.fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              SolarIcon(
+                'chevron_right',
+                size: 17,
+                color: p.textSecondary.withValues(alpha: 0.65),
+              ),
             ],
           ),
-        ],
-      ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSubscriptionsCard(
+    ExteraPalette p,
+    List<StarSubscriptionItem> subs,
+  ) {
+    return ExteraSectionCard(
+      palette: p,
+      radius: 20.0,
+      dividerIndent: 68,
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+          child: Text(
+            'My subscriptions',
+            style: TextStyle(
+              color: p.accent,
+              fontSize: 13.5,
+              fontWeight: FontWeight.w600,
+              fontFamily: widget.fontFamily,
+              fontFamilyFallback: ExteraTypography.fallbackChain,
+            ),
+          ),
+        ),
+        for (final sub in subs) _buildSubscriptionRow(p, sub),
+      ],
     );
   }
 
@@ -2249,274 +3209,73 @@ class _TelegramStarsPageState extends State<TelegramStarsPage> {
         : (sub.peerName.trim().isNotEmpty
             ? sub.peerName.trim()
             : 'Subscription');
-    final periodLabel = _formatSubscriptionPeriod(sub.period);
-    final untilText = _formatTimestamp(sub.untilDate);
-    final statusStr = sub.canceled
-        ? (untilText.isNotEmpty ? 'Canceled · Ends $untilText' : 'Canceled')
-        : (sub.missingBalance
-            ? 'Low balance · Renewal pending'
-            : (untilText.isNotEmpty ? 'Renews $untilText' : 'Active'));
+    final isCanceled = sub.canceled || sub.botCanceled;
+    final dateText = _formatShortMonthDay(sub.untilDate);
+    final subLine = dateText.isNotEmpty
+        ? 'expires on $dateText'
+        : (isCanceled ? 'canceled' : 'active');
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+    return _InteractiveCardRow(
+      palette: p,
+      onTap: () => _openSubscriptionDetail(sub),
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+      child: Row(
         children: <Widget>[
-          Row(
-            children: <Widget>[
-              PeerAvatar(
-                size: 38,
-                colorIndex: sub.peerId.abs(),
-                initials: name.isNotEmpty ? name[0].toUpperCase() : '?',
-                avatarCorners: widget.config.avatarCorners,
-                store: widget.store,
-                peerId: sub.peerId,
-                hasAvatar: sub.peerId != 0,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text(
-                      name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: p.textPrimary,
-                        fontSize: 14.2,
-                        fontWeight: FontWeight.w500,
-                        fontFamily: widget.fontFamily,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      statusStr,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: sub.missingBalance
-                            ? p.danger
-                            : (sub.canceled ? p.textMuted : p.textSecondary),
-                        fontSize: 12.2,
-                        fontFamily: widget.fontFamily,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  Text(
-                    '${_formatGroupedInt(sub.stars)} / $periodLabel',
-                    style: TextStyle(
-                      color: _kStarsGold,
-                      fontSize: 12.6,
-                      fontWeight: FontWeight.w600,
-                      fontFamily: widget.fontFamily,
-                    ),
-                  ),
-                  const SizedBox(width: 3),
-                  const SolarIcon('star', size: 12.5, color: _kStarsGold),
-                ],
-              ),
-            ],
+          PeerAvatar(
+            size: 40,
+            colorIndex: sub.peerId.abs(),
+            initials: name.isNotEmpty ? name[0].toUpperCase() : '?',
+            avatarCorners: 999,
+            store: widget.store,
+            peerId: sub.peerId,
+            hasAvatar: sub.peerId != 0,
           ),
-          const SizedBox(height: 10),
-          Row(
-            children: <Widget>[
-              if (sub.canRefulfill || sub.missingBalance) ...<Widget>[
-                Expanded(
-                  child: ExteraPrimaryButton(
-                    palette: p,
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: p.textPrimary,
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w600,
                     fontFamily: widget.fontFamily,
-                    label: 'Fulfill',
-                    height: 36,
-                    radius: 11,
-                    onTap: () => widget.store.starsSubscriptionsAction(
-                      <String, dynamic>{
-                        'action': 'fulfill',
-                        'peerId': _targetPeerId,
-                        'subscriptionId': sub.id,
-                      },
-                    ),
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(height: 2),
+                Text(
+                  subLine,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: p.textSecondary,
+                    fontSize: 12.6,
+                    fontFamily: widget.fontFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
               ],
-              Expanded(
-                child: sub.canceled
-                    ? ExteraTonalButton(
-                        palette: p,
-                        fontFamily: widget.fontFamily,
-                        label: 'Renew',
-                        height: 36,
-                        radius: 11,
-                        onTap: () => widget.store.starsSubscriptionsAction(
-                          <String, dynamic>{
-                            'action': 'renew',
-                            'peerId': _targetPeerId,
-                            'subscriptionId': sub.id,
-                          },
-                        ),
-                      )
-                    : ExteraDangerButton(
-                        palette: p,
-                        fontFamily: widget.fontFamily,
-                        label: 'Cancel',
-                        height: 36,
-                        radius: 11,
-                        onTap: () => widget.store.starsSubscriptionsAction(
-                          <String, dynamic>{
-                            'action': 'cancel',
-                            'peerId': _targetPeerId,
-                            'subscriptionId': sub.id,
-                          },
-                        ),
-                      ),
-              ),
-            ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          Text(
+            isCanceled ? 'canceled' : 'active',
+            style: TextStyle(
+              color: isCanceled ? const Color(0xFFF25555) : _kIncomingGreen,
+              fontSize: 13.0,
+              fontWeight: FontWeight.w500,
+              fontFamily: widget.fontFamily,
+            ),
           ),
         ],
       ),
     );
   }
-
-  Widget _buildRevenueTab(ExteraPalette p, ExteraConfig cfg) {
-    final stats = widget.store.starsRevenueStats;
-    final matches = stats != null && stats.isTon == _revenueIsTon;
-    final accent = _revenueIsTon ? _kTonBlue : _kStarsGold;
-
-    String formatAmt(int val) {
-      if (_revenueIsTon) {
-        return _formatTonNano(val);
-      }
-      return '${_formatGroupedInt(val)} Stars';
-    }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        Padding(
-          padding: const EdgeInsets.fromLTRB(14, 6, 14, 6),
-          child: ExteraPillSelector<bool>(
-            palette: p,
-            fontFamily: widget.fontFamily,
-            value: _revenueIsTon,
-            options: const <({bool value, String label})>[
-              (value: false, label: 'Stars Revenue'),
-              (value: true, label: 'TON Revenue'),
-            ],
-            onChanged: (next) {
-              setState(() => _revenueIsTon = next);
-              _loadRevenue();
-            },
-          ),
-        ),
-        if (!matches)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 34),
-            child: Center(
-              child: ExteraM3Loader(
-                color: p.accent,
-                size: 28,
-                enabled: cfg.newLoadingStyle,
-              ),
-            ),
-          )
-        else if (stats.error.isNotEmpty)
-          _buildEmptyState(
-            p,
-            cfg,
-            icon: 'info',
-            title: 'Revenue Unavailable',
-            subtitle: stats.error,
-          )
-        else ...<Widget>[
-          ExteraSectionHeader(
-            title: 'Balances',
-            palette: p,
-            fontFamily: widget.fontFamily,
-          ),
-          ExteraSectionCard(
-            palette: p,
-            radius: cfg.sectionRadius,
-            dividerIndent: 16,
-            children: <Widget>[
-              _RevenueKpiRow(
-                palette: p,
-                label: 'Current Balance',
-                value: formatAmt(stats.currentBalance),
-                valueColor: accent,
-                fontFamily: widget.fontFamily,
-              ),
-              _RevenueKpiRow(
-                palette: p,
-                label: 'Available for Withdrawal',
-                value: formatAmt(stats.availableBalance),
-                valueColor: _kIncomingGreen,
-                fontFamily: widget.fontFamily,
-              ),
-              _RevenueKpiRow(
-                palette: p,
-                label: 'Overall Revenue',
-                value: formatAmt(stats.overallRevenue),
-                fontFamily: widget.fontFamily,
-              ),
-              if (stats.usdRate > 0)
-                _RevenueKpiRow(
-                  palette: p,
-                  label: 'Exchange Rate',
-                  value: '1 unit ≈ \$${stats.usdRate.toStringAsFixed(4)}',
-                  fontFamily: widget.fontFamily,
-                ),
-            ],
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
-            child: ExteraPrimaryButton(
-              palette: p,
-              fontFamily: widget.fontFamily,
-              icon: 'external',
-              label: stats.withdrawalEnabled || stats.availableBalance > 0
-                  ? 'Withdraw ${_revenueIsTon ? 'TON' : 'Stars'}'
-                  : (stats.nextWithdrawalAt > 0
-                      ? 'Available ${_formatTimestamp(stats.nextWithdrawalAt)}'
-                      : 'Withdrawal Unavailable'),
-              onTap: (stats.withdrawalEnabled || stats.availableBalance > 0)
-                  ? () => _openWithdrawSheet(stats)
-                  : null,
-            ),
-          ),
-          if (stats.graphs.isNotEmpty) ...<Widget>[
-            ExteraSectionHeader(
-              title: 'Revenue History',
-              palette: p,
-              fontFamily: widget.fontFamily,
-            ),
-            for (final graph in stats.graphs)
-              _RevenueGraphCard(
-                graph: graph,
-                palette: p,
-                accentColor: accent,
-                radius: cfg.sectionRadius,
-                fontFamily: widget.fontFamily,
-              ),
-          ],
-        ],
-      ],
-    );
-  }
-
-  Widget _buildGiftCard(ExteraPalette p, StarGiftItem gift) =>
-      _buildStarGiftRow(
-        store: widget.store,
-        palette: p,
-        gift: gift,
-        fontFamily: widget.fontFamily,
-      );
 
   Widget _buildEmptyState(
     ExteraPalette p,
@@ -2527,7 +3286,7 @@ class _TelegramStarsPageState extends State<TelegramStarsPage> {
   }) {
     return ExteraSectionCard(
       palette: p,
-      radius: cfg.sectionRadius,
+      radius: 20.0,
       showDividers: false,
       padding: const EdgeInsets.fromLTRB(24, 30, 24, 32),
       children: <Widget>[
@@ -2536,11 +3295,11 @@ class _TelegramStarsPageState extends State<TelegramStarsPage> {
             width: 50,
             height: 50,
             decoration: BoxDecoration(
-              color: p.accent.withValues(alpha: 0.12),
+              color: _kStarsGold.withValues(alpha: 0.14),
               shape: BoxShape.circle,
             ),
             child: Center(
-              child: SolarIcon(icon, size: 24, color: p.accent),
+              child: SolarIcon(icon, size: 24, color: _kStarsGold),
             ),
           ),
         ),
@@ -2580,107 +3339,1130 @@ class _TelegramStarsPageState extends State<TelegramStarsPage> {
         final p = widget.palette;
         final cfg = widget.config;
         final ps = widget.store.premiumStars;
-        final gifts = widget.store.starGiftsFor(_targetPeerId);
         final subs = widget.store.starsSubscriptions;
+        final gifts = widget.store.starGiftsFor(_targetPeerId);
+        final txLoading = widget.store.starsTransactionsLoading;
+        final hasPage = widget.store.starsTransactionsFilter == _txFilter;
+        final transactions = hasPage && widget.store.starsTransactionsPage.isNotEmpty
+            ? widget.store.starsTransactionsPage
+            : (_txFilter == 'all' && !txLoading
+                ? ps.transactions
+                : const <StarsTransactionItem>[]);
+        final canLoadMore = hasPage &&
+            !widget.store.starsTransactionsAllLoaded &&
+            widget.store.starsTransactionsNextOffset.isNotEmpty;
 
         return ListView(
-          padding: const EdgeInsets.fromLTRB(0, 66, 0, 24),
+          controller: _scrollCtrl,
+          padding: const EdgeInsets.fromLTRB(0, 0, 0, 28),
           children: <Widget>[
-            _buildBalanceCard(p, cfg, ps),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
-              child: ExteraPillSelector<_StarsTab>(
-                palette: p,
-                fontFamily: widget.fontFamily,
-                value: _tab,
-                options: const <({_StarsTab value, String label})>[
-                  (value: _StarsTab.transactions, label: 'Activity'),
-                  (value: _StarsTab.gifts, label: 'Gifts'),
-                  (value: _StarsTab.subscriptions, label: 'Subs'),
-                  (value: _StarsTab.revenue, label: 'Revenue'),
-                ],
-                onChanged: _selectTab,
+            _EconomyStarryHero(
+              palette: p,
+              fontFamily: widget.fontFamily,
+              title: 'Telegram Stars',
+              isGold: true,
+              animate: cfg.transitionMode == TransitionMode.spring,
+              subtitle: MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _openAboutStarsModal,
+                  child: Text.rich(
+                    TextSpan(
+                      style: TextStyle(
+                        color: p.textSecondary,
+                        fontSize: 13.5,
+                        height: 1.35,
+                        fontFamily: widget.fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                      children: <InlineSpan>[
+                        const TextSpan(
+                          text:
+                              'Buy Stars to unlock content and services\nin mini apps on Telegram. ',
+                        ),
+                        TextSpan(
+                          text: 'More about Stars >',
+                          style: TextStyle(
+                            color: p.accent,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                ),
               ),
             ),
-            if (_tab == _StarsTab.transactions) ...<Widget>[
-              ExteraSectionHeader(
-                title: 'Recent Activity',
-                palette: p,
-                fontFamily: widget.fontFamily,
-              ),
-              if (ps.transactions.isEmpty)
-                _buildEmptyState(
-                  p,
-                  cfg,
-                  icon: 'settings_stars',
-                  title: ps.loaded
-                      ? 'No Transactions Yet'
-                      : 'Loading Transactions...',
-                  subtitle: ps.loaded
-                      ? 'Incoming and outgoing Telegram Stars transactions will appear here.'
-                      : 'Fetching your recent Stars history.',
-                )
-              else
-                ExteraSectionCard(
-                  palette: p,
-                  radius: cfg.sectionRadius,
-                  dividerIndent: 62,
-                  children: ps.transactions
-                      .map((tx) => _buildTransactionRow(p, tx))
-                      .toList(growable: false),
-                ),
-            ] else if (_tab == _StarsTab.gifts) ...<Widget>[
-              ExteraSectionHeader(
-                title: 'Saved Star Gifts',
-                palette: p,
-                fontFamily: widget.fontFamily,
-              ),
-              if (gifts.isEmpty)
-                _buildEmptyState(
-                  p,
-                  cfg,
-                  icon: 'settings_gift',
-                  title: 'No Star Gifts',
-                  subtitle:
-                      'Star Gifts received on this profile will appear here.',
-                )
-              else
-                ExteraSectionCard(
-                  palette: p,
-                  radius: cfg.sectionRadius,
-                  dividerIndent: 76,
-                  children: gifts
-                      .map((g) => _buildGiftCard(p, g))
-                      .toList(growable: false),
-                ),
-            ] else if (_tab == _StarsTab.subscriptions) ...<Widget>[
-              ExteraSectionHeader(
-                title: 'Star Subscriptions',
-                palette: p,
-                fontFamily: widget.fontFamily,
-              ),
-              if (subs.isEmpty)
-                _buildEmptyState(
-                  p,
-                  cfg,
-                  icon: 'channel',
-                  title: 'No Active Subscriptions',
-                  subtitle:
-                      'Channel and bot subscriptions billed in Stars will appear here.',
-                )
-              else
-                ExteraSectionCard(
-                  palette: p,
-                  radius: cfg.sectionRadius,
-                  dividerIndent: 16,
-                  children: subs
-                      .map((s) => _buildSubscriptionRow(p, s))
-                      .toList(growable: false),
-                ),
-            ] else ...<Widget>[
-              _buildRevenueTab(p, cfg),
+            _buildBalanceCard(p, cfg, ps),
+            const SizedBox(height: 10),
+            _buildEarnStarsCard(p),
+            if (subs.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 10),
+              _buildSubscriptionsCard(p, subs),
             ],
+            if (gifts.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 10),
+              ExteraSectionCard(
+                palette: p,
+                radius: 20.0,
+                showDividers: false,
+                children: <Widget>[
+                  ExteraSettingsRow(
+                    palette: p,
+                    fontFamily: widget.fontFamily,
+                    leading: Container(
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        color: _kStarsGold.withValues(alpha: 0.16),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Center(
+                        child: SolarIcon(
+                          'settings_gift',
+                          size: 18,
+                          color: _kStarsGold,
+                        ),
+                      ),
+                    ),
+                    title: 'Saved Star Gifts',
+                    trailingText: '${gifts.length}',
+                    onTap: () => showPeerStarGiftsModal(
+                      context,
+                      widget.store,
+                      _targetPeerId,
+                      widget.store.session.selfName,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+            const SizedBox(height: 12),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+              child: ExteraSlidingPillBar<String>(
+                items: const <ExteraPillTabItem<String>>[
+                  ExteraPillTabItem<String>(
+                    value: 'all',
+                    label: 'All Transactions',
+                  ),
+                  ExteraPillTabItem<String>(
+                    value: 'in',
+                    label: 'Incoming',
+                  ),
+                  ExteraPillTabItem<String>(
+                    value: 'out',
+                    label: 'Outgoing',
+                  ),
+                ],
+                selected: _txFilter,
+                onSelected: _selectTxFilter,
+                pillColor: p.accent.withValues(alpha: 0.18),
+                backgroundColor: p.settingsCard,
+                activeTextColor: p.accent,
+                inactiveTextColor: p.textSecondary,
+                height: 40,
+                fontFamily: widget.fontFamily,
+              ),
+            ),
+            if (transactions.isEmpty && txLoading)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 34),
+                child: Center(
+                  child: ExteraM3Loader(
+                    color: p.accent,
+                    size: 28,
+                    enabled: cfg.newLoadingStyle,
+                  ),
+                ),
+              )
+            else if (transactions.isEmpty)
+              _buildEmptyState(
+                p,
+                cfg,
+                icon: 'settings_stars',
+                title: ps.loaded
+                    ? 'No Transactions Yet'
+                    : 'Loading Transactions...',
+                subtitle: _txFilter == 'in'
+                    ? 'Incoming Telegram Stars transactions will appear here.'
+                    : (_txFilter == 'out'
+                        ? 'Outgoing Telegram Stars transactions will appear here.'
+                        : 'Incoming and outgoing Telegram Stars transactions will appear here.'),
+              )
+            else
+              ExteraSectionCard(
+                palette: p,
+                radius: 20.0,
+                dividerIndent: 68,
+                children: <Widget>[
+                  for (final tx in transactions)
+                    _StarsTransactionRow(
+                      store: widget.store,
+                      palette: p,
+                      config: cfg,
+                      tx: tx,
+                      fontFamily: widget.fontFamily,
+                    ),
+                ],
+              ),
+            if (transactions.isNotEmpty && txLoading)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 16),
+                child: Center(
+                  child: ExteraM3Loader(
+                    color: p.accent,
+                    size: 22,
+                    enabled: cfg.newLoadingStyle,
+                  ),
+                ),
+              )
+            else if (canLoadMore)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
+                child: ExteraTonalButton(
+                  palette: p,
+                  fontFamily: widget.fontFamily,
+                  label: 'Load More',
+                  height: 40,
+                  radius: 14,
+                  onTap: _loadMoreTransactions,
+                ),
+              ),
           ],
+        );
+      },
+    );
+  }
+}
+
+class _PillActionButton extends StatelessWidget {
+  const _PillActionButton({
+    required this.label,
+    required this.color,
+    required this.leading,
+    required this.fontFamily,
+    required this.onTap,
+  });
+
+  final String label;
+  final Color color;
+  final Widget leading;
+  final String? fontFamily;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Container(
+          height: 44,
+          decoration: BoxDecoration(
+            color: color,
+            borderRadius: BorderRadius.circular(999),
+          ),
+          alignment: Alignment.center,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              leading,
+              const SizedBox(width: 8),
+              Text(
+                label,
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 14.2,
+                  fontWeight: FontWeight.w600,
+                  fontFamily: fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _StarsTransactionRow extends StatefulWidget {
+  const _StarsTransactionRow({
+    required this.store,
+    required this.palette,
+    required this.config,
+    required this.tx,
+    required this.fontFamily,
+  });
+
+  final ChatStore store;
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final StarsTransactionItem tx;
+  final String? fontFamily;
+
+  @override
+  State<_StarsTransactionRow> createState() => _StarsTransactionRowState();
+}
+
+class _StarsTransactionRowState extends State<_StarsTransactionRow> {
+  @override
+  void initState() {
+    super.initState();
+    if (widget.tx.giftStickerDocId != 0) {
+      widget.store.ensureDocThumbById(widget.tx.giftStickerDocId);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _StarsTransactionRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.tx.giftStickerDocId != 0 &&
+        (oldWidget.store != widget.store ||
+            oldWidget.tx.giftStickerDocId != widget.tx.giftStickerDocId)) {
+      widget.store.ensureDocThumbById(widget.tx.giftStickerDocId);
+    }
+  }
+
+  String _resolvedTitle(StarsTransactionItem tx) {
+    if (tx.peerTitle.trim().isNotEmpty) {
+      return tx.peerTitle.trim();
+    }
+    final raw = tx.title.trim();
+    if (raw.isNotEmpty && raw != 'Transaction') {
+      return raw;
+    }
+    return switch (tx.txKind) {
+      'gift' || 'stargift' => tx.incoming ? 'Received Gift' : 'Sent Gift',
+      'gift_resale' => 'Gift Resale',
+      'gift_offer' => 'Gift Offer',
+      'gift_upgraded' => 'Collectible Upgrade',
+      'reaction' => 'Star Reaction',
+      'paid_messages' => 'Paid Messages',
+      'subscription' => 'Subscription',
+      'topup' => 'Top Up',
+      _ => raw.isNotEmpty ? raw : 'Stars Activity',
+    };
+  }
+
+  String _resolvedSubtitle(StarsTransactionItem tx, String title) {
+    if (tx.uniqueGiftTitle.trim().isNotEmpty) {
+      final numPart = tx.uniqueGiftNumber > 0 ? ' #${tx.uniqueGiftNumber}' : '';
+      return '${tx.uniqueGiftTitle.trim()}$numPart';
+    }
+    if (tx.description.trim().isNotEmpty) {
+      return tx.description.trim();
+    }
+    final peerLabel = switch (tx.peerType) {
+      'fragment' => tx.incoming ? 'Fragment Deposit' : 'Fragment',
+      'premium_bot' => 'Telegram Stars',
+      'app_store' => 'App Store',
+      'play_market' => 'Play Market',
+      'ads' => 'Telegram Ads',
+      'api' => 'Bot API',
+      _ => '',
+    };
+    if (peerLabel.isNotEmpty) {
+      return peerLabel;
+    }
+    return switch (tx.txKind) {
+      'reaction' => 'Star Reaction',
+      'gift' || 'stargift' => tx.peerId == 0 ? 'Unknown User' : 'Gift',
+      'paid_messages' =>
+        '${tx.paidMessagesCount} Paid Message${tx.paidMessagesCount == 1 ? '' : 's'}',
+      'subscription' => 'Subscription',
+      'topup' => 'Top Up',
+      'gift_resale' => 'Gift Resale',
+      'gift_offer' => 'Gift Offer',
+      'gift_upgraded' => 'Upgraded Gift',
+      _ => tx.title.trim().isNotEmpty && tx.title.trim() != title
+          ? tx.title.trim()
+          : 'Telegram Stars',
+    };
+  }
+
+  String _amountText(StarsTransactionItem tx) {
+    if (tx.isTon) {
+      return _formatTonNano(tx.incoming ? tx.amountNano.abs() : -tx.amountNano.abs());
+    }
+    final sign = tx.incoming ? '+' : '-';
+    if (tx.amountNano != 0) {
+      final parts = _splitStarsBalance(tx.amount.abs(), tx.amountNano.abs());
+      return parts.frac.isEmpty
+          ? '$sign${parts.whole}'
+          : '$sign${parts.whole}${parts.frac}';
+    }
+    return '$sign${_formatGroupedInt(tx.amount.abs())}';
+  }
+
+  Widget _buildLeading(StarsTransactionItem tx, String title) {
+    if (tx.giftStickerDocId != 0) {
+      return ValueListenableBuilder<int>(
+        valueListenable: widget.store.docThumbByIdNotifier(tx.giftStickerDocId),
+        builder: (context, _, __) {
+          final thumb = widget.store.docThumbById(tx.giftStickerDocId);
+          return Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: _kStarsGold.withValues(alpha: 0.14),
+              shape: BoxShape.circle,
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: thumb != null
+                ? Image.memory(
+                    thumb,
+                    width: 40,
+                    height: 40,
+                    cacheWidth: 80,
+                    cacheHeight: 80,
+                    fit: BoxFit.contain,
+                    gaplessPlayback: true,
+                  )
+                : const Center(
+                    child: SolarIcon('gift', size: 20, color: _kStarsGold),
+                  ),
+          );
+        },
+      );
+    }
+    if (tx.peerId != 0) {
+      return PeerAvatar(
+        size: 40,
+        colorIndex: tx.peerId.abs(),
+        initials: title.isNotEmpty ? title.characters.first.toUpperCase() : '?',
+        avatarCorners: 999,
+        store: widget.store,
+        peerId: tx.peerId,
+        hasAvatar: true,
+      );
+    }
+    if (tx.peerType == 'fragment') {
+      return Container(
+        width: 40,
+        height: 40,
+        decoration: const BoxDecoration(
+          color: Color(0xFF101318),
+          shape: BoxShape.circle,
+        ),
+        child: const Center(
+          child: SizedBox(
+            width: 24,
+            height: 24,
+            child: CustomPaint(painter: _FragmentLogoPainter()),
+          ),
+        ),
+      );
+    }
+    final (bg, icon) = switch (tx.peerType) {
+      'premium_bot' => (const Color(0xFF8B5CF6), 'settings_premium'),
+      'app_store' => (const Color(0xFF2EA6FF), 'settings_stars'),
+      'play_market' => (const Color(0xFF34C759), 'settings_stars'),
+      'ads' => (const Color(0xFFF59E0B), 'channel'),
+      'api' => (const Color(0xFF6366F1), 'code'),
+      _ => (
+          tx.incoming ? _kIncomingGreen : _kStarsGold,
+          tx.txKind == 'gift' || tx.txKind == 'stargift' ? 'gift' : 'star',
+        ),
+    };
+    return Container(
+      width: 40,
+      height: 40,
+      decoration: BoxDecoration(
+        color: bg,
+        shape: BoxShape.circle,
+      ),
+      child: Center(
+        child: SolarIcon(icon, size: 20, color: Colors.white),
+      ),
+    );
+  }
+
+  void _openDetail(
+    String title,
+    String subtitle,
+    String amountStr,
+    Color amountColor,
+    String dateStr,
+  ) {
+    final p = widget.palette;
+    final cfg = widget.config;
+    final tx = widget.tx;
+    showExteraDialog<void>(
+      context: context,
+      barrierColor: Colors.black54,
+      builder: (ctx) => ExteraDialogShell(
+        palette: p,
+        config: cfg,
+        title: 'Transaction Details',
+        fontFamily: widget.fontFamily,
+        width: 400,
+        maxHeight: 520,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(18, 8, 18, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Center(child: _buildLeading(tx, title)),
+              const SizedBox(height: 10),
+              Text(
+                title,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: p.textPrimary,
+                  fontSize: 17.0,
+                  fontWeight: FontWeight.w600,
+                  fontFamily: widget.fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: <Widget>[
+                  Text(
+                    amountStr,
+                    style: TextStyle(
+                      color: amountColor,
+                      fontSize: 20.0,
+                      fontWeight: FontWeight.w700,
+                      fontFamily: widget.fontFamily,
+                    ),
+                  ),
+                  if (!tx.isTon) ...<Widget>[
+                    const SizedBox(width: 5),
+                    const SolarIcon('star', size: 17, color: _kStarsGold),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 14),
+              ExteraSectionCard(
+                palette: p,
+                radius: 16,
+                margin: EdgeInsets.zero,
+                dividerIndent: 14,
+                children: <Widget>[
+                  _RevenueKpiRow(
+                    palette: p,
+                    label: 'Details',
+                    value: subtitle,
+                    fontFamily: widget.fontFamily,
+                  ),
+                  if (dateStr.isNotEmpty)
+                    _RevenueKpiRow(
+                      palette: p,
+                      label: 'Date',
+                      value: dateStr,
+                      fontFamily: widget.fontFamily,
+                    ),
+                  _RevenueKpiRow(
+                    palette: p,
+                    label: 'Status',
+                    value: tx.failed
+                        ? 'Failed'
+                        : (tx.refunded
+                            ? 'Refunded'
+                            : (tx.pending ? 'Pending' : 'Completed')),
+                    valueColor: tx.failed
+                        ? p.danger
+                        : (tx.pending ? _kStarsGold : _kIncomingGreen),
+                    fontFamily: widget.fontFamily,
+                  ),
+                  if (tx.id.isNotEmpty)
+                    _InteractiveCardRow(
+                      palette: p,
+                      onTap: () {
+                        Clipboard.setData(ClipboardData(text: tx.id));
+                        widget.store.showToast('Transaction ID copied');
+                      },
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 11,
+                      ),
+                      child: Row(
+                        children: <Widget>[
+                          Text(
+                            'ID',
+                            style: TextStyle(
+                              color: p.textSecondary,
+                              fontSize: 13.0,
+                              fontFamily: widget.fontFamily,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              tx.id,
+                              textAlign: TextAlign.end,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: p.textPrimary,
+                                fontSize: 12.2,
+                                fontFamily: widget.fontFamily,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          SolarIcon('copy', size: 14, color: p.textSecondary),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              ExteraPrimaryButton(
+                palette: p,
+                fontFamily: widget.fontFamily,
+                label: 'Done',
+                onTap: () => Navigator.of(ctx).pop(),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final tx = widget.tx;
+    final title = _resolvedTitle(tx);
+    final subtitle = _resolvedSubtitle(tx, title);
+    final dateStr = _formatTxTimestamp(tx.date);
+    final amountStr = _amountText(tx);
+    final amountColor = tx.incoming && !tx.failed
+        ? _kIncomingGreen
+        : const Color(0xFFF25555);
+    final statusSuffix = <String>[
+      if (tx.pending) 'Pending',
+      if (tx.refunded) 'Refunded',
+      if (tx.failed) 'Failed',
+    ].join(' · ');
+    final line2 = statusSuffix.isNotEmpty
+        ? (dateStr.isNotEmpty ? '$dateStr · $statusSuffix' : statusSuffix)
+        : dateStr;
+
+    return _InteractiveCardRow(
+      palette: p,
+      onTap: () => _openDetail(title, subtitle, amountStr, amountColor, dateStr),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: <Widget>[
+          _buildLeading(tx, title),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: p.textPrimary,
+                    fontSize: 14.6,
+                    fontWeight: FontWeight.w600,
+                    height: 1.2,
+                    fontFamily: widget.fontFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: p.textSecondary,
+                    fontSize: 12.6,
+                    height: 1.22,
+                    fontFamily: widget.fontFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+                if (line2.isNotEmpty) ...<Widget>[
+                  const SizedBox(height: 1.5),
+                  Text(
+                    line2,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: tx.failed ? p.danger : p.textMuted,
+                      fontSize: 12.0,
+                      height: 1.2,
+                      fontFamily: widget.fontFamily,
+                      fontFamilyFallback: ExteraTypography.fallbackChain,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Text(
+                amountStr,
+                style: TextStyle(
+                  color: amountColor,
+                  fontSize: 14.6,
+                  fontWeight: FontWeight.w600,
+                  fontFamily: widget.fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+              if (!tx.isTon) ...<Widget>[
+                const SizedBox(width: 4),
+                const SolarIcon('star', size: 14, color: _kStarsGold),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AffiliateProgramsDialog extends StatefulWidget {
+  const _AffiliateProgramsDialog({
+    required this.store,
+    required this.fontFamily,
+  });
+
+  final ChatStore store;
+  final String? fontFamily;
+
+  @override
+  State<_AffiliateProgramsDialog> createState() =>
+      _AffiliateProgramsDialogState();
+}
+
+class _AffiliateProgramsDialogState extends State<_AffiliateProgramsDialog> {
+  String _mode = 'suggested';
+
+  @override
+  void initState() {
+    super.initState();
+    widget.store.loadAffiliatePrograms('suggested');
+  }
+
+  void _switchMode(String mode) {
+    if (_mode == mode) {
+      return;
+    }
+    setState(() => _mode = mode);
+    widget.store.loadAffiliatePrograms(mode);
+  }
+
+  String _formatCommission(int permille) {
+    final pct = permille / 10.0;
+    final txt = pct == pct.roundToDouble()
+        ? '${pct.round()}%'
+        : '${pct.toStringAsFixed(1)}%';
+    return txt;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: widget.store,
+      builder: (context, _) {
+        final p = widget.store.palette;
+        final cfg = widget.store.config;
+        final loading = widget.store.affiliateLoading;
+        final programs = widget.store.affiliateMode == _mode
+            ? widget.store.affiliatePrograms
+            : const <StarsAffiliateProgramItem>[];
+
+        return ExteraDialogShell(
+          palette: p,
+          config: cfg,
+          title: 'Earn Stars',
+          fontFamily: widget.fontFamily,
+          width: 440,
+          maxHeight: 590,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+                child: ExteraSlidingPillBar<String>(
+                  items: const <ExteraPillTabItem<String>>[
+                    ExteraPillTabItem<String>(
+                      value: 'suggested',
+                      label: 'Suggested',
+                    ),
+                    ExteraPillTabItem<String>(
+                      value: 'connected',
+                      label: 'Connected',
+                    ),
+                  ],
+                  selected: _mode,
+                  onSelected: _switchMode,
+                  pillColor: p.accent.withValues(alpha: 0.18),
+                  backgroundColor: p.settingsCard,
+                  activeTextColor: p.accent,
+                  inactiveTextColor: p.textSecondary,
+                  height: 38,
+                  fontFamily: widget.fontFamily,
+                ),
+              ),
+              Flexible(
+                child: loading && programs.isEmpty
+                    ? Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 42),
+                        child: Center(
+                          child: ExteraM3Loader(
+                            color: p.accent,
+                            size: 28,
+                            enabled: cfg.newLoadingStyle,
+                          ),
+                        ),
+                      )
+                    : programs.isEmpty
+                        ? Padding(
+                            padding: const EdgeInsets.fromLTRB(24, 34, 24, 38),
+                            child: Text(
+                              _mode == 'connected'
+                                  ? 'No connected affiliate programs yet.'
+                                  : 'No suggested affiliate programs available right now.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: p.textSecondary,
+                                fontSize: 13.2,
+                                fontFamily: widget.fontFamily,
+                                fontFamilyFallback:
+                                    ExteraTypography.fallbackChain,
+                              ),
+                            ),
+                          )
+                        : Padding(
+                            padding: const EdgeInsets.fromLTRB(14, 5, 14, 14),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(20),
+                              child: SingleChildScrollView(
+                                child: ExteraSectionCard(
+                                  palette: p,
+                                  margin: EdgeInsets.zero,
+                                  radius: 20,
+                                  dividerIndent: 68,
+                              children: <Widget>[
+                                for (final prog in programs)
+                                  _InteractiveCardRow(
+                                    palette: p,
+                                    onTap: () {
+                                      if (prog.url.isNotEmpty) {
+                                        Clipboard.setData(
+                                          ClipboardData(text: prog.url),
+                                        );
+                                        widget.store.showToast(
+                                          'Affiliate link copied',
+                                        );
+                                      } else if (prog.botUsername.isNotEmpty) {
+                                        widget.store.resolveUsername(
+                                          prog.botUsername,
+                                        );
+                                        widget.store.showToast(
+                                          'Opening @${prog.botUsername}',
+                                        );
+                                      }
+                                    },
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 14,
+                                      vertical: 11,
+                                    ),
+                                    child: Row(
+                                      children: <Widget>[
+                                        PeerAvatar(
+                                          size: 40,
+                                          colorIndex: prog.botId.abs(),
+                                          initials: prog.botName.isNotEmpty
+                                              ? prog.botName.characters.first
+                                                  .toUpperCase()
+                                              : '?',
+                                          avatarCorners: 999,
+                                          store: widget.store,
+                                          peerId: prog.botId,
+                                          hasAvatar: prog.botId != 0,
+                                        ),
+                                        const SizedBox(width: 12),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: <Widget>[
+                                              Text(
+                                                prog.botName.isNotEmpty
+                                                    ? prog.botName
+                                                    : (prog.botUsername
+                                                            .isNotEmpty
+                                                        ? '@${prog.botUsername}'
+                                                        : 'Mini App'),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  color: p.textPrimary,
+                                                  fontSize: 14.2,
+                                                  fontWeight: FontWeight.w600,
+                                                  fontFamily: widget.fontFamily,
+                                                  fontFamilyFallback:
+                                                      ExteraTypography
+                                                          .fallbackChain,
+                                                ),
+                                              ),
+                                              const SizedBox(height: 2),
+                                              Text(
+                                                <String>[
+                                                  '${_formatCommission(prog.commissionPermille)} share',
+                                                  prog.durationMonths > 0
+                                                      ? '${prog.durationMonths} mo'
+                                                      : 'Unlimited',
+                                                  if (_mode == 'connected' &&
+                                                      prog.revenue > 0)
+                                                    '${_formatGroupedInt(prog.revenue)} Stars',
+                                                  if (_mode == 'suggested' &&
+                                                      prog.dailyRevenuePerUser >
+                                                          0)
+                                                    '~${prog.dailyRevenuePerUser.toStringAsFixed(1)}/user/day',
+                                                ].join(' · '),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  color: p.textSecondary,
+                                                  fontSize: 12.2,
+                                                  fontFamily: widget.fontFamily,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        if (prog.url.isNotEmpty)
+                                          SolarIcon(
+                                            'copy',
+                                            size: 16,
+                                            color: p.accent,
+                                          )
+                                        else
+                                          SolarIcon(
+                                            'chevron_right',
+                                            size: 16,
+                                            color: p.textSecondary
+                                                .withValues(alpha: 0.65),
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _StarsStatsDialog extends StatefulWidget {
+  const _StarsStatsDialog({
+    required this.store,
+    required this.peerId,
+    required this.fontFamily,
+  });
+
+  final ChatStore store;
+  final int peerId;
+  final String? fontFamily;
+
+  @override
+  State<_StarsStatsDialog> createState() => _StarsStatsDialogState();
+}
+
+class _StarsStatsDialogState extends State<_StarsStatsDialog> {
+  bool _revenueIsTon = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  void _load() {
+    if (widget.peerId != 0) {
+      widget.store.loadStarsRevenue(widget.peerId, isTon: _revenueIsTon);
+    }
+  }
+
+  void _openWithdraw(StarsRevenueStatsData stats) {
+    final hostCtx = Navigator.of(context).overlay?.context ?? context;
+    Navigator.of(context).pop();
+    showExteraDialog<void>(
+      context: hostCtx,
+      barrierColor: Colors.black54,
+      builder: (_) => _WithdrawRevenueDialog(
+        store: widget.store,
+        peerId: widget.peerId,
+        isTon: _revenueIsTon,
+        stats: stats,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: widget.store,
+      builder: (context, _) {
+        final p = widget.store.palette;
+        final cfg = widget.store.config;
+        final stats = widget.store.starsRevenueStats;
+        final matches = stats != null && stats.isTon == _revenueIsTon;
+        final accent = _revenueIsTon ? _kTonBlue : _kStarsGold;
+
+        String formatAmt(int val) {
+          return _revenueIsTon
+              ? _formatTonNano(val)
+              : '${_formatGroupedInt(val)} Stars';
+        }
+
+        return ExteraDialogShell(
+          palette: p,
+          config: cfg,
+          title: 'Stars & Revenue Stats',
+          fontFamily: widget.fontFamily,
+          width: 440,
+          maxHeight: 600,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.only(bottom: 18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+                  child: ExteraPillSelector<bool>(
+                    palette: p,
+                    fontFamily: widget.fontFamily,
+                    value: _revenueIsTon,
+                    options: const <({bool value, String label})>[
+                      (value: false, label: 'Stars Revenue'),
+                      (value: true, label: 'TON Revenue'),
+                    ],
+                    onChanged: (next) {
+                      setState(() => _revenueIsTon = next);
+                      _load();
+                    },
+                  ),
+                ),
+                if (!matches)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 38),
+                    child: Center(
+                      child: ExteraM3Loader(
+                        color: p.accent,
+                        size: 28,
+                        enabled: cfg.newLoadingStyle,
+                      ),
+                    ),
+                  )
+                else if (stats.error.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 28, 24, 28),
+                    child: Text(
+                      stats.error,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: p.textSecondary,
+                        fontSize: 13.0,
+                        fontFamily: widget.fontFamily,
+                      ),
+                    ),
+                  )
+                else ...<Widget>[
+                  ExteraSectionCard(
+                    palette: p,
+                    radius: 18,
+                    dividerIndent: 16,
+                    children: <Widget>[
+                      _RevenueKpiRow(
+                        palette: p,
+                        label: 'Current Balance',
+                        value: formatAmt(stats.currentBalance),
+                        valueColor: accent,
+                        fontFamily: widget.fontFamily,
+                      ),
+                      _RevenueKpiRow(
+                        palette: p,
+                        label: 'Available for Withdrawal',
+                        value: formatAmt(stats.availableBalance),
+                        valueColor: _kIncomingGreen,
+                        fontFamily: widget.fontFamily,
+                      ),
+                      _RevenueKpiRow(
+                        palette: p,
+                        label: 'Overall Revenue',
+                        value: formatAmt(stats.overallRevenue),
+                        fontFamily: widget.fontFamily,
+                      ),
+                      if (stats.usdRate > 0)
+                        _RevenueKpiRow(
+                          palette: p,
+                          label: 'Exchange Rate',
+                          value: '1 unit ≈ \$${stats.usdRate.toStringAsFixed(4)}',
+                          fontFamily: widget.fontFamily,
+                        ),
+                    ],
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 12, 14, 4),
+                    child: ExteraPrimaryButton(
+                      palette: p,
+                      fontFamily: widget.fontFamily,
+                      icon: 'external',
+                      label:
+                          stats.withdrawalEnabled || stats.availableBalance > 0
+                              ? 'Withdraw ${_revenueIsTon ? 'TON' : 'Stars'}'
+                              : (stats.nextWithdrawalAt > 0
+                                  ? 'Available ${_formatTimestamp(stats.nextWithdrawalAt)}'
+                                  : 'Withdrawal Unavailable'),
+                      onTap: (stats.withdrawalEnabled ||
+                              stats.availableBalance > 0)
+                          ? () => _openWithdraw(stats)
+                          : null,
+                    ),
+                  ),
+                  if (stats.graphs.isNotEmpty) ...<Widget>[
+                    ExteraSectionHeader(
+                      title: 'Revenue History',
+                      palette: p,
+                      fontFamily: widget.fontFamily,
+                    ),
+                    for (final graph in stats.graphs)
+                      _RevenueGraphCard(
+                        graph: graph,
+                        palette: p,
+                        accentColor: accent,
+                        radius: 18,
+                        fontFamily: widget.fontFamily,
+                      ),
+                  ],
+                ],
+              ],
+            ),
+          ),
         );
       },
     );

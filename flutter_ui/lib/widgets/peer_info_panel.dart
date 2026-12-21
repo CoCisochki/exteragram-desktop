@@ -28,6 +28,7 @@ import 'scheduled_messages_modal.dart';
 import 'settings/premium_stars_pages.dart';
 import 'solar_icon.dart';
 import 'star_gift_shop_modal.dart';
+import 'wallet_modal.dart';
 import 'window_caption_controls.dart';
 
 enum _CopyTarget {
@@ -84,6 +85,8 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
   int _requestedAdminPeerId = 0;
   int _requestedParticipantsPeerId = 0;
   int _requestedSimilarPeerId = 0;
+  int _requestedGiftsPeerId = 0;
+  int _requestedWalletSelfId = 0;
   bool _wasPanelOpen = false;
   bool _revealSensitive = false;
   Timer? _copyFeedbackTimer;
@@ -638,6 +641,27 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
           }
         });
       }
+      if (_requestedGiftsPeerId != info.peerId &&
+          (info.peerKind == 'user' || info.peerKind == 'channel')) {
+        _requestedGiftsPeerId = info.peerId;
+        final pid = info.peerId;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted &&
+              widget.store.infoPanelOpen &&
+              widget.store.peerInfo?.peerId == pid) {
+            widget.store.loadStarGifts(peerId: pid);
+          }
+        });
+      }
+      if (info.peerId == store.session.selfId &&
+          _requestedWalletSelfId != info.peerId) {
+        _requestedWalletSelfId = info.peerId;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && widget.store.infoPanelOpen) {
+            widget.store.loadWalletState();
+          }
+        });
+      }
     }
 
     final rawAdmin = store.chatAdmin;
@@ -706,15 +730,15 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
         final formattedUsername = info.username.startsWith('@')
             ? info.username
             : '@${info.username}';
+        final secondary = secondaryUsernamesFor(info, info.username);
         final isCopied = _copiedTarget == _CopyTarget.username &&
             _copiedPeerId == info.peerId;
         infoRows.add(
-          ExteraSettingsRow(
+          ProfileUsernameRow(
             palette: p,
             fontFamily: fontFamily,
-            title: formattedUsername,
-            titleColor: p.accent,
-            subtitle: 'Username',
+            primaryUsername: formattedUsername,
+            secondaryUsernames: secondary,
             onTap: () => _copyText(
               formattedUsername,
               peerId: info.peerId,
@@ -818,14 +842,17 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
           _copiedTarget == _CopyTarget.peerId && _copiedPeerId == info.peerId;
 
       if (hasVisibleId) {
+        final dcLoc = info.dcLocation.trim();
+        final baseIdSub = dcLoc.isNotEmpty
+            ? dcLoc
+            : '$idTitlePrefix · $peerKindLabel';
         infoRows.add(
           ExteraSettingsRow(
             palette: p,
             fontFamily: fontFamily,
             title: maskSensitive ? '••••••••' : rawDisplayId,
-            subtitle: maskSensitive
-                ? '$idTitlePrefix · $peerKindLabel · Tap to reveal'
-                : '$idTitlePrefix · $peerKindLabel',
+            subtitle:
+                maskSensitive ? '$baseIdSub · Tap to reveal' : baseIdSub,
             onTap: () {
               if (maskSensitive) {
                 setState(() => _revealSensitive = true);
@@ -883,26 +910,14 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
         );
       }
 
-      if (info.personalChannelId != 0) {
-        final chTitle = info.personalChannelTitle.trim().isNotEmpty
-            ? info.personalChannelTitle.trim()
-            : 'Personal Channel';
+      if (info.businessWorkHoursSummary.trim().isNotEmpty ||
+          info.businessIsOpen != null) {
         infoRows.add(
-          ExteraSettingsRow(
+          ProfileBusinessHoursRow(
             palette: p,
             fontFamily: fontFamily,
-            leading: PeerAvatar(
-              size: 30,
-              colorIndex: info.colorIndex,
-              initials: chTitle.characters.first.toUpperCase(),
-              store: store,
-              peerId: info.personalChannelId,
-              avatarCorners: config.avatarCorners,
-            ),
-            title: chTitle,
-            subtitle: 'Personal Channel',
-            showChevron: true,
-            onTap: () => store.openChat(info.personalChannelId),
+            summary: info.businessWorkHoursSummary.trim(),
+            isOpen: info.businessIsOpen,
           ),
         );
       }
@@ -1100,6 +1115,26 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
                           ),
                         ),
                         const SizedBox(height: 6),
+                        if (info.personalChannelId != 0)
+                          PersonalChannelCard(
+                            store: store,
+                            palette: p,
+                            fontFamily: fontFamily,
+                            channelId: info.personalChannelId,
+                            title: info.personalChannelTitle.trim().isNotEmpty
+                                ? info.personalChannelTitle.trim()
+                                : 'Personal Channel',
+                            subscribersCount: info.personalChannelSubscribers,
+                            preview: info.personalChannelPreview,
+                            dateUnix: info.personalChannelDate,
+                            colorIndex: info.colorIndex,
+                            margin: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 5,
+                            ),
+                            radius: cardRadius,
+                            onTap: () => store.openChat(info.personalChannelId),
+                          ),
                         ExteraSectionCard(
                           palette: p,
                           margin: const EdgeInsets.symmetric(
@@ -1348,6 +1383,13 @@ class _ProfileHeroHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = palette;
     final peerTint = resolvePeerBackdropTint(store, info, info.colorIndex, p);
+    final gifts = store.starGiftsFor(info.peerId);
+    final giftPriority = prioritizeProfileGifts(gifts);
+    final badgeGift = giftPriority.badgeGift;
+    final orbitingGifts = giftPriority.orbitingGifts;
+    final isSelf = info.peerId == store.session.selfId || info.isSelf;
+    final animateGifts = store.coreSettings
+        .isAnimationEnabled(PowerSavingBits.stickersPanel);
 
     return ClipRect(
       child: Stack(
@@ -1399,6 +1441,13 @@ class _ProfileHeroHeader extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (info.profileBackgroundEmojiId != 0)
+                  ProfileBackgroundEmojiLayer(
+                    store: store,
+                    emojiId: info.profileBackgroundEmojiId,
+                    heroCenter: peerTint,
+                    heroEdge: p.settingsCanvas,
+                  ),
               ],
             ),
           ),
@@ -1406,79 +1455,109 @@ class _ProfileHeroHeader extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(12, 18, 12, 10),
             child: Column(
               children: <Widget>[
-                Center(
-                  child: MouseRegion(
-                    cursor: SystemMouseCursors.click,
-                    child: GestureDetector(
-                      onTap: onTapAvatar,
-                      child: Tooltip(
-                        message: 'Preview photo',
-                        child: Stack(
-                          clipBehavior: Clip.none,
-                          children: <Widget>[
-                            Container(
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(
-                                  avatarCorners >= 28.0
-                                      ? 45.0
-                                      : (avatarCorners.clamp(0.0, 28.0) *
-                                          88.0 /
-                                          56.0),
-                                ),
-                                boxShadow: <BoxShadow>[
-                                  BoxShadow(
-                                    color: Colors.black.withValues(
-                                      alpha: p.isDark ? 0.28 : 0.14,
-                                    ),
-                                    blurRadius: 18,
-                                    offset: const Offset(0, 6),
-                                  ),
-                                ],
-                              ),
-                              child: PeerAvatar(
-                                size: 88,
-                                colorIndex: info.colorIndex,
-                                initials: info.initials,
-                                avatarCorners: avatarCorners,
-                                store: store,
-                                peerId: info.peerId,
-                                hasAvatar: info.hasAvatar,
-                              ),
+                SizedBox(
+                  width: double.infinity,
+                  height: badgeGift != null ? 106 : 92,
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    alignment: Alignment.topCenter,
+                    children: <Widget>[
+                      if (orbitingGifts.isNotEmpty)
+                        Positioned.fill(
+                          child: IgnorePointer(
+                            child: ProfileFloatingGiftsOverlay(
+                              store: store,
+                              gifts: orbitingGifts,
+                              animate: animateGifts,
+                              palette: p,
                             ),
-                            ValueListenableBuilder<
-                                ({bool isOnline, String onlineText})>(
-                              valueListenable:
-                                  store.onlineNotifier(info.peerId),
-                              builder: (context, _, __) {
-                                final isOnline = store.isPeerOnline(
-                                  info.peerId,
-                                  fallback: info.isOnline,
-                                );
-                                if (!isOnline) {
-                                  return const SizedBox.shrink();
-                                }
-                                return Positioned(
-                                  right: 3,
-                                  bottom: 3,
-                                  child: Container(
-                                    width: 18,
-                                    height: 18,
-                                    decoration: BoxDecoration(
-                                      color: p.onlineDot,
-                                      shape: BoxShape.circle,
-                                      border: Border.all(
-                                        color: p.settingsCanvas,
-                                        width: 3.0,
+                          ),
+                        ),
+                      MouseRegion(
+                        cursor: SystemMouseCursors.click,
+                        child: GestureDetector(
+                          onTap: onTapAvatar,
+                          child: Tooltip(
+                            message: 'Preview photo',
+                            child: Stack(
+                              clipBehavior: Clip.none,
+                              children: <Widget>[
+                                Container(
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(
+                                      avatarCorners >= 28.0
+                                          ? 45.0
+                                          : (avatarCorners.clamp(0.0, 28.0) *
+                                              88.0 /
+                                              56.0),
+                                    ),
+                                    boxShadow: <BoxShadow>[
+                                      BoxShadow(
+                                        color: Colors.black.withValues(
+                                          alpha: p.isDark ? 0.28 : 0.14,
+                                        ),
+                                        blurRadius: 18,
+                                        offset: const Offset(0, 6),
                                       ),
-                                    ),
+                                    ],
                                   ),
-                                );
-                              },
+                                  child: PeerAvatar(
+                                    size: 88,
+                                    colorIndex: info.colorIndex,
+                                    initials: info.initials,
+                                    avatarCorners: avatarCorners,
+                                    store: store,
+                                    peerId: info.peerId,
+                                    hasAvatar: info.hasAvatar,
+                                  ),
+                                ),
+                                ValueListenableBuilder<
+                                    ({bool isOnline, String onlineText})>(
+                                  valueListenable:
+                                      store.onlineNotifier(info.peerId),
+                                  builder: (context, _, __) {
+                                    final isOnline = store.isPeerOnline(
+                                      info.peerId,
+                                      fallback: info.isOnline,
+                                    );
+                                    if (!isOnline) {
+                                      return const SizedBox.shrink();
+                                    }
+                                    return Positioned(
+                                      right: 3,
+                                      bottom: 3,
+                                      child: Container(
+                                        width: 18,
+                                        height: 18,
+                                        decoration: BoxDecoration(
+                                          color: p.onlineDot,
+                                          shape: BoxShape.circle,
+                                          border: Border.all(
+                                            color: p.settingsCanvas,
+                                            width: 3.0,
+                                          ),
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ],
                             ),
-                          ],
+                          ),
                         ),
                       ),
-                    ),
+                      if (badgeGift != null)
+                        Positioned(
+                          bottom: 0,
+                          child: Transform.translate(
+                            offset: const Offset(40, 0),
+                            child: ProfilePinnedGiftBadge(
+                              gift: badgeGift,
+                              fontFamily: fontFamily,
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
                 const SizedBox(height: 13),
@@ -1570,6 +1649,14 @@ class _ProfileHeroHeader extends StatelessWidget {
                   fontFamily: fontFamily,
                   actions: actions,
                 ),
+                if (isSelf) ...<Widget>[
+                  const SizedBox(height: 10),
+                  ProfileBalancePill(
+                    tonNano: store.walletState.balanceNano,
+                    fontFamily: fontFamily,
+                    onTap: () => showWalletModal(context, store),
+                  ),
+                ],
               ],
             ),
           ),

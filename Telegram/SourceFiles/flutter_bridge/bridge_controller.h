@@ -101,6 +101,7 @@
 #include "main/main_app_config.h"
 #include "main/main_domain.h"
 #include "main/main_session.h"
+#include "main/session/send_as_peers.h"
 #include "media/audio/media_audio.h"
 #include "media/audio/media_audio_capture.h"
 #include "media/audio/media_audio_capture_common.h"
@@ -177,7 +178,7 @@ inline constexpr size_t kMaxPhotoCache = 80;
 inline constexpr size_t kMaxDocCache = 80;
 inline constexpr size_t kMaxPickerDocCache = 180;
 inline constexpr size_t kMaxCustomEmojiCache = 512;
-inline constexpr size_t kMaxMediaStreams = 48;
+inline constexpr size_t kMaxMediaStreams = 96;
 
 Storage::SharedMediaType ParseSharedMediaKind(const std::string &kind);
 int64_t SteadyNowUs();
@@ -222,6 +223,7 @@ struct MediaStreamEntry {
 	Data::FileOrigin origin;
 	int32_t targetSize = 240;
 	bool loop = true;
+	bool emittedFirstFrame = false;
 	std::shared_ptr<Data::DocumentMedia> media;
 	std::unique_ptr<Ui::FrameGenerator> generator;
 	std::unique_ptr<base::Timer> timer;
@@ -535,6 +537,17 @@ public:
 	void BindActiveGroupCall(Calls::GroupCall *call);
 	void EmitGroupCallState();
 	void LoadPremiumStars();
+	QJsonObject SerializeCreditsHistoryEntry(
+			const Data::CreditsHistoryEntry &e);
+	void LoadStarsTransactions(
+			const std::string &filterUtf8,
+			const std::string &offsetUtf8);
+	void LoadAffiliatePrograms(
+			const std::string &modeUtf8,
+			const std::string &offsetUtf8);
+	void SendAsAction(const std::string &jsonUtf8);
+	void EmitSendAsPeers(PeerData *peer);
+	void MessageExtraAction(const std::string &jsonUtf8);
 	void LoadStarGifts(int64_t peerIdRaw);
 	void LoadStarGiftCatalog();
 	void SendStarGift(
@@ -998,6 +1011,10 @@ private:
 	rpl::lifetime _premiumLifetime;
 	std::unique_ptr<Api::CreditsStatus> _creditsStatus;
 	std::unique_ptr<Api::CreditsHistory> _creditsHistory;
+	std::unique_ptr<Api::CreditsHistory> _starsTxHistory;
+	rpl::lifetime _sendAsLifetime;
+	PeerId _activeSendAsPeerId;
+	std::unordered_set<uint64_t> _requestedPersonalChannelMsgPeers;
 	bool _exportActive = false;
 	bool _exportCancel = false;
 	uint64_t _exportGen = 0;

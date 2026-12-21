@@ -173,6 +173,29 @@ class FolderItem {
   final bool titleStatic;
 }
 
+class DialogRecentTopicItem {
+  const DialogRecentTopicItem({
+    required this.rootMsgId,
+    required this.title,
+    this.iconEmojiId = 0,
+    this.iconColor = 0,
+  });
+
+  factory DialogRecentTopicItem.fromJson(Map<String, dynamic> json) {
+    return DialogRecentTopicItem(
+      rootMsgId: parseUint64Id(json['rootMsgId'] ?? json['rootId']),
+      title: _parseString(json['title']),
+      iconEmojiId: parseUint64Id(json['iconEmojiId'] ?? json['iconId']),
+      iconColor: _parseInt(json['iconColor'] ?? json['colorId']),
+    );
+  }
+
+  final int rootMsgId;
+  final String title;
+  final int iconEmojiId;
+  final int iconColor;
+}
+
 class DialogItem {
   const DialogItem({
     required this.peerId,
@@ -200,9 +223,16 @@ class DialogItem {
     this.emojiStatusDocId = 0,
     this.isArchived = false,
     this.draftText = '',
+    this.recentTopics = const <DialogRecentTopicItem>[],
+    this.lastMessageEntities = const <MessageEntity>[],
+    this.lastMediaKind = '',
+    this.lastMediaDocId = 0,
+    this.lastMediaMsgId = 0,
   });
 
   factory DialogItem.fromJson(Map<String, dynamic> json) {
+    final rawRecentTopics = _parseList(json['recentTopics']);
+    final rawLastEntities = _parseList(json['lastMessageEntities']);
     return DialogItem(
       peerId: parseUint64Id(json['peerId']),
       title: _parseString(json['title']),
@@ -229,6 +259,19 @@ class DialogItem {
       emojiStatusDocId: parseUint64Id(json['emojiStatusDocId']),
       isArchived: _parseBool(json['isArchived']),
       draftText: _parseString(json['draftText']),
+      recentTopics: rawRecentTopics
+          .map(_parseMap)
+          .whereType<Map<String, dynamic>>()
+          .map(DialogRecentTopicItem.fromJson)
+          .toList(growable: false),
+      lastMessageEntities: rawLastEntities
+          .map(_parseMap)
+          .whereType<Map<String, dynamic>>()
+          .map(MessageEntity.fromJson)
+          .toList(growable: false),
+      lastMediaKind: _parseString(json['lastMediaKind']),
+      lastMediaDocId: parseUint64Id(json['lastMediaDocId']),
+      lastMediaMsgId: parseUint64Id(json['lastMediaMsgId']),
     );
   }
 
@@ -257,6 +300,11 @@ class DialogItem {
   final int emojiStatusDocId;
   final bool isArchived;
   final String draftText;
+  final List<DialogRecentTopicItem> recentTopics;
+  final List<MessageEntity> lastMessageEntities;
+  final String lastMediaKind;
+  final int lastMediaDocId;
+  final int lastMediaMsgId;
 }
 
 class MessageEntity {
@@ -268,11 +316,23 @@ class MessageEntity {
   });
 
   factory MessageEntity.fromJson(Map<String, dynamic> json) {
+    var type = _parseString(json['type']);
+    var data = _parseString(json['data']);
+    final rawDocId = json['documentId'];
+    if (data.isEmpty && rawDocId != null) {
+      final docId = rawDocId.toString().trim();
+      if (docId.isNotEmpty && docId != '0') {
+        data = docId;
+        if (type.isEmpty) {
+          type = 'custom_emoji';
+        }
+      }
+    }
     return MessageEntity(
-      type: _parseString(json['type']),
+      type: type,
       offset: _parseInt(json['offset']),
       length: _parseInt(json['length']),
-      data: _parseString(json['data']),
+      data: data,
     );
   }
 
@@ -450,6 +510,13 @@ class ChatMessage {
     this.stickerSetShortName = '',
     this.docId = 0,
     this.ayuFiltered = false,
+    this.senderAccentColorIndex = -1,
+    this.senderBackgroundEmojiId = 0,
+    this.senderAdminTitle = '',
+    this.senderEmojiStatusDocId = 0,
+    this.replyToAccentColorIndex = -1,
+    this.replyToBackgroundEmojiId = 0,
+    this.starsPaid = 0,
   });
 
   factory ChatMessage.fromJson(Map<String, dynamic> json) {
@@ -673,6 +740,13 @@ class ChatMessage {
       stickerSetShortName: _parseString(json['stickerSetShortName']),
       docId: parseUint64Id(json['docId']),
       ayuFiltered: _parseBool(json['ayuFiltered']),
+      senderAccentColorIndex: _parseInt(json['senderAccentColorIndex'], -1),
+      senderBackgroundEmojiId: parseUint64Id(json['senderBackgroundEmojiId']),
+      senderAdminTitle: _parseString(json['senderAdminTitle']),
+      senderEmojiStatusDocId: parseUint64Id(json['senderEmojiStatusDocId']),
+      replyToAccentColorIndex: _parseInt(json['replyToAccentColorIndex'], -1),
+      replyToBackgroundEmojiId: parseUint64Id(json['replyToBackgroundEmojiId']),
+      starsPaid: _parseInt(json['starsPaid']),
     );
   }
 
@@ -797,6 +871,13 @@ class ChatMessage {
   final String stickerSetShortName;
   final int docId;
   final bool ayuFiltered;
+  final int senderAccentColorIndex;
+  final int senderBackgroundEmojiId;
+  final String senderAdminTitle;
+  final int senderEmojiStatusDocId;
+  final int replyToAccentColorIndex;
+  final int replyToBackgroundEmojiId;
+  final int starsPaid;
 
   bool get hasSpoiler => mediaSpoiler;
 
@@ -824,6 +905,13 @@ class ChatMessage {
     String? stickerSetShortName,
     int? docId,
     bool? ayuFiltered,
+    int? senderAccentColorIndex,
+    int? senderBackgroundEmojiId,
+    String? senderAdminTitle,
+    int? senderEmojiStatusDocId,
+    int? replyToAccentColorIndex,
+    int? replyToBackgroundEmojiId,
+    int? starsPaid,
   }) {
     return ChatMessage(
       msgId: msgId,
@@ -948,6 +1036,18 @@ class ChatMessage {
       stickerSetShortName: stickerSetShortName ?? this.stickerSetShortName,
       docId: docId ?? this.docId,
       ayuFiltered: ayuFiltered ?? this.ayuFiltered,
+      senderAccentColorIndex:
+          senderAccentColorIndex ?? this.senderAccentColorIndex,
+      senderBackgroundEmojiId:
+          senderBackgroundEmojiId ?? this.senderBackgroundEmojiId,
+      senderAdminTitle: senderAdminTitle ?? this.senderAdminTitle,
+      senderEmojiStatusDocId:
+          senderEmojiStatusDocId ?? this.senderEmojiStatusDocId,
+      replyToAccentColorIndex:
+          replyToAccentColorIndex ?? this.replyToAccentColorIndex,
+      replyToBackgroundEmojiId:
+          replyToBackgroundEmojiId ?? this.replyToBackgroundEmojiId,
+      starsPaid: starsPaid ?? this.starsPaid,
     );
   }
 
@@ -1003,6 +1103,17 @@ class PeerInfo {
     this.profileColorIndex = -1,
     this.backgroundEmojiId = 0,
     this.profileBackgroundEmojiId = 0,
+    this.usernames = const <String>[],
+    this.dcId = 0,
+    this.dcLocation = '',
+    this.personalChannelSubscribers = 0,
+    this.personalChannelPreview = '',
+    this.personalChannelDate = 0,
+    this.personalChannelPhotoId = 0,
+    this.businessWorkHoursSummary = '',
+    this.businessIsOpen,
+    this.businessLocationAddress = '',
+    this.starsPerMessage = 0,
   });
 
   factory PeerInfo.fromJson(Map<String, dynamic> json) {
@@ -1059,6 +1170,20 @@ class PeerInfo {
       backgroundEmojiId: parseUint64Id(json['backgroundEmojiId']),
       profileBackgroundEmojiId:
           parseUint64Id(json['profileBackgroundEmojiId']),
+      usernames: _parseStringList(json['usernames']),
+      dcId: _parseInt(json['dcId']),
+      dcLocation: _parseString(json['dcLocation']),
+      personalChannelSubscribers: _parseInt(json['personalChannelSubscribers']),
+      personalChannelPreview: _parseString(json['personalChannelPreview']),
+      personalChannelDate: _parseInt(json['personalChannelDate']),
+      personalChannelPhotoId: parseUint64Id(json['personalChannelPhotoId']),
+      businessWorkHoursSummary: _parseString(json['businessWorkHoursSummary']),
+      businessIsOpen: json.containsKey('businessIsOpen') &&
+              json['businessIsOpen'] != null
+          ? _parseBool(json['businessIsOpen'])
+          : null,
+      businessLocationAddress: _parseString(json['businessLocationAddress']),
+      starsPerMessage: _parseInt(json['starsPerMessage']),
     );
   }
 
@@ -1105,6 +1230,17 @@ class PeerInfo {
   final int profileColorIndex;
   final int backgroundEmojiId;
   final int profileBackgroundEmojiId;
+  final List<String> usernames;
+  final int dcId;
+  final String dcLocation;
+  final int personalChannelSubscribers;
+  final String personalChannelPreview;
+  final int personalChannelDate;
+  final int personalChannelPhotoId;
+  final String businessWorkHoursSummary;
+  final bool? businessIsOpen;
+  final String businessLocationAddress;
+  final int starsPerMessage;
 }
 
 class GlobalSearchPeer {
@@ -1394,6 +1530,7 @@ class StickerSetItem {
     required this.stickers,
     this.accessHash = 0,
     this.isInstalled = false,
+    this.isFeatured = false,
     this.isOfficial = false,
     this.isEmoji = false,
     this.isMasks = false,
@@ -1414,6 +1551,7 @@ class StickerSetItem {
       stickers: stickers,
       accessHash: parseUint64Id(json['accessHash']),
       isInstalled: _parseBool(json['isInstalled']),
+      isFeatured: _parseBool(json['isFeatured']),
       isOfficial: _parseBool(json['isOfficial']),
       isEmoji: _parseBool(json['isEmoji']),
       isMasks: _parseBool(json['isMasks']),
@@ -1428,6 +1566,7 @@ class StickerSetItem {
   final List<StickerEntry> stickers;
   final int accessHash;
   final bool isInstalled;
+  final bool isFeatured;
   final bool isOfficial;
   final bool isEmoji;
   final bool isMasks;
@@ -1522,6 +1661,8 @@ class CustomEmojiSetItem {
     required this.shortName,
     required this.thumbDocId,
     required this.items,
+    this.isInstalled = true,
+    this.isFeatured = false,
   });
 
   factory CustomEmojiSetItem.fromJson(Map<String, dynamic> json) {
@@ -1535,6 +1676,8 @@ class CustomEmojiSetItem {
           .whereType<Map<String, dynamic>>()
           .map(CustomEmojiEntryItem.fromJson)
           .toList(growable: false),
+      isInstalled: _parseBool(json['isInstalled'], true),
+      isFeatured: _parseBool(json['isFeatured'], false),
     );
   }
 
@@ -1543,6 +1686,8 @@ class CustomEmojiSetItem {
   final String shortName;
   final int thumbDocId;
   final List<CustomEmojiEntryItem> items;
+  final bool isInstalled;
+  final bool isFeatured;
 }
 
 class InlineGifResultItem {
@@ -2090,9 +2235,16 @@ class ForumTopicItem {
     this.unreadMentions = 0,
     this.unreadReactions = 0,
     this.hidden = false,
+    this.lastMessageEntities = const <MessageEntity>[],
+    this.lastMediaKind = '',
+    this.lastMediaDocId = 0,
+    this.lastMediaMsgId = 0,
+    this.lastSenderId = 0,
+    this.lastSenderName = '',
   });
 
   factory ForumTopicItem.fromJson(Map<String, dynamic> json) {
+    final rawLastEntities = _parseList(json['lastMessageEntities']);
     return ForumTopicItem(
       rootId: parseUint64Id(json['rootId']),
       title: json['title'] as String? ?? '',
@@ -2112,6 +2264,16 @@ class ForumTopicItem {
       unreadMentions: (json['unreadMentions'] as num?)?.toInt() ?? 0,
       unreadReactions: (json['unreadReactions'] as num?)?.toInt() ?? 0,
       hidden: json['hidden'] as bool? ?? false,
+      lastMessageEntities: rawLastEntities
+          .map(_parseMap)
+          .whereType<Map<String, dynamic>>()
+          .map(MessageEntity.fromJson)
+          .toList(growable: false),
+      lastMediaKind: _parseString(json['lastMediaKind']),
+      lastMediaDocId: parseUint64Id(json['lastMediaDocId']),
+      lastMediaMsgId: parseUint64Id(json['lastMediaMsgId']),
+      lastSenderId: parseUint64Id(json['lastSenderId']),
+      lastSenderName: _parseString(json['lastSenderName']),
     );
   }
 
@@ -2133,6 +2295,12 @@ class ForumTopicItem {
   final int unreadMentions;
   final int unreadReactions;
   final bool hidden;
+  final List<MessageEntity> lastMessageEntities;
+  final String lastMediaKind;
+  final int lastMediaDocId;
+  final int lastMediaMsgId;
+  final int lastSenderId;
+  final String lastSenderName;
 }
 
 class NotifyExceptionItem {
@@ -3372,6 +3540,9 @@ class PremiumOptionItem {
     required this.currency,
     required this.total,
     required this.botUrl,
+    this.costPerYear = '',
+    this.amount = 0,
+    this.storeProduct = '',
   });
 
   factory PremiumOptionItem.fromJson(Map<String, dynamic> json) {
@@ -3384,6 +3555,9 @@ class PremiumOptionItem {
       currency: json['currency'] as String? ?? '',
       total: json['total'] as String? ?? '',
       botUrl: json['botUrl'] as String? ?? '',
+      costPerYear: _parseString(json['costPerYear']),
+      amount: _parseInt(json['amount']),
+      storeProduct: _parseString(json['storeProduct']),
     );
   }
 
@@ -3395,6 +3569,9 @@ class PremiumOptionItem {
   final String currency;
   final String total;
   final String botUrl;
+  final String costPerYear;
+  final int amount;
+  final String storeProduct;
 }
 
 class StarsTransactionItem {
@@ -3408,6 +3585,19 @@ class StarsTransactionItem {
     required this.refunded,
     required this.pending,
     required this.failed,
+    this.amountNano = 0,
+    this.isTon = false,
+    this.peerId = 0,
+    this.actorId = 0,
+    this.peerTitle = '',
+    this.peerType = '',
+    this.giftStickerDocId = 0,
+    this.msgId = 0,
+    this.txKind = '',
+    this.uniqueGiftTitle = '',
+    this.uniqueGiftNumber = 0,
+    this.paidMessagesCount = 0,
+    this.subscriptionUntil = 0,
   });
 
   factory StarsTransactionItem.fromJson(Map<String, dynamic> json) {
@@ -3421,6 +3611,19 @@ class StarsTransactionItem {
       refunded: _parseBool(json['refunded']),
       pending: _parseBool(json['pending']),
       failed: _parseBool(json['failed']),
+      amountNano: _parseInt(json['amountNano']),
+      isTon: _parseBool(json['isTon']),
+      peerId: parseUint64Id(json['peerId']),
+      actorId: parseUint64Id(json['actorId']),
+      peerTitle: _parseString(json['peerTitle']),
+      peerType: _parseString(json['peerType']),
+      giftStickerDocId: parseUint64Id(json['giftStickerDocId']),
+      msgId: parseUint64Id(json['msgId']),
+      txKind: _parseString(json['txKind']),
+      uniqueGiftTitle: _parseString(json['uniqueGiftTitle']),
+      uniqueGiftNumber: _parseInt(json['uniqueGiftNumber']),
+      paidMessagesCount: _parseInt(json['paidMessagesCount']),
+      subscriptionUntil: _parseInt(json['subscriptionUntil']),
     );
   }
 
@@ -3433,6 +3636,100 @@ class StarsTransactionItem {
   final bool refunded;
   final bool pending;
   final bool failed;
+  final int amountNano;
+  final bool isTon;
+  final int peerId;
+  final int actorId;
+  final String peerTitle;
+  final String peerType;
+  final int giftStickerDocId;
+  final int msgId;
+  final String txKind;
+  final String uniqueGiftTitle;
+  final int uniqueGiftNumber;
+  final int paidMessagesCount;
+  final int subscriptionUntil;
+}
+
+class StarsAffiliateProgramItem {
+  const StarsAffiliateProgramItem({
+    this.botId = 0,
+    this.botName = '',
+    this.botUsername = '',
+    this.commissionPermille = 0,
+    this.durationMonths = 0,
+    this.dailyRevenuePerUser = 0.0,
+    this.url = '',
+    this.participants = 0,
+    this.revenue = 0,
+  });
+
+  factory StarsAffiliateProgramItem.fromJson(Map<String, dynamic> json) {
+    return StarsAffiliateProgramItem(
+      botId: parseUint64Id(json['botId']),
+      botName: _parseString(json['botName']),
+      botUsername: _parseString(json['botUsername']),
+      commissionPermille: _parseInt(json['commissionPermille']),
+      durationMonths: _parseInt(json['durationMonths']),
+      dailyRevenuePerUser: _parseDouble(json['dailyRevenuePerUser']),
+      url: _parseString(json['url']),
+      participants: _parseInt(json['participants']),
+      revenue: _parseInt(json['revenue']),
+    );
+  }
+
+  final int botId;
+  final String botName;
+  final String botUsername;
+  final int commissionPermille;
+  final int durationMonths;
+  final double dailyRevenuePerUser;
+  final String url;
+  final int participants;
+  final int revenue;
+}
+
+class SendAsPeerItem {
+  const SendAsPeerItem({
+    this.peerId = 0,
+    this.title = '',
+    this.subtitle = '',
+    this.isPremiumRequired = false,
+  });
+
+  factory SendAsPeerItem.fromJson(Map<String, dynamic> json) {
+    return SendAsPeerItem(
+      peerId: parseUint64Id(json['peerId']),
+      title: _parseString(json['title']),
+      subtitle: _parseString(json['subtitle']),
+      isPremiumRequired: _parseBool(json['isPremiumRequired']),
+    );
+  }
+
+  final int peerId;
+  final String title;
+  final String subtitle;
+  final bool isPremiumRequired;
+}
+
+class MessageReadParticipantItem {
+  const MessageReadParticipantItem({
+    this.peerId = 0,
+    this.name = '',
+    this.date = 0,
+  });
+
+  factory MessageReadParticipantItem.fromJson(Map<String, dynamic> json) {
+    return MessageReadParticipantItem(
+      peerId: parseUint64Id(json['peerId']),
+      name: _parseString(json['name']),
+      date: _parseInt(json['date']),
+    );
+  }
+
+  final int peerId;
+  final String name;
+  final int date;
 }
 
 class PremiumStarsState {
@@ -3443,6 +3740,7 @@ class PremiumStarsState {
     this.monthlyCurrency = '',
     this.starsBalance = 0,
     this.starsBalanceNano = 0,
+    this.statsEnabled = false,
     this.usdRate = 0.0,
     this.options = const <PremiumOptionItem>[],
     this.transactions = const <StarsTransactionItem>[],
@@ -3461,6 +3759,7 @@ class PremiumStarsState {
       monthlyCurrency: _parseString(json['monthlyCurrency']),
       starsBalance: _parseInt(json['starsBalance']),
       starsBalanceNano: _parseInt(json['starsBalanceNano']),
+      statsEnabled: _parseBool(json['statsEnabled']),
       usdRate: _parseDouble(json['usdRate']),
       options: rawOpts
           .map(_parseMap)
@@ -3482,6 +3781,7 @@ class PremiumStarsState {
   final String monthlyCurrency;
   final int starsBalance;
   final int starsBalanceNano;
+  final bool statsEnabled;
   final double usdRate;
   final List<PremiumOptionItem> options;
   final List<StarsTransactionItem> transactions;
@@ -6354,6 +6654,7 @@ class StarSubscriptionItem {
     this.canRefulfill = false,
     this.missingBalance = false,
     this.botCanceled = false,
+    this.expired = false,
     this.chatInviteHash = '',
     this.photoDocId = 0,
   });
@@ -6373,6 +6674,7 @@ class StarSubscriptionItem {
       canRefulfill: json['canRefulfill'] as bool? ?? false,
       missingBalance: json['missingBalance'] as bool? ?? false,
       botCanceled: json['botCanceled'] as bool? ?? false,
+      expired: _parseBool(json['expired']),
       chatInviteHash: json['chatInviteHash'] as String? ?? '',
       photoDocId: parseUint64Id(json['photoDocId']),
     );
@@ -6389,6 +6691,7 @@ class StarSubscriptionItem {
   final bool canRefulfill;
   final bool missingBalance;
   final bool botCanceled;
+  final bool expired;
   final String chatInviteHash;
   final int photoDocId;
 }
@@ -7511,6 +7814,7 @@ class BusinessStateData {
     this.introTitle = '',
     this.introDescription = '',
     this.introStickerDocId = 0,
+    this.folderTags = false,
     this.loading = false,
     this.error = '',
   });
@@ -7632,6 +7936,7 @@ class BusinessStateData {
       introStickerDocId: parseUint64Id(
         introObj['stickerDocId'] ?? json['introStickerDocId'],
       ),
+      folderTags: _parseBool(json['folderTags']),
       loading: json['loading'] as bool? ?? false,
       error: json['error'] as String? ?? '',
     );
@@ -7668,6 +7973,7 @@ class BusinessStateData {
   final String introTitle;
   final String introDescription;
   final int introStickerDocId;
+  final bool folderTags;
   final bool loading;
   final String error;
 }

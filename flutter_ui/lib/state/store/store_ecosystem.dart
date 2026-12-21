@@ -396,6 +396,32 @@ extension ChatStoreEcosystem on ChatStore {
     bridge.starsSubscriptions(jsonEncode(payload));
   }
 
+  void loadStarsTransactions(String filter, {String offset = ''}) {
+    final isAppend = offset.isNotEmpty;
+    if (!isAppend) {
+      _starsTransactionsFilter = filter;
+      _starsTransactionsPage = const <StarsTransactionItem>[];
+      _starsTransactionsNextOffset = '';
+      _starsTransactionsAllLoaded = false;
+    }
+    _starsTransactionsAppend = isAppend;
+    _starsTransactionsLoading = true;
+    notifyListeners();
+    bridge.loadStarsTransactions(filter, offset);
+  }
+
+  void loadAffiliatePrograms(String mode, {String offset = ''}) {
+    final isAppend = offset.isNotEmpty;
+    if (!isAppend) {
+      _affiliateMode = mode;
+      _affiliatePrograms = const <StarsAffiliateProgramItem>[];
+    }
+    _affiliateAppend = isAppend;
+    _affiliateLoading = true;
+    notifyListeners();
+    bridge.loadAffiliatePrograms(mode, offset);
+  }
+
   void paymentAction(Map<String, dynamic> payload) {
     bridge.paymentAction(jsonEncode(payload));
   }
@@ -475,6 +501,13 @@ extension ChatStoreEcosystem on ChatStore {
 
   void businessAction(Map<String, dynamic> payload) {
     bridge.businessAction(jsonEncode(payload));
+  }
+
+  void toggleBusinessFolderTags(bool enabled) {
+    businessAction(<String, dynamic>{
+      'action': 'toggle_folder_tags',
+      'enabled': enabled,
+    });
   }
 
   void spellcheckAction(Map<String, dynamic> payload) {

@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 
 import '../kit/extera_kit.dart';
@@ -7,6 +9,7 @@ import '../state/extera_config.dart';
 import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import 'animated_custom_emoji.dart';
+import 'apple_emoji_atlas.dart';
 import 'glass_surface.dart';
 import 'peer_avatar.dart';
 import 'settings/settings_routes.dart';
@@ -20,6 +23,8 @@ const List<int> _kTopicColorIds = <int>[
   0xFF93B2,
   0xFB6F5F,
 ];
+
+Color forumTopicColorFor(int colorId) => _topicColorFor(colorId);
 
 Color _topicColorFor(int colorId) {
   switch (colorId) {
@@ -37,6 +42,179 @@ Color _topicColorFor(int colorId) {
       return const Color(0xFFFB6F5F);
     default:
       return const Color(0xFF6FB9F0);
+  }
+}
+
+/// Renders text with inline `AnimatedCustomEmoji` spans for custom-emoji entities
+/// and Apple emoji atlas glyphs for standard emoji clusters.
+List<InlineSpan> buildRichPreviewSpans({
+  required ChatStore store,
+  required String text,
+  required List<MessageEntity> entities,
+  required TextStyle style,
+  double? emojiSize,
+  bool animate = true,
+}) {
+  if (text.isEmpty) {
+    return const <InlineSpan>[];
+  }
+  final resolvedSize = emojiSize ?? ((style.fontSize ?? 13.0) * 1.18);
+  final valid = entities.where((e) {
+    final isCustom = e.type == 'custom_emoji' ||
+        e.type == 'customEmoji' ||
+        e.type.isEmpty;
+    return isCustom &&
+        parseUint64Id(e.data) != 0 &&
+        e.length > 0 &&
+        e.offset >= 0 &&
+        e.offset < text.length;
+  }).toList(growable: false)
+    ..sort((a, b) => a.offset.compareTo(b.offset));
+
+  if (valid.isEmpty) {
+    return buildAppleEmojiSpans(text, style: style, emojiSize: resolvedSize);
+  }
+
+  final spans = <InlineSpan>[];
+  var cursor = 0;
+  for (final entity in valid) {
+    final start = entity.offset.clamp(0, text.length);
+    final end = (entity.offset + entity.length).clamp(start, text.length);
+    if (start < cursor || end <= start) {
+      continue;
+    }
+    if (start > cursor) {
+      spans.addAll(
+        buildAppleEmojiSpans(
+          text.substring(cursor, start),
+          style: style,
+          emojiSize: resolvedSize,
+        ),
+      );
+    }
+    final docId = parseUint64Id(entity.data);
+    final fallback = text.substring(start, end);
+    spans.add(
+      WidgetSpan(
+        alignment: PlaceholderAlignment.middle,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 0.5),
+          child: AnimatedCustomEmoji(
+            store: store,
+            docId: docId,
+            fallbackEmoji: fallback,
+            size: resolvedSize,
+            animate: animate,
+            fallbackStyle: style,
+          ),
+        ),
+      ),
+    );
+    cursor = end;
+  }
+  if (cursor < text.length) {
+    spans.addAll(
+      buildAppleEmojiSpans(
+        text.substring(cursor),
+        style: style,
+        emojiSize: resolvedSize,
+      ),
+    );
+  }
+  return spans;
+}
+
+class DialogMediaMiniThumb extends StatelessWidget {
+  const DialogMediaMiniThumb({
+    super.key,
+    required this.store,
+    required this.palette,
+    required this.peerId,
+    required this.mediaKind,
+    this.docId = 0,
+    this.msgId = 0,
+    this.size = 16.0,
+    this.radius = 4.0,
+    this.iconColor,
+  });
+
+  final ChatStore store;
+  final ExteraPalette palette;
+  final int peerId;
+  final String mediaKind;
+  final int docId;
+  final int msgId;
+  final double size;
+  final double radius;
+  final Color? iconColor;
+
+  String _placeholderIcon() => switch (mediaKind) {
+        'photo' => 'photo',
+        'video' => 'video',
+        'gif' => 'gif',
+        'sticker' => 'sticker',
+        _ => 'photo',
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    if (mediaKind.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    final isPhoto = mediaKind == 'photo';
+    final useDocThumb = docId != 0;
+    final usePhotoThumb = isPhoto && peerId != 0 && msgId != 0;
+    final cachePx = (size * 2.5).round().clamp(32, 96);
+
+    Widget buildFallback() {
+      return Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          color: palette.textSecondary.withValues(alpha: 0.14),
+          borderRadius: BorderRadius.circular(radius),
+        ),
+        alignment: Alignment.center,
+        child: SolarIcon(
+          _placeholderIcon(),
+          size: size * 0.68,
+          color: iconColor ?? palette.textSecondary,
+        ),
+      );
+    }
+
+    Widget buildImage(Uint8List? bytes) {
+      if (bytes == null) {
+        return buildFallback();
+      }
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(radius),
+        child: Image.memory(
+          bytes,
+          width: size,
+          height: size,
+          cacheWidth: cachePx,
+          cacheHeight: cachePx,
+          fit: mediaKind == 'sticker' ? BoxFit.contain : BoxFit.cover,
+          gaplessPlayback: true,
+        ),
+      );
+    }
+
+    if (useDocThumb) {
+      return ValueListenableBuilder<int>(
+        valueListenable: store.docThumbByIdNotifier(docId),
+        builder: (context, _, __) => buildImage(store.docThumbById(docId)),
+      );
+    }
+    if (usePhotoThumb) {
+      return ValueListenableBuilder<int>(
+        valueListenable: store.photoNotifier(peerId, msgId),
+        builder: (context, _, __) =>
+            buildImage(store.photoFor(peerId, msgId)),
+      );
+    }
+    return buildFallback();
   }
 }
 
@@ -524,7 +702,7 @@ class ForumTopicsPane extends StatelessWidget {
         children: <Widget>[
           Container(
             height: 56,
-            padding: const EdgeInsets.symmetric(horizontal: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 8),
             decoration: BoxDecoration(
               color: p.windowBg,
               border: Border(
@@ -541,10 +719,10 @@ class ForumTopicsPane extends StatelessWidget {
                   palette: p,
                   onTap: store.closeForumPane,
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
                 if (dialog != null) ...<Widget>[
                   PeerAvatar(
-                    size: 32,
+                    size: 30,
                     colorIndex: dialog.colorIndex,
                     initials: dialog.initials,
                     avatarCorners: config.avatarCorners,
@@ -552,27 +730,34 @@ class ForumTopicsPane extends StatelessWidget {
                     peerId: dialog.peerId,
                     hasAvatar: dialog.hasAvatar,
                   ),
-                  const SizedBox(width: 9),
+                  const SizedBox(width: 8),
                 ],
                 Expanded(
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
-                      Text(
-                        title,
+                      Text.rich(
+                        TextSpan(
+                          children: buildAppleEmojiSpans(
+                            title,
+                            style: TextStyle(
+                              color: p.textPrimary,
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w500,
+                              fontFamily: fontFamily,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                        ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: p.textPrimary,
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.w500,
-                          fontFamily: fontFamily,
-                          fontFamilyFallback: ExteraTypography.fallbackChain,
-                        ),
                       ),
                       Text(
                         subtitleText,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           color: p.textSecondary,
                           fontSize: 11.5,
@@ -619,19 +804,38 @@ class ForumTopicsPane extends StatelessWidget {
                       padding: const EdgeInsets.symmetric(vertical: 4),
                       itemBuilder: (context, idx) {
                         final topic = displayTopics[idx];
+                        final rawSenderName = topic.lastSenderName.isNotEmpty
+                            ? topic.lastSenderName
+                            : topic.lastFromName;
                         final senderPrefix = topic.lastMsgSenderIsSelf
                             ? 'You: '
-                            : (topic.lastFromName.isNotEmpty
-                                ? '${topic.lastFromName}: '
+                            : (rawSenderName.isNotEmpty
+                                ? '$rawSenderName: '
                                 : '');
+                        final resolvedSenderId = topic.lastSenderId != 0
+                            ? topic.lastSenderId
+                            : (topic.lastMsgSenderIsSelf
+                                ? store.session.selfId
+                                : 0);
                         return _TopicRow(
                           key: ValueKey<int>(topic.rootId),
+                          forumPeerId: forumPeerId,
                           palette: p,
                           config: config,
                           fontFamily: fontFamily,
                           title: topic.title.isEmpty ? 'General' : topic.title,
                           senderPrefix: senderPrefix,
+                          senderId: resolvedSenderId,
+                          senderName: topic.lastMsgSenderIsSelf
+                              ? (store.session.selfName.isNotEmpty
+                                  ? store.session.selfName
+                                  : 'You')
+                              : rawSenderName,
                           preview: topic.lastPreview,
+                          lastMessageEntities: topic.lastMessageEntities,
+                          lastMediaKind: topic.lastMediaKind,
+                          lastMediaDocId: topic.lastMediaDocId,
+                          lastMediaMsgId: topic.lastMediaMsgId,
                           timeText: _formatDate(topic.lastDate),
                           color: topic.isGeneral
                               ? p.textSecondary
@@ -714,12 +918,19 @@ class _TopicHeaderButtonState extends State<_TopicHeaderButton> {
 class _TopicRow extends StatefulWidget {
   const _TopicRow({
     super.key,
+    required this.forumPeerId,
     required this.palette,
     required this.config,
     required this.fontFamily,
     required this.title,
     required this.senderPrefix,
+    this.senderId = 0,
+    this.senderName = '',
     required this.preview,
+    this.lastMessageEntities = const <MessageEntity>[],
+    this.lastMediaKind = '',
+    this.lastMediaDocId = 0,
+    this.lastMediaMsgId = 0,
     required this.timeText,
     required this.color,
     required this.isGeneral,
@@ -737,12 +948,19 @@ class _TopicRow extends StatefulWidget {
     this.onContextMenu,
   });
 
+  final int forumPeerId;
   final ExteraPalette palette;
   final ExteraConfig config;
   final String? fontFamily;
   final String title;
   final String senderPrefix;
+  final int senderId;
+  final String senderName;
   final String preview;
+  final List<MessageEntity> lastMessageEntities;
+  final String lastMediaKind;
+  final int lastMediaDocId;
+  final int lastMediaMsgId;
   final String timeText;
   final Color color;
   final bool isGeneral;
@@ -940,13 +1158,41 @@ class _TopicRowState extends State<_TopicRow> {
                     const SizedBox(height: 2),
                     Row(
                       children: <Widget>[
+                        if (widget.config.senderMiniAvatars &&
+                            widget.senderPrefix.isNotEmpty &&
+                            widget.senderId != 0) ...<Widget>[
+                          PeerAvatar(
+                            size: 16,
+                            colorIndex: widget.senderId.abs() % 7,
+                            initials: _firstLetter(widget.senderName),
+                            store: widget.store,
+                            peerId: widget.senderId,
+                            hasAvatar: true,
+                            avatarCorners: widget.config.avatarCorners,
+                          ),
+                          const SizedBox(width: 4),
+                        ],
+                        if (widget.lastMediaKind.isNotEmpty) ...<Widget>[
+                          DialogMediaMiniThumb(
+                            store: widget.store,
+                            palette: p,
+                            peerId: widget.forumPeerId,
+                            mediaKind: widget.lastMediaKind,
+                            docId: widget.lastMediaDocId,
+                            msgId: widget.lastMediaMsgId,
+                            size: 16,
+                            radius: 4,
+                            iconColor: subColor,
+                          ),
+                          const SizedBox(width: 4),
+                        ],
                         Expanded(
                           child: Text.rich(
                             TextSpan(
                               children: <InlineSpan>[
                                 if (widget.senderPrefix.isNotEmpty)
-                                  TextSpan(
-                                    text: widget.senderPrefix,
+                                  ...buildAppleEmojiSpans(
+                                    widget.senderPrefix,
                                     style: TextStyle(
                                       color: accentPrefixColor,
                                       fontSize: 12.6,
@@ -955,8 +1201,13 @@ class _TopicRowState extends State<_TopicRow> {
                                           ExteraTypography.fallbackChain,
                                     ),
                                   ),
-                                TextSpan(
+                                ...buildRichPreviewSpans(
+                                  store: widget.store,
                                   text: widget.preview,
+                                  entities: widget.lastMessageEntities,
+                                  animate: widget.store.coreSettings
+                                      .isAnimationEnabled(
+                                          PowerSavingBits.emojiChat),
                                   style: TextStyle(
                                     color: subColor,
                                     fontSize: 12.6,

@@ -16,6 +16,7 @@ class AdvancedPage extends StatelessWidget {
     required this.config,
     required this.fontFamily,
     required this.onNavigate,
+    this.onExportData,
   });
 
   final ChatStore store;
@@ -23,6 +24,7 @@ class AdvancedPage extends StatelessWidget {
   final ExteraConfig config;
   final String? fontFamily;
   final ValueChanged<SettingsPageId> onNavigate;
+  final VoidCallback? onExportData;
 
   String _proxyModeLabel(String mode) {
     switch (mode) {
@@ -188,6 +190,64 @@ class AdvancedPage extends StatelessWidget {
               onSwitchChanged: (v) =>
                   store.updateConfig((c) => c.copyWith(showWindowButtons: v)),
             ),
+          ],
+        ),
+        ExteraSectionHeader(
+          title: 'System & Data',
+          palette: p,
+          fontFamily: fontFamily,
+        ),
+        ExteraSectionCard(
+          palette: p,
+          radius: config.sectionRadius,
+          dividerIndent: 60,
+          children: <Widget>[
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: fontFamily,
+              leading: ExteraIconBadge(
+                icon: 'code',
+                color: const Color(0xFF5C7CFA),
+                palette: p,
+                style: config.settingsIconStyle,
+              ),
+              title: 'Keyboard Shortcuts',
+              trailing:
+                  SolarIcon('chevron_right', size: 17, color: p.textSecondary),
+              onTap: () => onNavigate(SettingsPageId.hotkeys),
+            ),
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: fontFamily,
+              leading: ExteraIconBadge(
+                icon: 'translate',
+                color: const Color(0xFF20C997),
+                palette: p,
+                style: config.settingsIconStyle,
+              ),
+              title: 'Spellcheck Dictionaries',
+              trailing:
+                  SolarIcon('chevron_right', size: 17, color: p.textSecondary),
+              onTap: () => onNavigate(SettingsPageId.spellcheckDictionaries),
+            ),
+            if (onExportData != null)
+              ExteraSettingsRow(
+                palette: p,
+                fontFamily: fontFamily,
+                leading: ExteraIconBadge(
+                  icon: 'download',
+                  color: const Color(0xFF399EF3),
+                  palette: p,
+                  style: config.settingsIconStyle,
+                ),
+                title: 'Export Telegram Data',
+                trailing: SolarIcon(
+                  'chevron_right',
+                  size: 17,
+                  color: p.textSecondary,
+                ),
+                onTap: onExportData,
+              ),
           ],
         ),
       ],

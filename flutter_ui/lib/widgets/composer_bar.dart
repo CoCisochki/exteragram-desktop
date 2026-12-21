@@ -17,6 +17,7 @@ import 'apple_emoji_atlas.dart';
 import 'extera_m3_controls.dart';
 import 'glass_surface.dart';
 import 'mini_app_launcher.dart';
+import 'peer_avatar.dart';
 import 'solar_icon.dart';
 
 class ComposerBar extends StatefulWidget {
@@ -118,6 +119,8 @@ class _ComposerBarState extends State<ComposerBar> {
   Timer? _slowmodeTimer;
   int _slowmodeRemaining = 0;
   int _lastSyncedSlowmodePeerId = 0;
+  int _lastSendAsLoadedPeerId = 0;
+  bool _sendAsPopupOpen = false;
 
   Timer? _inlineDebounceTimer;
   String _lastInlineQueryKey = '';
@@ -147,6 +150,7 @@ class _ComposerBarState extends State<ComposerBar> {
     widget.store?.spellcheckSuggestionsNotifier
         .addListener(_onSpellcheckSuggestions);
     _syncSlowmodeFromPeerInfo(force: true);
+    _maybeLoadSendAsPeers();
   }
 
   @override
@@ -194,6 +198,274 @@ class _ComposerBarState extends State<ComposerBar> {
           oldWidget.peerInfo?.slowmodeSecondsLeft !=
               widget.peerInfo?.slowmodeSecondsLeft,
     );
+    _maybeLoadSendAsPeers();
+  }
+
+  void _maybeLoadSendAsPeers() {
+    final store = widget.store;
+    final info = widget.peerInfo ?? store?.peerInfo;
+    final peerId = info?.peerId ?? store?.activePeerId ?? 0;
+    if (store == null || peerId == 0) {
+      return;
+    }
+    final kind = info?.peerKind ?? '';
+    if (kind != 'group' && kind != 'channel') {
+      return;
+    }
+    if (_lastSendAsLoadedPeerId == peerId) {
+      return;
+    }
+    _lastSendAsLoadedPeerId = peerId;
+    store.loadSendAsPeers(peerId);
+  }
+
+  static String _initialsForTitle(String title) {
+    final parts = title
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((s) => s.isNotEmpty)
+        .take(2)
+        .toList();
+    if (parts.isEmpty) {
+      return '?';
+    }
+    return parts.map((p) => p[0].toUpperCase()).join();
+  }
+
+  Widget _buildSendAsSlot(ExteraPalette p, {required double height}) {
+    final store = widget.store;
+    if (store == null) {
+      return const SizedBox.shrink();
+    }
+    return ValueListenableBuilder<int>(
+      valueListenable: store.composerTick,
+      builder: (context, _, __) {
+        final peerId = widget.peerInfo?.peerId ?? store.activePeerId;
+        final peers = peerId != 0
+            ? store.sendAsPeersFor(peerId)
+            : const <SendAsPeerItem>[];
+        if (peers.length <= 1) {
+          return const SizedBox.shrink();
+        }
+        final chosenId = store.sendAsChosenFor(peerId);
+        SendAsPeerItem chosen = peers.first;
+        for (final item in peers) {
+          if (item.peerId == chosenId) {
+            chosen = item;
+            break;
+          }
+        }
+        return Builder(
+          builder: (anchorCtx) => Tooltip(
+            message: 'Send message as ${chosen.title}',
+            child: MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => _openSendAsPopup(
+                  anchorCtx,
+                  peerId,
+                  peers,
+                  chosen.peerId,
+                ),
+                child: SizedBox(
+                  width: 38,
+                  height: height,
+                  child: Center(
+                    child: _sendAsPopupOpen
+                        ? Container(
+                            width: 28,
+                            height: 28,
+                            decoration: BoxDecoration(
+                              color: p.accent.withValues(alpha: 0.14),
+                              shape: BoxShape.circle,
+                            ),
+                            child: Center(
+                              child: SolarIcon(
+                                'close',
+                                size: 15,
+                                color: p.accent,
+                              ),
+                            ),
+                          )
+                        : Container(
+                            padding: const EdgeInsets.all(1.5),
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: p.accent.withValues(alpha: 0.5),
+                                width: 1.2,
+                              ),
+                            ),
+                            child: PeerAvatar(
+                              size: 26,
+                              colorIndex: chosen.peerId,
+                              initials: _initialsForTitle(chosen.title),
+                              avatarCorners: 28.0,
+                              store: store,
+                              peerId: chosen.peerId,
+                              hasAvatar: chosen.peerId != 0,
+                            ),
+                          ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _openSendAsPopup(
+    BuildContext anchorCtx,
+    int peerId,
+    List<SendAsPeerItem> peers,
+    int chosenPeerId,
+  ) async {
+    final store = widget.store;
+    if (store == null) {
+      return;
+    }
+    final anchorBox = anchorCtx.findRenderObject() as RenderBox?;
+    final overlayBox = Overlay.of(anchorCtx, rootOverlay: true)
+        .context
+        .findRenderObject() as RenderBox?;
+    if (anchorBox == null || overlayBox == null) {
+      return;
+    }
+    final anchorTopLeft =
+        anchorBox.localToGlobal(Offset.zero, ancestor: overlayBox);
+    final p = widget.palette;
+    final config = widget.config;
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final surfaceStyle = config.glassSurfaceStyle == GlassSurfaceStyle.solid
+        ? GlassSurfaceStyle.frosted
+        : config.glassSurfaceStyle;
+    final outlineStyle = config.glassOutlineStyle == GlassOutlineStyle.hidden
+        ? GlassOutlineStyle.glare
+        : config.glassOutlineStyle;
+
+    const popupWidth = 272.0;
+    const maxPopupHeight = 328.0;
+    final left = (anchorTopLeft.dx + 12.0)
+        .clamp(12.0, (overlayBox.size.width - popupWidth - 12.0).clamp(12.0, double.infinity));
+    final bottom = (overlayBox.size.height - anchorTopLeft.dy + 8.0)
+        .clamp(12.0, overlayBox.size.height - 120.0);
+    final enabledMotion = ExteraMotion.animationsEnabled(context);
+
+    setState(() => _sendAsPopupOpen = true);
+    try {
+      await showExteraDialog<void>(
+        context: context,
+        barrierDismissible: true,
+        barrierLabel: 'Close send message as',
+        barrierColor: Colors.transparent,
+        transitionDuration:
+            enabledMotion ? ExteraSprings.snappyDuration : Duration.zero,
+        reverseTransitionDuration:
+            enabledMotion ? ExteraSprings.dismissDuration : Duration.zero,
+        transitionBuilder: (_, animation, __, child) {
+          if (!enabledMotion) {
+            return child;
+          }
+          final isClosing = animation.status == AnimationStatus.reverse;
+          final curved = CurvedAnimation(
+            parent: animation,
+            curve: isClosing ? Curves.easeIn : ExteraSprings.snappy,
+          );
+          return FadeTransition(
+            opacity: CurvedAnimation(
+              parent: animation,
+              curve: isClosing ? Curves.easeIn : Curves.easeOutCubic,
+            ),
+            child: ScaleTransition(
+              scale: Tween<double>(begin: 0.90, end: 1.0).animate(curved),
+              alignment: Alignment.bottomLeft,
+              child: child,
+            ),
+          );
+        },
+        builder: (dialogCtx) {
+          return Stack(
+            children: <Widget>[
+              Positioned.fill(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => Navigator.of(dialogCtx).pop(),
+                  onSecondaryTap: () => Navigator.of(dialogCtx).pop(),
+                ),
+              ),
+              Positioned(
+                left: left,
+                bottom: bottom,
+                width: popupWidth,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: maxPopupHeight),
+                    child: GlassSurface(
+                      palette: p,
+                      baseColor: p.elevatedBg,
+                      surfaceStyle: surfaceStyle,
+                      outlineStyle: outlineStyle,
+                      borderRadius: BorderRadius.circular(18),
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: <Widget>[
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
+                            child: Text(
+                              'Send message as...',
+                              style: TextStyle(
+                                color: p.accent,
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w600,
+                                fontFamily: fontFamily,
+                                fontFamilyFallback:
+                                    ExteraTypography.fallbackChain,
+                              ),
+                            ),
+                          ),
+                          Flexible(
+                            child: ListView.builder(
+                              shrinkWrap: true,
+                              padding: EdgeInsets.zero,
+                              itemCount: peers.length,
+                              itemBuilder: (context, idx) {
+                                final item = peers[idx];
+                                final isChosen = item.peerId == chosenPeerId;
+                                return _SendAsPeerRow(
+                                  item: item,
+                                  isChosen: isChosen,
+                                  palette: p,
+                                  store: store,
+                                  fontFamily: fontFamily,
+                                  onTap: () {
+                                    Navigator.of(dialogCtx).pop();
+                                    store.setSendAsPeer(peerId, item.peerId);
+                                  },
+                                );
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _sendAsPopupOpen = false);
+      }
+    }
   }
 
   @override
@@ -1384,7 +1656,12 @@ class _ComposerBarState extends State<ComposerBar> {
       onAutocompleteKeyEvent: _handleAutocompleteKey,
       sendWithCtrlEnter: widget.sendWithCtrlEnter,
       verticalPadding: verticalPadding,
-      hintPlaceholder: widget.store?.replyKeyboardRich.placeholder ?? '',
+      hintPlaceholder: (widget.store?.replyKeyboardRich.placeholder ?? '')
+              .isNotEmpty
+          ? widget.store!.replyKeyboardRich.placeholder
+          : ((widget.peerInfo?.starsPerMessage ?? 0) > 0
+              ? 'Message for ${widget.peerInfo!.starsPerMessage} Stars...'
+              : ''),
     );
   }
 
@@ -1982,6 +2259,7 @@ class _ComposerBarState extends State<ComposerBar> {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: <Widget>[
+                _buildSendAsSlot(p, height: ExteraTokens.classicComposerHeight),
                 if (_buildBotMenuPill(
                   p,
                   rowHeight: ExteraTokens.classicComposerHeight,
@@ -2230,6 +2508,10 @@ class _ComposerBarState extends State<ComposerBar> {
                             child: Row(
                               crossAxisAlignment: CrossAxisAlignment.end,
                               children: <Widget>[
+                                _buildSendAsSlot(
+                                  p,
+                                  height: ExteraTokens.floatingComposerHeight,
+                                ),
                                 if (_buildBotMenuPill(
                                   p,
                                   rowHeight:
@@ -2480,6 +2762,10 @@ class _ComposerBarState extends State<ComposerBar> {
                                 child: Row(
                                   crossAxisAlignment: CrossAxisAlignment.end,
                                   children: <Widget>[
+                                    _buildSendAsSlot(
+                                      p,
+                                      height: ExteraTokens.floatingComposerHeight,
+                                    ),
                                     if (_buildBotMenuPill(
                                       p,
                                       rowHeight:
@@ -6365,6 +6651,147 @@ class _InlineListRowState extends State<_InlineListRow> {
                   ],
                 ),
               ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SendAsPeerRow extends StatefulWidget {
+  const _SendAsPeerRow({
+    required this.item,
+    required this.isChosen,
+    required this.palette,
+    required this.store,
+    required this.fontFamily,
+    required this.onTap,
+  });
+
+  final SendAsPeerItem item;
+  final bool isChosen;
+  final ExteraPalette palette;
+  final ChatStore store;
+  final String fontFamily;
+  final VoidCallback onTap;
+
+  @override
+  State<_SendAsPeerRow> createState() => _SendAsPeerRowState();
+}
+
+class _SendAsPeerRowState extends State<_SendAsPeerRow> {
+  bool _hovered = false;
+
+  static String _initials(String title) {
+    final parts = title
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((s) => s.isNotEmpty)
+        .take(2)
+        .toList();
+    if (parts.isEmpty) {
+      return '?';
+    }
+    return parts.map((p) => p[0].toUpperCase()).join();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final item = widget.item;
+    final title = item.title.trim().isNotEmpty ? item.title.trim() : 'Account';
+    final subtitle = item.subtitle.trim();
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+          color: _hovered ? p.hoverRow : Colors.transparent,
+          child: Row(
+            children: <Widget>[
+              Container(
+                padding: const EdgeInsets.all(2),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: widget.isChosen
+                      ? Border.all(color: p.accent, width: 1.8)
+                      : Border.all(color: Colors.transparent, width: 1.8),
+                ),
+                child: PeerAvatar(
+                  size: 36,
+                  colorIndex: item.peerId,
+                  initials: _initials(title),
+                  avatarCorners: 28.0,
+                  store: widget.store,
+                  peerId: item.peerId,
+                  hasAvatar: item.peerId != 0,
+                ),
+              ),
+              const SizedBox(width: 11),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text.rich(
+                      TextSpan(
+                        children: buildAppleEmojiSpans(
+                          title,
+                          style: TextStyle(
+                            color: p.textPrimary,
+                            fontSize: 13.8,
+                            fontWeight: FontWeight.w500,
+                            height: 1.18,
+                            fontFamily: widget.fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    if (subtitle.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 1.5),
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: p.textSecondary,
+                          fontSize: 11.8,
+                          height: 1.15,
+                          fontFamily: widget.fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              if (item.isPremiumRequired) ...<Widget>[
+                const SizedBox(width: 8),
+                Container(
+                  width: 22,
+                  height: 22,
+                  decoration: BoxDecoration(
+                    color: p.accent.withValues(alpha: 0.14),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Center(
+                    child: SolarIcon(
+                      'premium',
+                      size: 12,
+                      color: p.accent,
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
         ),

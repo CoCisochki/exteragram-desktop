@@ -122,6 +122,7 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
     widget.store.starGiftActionNotifier.addListener(_onGiftActionResult);
     widget.store.loadStarGiftCatalog();
     widget.store.loadPremiumStars();
+    widget.store.loadContacts();
     if (widget.store.walletState.available) {
       widget.store.walletAction(const <String, dynamic>{'action': 'refresh'});
     }
@@ -640,6 +641,7 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
                                   _showPeerSearch = !_showPeerSearch;
                                   if (!_showPeerSearch) {
                                     _peerSearchCtrl.clear();
+                                    widget.store.searchGlobalDebounced('');
                                   }
                                 }),
                               ),
@@ -717,7 +719,10 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
           cursor: SystemMouseCursors.click,
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTap: () => setState(() => _pickingRecipient = true),
+            onTap: () {
+          widget.store.loadContacts();
+          setState(() => _pickingRecipient = true);
+        },
             child: Tooltip(
               message: 'Switch recipient',
               child: SizedBox(
@@ -828,7 +833,10 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
       cursor: SystemMouseCursors.click,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: () => setState(() => _pickingRecipient = true),
+        onTap: () {
+          widget.store.loadContacts();
+          setState(() => _pickingRecipient = true);
+        },
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           decoration: BoxDecoration(
@@ -899,25 +907,109 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
     final query = _peerSearchCtrl.text.trim().toLowerCase();
     final selfId = store.session.selfId;
     final selfName = store.session.selfName.trim();
-    final peers = store.dialogs
-        .where((d) =>
-            d.peerId != 0 &&
-            d.peerId != selfId &&
-            (d.peerKind == 'user' || d.peerKind == 'channel') &&
-            (query.isEmpty || d.title.toLowerCase().contains(query)))
-        .toList()
-      ..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+    final seen = <int>{};
+    final peers = <({
+      int peerId,
+      String title,
+      String subtitle,
+      String initials,
+      int colorIndex,
+      bool hasAvatar,
+    })>[];
 
-    final grouped = <String, List<DialogItem>>{};
-    for (final d in peers.take(60)) {
-      final trimmed = d.title.trim();
-      final first = trimmed.isNotEmpty
-          ? trimmed.characters.first.toUpperCase()
-          : '#';
+    void addPeer({
+      required int peerId,
+      required String title,
+      required String subtitle,
+      required String initials,
+      required int colorIndex,
+      required bool hasAvatar,
+    }) {
+      if (peerId == 0 || peerId == selfId || !seen.add(peerId)) {
+        return;
+      }
+      final trimmed = title.trim();
+      if (trimmed.isEmpty) {
+        return;
+      }
+      if (query.isNotEmpty && !trimmed.toLowerCase().contains(query)) {
+        return;
+      }
+      peers.add((
+        peerId: peerId,
+        title: trimmed,
+        subtitle: subtitle,
+        initials: initials,
+        colorIndex: colorIndex,
+        hasAvatar: hasAvatar,
+      ));
+    }
+
+    for (final d in store.dialogs) {
+      if (d.peerKind != 'user' && d.peerKind != 'channel') {
+        continue;
+      }
+      addPeer(
+        peerId: d.peerId,
+        title: d.title,
+        subtitle: d.isOnline
+            ? 'online'
+            : (d.peerKind == 'channel' ? 'channel' : 'last seen recently'),
+        initials: d.initials,
+        colorIndex: d.colorIndex,
+        hasAvatar: d.hasAvatar,
+      );
+    }
+    for (final c in store.contacts) {
+      addPeer(
+        peerId: c.peerId,
+        title: c.name,
+        subtitle: c.isOnline ? 'online' : 'last seen recently',
+        initials: c.initials,
+        colorIndex: c.colorIndex,
+        hasAvatar: c.hasAvatar,
+      );
+    }
+    if (query.length >= 2) {
+      for (final g in store.globalSearchResults) {
+        if (g.peerKind != 'user' && g.peerKind != 'channel') {
+          continue;
+        }
+        addPeer(
+          peerId: g.peerId,
+          title: g.title,
+          subtitle: g.peerKind == 'channel' ? 'channel' : 'last seen recently',
+          initials: g.initials,
+          colorIndex: g.colorIndex,
+          hasAvatar: g.hasAvatar,
+        );
+      }
+    }
+
+    peers.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+
+    final grouped = <String,
+        List<
+            ({
+              int peerId,
+              String title,
+              String subtitle,
+              String initials,
+              int colorIndex,
+              bool hasAvatar,
+            })>>{};
+    for (final peer in peers) {
+      final first = peer.title.characters.first.toUpperCase();
       final isLetter = RegExp(r'^[A-ZА-ЯЁ0-9]$').hasMatch(first);
       final key = isLetter ? first : '#';
-      grouped.putIfAbsent(key, () => <DialogItem>[]).add(d);
+      grouped.putIfAbsent(key, () => []).add(peer);
     }
+    final sortedKeys = grouped.keys.toList()
+      ..sort((a, b) {
+        if (a == '#') return 1;
+        if (b == '#') return -1;
+        return a.compareTo(b);
+      });
 
     return Column(
       children: <Widget>[
@@ -931,7 +1023,14 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
               hintText: 'Search contacts or channels...',
               fontFamily: fontFamily,
               autofocus: true,
-              onChanged: (_) => setState(() {}),
+              onChanged: (val) {
+                setState(() {});
+                store.searchGlobalDebounced(val);
+              },
+              onClear: () {
+                setState(() {});
+                store.searchGlobalDebounced('');
+              },
             ),
           ),
         Expanded(
@@ -965,7 +1064,7 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
                   initials: selfName.isNotEmpty
                       ? selfName.characters.first.toUpperCase()
                       : 'Y',
-                  colorIndex: 0,
+                  colorIndex: store.session.selfColorIndex,
                   avatarCorners: config.avatarCorners,
                   selected: _recipientPeerId == selfId,
                   showMore: false,
@@ -975,15 +1074,30 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
                     _pickingRecipient = false;
                     _showPeerSearch = false;
                     _peerSearchCtrl.clear();
+                    store.searchGlobalDebounced('');
                   }),
                 ),
                 const SizedBox(height: 12),
               ],
-              for (final entry in grouped.entries) ...<Widget>[
+              if (sortedKeys.isEmpty && query.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 28),
+                  child: Text(
+                    'No matching recipients found.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: p.textSecondary,
+                      fontSize: 13.0,
+                      fontFamily: fontFamily,
+                      fontFamilyFallback: ExteraTypography.fallbackChain,
+                    ),
+                  ),
+                ),
+              for (final key in sortedKeys) ...<Widget>[
                 Padding(
                   padding: const EdgeInsets.fromLTRB(6, 4, 6, 8),
                   child: Text(
-                    entry.key,
+                    key,
                     style: TextStyle(
                       color: p.accent,
                       fontSize: 13.0,
@@ -993,7 +1107,7 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
                     ),
                   ),
                 ),
-                for (final d in entry.value)
+                for (final d in grouped[key]!)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 8),
                     child: _RecipientPeerCard(
@@ -1002,13 +1116,7 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
                       fontFamily: fontFamily,
                       peerId: d.peerId,
                       title: d.title,
-                      subtitle: d.isOnline
-                          ? 'online'
-                          : (d.peerKind == 'channel'
-                              ? 'channel'
-                              : (d.peerKind == 'group'
-                                  ? 'group'
-                                  : 'last seen recently')),
+                      subtitle: d.subtitle,
                       initials: d.initials,
                       colorIndex: d.colorIndex,
                       avatarCorners: config.avatarCorners,
@@ -1021,6 +1129,7 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
                         _pickingRecipient = false;
                         _showPeerSearch = false;
                         _peerSearchCtrl.clear();
+                        store.searchGlobalDebounced('');
                       }),
                     ),
                   ),
@@ -2456,7 +2565,7 @@ class _ErrorBox extends StatelessWidget {
   }
 }
 
-class _CatalogStickerPreview extends StatelessWidget {
+class _CatalogStickerPreview extends StatefulWidget {
   const _CatalogStickerPreview({
     required this.store,
     required this.docId,
@@ -2470,7 +2579,32 @@ class _CatalogStickerPreview extends StatelessWidget {
   final bool animate;
 
   @override
+  State<_CatalogStickerPreview> createState() => _CatalogStickerPreviewState();
+}
+
+class _CatalogStickerPreviewState extends State<_CatalogStickerPreview> {
+  @override
+  void initState() {
+    super.initState();
+    if (widget.docId != 0) {
+      widget.store.ensureDocThumbById(widget.docId);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _CatalogStickerPreview oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.docId != 0 &&
+        (oldWidget.store != widget.store || oldWidget.docId != widget.docId)) {
+      widget.store.ensureDocThumbById(widget.docId);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final docId = widget.docId;
+    final size = widget.size;
+    final store = widget.store;
     if (docId == 0) {
       return SolarIcon('gift', size: size * 0.48, color: _kStarGold);
     }
@@ -2489,7 +2623,7 @@ class _CatalogStickerPreview extends StatelessWidget {
                 gaplessPlayback: true,
               )
             : SolarIcon('gift', size: size * 0.46, color: _kStarGold);
-        if (!animate) {
+        if (!widget.animate) {
           return fallback;
         }
         return AnimatedMediaFrame(
@@ -2993,17 +3127,14 @@ class _RecipientPeerCard extends StatelessWidget {
           ),
           child: Row(
             children: <Widget>[
-              ValueListenableBuilder<int>(
-                valueListenable: store.avatarNotifier(peerId),
-                builder: (context, _, __) {
-                  return PeerAvatar(
-                    size: 42,
-                    colorIndex: colorIndex,
-                    initials: initials,
-                    imageBytes: store.avatarFor(peerId, hasAvatar: hasAvatar),
-                    avatarCorners: avatarCorners,
-                  );
-                },
+              PeerAvatar(
+                size: 42,
+                colorIndex: colorIndex,
+                initials: initials,
+                store: store,
+                peerId: peerId,
+                hasAvatar: hasAvatar,
+                avatarCorners: avatarCorners,
               ),
               const SizedBox(width: 12),
               Expanded(

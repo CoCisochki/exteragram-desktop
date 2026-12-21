@@ -157,8 +157,24 @@ class DesktopShortcutController {
     }
 
     if (event is KeyDownEvent && _isPrimaryCtrl(hw)) {
-      if (pk == PhysicalKeyboardKey.keyW || pk == PhysicalKeyboardKey.keyQ) {
+      if (pk == PhysicalKeyboardKey.keyQ) {
         store.bridge.closeWindow();
+        return KeyEventResult.handled;
+      }
+      if (pk == PhysicalKeyboardKey.keyW && !hw.isShiftPressed) {
+        final nav = navKey.currentState;
+        if (nav != null && nav.canPop()) {
+          nav.maybePop();
+          return KeyEventResult.handled;
+        }
+        if (store.activePeerId != 0) {
+          store.closeActiveChat();
+          return KeyEventResult.handled;
+        }
+        if (store.activeForumPeerId != 0) {
+          store.closeForumPane();
+          return KeyEventResult.handled;
+        }
         return KeyEventResult.handled;
       }
       if (pk == PhysicalKeyboardKey.keyM && !hw.isShiftPressed) {
@@ -188,7 +204,7 @@ class DesktopShortcutController {
         store.requestFocusDialogsSearch();
         return KeyEventResult.handled;
       }
-      if (pk == PhysicalKeyboardKey.digit9 && !hw.isShiftPressed) {
+      if (pk == PhysicalKeyboardKey.digit0 && !hw.isShiftPressed) {
         store.openSavedMessages();
         return KeyEventResult.handled;
       }
@@ -238,12 +254,12 @@ class DesktopShortcutController {
         store.toggleInfoPanel();
         return KeyEventResult.handled;
       }
-      if (store.activeForumPeerId != 0) {
-        store.closeForumPane();
-        return KeyEventResult.handled;
-      }
       if (store.activePeerId != 0) {
         store.closeActiveChat();
+        return KeyEventResult.handled;
+      }
+      if (store.activeForumPeerId != 0) {
+        store.closeForumPane();
         return KeyEventResult.handled;
       }
     }

@@ -439,6 +439,9 @@ typedef _RepostStoryNative = Void Function(
 typedef _RepostStoryDart = void Function(
     int, int, Pointer<Utf8>, Pointer<Utf8>, int, int);
 
+typedef _TwoPtrUtf8Native = Void Function(Pointer<Utf8>, Pointer<Utf8>);
+typedef _TwoPtrUtf8Dart = void Function(Pointer<Utf8>, Pointer<Utf8>);
+
 class NativeBridge {
   NativeBridge() {
     _bind();
@@ -739,6 +742,12 @@ class NativeBridge {
   _SetSearchDart? _ringtonesAction;
   _SetSearchDart? _sessionSettingsAction;
   _RepostStoryDart? _repostStory;
+
+  // Overhaul exports
+  _TwoPtrUtf8Dart? _loadStarsTransactions;
+  _TwoPtrUtf8Dart? _loadAffiliatePrograms;
+  _SetSearchDart? _sendAsAction;
+  _SetSearchDart? _messageExtraAction;
 
   void _bind() {
     try {
@@ -1767,6 +1776,20 @@ class NativeBridge {
       fn(ptr);
     } finally {
       calloc.free(ptr);
+    }
+  }
+
+  void _callTwoStringFn(_TwoPtrUtf8Dart? fn, String first, String second) {
+    if (!_connected || fn == null) {
+      return;
+    }
+    final firstPtr = first.toNativeUtf8();
+    final secondPtr = second.toNativeUtf8();
+    try {
+      fn(firstPtr, secondPtr);
+    } finally {
+      calloc.free(firstPtr);
+      calloc.free(secondPtr);
     }
   }
 
@@ -2868,6 +2891,24 @@ class NativeBridge {
     _repostStory = tryLookup(
       (n) => lib.lookupFunction<_RepostStoryNative, _RepostStoryDart>(n),
       'tg_bridge_repost_story',
+    );
+
+    // Overhaul bindings
+    _loadStarsTransactions = tryLookup(
+      (n) => lib.lookupFunction<_TwoPtrUtf8Native, _TwoPtrUtf8Dart>(n),
+      'tg_bridge_load_stars_transactions',
+    );
+    _loadAffiliatePrograms = tryLookup(
+      (n) => lib.lookupFunction<_TwoPtrUtf8Native, _TwoPtrUtf8Dart>(n),
+      'tg_bridge_load_affiliate_programs',
+    );
+    _sendAsAction = tryLookup(
+      (n) => lib.lookupFunction<_SetSearchNative, _SetSearchDart>(n),
+      'tg_bridge_send_as_action',
+    );
+    _messageExtraAction = tryLookup(
+      (n) => lib.lookupFunction<_SetSearchNative, _SetSearchDart>(n),
+      'tg_bridge_message_extra_action',
     );
   }
 
@@ -3984,6 +4025,18 @@ class NativeBridge {
 
   void sessionSettingsAction(Map<String, dynamic> payload) =>
       _callJsonFn(_sessionSettingsAction, payload);
+
+  void loadStarsTransactions(String filter, String offset) =>
+      _callTwoStringFn(_loadStarsTransactions, filter, offset);
+
+  void loadAffiliatePrograms(String mode, String offset) =>
+      _callTwoStringFn(_loadAffiliatePrograms, mode, offset);
+
+  void sendAsAction(Map<String, dynamic> payload) =>
+      _callJsonFn(_sendAsAction, payload);
+
+  void messageExtraAction(Map<String, dynamic> payload) =>
+      _callJsonFn(_messageExtraAction, payload);
 
   void repostStory(
     int fromPeerId,

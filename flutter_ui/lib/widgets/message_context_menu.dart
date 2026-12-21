@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui';
@@ -317,6 +318,195 @@ Future<void> showMessageContextMenu({
   );
 }
 
+const Set<String> _kSaveAsMediaTypes = <String>{
+  'photo',
+  'video',
+  'video_note',
+  'round',
+  'gif',
+  'voice',
+  'audio',
+  'file',
+  'document',
+};
+
+String _suggestContextSaveFilename(ChatMessage msg) {
+  if (msg.fileName.trim().isNotEmpty) {
+    return msg.fileName.trim();
+  }
+  switch (msg.mediaType) {
+    case 'photo':
+      return 'photo_${msg.msgId}.jpg';
+    case 'video':
+    case 'video_note':
+    case 'round':
+      return 'video_${msg.msgId}.mp4';
+    case 'gif':
+      return 'animation_${msg.msgId}.mp4';
+    case 'voice':
+      return 'voice_${msg.msgId}.ogg';
+    case 'audio':
+      return 'audio_${msg.msgId}.mp3';
+    default:
+      return 'file_${msg.msgId}';
+  }
+}
+
+void _saveMediaAsWithPicker(ChatStore store, ChatMessage msg) {
+  if (msg.peerId == 0 || msg.msgId <= 0) {
+    return;
+  }
+  final reqId = DateTime.now().microsecondsSinceEpoch & 0x7FFFFFFF;
+  late final VoidCallback listener;
+  Timer? timeout;
+  listener = () {
+    final payload = store.savePathPickedNotifier.value;
+    if (payload == null) {
+      return;
+    }
+    final pickedId = (payload['requestId'] as num?)?.toInt() ?? -1;
+    if (pickedId != reqId) {
+      return;
+    }
+    store.savePathPickedNotifier.removeListener(listener);
+    timeout?.cancel();
+    final destPath = (payload['path'] as String? ?? '').trim();
+    if (destPath.isNotEmpty) {
+      store.saveMediaToPath(msg.peerId, msg.msgId, destPath);
+    }
+  };
+  timeout = Timer(const Duration(minutes: 5), () {
+    store.savePathPickedNotifier.removeListener(listener);
+  });
+  store.savePathPickedNotifier.addListener(listener);
+  store.pickSavePath(reqId, suggestedName: _suggestContextSaveFilename(msg));
+}
+
+Future<void> _showSeenByDialog(
+  BuildContext context,
+  ChatStore store,
+  ChatMessage msg,
+) async {
+  store.loadReadParticipants(msg.peerId, msg.msgId);
+  final p = store.palette;
+  final cfg = store.config;
+  final ff = ExteraTypography.fontFamily(cfg.fontMode);
+
+  try {
+    await showExteraDialog<void>(
+      context: context,
+      barrierColor: Colors.black54,
+      builder: (dialogCtx) {
+        return ExteraDialogShell(
+          palette: p,
+          config: cfg,
+          fontFamily: ff,
+          title: 'Seen By',
+          width: 340,
+          maxHeight: 420,
+          child: ValueListenableBuilder<int>(
+            valueListenable: store.messagesTick,
+            builder: (context, _, __) {
+              if (store.readParticipantsLoading) {
+                return SizedBox(
+                  height: 120,
+                  child: Center(
+                    child: ExteraM3Loader(color: p.accent, size: 28),
+                  ),
+                );
+              }
+              final readers = store.readParticipants;
+              if (readers.isEmpty) {
+                return Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 18, 20, 26),
+                  child: Text(
+                    'No read receipts available',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: p.textSecondary,
+                      fontSize: 13,
+                      fontFamily: ff,
+                      fontFamilyFallback: ExteraTypography.fallbackChain,
+                    ),
+                  ),
+                );
+              }
+              return ListView.separated(
+                shrinkWrap: true,
+                padding: const EdgeInsets.fromLTRB(14, 4, 14, 16),
+                itemCount: readers.length,
+                separatorBuilder: (_, __) => Divider(
+                  height: 1,
+                  indent: 44,
+                  color: p.divider.withValues(alpha: 0.45),
+                ),
+                itemBuilder: (context, idx) {
+                  final r = readers[idx];
+                  final name = r.name.trim().isNotEmpty ? r.name.trim() : 'User';
+                  final initials = name
+                      .split(RegExp(r'\s+'))
+                      .where((s) => s.isNotEmpty)
+                      .take(2)
+                      .map((s) => s[0].toUpperCase())
+                      .join();
+                  final readTime = r.date > 0
+                      ? formatBubbleTime(r.date, cfg.formatTimeWithSeconds)
+                      : '';
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Row(
+                      children: <Widget>[
+                        PeerAvatar(
+                          size: 32,
+                          colorIndex: r.peerId,
+                          initials: initials.isNotEmpty ? initials : '?',
+                          avatarCorners: cfg.avatarCorners,
+                          store: store,
+                          peerId: r.peerId,
+                          hasAvatar: r.peerId != 0,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: p.textPrimary,
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w500,
+                              fontFamily: ff,
+                              fontFamilyFallback: ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                        ),
+                        if (readTime.isNotEmpty) ...<Widget>[
+                          const SizedBox(width: 8),
+                          Text(
+                            readTime,
+                            style: TextStyle(
+                              color: p.textSecondary,
+                              fontSize: 11.5,
+                              fontFamily: ff,
+                              fontFamilyFallback: ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  );
+                },
+              );
+            },
+          ),
+        );
+      },
+    );
+  } finally {
+    store.clearReadParticipants();
+  }
+}
+
 class _MessageContextMenuOverlay extends StatefulWidget {
   const _MessageContextMenuOverlay({
     required this.dialogContext,
@@ -521,8 +711,32 @@ class _MessageContextMenuOverlayState extends State<_MessageContextMenuOverlay>
         widget.store.favedStickers.any((s) => s.docId == stickerDocId);
     final totalReactors =
         msg.reactions.fold<int>(0, (sum, r) => sum + r.count);
+    final peerKind = widget.store.profileFor(msg.peerId)?.peerKind ??
+        (widget.store.peerInfo?.peerId == msg.peerId
+            ? widget.store.peerInfo?.peerKind
+            : null);
+    final showSeenBy = msg.msgId > 0 &&
+        !msg.isDeletedLocally &&
+        !msg.isService &&
+        msg.isOut &&
+        peerKind == 'group';
+    final isGif = msg.mediaType == 'gif' && msg.docId != 0;
+    final isGifSaved =
+        isGif && widget.store.savedGifs.any((g) => g.docId == msg.docId);
+    final canSaveAs =
+        !msg.isDeletedLocally && _kSaveAsMediaTypes.contains(msg.mediaType);
 
     return <_MenuActionSpec>[
+      if (showSeenBy)
+        _MenuActionSpec(
+          icon: 'eye',
+          label: 'Seen By',
+          color: p.textPrimary,
+          hoverColor: p.hoverRow,
+          onTap: () => _closeAndRun(
+            () => _showSeenByDialog(widget.parentContext, widget.store, msg),
+          ),
+        ),
       if (msg.reactions.isNotEmpty && msg.msgId > 0)
         _MenuActionSpec(
           icon: 'reactions',
@@ -645,6 +859,16 @@ class _MessageContextMenuOverlayState extends State<_MessageContextMenuOverlay>
           hoverColor: p.hoverRow,
           onTap: () => _closeAndRun(widget.onEditHistory),
         ),
+      if (isGif)
+        _MenuActionSpec(
+          icon: 'gif',
+          label: isGifSaved ? 'Remove GIF' : 'Save GIF',
+          color: p.textPrimary,
+          hoverColor: p.hoverRow,
+          onTap: () => _closeAndRun(
+            () => widget.store.saveGif(msg.docId, !isGifSaved),
+          ),
+        ),
       if (widget.onSaveToDownloads != null)
         _MenuActionSpec(
           icon: 'download',
@@ -652,6 +876,16 @@ class _MessageContextMenuOverlayState extends State<_MessageContextMenuOverlay>
           color: p.textPrimary,
           hoverColor: p.hoverRow,
           onTap: () => _closeAndRun(widget.onSaveToDownloads),
+        ),
+      if (canSaveAs)
+        _MenuActionSpec(
+          icon: 'save',
+          label: 'Save As...',
+          color: p.textPrimary,
+          hoverColor: p.hoverRow,
+          onTap: () => _closeAndRun(
+            () => _saveMediaAsWithPicker(widget.store, msg),
+          ),
         ),
       if (widget.onSelect != null)
         _MenuActionSpec(

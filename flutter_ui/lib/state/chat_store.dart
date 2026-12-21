@@ -24,6 +24,13 @@ part 'store/store_social.dart';
 part 'store/store_calls_stories.dart';
 part 'store/store_ecosystem.dart';
 
+typedef _NavEntry = ({
+  int peerId,
+  int topicRootId,
+  String topicTitle,
+  int topicColorId,
+});
+
 class ChatStore extends ChangeNotifier {
   ChatStore(this.bridge)
       : _config = ExteraConfig.loadSync(),
@@ -59,8 +66,8 @@ class ChatStore extends ChangeNotifier {
 
   final List<int> _mruPeers = <int>[];
   List<int> get mruPeers => List<int>.unmodifiable(_mruPeers);
-  final List<int> _navBackStack = <int>[];
-  final List<int> _navForwardStack = <int>[];
+  final List<_NavEntry> _navBackStack = <_NavEntry>[];
+  final List<_NavEntry> _navForwardStack = <_NavEntry>[];
   bool _navigatingHistory = false;
   VoidCallback? activeModalBackHandler;
   final ValueNotifier<int> focusDialogsSearchTick = ValueNotifier<int>(0);
@@ -361,6 +368,7 @@ class ChatStore extends ChangeNotifier {
   final LinkedHashMap<int, Uint8List> _docIdThumbs =
       LinkedHashMap<int, Uint8List>();
   final Set<int> _requestedDocIds = <int>{};
+  final Map<int, DateTime> _requestedDocIdAt = <int, DateTime>{};
 
   final LinkedHashMap<int, ui.Image> _customEmojiFrames =
       LinkedHashMap<int, ui.Image>();
@@ -652,6 +660,42 @@ class ChatStore extends ChangeNotifier {
   List<StarSubscriptionItem> _starsSubscriptions =
       const <StarSubscriptionItem>[];
   List<StarSubscriptionItem> get starsSubscriptions => _starsSubscriptions;
+
+  List<StarsTransactionItem> _starsTransactionsPage =
+      const <StarsTransactionItem>[];
+  List<StarsTransactionItem> get starsTransactionsPage =>
+      _starsTransactionsPage;
+  String _starsTransactionsFilter = '';
+  String get starsTransactionsFilter => _starsTransactionsFilter;
+  String _starsTransactionsNextOffset = '';
+  String get starsTransactionsNextOffset => _starsTransactionsNextOffset;
+  bool _starsTransactionsAllLoaded = false;
+  bool get starsTransactionsAllLoaded => _starsTransactionsAllLoaded;
+  bool _starsTransactionsLoading = false;
+  bool get starsTransactionsLoading => _starsTransactionsLoading;
+  bool _starsTransactionsAppend = false;
+
+  List<StarsAffiliateProgramItem> _affiliatePrograms =
+      const <StarsAffiliateProgramItem>[];
+  List<StarsAffiliateProgramItem> get affiliatePrograms => _affiliatePrograms;
+  String _affiliateMode = '';
+  String get affiliateMode => _affiliateMode;
+  bool _affiliateLoading = false;
+  bool get affiliateLoading => _affiliateLoading;
+  bool _affiliateAppend = false;
+
+  final Map<int, List<SendAsPeerItem>> _sendAsPeersByPeer =
+      <int, List<SendAsPeerItem>>{};
+  List<SendAsPeerItem> sendAsPeersFor(int peerId) =>
+      _sendAsPeersByPeer[peerId] ?? const <SendAsPeerItem>[];
+  final Map<int, int> _sendAsChosenByPeer = <int, int>{};
+  int sendAsChosenFor(int peerId) => _sendAsChosenByPeer[peerId] ?? 0;
+
+  List<MessageReadParticipantItem> _readParticipants =
+      const <MessageReadParticipantItem>[];
+  List<MessageReadParticipantItem> get readParticipants => _readParticipants;
+  bool _readParticipantsLoading = false;
+  bool get readParticipantsLoading => _readParticipantsLoading;
 
   PaymentFormData? _paymentForm;
   PaymentFormData? get paymentForm => _paymentForm;
@@ -1239,6 +1283,8 @@ class ChatStore extends ChangeNotifier {
             _deferImageDispose(img);
           }
           _requestedCustomEmojiAt.clear();
+          _requestedDocIds.clear();
+          _requestedDocIdAt.clear();
           _decodingCustomEmojiFrames.clear();
           _customEmojiSets = const <CustomEmojiSetItem>[];
           _availableReactionsByPeer.clear();
@@ -1279,6 +1325,22 @@ class ChatStore extends ChangeNotifier {
           _starsRevenueStats = null;
           starsWithdrawalNotifier.value = null;
           _starsSubscriptions = const <StarSubscriptionItem>[];
+          _starsTransactionsPage = const <StarsTransactionItem>[];
+          _starsTransactionsFilter = '';
+          _starsTransactionsNextOffset = '';
+          _starsTransactionsAllLoaded = false;
+          _starsTransactionsLoading = false;
+          _starsTransactionsAppend = false;
+          _affiliatePrograms = const <StarsAffiliateProgramItem>[];
+          _affiliateMode = '';
+          _affiliateLoading = false;
+          _affiliateAppend = false;
+          _sendAsPeersByPeer.clear();
+          _sendAsChosenByPeer.clear();
+          _readParticipants = const <MessageReadParticipantItem>[];
+          _readParticipantsLoading = false;
+          _navBackStack.clear();
+          _navForwardStack.clear();
           _paymentForm = null;
           _paymentReceipt = null;
           economyActionNotifier.value = null;
@@ -2629,6 +2691,139 @@ class ChatStore extends ChangeNotifier {
             .toList(growable: false);
         notifyListeners();
         break;
+      case 'stars_transactions_page':
+        final filter = event.payload['filter'] as String? ?? '';
+        if (filter.isNotEmpty &&
+            _starsTransactionsFilter.isNotEmpty &&
+            filter != _starsTransactionsFilter) {
+          break;
+        }
+        if (filter.isNotEmpty) {
+          _starsTransactionsFilter = filter;
+        }
+        final isAppend = event.payload.containsKey('offset')
+            ? (event.payload['offset'] as String? ?? '').isNotEmpty
+            : _starsTransactionsAppend;
+        final rawTx = event.payload['transactions'] as List<dynamic>? ??
+            event.payload['items'] as List<dynamic>? ??
+            const [];
+        final parsed = rawTx
+            .whereType<Map<String, dynamic>>()
+            .map(StarsTransactionItem.fromJson)
+            .toList(growable: false);
+        _starsTransactionsPage = isAppend
+            ? <StarsTransactionItem>[..._starsTransactionsPage, ...parsed]
+            : parsed;
+        final nextOffset = event.payload['nextOffset'] as String? ?? '';
+        _starsTransactionsNextOffset = nextOffset;
+        _starsTransactionsAllLoaded = event.payload.containsKey('allLoaded')
+            ? (event.payload['allLoaded'] as bool? ?? nextOffset.isEmpty)
+            : nextOffset.isEmpty;
+        _starsTransactionsLoading = false;
+        _starsTransactionsAppend = false;
+        final txErr = event.payload['error'] as String? ?? '';
+        if (txErr.isNotEmpty) {
+          showToast(txErr);
+        }
+        notifyListeners();
+        break;
+      case 'stars_affiliate_programs':
+        final mode = event.payload['mode'] as String? ?? '';
+        if (mode.isNotEmpty &&
+            _affiliateMode.isNotEmpty &&
+            mode != _affiliateMode) {
+          break;
+        }
+        if (mode.isNotEmpty) {
+          _affiliateMode = mode;
+        }
+        final isAppend = event.payload.containsKey('offset')
+            ? (event.payload['offset'] as String? ?? '').isNotEmpty
+            : _affiliateAppend;
+        final rawPrograms = event.payload['programs'] as List<dynamic>? ??
+            event.payload['items'] as List<dynamic>? ??
+            const [];
+        final parsed = rawPrograms
+            .whereType<Map<String, dynamic>>()
+            .map(StarsAffiliateProgramItem.fromJson)
+            .toList(growable: false);
+        _affiliatePrograms = isAppend
+            ? <StarsAffiliateProgramItem>[..._affiliatePrograms, ...parsed]
+            : parsed;
+        _affiliateLoading = false;
+        _affiliateAppend = false;
+        final affOk = event.payload['ok'] as bool? ?? true;
+        final affErr = event.payload['error'] as String? ?? '';
+        if (!affOk && affErr.isNotEmpty) {
+          showToast(affErr);
+        }
+        notifyListeners();
+        break;
+      case 'send_as_peers':
+        final peerId = parseUint64Id(event.payload['peerId']);
+        if (peerId != 0) {
+          if (event.payload.containsKey('peers') ||
+              event.payload.containsKey('items')) {
+            final rawPeers = event.payload['peers'] as List<dynamic>? ??
+                event.payload['items'] as List<dynamic>? ??
+                const [];
+            _sendAsPeersByPeer[peerId] = rawPeers
+                .whereType<Map<String, dynamic>>()
+                .map(SendAsPeerItem.fromJson)
+                .toList(growable: false);
+          }
+          if (event.payload.containsKey('chosenPeerId') ||
+              event.payload.containsKey('chosen')) {
+            _sendAsChosenByPeer[peerId] = parseUint64Id(
+              event.payload['chosenPeerId'] ?? event.payload['chosen'],
+            );
+          }
+        }
+        final sendAsOk = event.payload['ok'] as bool? ?? true;
+        final sendAsErr = event.payload['error'] as String? ?? '';
+        if (!sendAsOk && sendAsErr.isNotEmpty) {
+          showToast(sendAsErr);
+        }
+        _notifyComposer();
+        break;
+      case 'save_gif_result':
+        final ok = event.payload['ok'] as bool? ?? true;
+        final docId = parseUint64Id(event.payload['docId']);
+        final saved = event.payload['saved'] as bool? ?? false;
+        final err = event.payload['error'] as String? ?? '';
+        if (!ok) {
+          if (err.isNotEmpty) {
+            showToast(err);
+          }
+        } else {
+          if (!saved && docId != 0) {
+            _savedGifs = _savedGifs
+                .where((g) => g.docId != docId)
+                .toList(growable: false);
+          } else if (saved) {
+            bridge.loadStickers();
+          }
+          showToast(saved ? 'GIF saved' : 'GIF removed');
+          _notifyComposer();
+        }
+        break;
+      case 'message_read_participants':
+        final rawParticipants =
+            event.payload['readers'] as List<dynamic>? ??
+                event.payload['participants'] as List<dynamic>? ??
+                event.payload['items'] as List<dynamic>? ??
+                const [];
+        _readParticipants = rawParticipants
+            .whereType<Map<String, dynamic>>()
+            .map(MessageReadParticipantItem.fromJson)
+            .toList(growable: false);
+        _readParticipantsLoading = false;
+        final rpErr = event.payload['error'] as String? ?? '';
+        if (rpErr.isNotEmpty) {
+          showToast(rpErr);
+        }
+        _notifyMessages();
+        break;
       case 'payment_form':
         _paymentForm = PaymentFormData.fromJson(event.payload);
         notifyListeners();
@@ -3621,7 +3816,10 @@ class ChatStore extends ChangeNotifier {
         final evicted = _docIdThumbs.keys.first;
         _docIdThumbs.remove(evicted);
         _requestedDocIds.remove(evicted);
+        _requestedDocIdAt.remove(evicted);
       }
+      _requestedDocIds.remove(docId);
+      _requestedDocIdAt.remove(docId);
       _docIdThumbs[docId] = event.bytes;
       _docThumbByIdNotifiers[docId]?.value++;
     } else if (event.key.startsWith('cemoji_frame:')) {

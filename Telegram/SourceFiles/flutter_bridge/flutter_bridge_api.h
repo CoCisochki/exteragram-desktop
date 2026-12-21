@@ -701,6 +701,16 @@ TG_BRIDGE_EXPORT void tg_bridge_repost_story(
 	int32_t period_sec,
 	int32_t pinned);
 
+// Overhaul: Stars transactions, affiliate programs, send-as, message extras.
+TG_BRIDGE_EXPORT void tg_bridge_load_stars_transactions(
+	const char *filter_utf8,
+	const char *offset_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_load_affiliate_programs(
+	const char *mode_utf8,
+	const char *offset_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_send_as_action(const char *json_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_message_extra_action(const char *json_utf8);
+
 #ifdef __cplusplus
 } // extern "C"
 #endif

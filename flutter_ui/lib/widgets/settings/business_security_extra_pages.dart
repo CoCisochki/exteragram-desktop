@@ -795,74 +795,384 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
     }
   }
 
-  Future<void> _editHours(BusinessStateData b) async {
-    final tzCtrl = TextEditingController(
-      text: b.hoursTimezoneId.isNotEmpty ? b.hoursTimezoneId : 'UTC',
-    );
-    final res = await showExteraDialog<bool>(
+  static const List<String> _kWeekdays = <String>[
+    'Monday',
+    'Tuesday',
+    'Wednesday',
+    'Thursday',
+    'Friday',
+    'Saturday',
+    'Sunday',
+  ];
+
+  static String _fmtMin(int minutes) {
+    final clamped = minutes.clamp(0, 1440);
+    final h = clamped ~/ 60;
+    final m = clamped % 60;
+    return '${h.toString().padLeft(2, '0')}:${m.toString().padLeft(2, '0')}';
+  }
+
+  Future<int?> _pickMinuteOfDay({
+    required String title,
+    required int currentMin,
+    required bool allow24hEnd,
+  }) {
+    final options = <int>[
+      for (var m = 0; m < 1440; m += 30) m,
+      if (allow24hEnd) 1440,
+    ];
+    return showExteraDialog<int>(
       context: context,
       barrierColor: Colors.black54,
       builder: (ctx) => ExteraDialogShell(
         palette: widget.palette,
         config: widget.config,
-        title: 'Opening Hours',
+        title: title,
         fontFamily: widget.fontFamily,
-        width: 400,
-        maxHeight: 310,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(18, 10, 18, 18),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              ExteraTextField(
-                controller: tzCtrl,
-                palette: widget.palette,
+        width: 340,
+        maxHeight: 420,
+        child: GridView.builder(
+          padding: const EdgeInsets.fromLTRB(14, 8, 14, 16),
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 4,
+            mainAxisSpacing: 8,
+            crossAxisSpacing: 8,
+            childAspectRatio: 2.0,
+          ),
+          itemCount: options.length,
+          itemBuilder: (context, index) {
+            final min = options[index];
+            final active = min == currentMin;
+            final p = widget.palette;
+            return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => Navigator.of(ctx).pop(min),
+              child: MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: Container(
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: active
+                        ? p.accent
+                        : (p.isDark
+                            ? Colors.white.withValues(alpha: 0.06)
+                            : Colors.black.withValues(alpha: 0.05)),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    min == 1440 ? '24:00' : _fmtMin(min),
+                    style: TextStyle(
+                      color: active ? p.onAccent : p.textPrimary,
+                      fontSize: 12.2,
+                      fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                      fontFamily: widget.fontFamily,
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Future<void> _editHours(BusinessStateData b) async {
+    final tzCtrl = TextEditingController(
+      text: b.hoursTimezoneId.isNotEmpty ? b.hoursTimezoneId : 'UTC',
+    );
+    const daySec = 86400;
+    final dayEnabled = List<bool>.filled(7, false);
+    final openMin = List<int>.filled(7, 9 * 60);
+    final closeMin = List<int>.filled(7, 18 * 60);
+
+    for (final iv in b.hoursWeekly) {
+      final start = (iv['start'] as num?)?.toInt() ?? 0;
+      final end = (iv['end'] as num?)?.toInt() ?? 0;
+      if (end <= start) continue;
+      for (var d = 0; d < 7; d++) {
+        final ds = d * daySec;
+        final de = (d + 1) * daySec;
+        final ovS = math.max(start, ds);
+        final ovE = math.min(end, de);
+        if (ovE > ovS) {
+          dayEnabled[d] = true;
+          openMin[d] = (ovS - ds) ~/ 60;
+          closeMin[d] = ((ovE - ds) ~/ 60).clamp(30, 1440);
+        }
+      }
+    }
+
+    Widget timeChip({
+      required String label,
+      required VoidCallback onTap,
+    }) {
+      final p = widget.palette;
+      return MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            decoration: BoxDecoration(
+              color: p.accent.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text(
+              label,
+              style: TextStyle(
+                color: p.accent,
+                fontSize: 12.2,
+                fontWeight: FontWeight.w600,
                 fontFamily: widget.fontFamily,
-                labelText: 'Timezone ID',
-                hintText: 'e.g. America/New_York or UTC',
               ),
-              const SizedBox(height: 14),
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: ExteraDangerButton(
-                      palette: widget.palette,
-                      fontFamily: widget.fontFamily,
-                      label: 'Clear',
-                      onTap: () {
-                        widget.store.businessAction(const <String, dynamic>{
-                          'action': 'save_hours',
-                          'timezoneId': '',
-                          'intervals': <Map<String, dynamic>>[],
-                        });
-                        Navigator.of(ctx).pop(false);
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: ExteraPrimaryButton(
-                      palette: widget.palette,
-                      fontFamily: widget.fontFamily,
-                      label: 'Save',
-                      onTap: () => Navigator.of(ctx).pop(true),
-                    ),
-                  ),
-                ],
-              ),
-            ],
+            ),
           ),
         ),
+      );
+    }
+
+    final res = await showExteraDialog<bool>(
+      context: context,
+      barrierColor: Colors.black54,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) {
+          final p = widget.palette;
+          final cfg = widget.config;
+          return ExteraDialogShell(
+            palette: p,
+            config: cfg,
+            title: 'Opening Hours',
+            fontFamily: widget.fontFamily,
+            width: 440,
+            maxHeight: 620,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Flexible(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        ExteraTextField(
+                          controller: tzCtrl,
+                          palette: p,
+                          fontFamily: widget.fontFamily,
+                          labelText: 'Timezone ID',
+                          hintText: 'e.g. America/New_York or UTC',
+                        ),
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          children: <Widget>[
+                            timeChip(
+                              label: 'Mon–Fri 09:00–18:00',
+                              onTap: () => setDlgState(() {
+                                for (var d = 0; d < 7; d++) {
+                                  dayEnabled[d] = d < 5;
+                                  openMin[d] = 9 * 60;
+                                  closeMin[d] = 18 * 60;
+                                }
+                              }),
+                            ),
+                            timeChip(
+                              label: 'Open 24/7',
+                              onTap: () => setDlgState(() {
+                                for (var d = 0; d < 7; d++) {
+                                  dayEnabled[d] = true;
+                                  openMin[d] = 0;
+                                  closeMin[d] = 1440;
+                                }
+                              }),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        ExteraSectionCard(
+                          palette: p,
+                          radius: 18,
+                          margin: EdgeInsets.zero,
+                          dividerIndent: 14,
+                          children: <Widget>[
+                            for (var d = 0; d < 7; d++)
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 10,
+                                ),
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: <Widget>[
+                                    Row(
+                                      children: <Widget>[
+                                        Expanded(
+                                          child: Text(
+                                            _kWeekdays[d],
+                                            style: TextStyle(
+                                              color: p.textPrimary,
+                                              fontSize: 13.8,
+                                              fontWeight: FontWeight.w500,
+                                              fontFamily: widget.fontFamily,
+                                            ),
+                                          ),
+                                        ),
+                                        if (!dayEnabled[d])
+                                          Padding(
+                                            padding:
+                                                const EdgeInsets.only(right: 10),
+                                            child: Text(
+                                              'Closed',
+                                              style: TextStyle(
+                                                color: p.textMuted,
+                                                fontSize: 12.2,
+                                                fontFamily: widget.fontFamily,
+                                              ),
+                                            ),
+                                          ),
+                                        ExteraM3Switch(
+                                          palette: p,
+                                          value: dayEnabled[d],
+                                          md3: cfg.md3Controls,
+                                          transitionMode: cfg.transitionMode,
+                                          onChanged: (v) => setDlgState(
+                                            () => dayEnabled[d] = v,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    if (dayEnabled[d]) ...<Widget>[
+                                      const SizedBox(height: 8),
+                                      Row(
+                                        children: <Widget>[
+                                          timeChip(
+                                            label: _fmtMin(openMin[d]),
+                                            onTap: () async {
+                                              final picked =
+                                                  await _pickMinuteOfDay(
+                                                title: '${_kWeekdays[d]} Open',
+                                                currentMin: openMin[d],
+                                                allow24hEnd: false,
+                                              );
+                                              if (picked != null) {
+                                                setDlgState(() {
+                                                  openMin[d] = picked;
+                                                  if (closeMin[d] <= picked) {
+                                                    closeMin[d] =
+                                                        math.min(1440, picked + 60);
+                                                  }
+                                                });
+                                              }
+                                            },
+                                          ),
+                                          Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 8,
+                                            ),
+                                            child: Text(
+                                              'to',
+                                              style: TextStyle(
+                                                color: p.textSecondary,
+                                                fontSize: 12.2,
+                                                fontFamily: widget.fontFamily,
+                                              ),
+                                            ),
+                                          ),
+                                          timeChip(
+                                            label: closeMin[d] == 1440
+                                                ? '24:00'
+                                                : _fmtMin(closeMin[d]),
+                                            onTap: () async {
+                                              final picked =
+                                                  await _pickMinuteOfDay(
+                                                title: '${_kWeekdays[d]} Close',
+                                                currentMin: closeMin[d],
+                                                allow24hEnd: true,
+                                              );
+                                              if (picked != null) {
+                                                setDlgState(
+                                                  () => closeMin[d] = picked,
+                                                );
+                                              }
+                                            },
+                                          ),
+                                          const Spacer(),
+                                          timeChip(
+                                            label: '24h',
+                                            onTap: () => setDlgState(() {
+                                              openMin[d] = 0;
+                                              closeMin[d] = 1440;
+                                            }),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                  child: Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: ExteraDangerButton(
+                          palette: p,
+                          fontFamily: widget.fontFamily,
+                          label: 'Clear',
+                          onTap: () {
+                            widget.store.businessAction(const <String, dynamic>{
+                              'action': 'save_hours',
+                              'timezoneId': '',
+                              'intervals': <Map<String, dynamic>>[],
+                            });
+                            Navigator.of(ctx).pop(false);
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: ExteraPrimaryButton(
+                          palette: p,
+                          fontFamily: widget.fontFamily,
+                          label: 'Save',
+                          onTap: () => Navigator.of(ctx).pop(true),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
       ),
     );
     final tz = tzCtrl.text.trim();
     tzCtrl.dispose();
     if (res == true && mounted) {
+      final intervals = <Map<String, dynamic>>[];
+      for (var d = 0; d < 7; d++) {
+        if (!dayEnabled[d]) continue;
+        final s = d * daySec + openMin[d] * 60;
+        var e = d * daySec + closeMin[d] * 60;
+        if (e <= s) {
+          e += daySec;
+        }
+        intervals.add(<String, dynamic>{'start': s, 'end': e});
+      }
       widget.store.businessAction(<String, dynamic>{
         'action': 'save_hours',
         'timezoneId': tz.isEmpty ? 'UTC' : tz,
-        'intervals': b.hoursWeekly,
+        'intervals': intervals,
       });
     }
   }
@@ -1908,7 +2218,7 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
         ? b.locationAddress
         : 'Display the location of your business on your account.';
     final hoursSub = b.hoursTimezoneId.isNotEmpty
-        ? '${b.hoursTimezoneId} · ${b.hoursWeekly.length} interval(s)'
+        ? '${b.hoursOpenNow ? 'Open now' : 'Closed'} · ${b.hoursTimezoneId} · ${b.hoursWeekly.length} interval(s)'
         : 'Show to your customers when you are open for business.';
     final quickSub = b.quickReplies.isNotEmpty
         ? '${b.quickReplies.length} shortcut(s) configured.'
@@ -1943,12 +2253,12 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
         ExteraSectionCard(
           palette: p,
           radius: 20.0,
-          dividerIndent: 62,
+          dividerIndent: 64,
           children: <Widget>[
             _BusinessMenuRow(
               palette: p,
               fontFamily: widget.fontFamily,
-              color: const Color(0xFFF59E0B),
+              color: const Color(0xFFF5821F),
               icon: 'settings_business',
               title: 'Location',
               subtitle: locationSub,
@@ -1957,7 +2267,7 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
             _BusinessMenuRow(
               palette: p,
               fontFamily: widget.fontFamily,
-              color: const Color(0xFFF97316),
+              color: const Color(0xFFF06A38),
               icon: 'autodelete',
               title: 'Opening Hours',
               subtitle: hoursSub,
@@ -1966,7 +2276,7 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
             _BusinessMenuRow(
               palette: p,
               fontFamily: widget.fontFamily,
-              color: const Color(0xFFF43F5E),
+              color: const Color(0xFFEE5456),
               icon: 'reply',
               title: 'Quick Replies',
               subtitle: quickSub,
@@ -1975,8 +2285,8 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
             _BusinessMenuRow(
               palette: p,
               fontFamily: widget.fontFamily,
-              color: const Color(0xFFEC4899),
-              icon: 'send',
+              color: const Color(0xFFE6447D),
+              icon: 'chat_bubble',
               title: 'Greeting Messages',
               subtitle: greetingSub,
               onTap: () => _editGreeting(b),
@@ -1984,7 +2294,7 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
             _BusinessMenuRow(
               palette: p,
               fontFamily: widget.fontFamily,
-              color: const Color(0xFFA855F7),
+              color: const Color(0xFFC242C9),
               icon: 'moon',
               title: 'Away Messages',
               subtitle: awaySub,
@@ -1993,7 +2303,7 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
             _BusinessMenuRow(
               palette: p,
               fontFamily: widget.fontFamily,
-              color: const Color(0xFF8B5CF6),
+              color: const Color(0xFF9B51E0),
               icon: 'link',
               title: 'Links to Chat',
               subtitle: linksSub,
@@ -2002,7 +2312,16 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
             _BusinessMenuRow(
               palette: p,
               fontFamily: widget.fontFamily,
-              color: const Color(0xFF6366F1),
+              color: const Color(0xFF6C63FF),
+              icon: 'info',
+              title: 'Start Page',
+              subtitle: introSub,
+              onTap: () => _editIntro(b),
+            ),
+            _BusinessMenuRow(
+              palette: p,
+              fontFamily: widget.fontFamily,
+              color: const Color(0xFF4E7DF9),
               icon: 'bot',
               title: 'Chatbots',
               subtitle: botsSub,
@@ -2011,11 +2330,19 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
             _BusinessMenuRow(
               palette: p,
               fontFamily: widget.fontFamily,
-              color: const Color(0xFF3B82F6),
-              icon: 'info',
-              title: 'Start Page',
-              subtitle: introSub,
-              onTap: () => _editIntro(b),
+              color: const Color(0xFF389FF6),
+              icon: 'folder',
+              title: 'Tags for Chats',
+              subtitle:
+                  'Label your chats using colored tags based on their chat folders.',
+              trailing: ExteraM3Switch(
+                palette: p,
+                value: b.folderTags,
+                md3: cfg.md3Controls,
+                transitionMode: cfg.transitionMode,
+                onChanged: (val) => widget.store.toggleBusinessFolderTags(val),
+              ),
+              onTap: () => widget.store.toggleBusinessFolderTags(!b.folderTags),
             ),
           ],
         ),
@@ -2090,7 +2417,7 @@ class _BusinessHeroSectionState extends State<_BusinessHeroSection>
         : Color.lerp(p.settingsCanvas, const Color(0xFFEDE8FF), 0.55)!;
 
     return SizedBox(
-      height: 256,
+      height: 282,
       child: Stack(
         fit: StackFit.expand,
         children: <Widget>[
@@ -2120,37 +2447,56 @@ class _BusinessHeroSectionState extends State<_BusinessHeroSection>
             },
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(28, 62, 28, 12),
+            padding: const EdgeInsets.fromLTRB(28, 56, 28, 16),
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: <Widget>[
                 _BusinessEmblemBadge(isDark: p.isDark),
-                const SizedBox(height: 14),
+                const SizedBox(height: 16),
                 Text(
                   'Telegram Business',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     color: p.textPrimary,
-                    fontSize: 22.0,
+                    fontSize: 23.0,
                     fontWeight: FontWeight.w700,
                     letterSpacing: -0.2,
                     fontFamily: widget.fontFamily,
                     fontFamilyFallback: ExteraTypography.fallbackChain,
                   ),
                 ),
-                const SizedBox(height: 6),
-                Text(
-                  'Custom business tools, hours, location, and automated replies.',
-                  textAlign: TextAlign.center,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: p.textSecondary,
-                    fontSize: 13.5,
-                    height: 1.32,
-                    fontFamily: widget.fontFamily,
-                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                const SizedBox(height: 7),
+                Text.rich(
+                  TextSpan(
+                    style: TextStyle(
+                      color: p.textSecondary,
+                      fontSize: 13.5,
+                      height: 1.35,
+                      fontFamily: widget.fontFamily,
+                      fontFamilyFallback: ExteraTypography.fallbackChain,
+                    ),
+                    children: widget.isPremium
+                        ? const <InlineSpan>[
+                            TextSpan(
+                              text:
+                                  'You have now unlocked Telegram Business features. These features are ',
+                            ),
+                            TextSpan(
+                              text: 'temporarily included',
+                              style: TextStyle(fontWeight: FontWeight.w700),
+                            ),
+                            TextSpan(text: ' with your Premium Subscription.'),
+                          ]
+                        : const <InlineSpan>[
+                            TextSpan(
+                              text:
+                                  'Upgrade your account with business features such as location, opening hours and quick replies.',
+                            ),
+                          ],
                   ),
+                  textAlign: TextAlign.center,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
                 ),
               ],
             ),
@@ -2169,8 +2515,8 @@ class _BusinessEmblemBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      width: 76,
-      height: 76,
+      width: 90,
+      height: 90,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
         gradient: const LinearGradient(
@@ -2179,18 +2525,18 @@ class _BusinessEmblemBadge extends StatelessWidget {
           colors: <Color>[
             Color(0xFFF472B6),
             Color(0xFFC084FC),
-            Color(0xFF818CF8),
+            Color(0xFF7DD3FC),
           ],
         ),
         boxShadow: <BoxShadow>[
           BoxShadow(
-            color: const Color(0xFFA855F7).withValues(alpha: isDark ? 0.48 : 0.30),
-            blurRadius: 28,
-            spreadRadius: 2,
+            color: const Color(0xFFA855F7).withValues(alpha: isDark ? 0.50 : 0.30),
+            blurRadius: 34,
+            spreadRadius: 3,
           ),
         ],
       ),
-      padding: const EdgeInsets.all(2.5),
+      padding: const EdgeInsets.all(3.0),
       child: Container(
         decoration: const BoxDecoration(
           shape: BoxShape.circle,
@@ -2211,7 +2557,7 @@ class _BusinessEmblemBadge extends StatelessWidget {
               '\$',
               style: TextStyle(
                 color: Colors.white,
-                fontSize: 40.0,
+                fontSize: 48.0,
                 fontWeight: FontWeight.w800,
                 height: 1.0,
               ),
@@ -2286,6 +2632,17 @@ class _BusinessStarryPainter extends CustomPainter {
     (nx: 0.58, ny: 0.13, r: 3.8, speed: 1.2, offset: 0.9),
   ];
 
+  static const List<({double nx, double ny, double r, double speed, double offset})>
+      _coins = <({double nx, double ny, double r, double speed, double offset})>[
+    (nx: 0.35, ny: 0.14, r: 9.0, speed: 1.0, offset: 0.0),
+    (nx: 0.40, ny: 0.25, r: 7.5, speed: 1.2, offset: 1.4),
+    (nx: 0.28, ny: 0.30, r: 6.0, speed: 0.9, offset: 2.8),
+    (nx: 0.62, ny: 0.12, r: 8.5, speed: 1.1, offset: 0.9),
+    (nx: 0.68, ny: 0.26, r: 7.0, speed: 1.3, offset: 2.1),
+    (nx: 0.34, ny: 0.46, r: 6.5, speed: 1.0, offset: 3.6),
+    (nx: 0.65, ny: 0.44, r: 6.0, speed: 0.8, offset: 4.5),
+  ];
+
   void _drawFourPointStar(Canvas canvas, Offset c, double r, Paint paint) {
     final inner = r * 0.26;
     final path = Path()
@@ -2303,18 +2660,18 @@ class _BusinessStarryPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final center = Offset(size.width * 0.5, 100.0);
-    final glowRect = Rect.fromCircle(center: center, radius: 130.0);
+    final center = Offset(size.width * 0.5, 108.0);
+    final glowRect = Rect.fromCircle(center: center, radius: 138.0);
     final glowPaint = Paint()
       ..shader = RadialGradient(
         colors: <Color>[
-          const Color(0xFFEC4899).withValues(alpha: isDark ? 0.28 : 0.18),
-          const Color(0xFF8B5CF6).withValues(alpha: isDark ? 0.16 : 0.10),
+          const Color(0xFFEC4899).withValues(alpha: isDark ? 0.30 : 0.18),
+          const Color(0xFF8B5CF6).withValues(alpha: isDark ? 0.18 : 0.10),
           Colors.transparent,
         ],
         stops: const <double>[0.0, 0.48, 1.0],
       ).createShader(glowRect);
-    canvas.drawCircle(center, 130.0, glowPaint);
+    canvas.drawCircle(center, 138.0, glowPaint);
 
     final baseColor = isDark
         ? const Color(0xFFC4B5FD)
@@ -2333,6 +2690,42 @@ class _BusinessStarryPainter extends CustomPainter {
         paint,
       );
     }
+
+    for (final coin in _coins) {
+      final drift = math.sin(phase * 2.0 * math.pi * coin.speed + coin.offset);
+      final pos = Offset(
+        size.width * coin.nx,
+        size.height * coin.ny + drift * 3.5,
+      );
+      final coinAlpha = isDark ? (0.34 + 0.18 * drift.abs()) : 0.22;
+      canvas.drawCircle(
+        pos,
+        coin.r,
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: <Color>[
+              const Color(0xFFC084FC).withValues(alpha: coinAlpha),
+              const Color(0xFF6366F1).withValues(alpha: coinAlpha),
+            ],
+          ).createShader(Rect.fromCircle(center: pos, radius: coin.r)),
+      );
+      final tp = TextPainter(
+        text: TextSpan(
+          text: '\$',
+          style: TextStyle(
+            color: (isDark ? Colors.white : const Color(0xFF312E81))
+                .withValues(alpha: coinAlpha + 0.28),
+            fontSize: coin.r * 1.18,
+            fontWeight: FontWeight.w800,
+            height: 1.0,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(canvas, pos - Offset(tp.width * 0.5, tp.height * 0.5));
+    }
   }
 
   @override
@@ -2350,6 +2743,7 @@ class _BusinessMenuRow extends StatefulWidget {
     required this.title,
     required this.subtitle,
     required this.onTap,
+    this.trailing,
   });
 
   final ExteraPalette palette;
@@ -2359,6 +2753,7 @@ class _BusinessMenuRow extends StatefulWidget {
   final String title;
   final String subtitle;
   final VoidCallback onTap;
+  final Widget? trailing;
 
   @override
   State<_BusinessMenuRow> createState() => _BusinessMenuRowState();
@@ -2384,10 +2779,10 @@ class _BusinessMenuRowState extends State<_BusinessMenuRow> {
           child: Row(
             children: <Widget>[
               Container(
-                width: 32,
-                height: 32,
+                width: 34,
+                height: 34,
                 decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(9.0),
+                  shape: BoxShape.circle,
                   gradient: LinearGradient(
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
@@ -2401,7 +2796,7 @@ class _BusinessMenuRowState extends State<_BusinessMenuRow> {
                 child: Center(
                   child: SolarIcon(
                     widget.icon,
-                    size: 19,
+                    size: 18,
                     color: Colors.white,
                   ),
                 ),
@@ -2442,11 +2837,12 @@ class _BusinessMenuRowState extends State<_BusinessMenuRow> {
                 ),
               ),
               const SizedBox(width: 10),
-              SolarIcon(
-                'chevron_right',
-                size: 17,
-                color: p.textSecondary.withValues(alpha: 0.65),
-              ),
+              widget.trailing ??
+                  SolarIcon(
+                    'chevron_right',
+                    size: 17,
+                    color: p.textSecondary.withValues(alpha: 0.65),
+                  ),
             ],
           ),
         ),
