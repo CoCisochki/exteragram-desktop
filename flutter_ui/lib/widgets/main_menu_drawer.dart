@@ -1217,7 +1217,7 @@ class _DrawerRowState extends State<_DrawerRow> {
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
-    final curve = ExteraSprings.snappy;
+    final curve = ExteraMotion.curve(context, smooth: true);
     final duration = ExteraMotion.duration(
       context,
       const Duration(milliseconds: 150),

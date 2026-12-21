@@ -328,7 +328,7 @@ class ExteraGeneralPage extends StatelessWidget {
               config: config,
               fontFamily: fontFamily,
               title: 'Disable Number Rounding',
-              subtitle: '1.23K \u2192 1,234',
+              subtitle: '1.23K as 1,234',
               value: config.disableNumberRounding,
               onChanged: (v) => store.updateConfig(
                 (c) => c.copyWith(disableNumberRounding: v),
@@ -339,7 +339,7 @@ class ExteraGeneralPage extends StatelessWidget {
               config: config,
               fontFamily: fontFamily,
               title: 'Format Time with Seconds',
-              subtitle: '12:34 \u2192 12:34:56',
+              subtitle: '12:34 as 12:34:56',
               value: config.formatTimeWithSeconds,
               onChanged: (v) => store.updateConfig(
                 (c) => c.copyWith(formatTimeWithSeconds: v),
@@ -1079,7 +1079,22 @@ class _ExteraAppearancePageState extends State<ExteraAppearancePage> {
               subtitle: customPath.isEmpty
                   ? 'Set a local image file path'
                   : customPath,
-              trailingText: customLabel,
+              trailing: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 180),
+                child: Text(
+                  customLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.right,
+                  style: TextStyle(
+                    color: p.accent,
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w500,
+                    fontFamily: ff,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+              ),
               onTap: () => _editCustomWallpaperPath(context),
             ),
             if (customPath.isNotEmpty)
@@ -1517,9 +1532,9 @@ class _ChatFoldersBarPreviewState extends State<_ChatFoldersBarPreview> {
   static const List<(String id, String title, String icon, int all, int unmuted)>
       _tabs = <(String, String, String, int, int)>[
         ('all', 'All Chats', 'all_chats_active', 25, 9),
-        ('personal', 'Личные', 'contacts', 12, 5),
-        ('groups', 'группы', 'group', 7, 0),
-        ('channels', 'каналы', 'channel', 4, 0),
+        ('personal', 'Personal', 'contacts', 12, 5),
+        ('groups', 'Groups', 'group', 7, 0),
+        ('channels', 'Channels', 'channel', 4, 0),
       ];
 
   @override
@@ -3557,9 +3572,24 @@ class _ThemeEditorPageState extends State<ThemeEditorPage> {
               fontFamily: ff,
               icon: 'edit',
               title: 'Theme Name',
-              trailingText: cfg.customThemeName.isNotEmpty
-                  ? cfg.customThemeName
-                  : 'Unnamed',
+              trailing: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 180),
+                child: Text(
+                  cfg.customThemeName.isNotEmpty
+                      ? cfg.customThemeName
+                      : 'Unnamed',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.right,
+                  style: TextStyle(
+                    color: p.accent,
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w500,
+                    fontFamily: ff,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+              ),
               onTap: _editThemeName,
             ),
             ExteraSettingsRow(

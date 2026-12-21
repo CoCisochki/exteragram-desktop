@@ -684,15 +684,20 @@ class _TelegramPremiumPageState extends State<TelegramPremiumPage> {
                         ),
                       if (hasNoDiscount) ...<Widget>[
                         const SizedBox(width: 6),
-                        Text(
-                          opt.costNoDiscount.trim(),
-                          style: TextStyle(
-                            color: p.textMuted,
-                            fontSize: 11.8,
-                            decoration: TextDecoration.lineThrough,
-                            decorationColor: p.textMuted,
-                            fontFamily: widget.fontFamily,
-                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                        Flexible(
+                          child: Text(
+                            opt.costNoDiscount.trim(),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: p.textMuted,
+                              fontSize: 11.8,
+                              decoration: TextDecoration.lineThrough,
+                              decorationColor: p.textMuted,
+                              fontFamily: widget.fontFamily,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
                           ),
                         ),
                       ],
@@ -2042,15 +2047,19 @@ class _TelegramStarsPageState extends State<TelegramStarsPage> {
                     crossAxisAlignment: CrossAxisAlignment.baseline,
                     textBaseline: TextBaseline.alphabetic,
                     children: <Widget>[
-                      Text(
-                        ps.loaded ? balanceText : '—',
-                        style: TextStyle(
-                          color: p.textPrimary,
-                          fontSize: 24.0,
-                          fontWeight: FontWeight.w600,
-                          height: 1.15,
-                          fontFamily: widget.fontFamily,
-                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                      Flexible(
+                        child: Text(
+                          ps.loaded ? balanceText : '—',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: p.textPrimary,
+                            fontSize: 24.0,
+                            fontWeight: FontWeight.w600,
+                            height: 1.15,
+                            fontFamily: widget.fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
                         ),
                       ),
                       const SizedBox(width: 6),
@@ -3226,13 +3235,19 @@ class _RevenueKpiRow extends StatelessWidget {
               ),
             ),
           ),
-          Text(
-            value,
-            style: TextStyle(
-              color: valueColor ?? palette.textPrimary,
-              fontSize: 14.0,
-              fontWeight: FontWeight.w600,
-              fontFamily: fontFamily,
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.right,
+              style: TextStyle(
+                color: valueColor ?? palette.textPrimary,
+                fontSize: 14.0,
+                fontWeight: FontWeight.w600,
+                fontFamily: fontFamily,
+              ),
             ),
           ),
         ],

@@ -1339,41 +1339,53 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
           ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-          child: Row(
-            children: <Widget>[
-              Expanded(
-                child: ExteraPillSelector<_ResaleSort>(
-                  palette: p,
-                  fontFamily: fontFamily,
-                  value: _resaleSort,
-                  options: const <({_ResaleSort value, String label})>[
-                    (value: _ResaleSort.price, label: 'Price'),
-                    (value: _ResaleSort.num, label: 'Number'),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final sortPill = ExteraPillSelector<_ResaleSort>(
+                palette: p,
+                fontFamily: fontFamily,
+                value: _resaleSort,
+                options: const <({_ResaleSort value, String label})>[
+                  (value: _ResaleSort.price, label: 'Price'),
+                  (value: _ResaleSort.num, label: 'Number'),
+                ],
+                onChanged: (next) {
+                  setState(() => _resaleSort = next);
+                  _loadResaleForCurrentModel();
+                },
+              );
+              final currencyPill = ExteraPillSelector<_ResaleCurrency>(
+                palette: p,
+                fontFamily: fontFamily,
+                value: _resaleCurrency,
+                options: const <({_ResaleCurrency value, String label})>[
+                  (value: _ResaleCurrency.all, label: 'All'),
+                  (value: _ResaleCurrency.stars, label: 'Stars'),
+                  (value: _ResaleCurrency.ton, label: 'TON'),
+                ],
+                onChanged: (next) {
+                  setState(() => _resaleCurrency = next);
+                  _loadResaleForCurrentModel();
+                },
+              );
+              if (constraints.maxWidth < 360) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    sortPill,
+                    const SizedBox(height: 8),
+                    currencyPill,
                   ],
-                  onChanged: (next) {
-                    setState(() => _resaleSort = next);
-                    _loadResaleForCurrentModel();
-                  },
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: ExteraPillSelector<_ResaleCurrency>(
-                  palette: p,
-                  fontFamily: fontFamily,
-                  value: _resaleCurrency,
-                  options: const <({_ResaleCurrency value, String label})>[
-                    (value: _ResaleCurrency.all, label: 'All'),
-                    (value: _ResaleCurrency.stars, label: 'Stars'),
-                    (value: _ResaleCurrency.ton, label: 'TON'),
-                  ],
-                  onChanged: (next) {
-                    setState(() => _resaleCurrency = next);
-                    _loadResaleForCurrentModel();
-                  },
-                ),
-              ),
-            ],
+                );
+              }
+              return Row(
+                children: <Widget>[
+                  Expanded(flex: 2, child: sortPill),
+                  const SizedBox(width: 8),
+                  Expanded(flex: 3, child: currencyPill),
+                ],
+              );
+            },
           ),
         ),
         Expanded(
@@ -2723,22 +2735,35 @@ class _ShopSegmentedPillBar extends StatelessWidget {
       ExteraPillTabItem<_ShopTab>(value: _ShopTab.craft, label: 'Craft'),
     ];
 
-    return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 440),
-      child: ExteraSlidingPillBar<_ShopTab>(
-        items: tabs,
-        selected: activeTab,
-        onSelected: onChanged,
-        pillColor: p.isDark
-            ? Colors.white.withValues(alpha: 0.13)
-            : Colors.black.withValues(alpha: 0.08),
-        backgroundColor: p.settingsCard,
-        activeTextColor: p.textPrimary,
-        inactiveTextColor: p.textSecondary,
-        height: 40,
-        padding: const EdgeInsets.all(4),
-        fontFamily: fontFamily,
-      ),
+    final bar = ExteraSlidingPillBar<_ShopTab>(
+      items: tabs,
+      selected: activeTab,
+      onSelected: onChanged,
+      pillColor: p.isDark
+          ? Colors.white.withValues(alpha: 0.13)
+          : Colors.black.withValues(alpha: 0.08),
+      backgroundColor: p.settingsCard,
+      activeTextColor: p.textPrimary,
+      inactiveTextColor: p.textSecondary,
+      height: 40,
+      padding: const EdgeInsets.all(4),
+      fontFamily: fontFamily,
+    );
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const minBarWidth = 380.0;
+        if (constraints.maxWidth < minBarWidth) {
+          return SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: SizedBox(width: minBarWidth, child: bar),
+          );
+        }
+        return ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 440),
+          child: bar,
+        );
+      },
     );
   }
 }

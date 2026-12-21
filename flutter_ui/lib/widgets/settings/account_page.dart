@@ -1428,7 +1428,7 @@ class _BirthdayEditorDialogState extends State<_BirthdayEditorDialog> {
             ExteraSectionCard(
               palette: p,
               margin: EdgeInsets.zero,
-              radius: 16,
+              radius: widget.config.sectionRadius,
               dividerIndent: 16,
               children: <Widget>[
                 _BirthdayStepperRow(

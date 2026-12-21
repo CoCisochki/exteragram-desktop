@@ -783,7 +783,7 @@ class _MessageContextMenuOverlayState extends State<_MessageContextMenuOverlay>
     }
 
     final animationsEnabled = ExteraMotion.animationsEnabled(context);
-    final curve = ExteraMotion.curve(context);
+    final curve = ExteraMotion.curve(context, smooth: true);
     final reactionOpacityAnim = CurvedAnimation(
       parent: _entryController,
       curve: Interval(

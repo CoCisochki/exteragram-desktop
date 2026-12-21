@@ -1067,8 +1067,8 @@ class _AddAyuFilterDialogState extends State<_AddAyuFilterDialog> {
       return;
     }
     if (_isShadowBan) {
-      final uid = int.tryParse(_userIdCtrl.text.trim()) ?? 0;
-      if (uid <= 0) {
+      final uid = parseUint64Id(_userIdCtrl.text.trim());
+      if (uid == 0) {
         setState(() => _errorText = 'Enter a valid numeric user ID.');
         return;
       }
@@ -1106,7 +1106,7 @@ class _AddAyuFilterDialogState extends State<_AddAyuFilterDialog> {
     final ff = widget.fontFamily;
     final dialogs = widget.store.dialogs;
     final userDialogs = dialogs
-        .where((d) => d.peerKind == 'user' && d.peerId > 0)
+        .where((d) => d.peerKind == 'user' && d.peerId != 0)
         .take(20)
         .toList(growable: false);
 

@@ -741,7 +741,22 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
               subtitle: loginEmail.isNotEmpty
                   ? 'Login verification codes sent to $loginEmail'
                   : 'Set or verify an email for login codes',
-              trailingText: loginEmail.isNotEmpty ? loginEmail : 'Not set',
+              trailing: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 180),
+                child: Text(
+                  loginEmail.isNotEmpty ? loginEmail : 'Not set',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.right,
+                  style: TextStyle(
+                    color: p.accent,
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w500,
+                    fontFamily: widget.fontFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+              ),
               showChevron: true,
               onTap: _openLoginEmailDialog,
             ),
@@ -979,7 +994,22 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
                   fontFamily: widget.fontFamily,
                   icon: 'info',
                   title: 'Hint',
-                  trailingText: info.hint.isNotEmpty ? info.hint : 'None',
+                  trailing: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 180),
+                    child: Text(
+                      info.hint.isNotEmpty ? info.hint : 'None',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.right,
+                      style: TextStyle(
+                        color: p.accent,
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w500,
+                        fontFamily: widget.fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                  ),
                 ),
                 ExteraSettingsRow(
                   palette: p,
@@ -987,7 +1017,22 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
                   icon: 'settings_account',
                   title: 'Recovery Email',
                   subtitle: emailSubtitle,
-                  trailingText: emailStatus,
+                  trailing: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 180),
+                    child: Text(
+                      emailStatus,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.right,
+                      style: TextStyle(
+                        color: p.accent,
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w500,
+                        fontFamily: widget.fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                  ),
                   onTap: _submitting ? null : _openChangeRecoveryEmailDialog,
                 ),
                 ExteraSettingsRow(

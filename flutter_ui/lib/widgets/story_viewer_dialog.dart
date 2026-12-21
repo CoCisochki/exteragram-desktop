@@ -180,7 +180,7 @@ class _StoryViewerDialogState extends State<_StoryViewerDialog>
   }
 
   void _bindMediaNotifier(int peerId, int storyId) {
-    final next = (peerId != 0 && storyId > 0)
+    final next = (peerId != 0 && storyId != 0)
         ? widget.store.storyMediaNotifier(peerId, storyId)
         : null;
     if (!identical(_activeMediaNotifier, next)) {
@@ -2139,7 +2139,9 @@ class _StoryViewsDialogState extends State<_StoryViewsDialog> {
                   children: <Widget>[
                     Padding(
                       padding: const EdgeInsets.fromLTRB(16, 2, 16, 10),
-                      child: Row(
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
                         children: <Widget>[
                           _StatChip(
                             icon: 'eye',
@@ -2147,14 +2149,12 @@ class _StoryViewsDialogState extends State<_StoryViewsDialog> {
                             palette: p,
                             fontFamily: fontFamily,
                           ),
-                          const SizedBox(width: 8),
                           _StatChip(
                             icon: 'reactions',
                             label: '${data.reactionsCount}',
                             palette: p,
                             fontFamily: fontFamily,
                           ),
-                          const SizedBox(width: 8),
                           _StatChip(
                             icon: 'forward',
                             label: '${data.forwardsCount}',

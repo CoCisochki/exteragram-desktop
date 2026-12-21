@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -60,6 +62,7 @@ class _EditHistoryModal extends StatelessWidget {
                 ? GlassSurfaceStyle.frosted
                 : config.glassSurfaceStyle;
 
+        final screen = MediaQuery.sizeOf(context);
         return Dialog(
           backgroundColor: Colors.transparent,
           elevation: 0,
@@ -70,8 +73,8 @@ class _EditHistoryModal extends StatelessWidget {
             surfaceStyle: surfaceStyle,
             outlineStyle: config.glassOutlineStyle,
             borderRadius: BorderRadius.circular(24),
-            width: 460,
-            height: 520,
+            width: math.min(460.0, math.max(240.0, screen.width - 48)),
+            height: math.min(520.0, math.max(260.0, screen.height - 48)),
             padding: EdgeInsets.zero,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,

@@ -383,14 +383,20 @@ class _PrivacyPageState extends State<PrivacyPage> {
               leading: _securityIcon('settings_account', p),
               title: 'Login Email',
               trailing: hasLoginEmail
-                  ? Text(
-                      rawLoginEmail,
-                      style: TextStyle(
-                        color: p.accent,
-                        fontSize: 14.0,
-                        fontWeight: FontWeight.w500,
-                        fontFamily: widget.fontFamily,
-                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ? ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 180),
+                      child: Text(
+                        rawLoginEmail,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.right,
+                        style: TextStyle(
+                          color: p.accent,
+                          fontSize: 14.0,
+                          fontWeight: FontWeight.w500,
+                          fontFamily: widget.fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
                       ),
                     )
                   : Container(

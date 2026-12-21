@@ -1221,7 +1221,7 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
             (query.isEmpty || d.title.toLowerCase().contains(query)))
         .take(20)
         .toList(growable: false);
-    final manualId = int.tryParse(_transferPeerIdCtrl.text.trim()) ?? 0;
+    final manualId = parseUint64Id(_transferPeerIdCtrl.text.trim());
     final resolvedPeerId =
         manualId != 0 ? manualId : _selectedTransferPeerId;
 

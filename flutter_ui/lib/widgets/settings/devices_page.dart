@@ -263,7 +263,7 @@ class _DevicesPageState extends State<DevicesPage> {
                     ExteraSectionCard(
                       palette: p,
                       margin: EdgeInsets.zero,
-                      radius: 16,
+                      radius: cfg.sectionRadius,
                       dividerIndent: 16,
                       children: <Widget>[
                         if (live.info.isNotEmpty)
@@ -313,7 +313,7 @@ class _DevicesPageState extends State<DevicesPage> {
                     ExteraSectionCard(
                       palette: p,
                       margin: EdgeInsets.zero,
-                      radius: 16,
+                      radius: cfg.sectionRadius,
                       dividerIndent: 16,
                       children: <Widget>[
                         ExteraSettingsRow(

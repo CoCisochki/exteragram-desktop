@@ -697,13 +697,14 @@ class _ChatExportDialogState extends State<_ChatExportDialog> {
           fontFamily: fontFamily,
           width: 500,
           maxHeight: 680,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(16, 6, 16, 18),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                IgnorePointer(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
+                  child: IgnorePointer(
                   ignoring: controlsLocked,
                   child: AnimatedOpacity(
                     duration: const Duration(milliseconds: 140),
@@ -1109,16 +1110,20 @@ class _ChatExportDialogState extends State<_ChatExportDialog> {
                     ),
                   ),
                 ),
-                const SizedBox(height: 14),
-                _buildStatusSection(
+                ),
+              ),
+              Divider(height: 1, color: p.divider),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+                child: _buildStatusSection(
                   store,
                   progress,
                   p,
                   fontFamily,
                   cardRadius,
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         );
       },

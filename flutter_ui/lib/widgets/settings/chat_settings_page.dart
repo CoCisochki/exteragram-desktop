@@ -711,7 +711,7 @@ class _ChatTextSizePreview extends StatelessWidget {
                                         overflow: TextOverflow.ellipsis,
                                         text: TextSpan(
                                           children: buildAppleEmojiSpans(
-                                            '\u{1f633} Сасиска',
+                                            '\u{1f633} Alex',
                                             style: replyTitleStyle,
                                             emojiSize:
                                                 (liveFont * 0.92).clamp(12, 20),

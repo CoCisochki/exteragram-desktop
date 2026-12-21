@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../../kit/extera_kit.dart';
@@ -294,14 +296,19 @@ class _ExteraSettingsPickerRowState<T>
       ancestor: overlayBox,
     );
     const menuWidth = 240.0;
-    final left = (bottomRight.dx - menuWidth - 12).clamp(
-      12.0,
-      overlayBox.size.width - menuWidth - 12.0,
-    );
-    final top = (bottomRight.dy - 6).clamp(
-      12.0,
-      overlayBox.size.height - (widget.options.length * 42.0 + 24.0),
-    );
+    final menuHeight = math.min(340.0, widget.options.length * 42.0 + 24.0);
+    final left = (bottomRight.dx - menuWidth - 12)
+        .clamp(
+          12.0,
+          math.max(12.0, overlayBox.size.width - menuWidth - 12.0),
+        )
+        .toDouble();
+    final top = (bottomRight.dy - 6)
+        .clamp(
+          12.0,
+          math.max(12.0, overlayBox.size.height - menuHeight),
+        )
+        .toDouble();
 
     final selected = await showGeneralDialog<T>(
       context: context,
@@ -537,14 +544,20 @@ class ExteraSliderRow extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 10),
-              Text(
-                valueLabel,
-                style: TextStyle(
-                  color: p.accent,
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w500,
-                  fontFamily: fontFamily,
-                  fontFamilyFallback: ExteraTypography.fallbackChain,
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 120),
+                child: Text(
+                  valueLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.right,
+                  style: TextStyle(
+                    color: p.accent,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w500,
+                    fontFamily: fontFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
                 ),
               ),
             ],

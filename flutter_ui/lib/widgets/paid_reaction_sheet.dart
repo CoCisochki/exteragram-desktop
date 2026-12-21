@@ -250,15 +250,19 @@ class _PaidReactionDialogState extends State<_PaidReactionDialog> {
                             children: <Widget>[
                               Row(
                                 children: <Widget>[
-                                  Text(
-                                    '${_formatInt(_amount)} Stars',
-                                    style: TextStyle(
-                                      color: p.textPrimary,
-                                      fontSize: 20.0,
-                                      fontWeight: FontWeight.w600,
-                                      fontFamily: fontFamily,
-                                      fontFamilyFallback:
-                                          ExteraTypography.fallbackChain,
+                                  Flexible(
+                                    child: Text(
+                                      '${_formatInt(_amount)} Stars',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: p.textPrimary,
+                                        fontSize: 20.0,
+                                        fontWeight: FontWeight.w600,
+                                        fontFamily: fontFamily,
+                                        fontFamilyFallback:
+                                            ExteraTypography.fallbackChain,
+                                      ),
                                     ),
                                   ),
                                   if (msg.myPaidReactions > 0) ...<Widget>[

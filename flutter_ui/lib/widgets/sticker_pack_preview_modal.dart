@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -77,6 +79,7 @@ class _StickerPackPreviewModal extends StatelessWidget {
             !activePreview.isEmoji &&
             !activePreview.isMasks;
 
+        final screen = MediaQuery.sizeOf(context);
         return Dialog(
           backgroundColor: Colors.transparent,
           elevation: 0,
@@ -87,8 +90,8 @@ class _StickerPackPreviewModal extends StatelessWidget {
             surfaceStyle: surfaceStyle,
             outlineStyle: config.glassOutlineStyle,
             borderRadius: BorderRadius.circular(24),
-            width: 460,
-            height: 560,
+            width: math.min(460.0, math.max(240.0, screen.width - 48)),
+            height: math.min(560.0, math.max(260.0, screen.height - 48)),
             padding: EdgeInsets.zero,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -343,6 +346,7 @@ class _StickerPackPreviewModal extends StatelessWidget {
         final st = preview.stickers[idx];
         final isFaved = favedDocIds.contains(st.docId);
         return _StickerPreviewCell(
+          key: ValueKey<int>(st.docId),
           store: store,
           sticker: st,
           palette: p,
@@ -368,6 +372,7 @@ class _StickerPackPreviewModal extends StatelessWidget {
 
 class _StickerPreviewCell extends StatefulWidget {
   const _StickerPreviewCell({
+    super.key,
     required this.store,
     required this.sticker,
     required this.palette,
@@ -395,6 +400,21 @@ class _StickerPreviewCell extends StatefulWidget {
 
 class _StickerPreviewCellState extends State<_StickerPreviewCell> {
   bool _hovered = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.store.ensureDocThumbById(widget.sticker.docId);
+  }
+
+  @override
+  void didUpdateWidget(covariant _StickerPreviewCell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.sticker.docId != widget.sticker.docId ||
+        oldWidget.store != widget.store) {
+      widget.store.ensureDocThumbById(widget.sticker.docId);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -436,10 +456,10 @@ class _StickerPreviewCellState extends State<_StickerPreviewCell> {
                         fallbackBytes: bytes,
                         fit: BoxFit.contain,
                         placeholder: Center(
-                          child: SolarIcon(
-                            'sticker',
-                            size: 24,
-                            color: p.iconSecondary,
+                          child: ExteraM3Loader(
+                            color: p.accent,
+                            size: 18,
+                            enabled: widget.config.newLoadingStyle,
                           ),
                         ),
                       );
@@ -448,14 +468,15 @@ class _StickerPreviewCellState extends State<_StickerPreviewCell> {
                       return Image.memory(
                         bytes,
                         fit: BoxFit.contain,
+                        filterQuality: FilterQuality.medium,
                         gaplessPlayback: true,
                       );
                     }
                     return Center(
-                      child: SolarIcon(
-                        'sticker',
-                        size: 24,
-                        color: p.iconSecondary,
+                      child: ExteraM3Loader(
+                        color: p.accent,
+                        size: 18,
+                        enabled: widget.config.newLoadingStyle,
                       ),
                     );
                   },

@@ -1641,17 +1641,21 @@ class _WalletModalState extends State<_WalletModal> {
                 ),
               ),
               const SizedBox(width: 6),
-              Text(
-                '${_formatTon(state.balanceNano, maxDecimals: 6)} TON',
-                style: TextStyle(
-                  color: p.textPrimary,
-                  fontSize: 13.2,
-                  fontWeight: FontWeight.w600,
-                  fontFamily: fontFamily,
+              Expanded(
+                child: Text(
+                  '${_formatTon(state.balanceNano, maxDecimals: 6)} TON',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: p.textPrimary,
+                    fontSize: 13.2,
+                    fontWeight: FontWeight.w600,
+                    fontFamily: fontFamily,
+                  ),
                 ),
               ),
-              const Spacer(),
-              if (state.balanceNano > 0)
+              if (state.balanceNano > 0) ...<Widget>[
+                const SizedBox(width: 8),
                 GestureDetector(
                   onTap: () => _amountCtrl.text =
                       _formatTon(state.balanceNano, maxDecimals: 6),
@@ -1665,6 +1669,7 @@ class _WalletModalState extends State<_WalletModal> {
                     ),
                   ),
                 ),
+              ],
             ],
           ),
         ),
@@ -1710,13 +1715,17 @@ class _WalletModalState extends State<_WalletModal> {
               children: <Widget>[
                 const SolarIcon('info', size: 15, color: _kActionBlue),
                 const SizedBox(width: 8),
-                Text(
-                  'Estimated fee: ~${_formatTon(feeEst.feeNano, maxDecimals: 6)} TON',
-                  style: TextStyle(
-                    color: _kActionBlue,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w500,
-                    fontFamily: fontFamily,
+                Expanded(
+                  child: Text(
+                    'Estimated fee: ~${_formatTon(feeEst.feeNano, maxDecimals: 6)} TON',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: _kActionBlue,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w500,
+                      fontFamily: fontFamily,
+                    ),
                   ),
                 ),
               ],
@@ -3683,7 +3692,7 @@ class _SecondaryTabPills extends StatelessWidget {
       ),
     ];
 
-    return ExteraSlidingPillBar<_WalletTab>(
+    final bar = ExteraSlidingPillBar<_WalletTab>(
       items: items,
       selected: activeTab,
       onSelected: onChanged,
@@ -3698,6 +3707,19 @@ class _SecondaryTabPills extends StatelessWidget {
       fontFamily: fontFamily,
       badgeColor: _kActionBlue,
       badgeTextColor: Colors.white,
+    );
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const minBarWidth = 340.0;
+        if (constraints.maxWidth < minBarWidth) {
+          return SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: SizedBox(width: minBarWidth, child: bar),
+          );
+        }
+        return bar;
+      },
     );
   }
 }
@@ -3926,19 +3948,23 @@ class _AddressMicroPills extends StatelessWidget {
       );
     }
 
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        pill(head),
-        if (mid.isNotEmpty) ...<Widget>[
-          const SizedBox(width: 4),
-          pill(mid, muted: true),
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerLeft,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          pill(head),
+          if (mid.isNotEmpty) ...<Widget>[
+            const SizedBox(width: 4),
+            pill(mid, muted: true),
+          ],
+          if (tail.isNotEmpty) ...<Widget>[
+            const SizedBox(width: 4),
+            pill(tail),
+          ],
         ],
-        if (tail.isNotEmpty) ...<Widget>[
-          const SizedBox(width: 4),
-          pill(tail),
-        ],
-      ],
+      ),
     );
   }
 }

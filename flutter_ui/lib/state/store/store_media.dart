@@ -33,6 +33,14 @@ extension ChatStoreMedia on ChatStore {
     return null;
   }
 
+  void ensureDocThumbById(int docId) {
+    if (docId == 0 || _docIdThumbs.containsKey(docId)) {
+      return;
+    }
+    _requestedDocIds.add(docId);
+    bridge.requestDocThumb(docId);
+  }
+
   ui.Image? customEmojiFrameFor(int docId, {int sizePx = 28}) {
     if (docId == 0) {
       return null;
