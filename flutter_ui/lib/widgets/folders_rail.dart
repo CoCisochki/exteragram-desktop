@@ -228,6 +228,8 @@ class _FoldersRailState extends State<FoldersRail> {
                             config: config,
                             folder: visibleFolders[i],
                             active: i == activeIndex,
+                            activePillColor:
+                                i == activeIndex ? activePillColor : null,
                             onTap: () => store.selectFolder(
                               visibleFolders[i].kind,
                               visibleFolders[i].kind == 1
@@ -330,6 +332,7 @@ class _FolderItemButton extends StatefulWidget {
     required this.config,
     required this.folder,
     required this.active,
+    this.activePillColor,
     required this.onTap,
   });
 
@@ -338,6 +341,7 @@ class _FolderItemButton extends StatefulWidget {
   final ExteraConfig config;
   final FolderItem folder;
   final bool active;
+  final Color? activePillColor;
   final VoidCallback onTap;
 
   @override
@@ -687,12 +691,13 @@ class _FolderItemButtonState extends State<_FolderItemButton> {
           )
         : baseBg;
     final cutoutBase = active
-        ? (tagColor != null
-            ? Color.alphaBlend(
-                tagColor.withValues(alpha: p.isDark ? 0.18 : 0.14),
-                p.railActiveBg,
-              )
-            : p.railActiveBg)
+        ? (widget.activePillColor ??
+            (tagColor != null
+                ? Color.alphaBlend(
+                    tagColor.withValues(alpha: p.isDark ? 0.18 : 0.14),
+                    p.railActiveBg,
+                  )
+                : p.railActiveBg))
         : bg;
     final cutoutColor = Color.alphaBlend(cutoutBase, p.railBg);
     final iconName = _resolveIconName(active);
@@ -798,26 +803,7 @@ class _FolderItemButtonState extends State<_FolderItemButton> {
       );
     }
 
-    final iconWithBadge = Stack(
-      clipBehavior: Clip.none,
-      children: <Widget>[
-        SolarIcon(iconName, size: 24, color: fg),
-        if (badge.count > 0)
-          Positioned(
-            top: -8,
-            left: 11,
-            child: ExteraBouncePop(
-              triggerKey: badge.count,
-              child: _buildBadgePill(
-                count: badge.count,
-                badgeColor: badge.color,
-                cutoutColor: cutoutColor,
-                fontFamily: fontFamily,
-              ),
-            ),
-          ),
-      ],
-    );
+    final iconWithBadge = SolarIcon(iconName, size: 26, color: fg);
 
     Widget content;
     switch (tabMode) {
@@ -920,10 +906,10 @@ class _FolderItemButtonState extends State<_FolderItemButton> {
                       ),
                     ),
                   ),
-                if (badge.count > 0 && tabMode == TabIconsMode.titlesOnly)
+                if (badge.count > 0)
                   Positioned(
-                    top: 2,
-                    right: 2,
+                    top: tabMode == TabIconsMode.titlesOnly ? 2 : 4,
+                    right: tabMode == TabIconsMode.titlesOnly ? 2 : 3,
                     child: ExteraBouncePop(
                       triggerKey: badge.count,
                       child: _buildBadgePill(
@@ -1037,7 +1023,8 @@ class _EditFoldersButtonState extends State<_EditFoldersButton> {
             height: height,
             decoration: BoxDecoration(
               color: _hovered ? p.hoverRow : Colors.transparent,
-              borderRadius: BorderRadius.circular(14),
+              borderRadius:
+                  BorderRadius.circular(_tabRadiusForStyle(config.tabStyle)),
             ),
             child: Center(child: inner),
           ),

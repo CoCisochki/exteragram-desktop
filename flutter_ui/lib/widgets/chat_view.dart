@@ -2961,7 +2961,9 @@ class _ChatViewState extends State<ChatView> {
                 if (!isComposerFloating) bottomBarWidget,
               ],
             ),
-            if (_savedSublistsOpen && isSavedMessages)
+            if (_savedSublistsOpen &&
+                isSavedMessages &&
+                store.activeSavedSublistPeerId == 0)
               Positioned.fill(
                 child: SavedSublistsPane(
                   store: store,
@@ -3570,11 +3572,24 @@ class _ChatHeaderChrome extends StatelessWidget {
                   Flexible(
                     child: Builder(
                       builder: (context) {
+                        String savedSublistTitle = '';
+                        if (store.activeSavedSublistPeerId != 0) {
+                          for (final s in store.savedSublists) {
+                            if (s.peerId == store.activeSavedSublistPeerId) {
+                              savedSublistTitle = s.title;
+                              break;
+                            }
+                          }
+                        }
                         final titleText = store.activeTopicRootId > 0
                             ? (store.activeTopicTitle.isNotEmpty
                                 ? '${info.title}  ·  # ${store.activeTopicTitle}'
                                 : '${info.title}  ·  Comments')
-                            : info.title;
+                            : (store.activeSavedSublistPeerId != 0
+                                ? (savedSublistTitle.isNotEmpty
+                                    ? '${info.title}  ·  $savedSublistTitle'
+                                    : info.title)
+                                : info.title);
                         final titleStyle = TextStyle(
                           color: p.textPrimary,
                           fontSize: compact ? 14 : 14.5,
@@ -3749,9 +3764,11 @@ class _ChatHeaderChrome extends StatelessWidget {
     final p = palette;
     final info = peerInfo;
     final hasPin = pinnedMessage != null;
-    final fadeHeight = 76.0 +
+    final showBack =
+        store.activeTopicRootId != 0 || store.activeSavedSublistPeerId != 0;
+    final fadeHeight = 100.0 +
         (hasPin ? 56.0 : 0.0) +
-        (translationBar != null ? 44.0 : 0.0) +
+        (translationBar != null ? 42.0 : 0.0) +
         (store.inChatSearchOpen ? 50.0 : 0.0);
 
     return Stack(
@@ -3794,7 +3811,7 @@ class _ChatHeaderChrome extends StatelessWidget {
                               borderRadius: BorderRadius.circular(23),
                               height: ExteraTokens.floatingPillHeight,
                               padding: EdgeInsets.only(
-                                left: store.activeTopicRootId != 0
+                                left: showBack
                                     ? 4
                                     : (config.showChatHeaderAvatar ? 7 : 16),
                                 right: 16,
@@ -3802,14 +3819,22 @@ class _ChatHeaderChrome extends StatelessWidget {
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: <Widget>[
-                                  if (store.activeTopicRootId != 0) ...<Widget>[
+                                  if (showBack) ...<Widget>[
                                     _HeaderIconButton(
                                       tooltip: 'Back',
                                       icon: 'back',
                                       active: false,
                                       round: true,
                                       palette: p,
-                                      onTap: store.navigateBack,
+                                      onTap: () {
+                                        if (store.activeSavedSublistPeerId !=
+                                            0) {
+                                          store.clearSavedSublistFilter();
+                                          store.openSavedMessages();
+                                        } else {
+                                          store.navigateBack();
+                                        }
+                                      },
                                     ),
                                     const SizedBox(width: 2),
                                   ],
@@ -3907,7 +3932,7 @@ class _ChatHeaderChrome extends StatelessWidget {
             ),
             if (translationBar != null)
               Padding(
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
                 child: translationBar!,
               ),
             if (store.inChatSearchOpen)
@@ -3948,9 +3973,11 @@ class _ChatHeaderChrome extends StatelessWidget {
     final p = palette;
     final info = peerInfo;
     final hasPin = pinnedMessage != null;
-    final fadeHeight = 76.0 +
+    final showBack =
+        store.activeTopicRootId != 0 || store.activeSavedSublistPeerId != 0;
+    final fadeHeight = 100.0 +
         (hasPin ? 56.0 : 0.0) +
-        (translationBar != null ? 44.0 : 0.0) +
+        (translationBar != null ? 42.0 : 0.0) +
         (store.inChatSearchOpen ? 50.0 : 0.0);
 
     return Stack(
@@ -3993,7 +4020,7 @@ class _ChatHeaderChrome extends StatelessWidget {
                               borderRadius: BorderRadius.circular(22),
                               height: 44,
                               padding: EdgeInsets.only(
-                                left: store.activeTopicRootId != 0
+                                left: showBack
                                     ? 4
                                     : (config.showChatHeaderAvatar ? 7 : 16),
                                 right: 16,
@@ -4001,14 +4028,22 @@ class _ChatHeaderChrome extends StatelessWidget {
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: <Widget>[
-                                  if (store.activeTopicRootId != 0) ...<Widget>[
+                                  if (showBack) ...<Widget>[
                                     _HeaderIconButton(
                                       tooltip: 'Back',
                                       icon: 'back',
                                       active: false,
                                       round: true,
                                       palette: p,
-                                      onTap: store.navigateBack,
+                                      onTap: () {
+                                        if (store.activeSavedSublistPeerId !=
+                                            0) {
+                                          store.clearSavedSublistFilter();
+                                          store.openSavedMessages();
+                                        } else {
+                                          store.navigateBack();
+                                        }
+                                      },
                                     ),
                                     const SizedBox(width: 2),
                                   ],
@@ -4107,7 +4142,7 @@ class _ChatHeaderChrome extends StatelessWidget {
             ),
             if (translationBar != null)
               Padding(
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
                 child: translationBar!,
               ),
             if (store.inChatSearchOpen)
@@ -4148,24 +4183,33 @@ class _ChatHeaderChrome extends StatelessWidget {
     final p = palette;
     final info = peerInfo;
     final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final showBack =
+        store.activeTopicRootId != 0 || store.activeSavedSublistPeerId != 0;
 
     final rowContent = WindowDragArea(
       bridge: store.bridge,
       child: Padding(
         padding: EdgeInsets.only(
-          left: store.activeTopicRootId != 0 ? 8 : 17,
+          left: showBack ? 8 : 17,
           right: 12,
         ),
         child: Row(
           children: <Widget>[
-            if (store.activeTopicRootId != 0) ...<Widget>[
+            if (showBack) ...<Widget>[
               _HeaderIconButton(
                 tooltip: 'Back',
                 icon: 'back',
                 active: false,
                 round: false,
                 palette: p,
-                onTap: store.navigateBack,
+                onTap: () {
+                  if (store.activeSavedSublistPeerId != 0) {
+                    store.clearSavedSublistFilter();
+                    store.openSavedMessages();
+                  } else {
+                    store.navigateBack();
+                  }
+                },
               ),
               const SizedBox(width: 6),
             ],
@@ -4219,28 +4263,55 @@ class _ChatHeaderChrome extends StatelessWidget {
                                         : MainAxisSize.max,
                                     children: <Widget>[
                                       Flexible(
-                                        child: Text.rich(
-                                          TextSpan(
-                                            children: buildAppleEmojiSpans(
-                                              store.activeTopicRootId > 0
-                                                  ? (store.activeTopicTitle
-                                                          .isNotEmpty
-                                                      ? '${info.title}  ·  # ${store.activeTopicTitle}'
-                                                      : '${info.title}  ·  Comments')
-                                                  : info.title,
-                                              style: TextStyle(
-                                                color: p.textPrimary,
-                                                fontSize: 14.5,
-                                                fontWeight: FontWeight.w600,
-                                                fontFamily: fontFamily,
-                                                fontFamilyFallback:
-                                                    ExteraTypography
-                                                        .fallbackChain,
+                                        child: Builder(
+                                          builder: (context) {
+                                            String savedSublistTitle = '';
+                                            if (store
+                                                    .activeSavedSublistPeerId !=
+                                                0) {
+                                              for (final s
+                                                  in store.savedSublists) {
+                                                if (s.peerId ==
+                                                    store
+                                                        .activeSavedSublistPeerId) {
+                                                  savedSublistTitle = s.title;
+                                                  break;
+                                                }
+                                              }
+                                            }
+                                            final classicTitle = store
+                                                        .activeTopicRootId >
+                                                    0
+                                                ? (store.activeTopicTitle
+                                                        .isNotEmpty
+                                                    ? '${info.title}  ·  # ${store.activeTopicTitle}'
+                                                    : '${info.title}  ·  Comments')
+                                                : (store.activeSavedSublistPeerId !=
+                                                        0
+                                                    ? (savedSublistTitle
+                                                            .isNotEmpty
+                                                        ? '${info.title}  ·  $savedSublistTitle'
+                                                        : info.title)
+                                                    : info.title);
+                                            return Text.rich(
+                                              TextSpan(
+                                                children: buildAppleEmojiSpans(
+                                                  classicTitle,
+                                                  style: TextStyle(
+                                                    color: p.textPrimary,
+                                                    fontSize: 14.5,
+                                                    fontWeight: FontWeight.w600,
+                                                    fontFamily: fontFamily,
+                                                    fontFamilyFallback:
+                                                        ExteraTypography
+                                                            .fallbackChain,
+                                                  ),
+                                                ),
                                               ),
-                                            ),
-                                          ),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            );
+                                          },
                                         ),
                                       ),
                                       Padding(
@@ -7827,9 +7898,20 @@ class _ChannelBottomBarState extends State<_ChannelBottomBar> {
       return SelectionContainer.disabled(child: bar);
     }
     return SelectionContainer.disabled(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
-        child: bar,
+      child: Stack(
+        alignment: Alignment.bottomCenter,
+        children: <Widget>[
+          GlassProgressiveFade(
+            palette: widget.palette,
+            height: 86.0,
+            isBottom: true,
+            surfaceStyle: widget.config.glassSurfaceStyle,
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 8, 14, 14),
+            child: bar,
+          ),
+        ],
       ),
     );
   }

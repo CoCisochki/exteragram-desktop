@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -27,7 +28,7 @@ Future<void> showEditHistoryModal(
   );
 }
 
-class _EditHistoryModal extends StatelessWidget {
+class _EditHistoryModal extends StatefulWidget {
   const _EditHistoryModal({
     required this.store,
     required this.message,
@@ -35,6 +36,57 @@ class _EditHistoryModal extends StatelessWidget {
 
   final ChatStore store;
   final ChatMessage message;
+
+  @override
+  State<_EditHistoryModal> createState() => _EditHistoryModalState();
+}
+
+class _EditHistoryModalState extends State<_EditHistoryModal> {
+  bool _loaded = false;
+  Timer? _timeoutTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.store.messagesTick.addListener(_onMessagesTick);
+    _checkLoaded();
+    if (!_loaded) {
+      _timeoutTimer = Timer(const Duration(seconds: 2), () {
+        if (mounted && !_loaded) {
+          setState(() => _loaded = true);
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _timeoutTimer?.cancel();
+    widget.store.messagesTick.removeListener(_onMessagesTick);
+    super.dispose();
+  }
+
+  void _checkLoaded() {
+    final entries = widget.store.editHistoryFor(
+      widget.message.peerId,
+      widget.message.msgId,
+    );
+    if (!identical(entries, const <EditHistoryEntry>[])) {
+      _loaded = true;
+      _timeoutTimer?.cancel();
+    }
+  }
+
+  void _onMessagesTick() {
+    if (!mounted) {
+      return;
+    }
+    final wasLoaded = _loaded;
+    _checkLoaded();
+    if (!wasLoaded && _loaded) {
+      setState(() {});
+    }
+  }
 
   static String _formatTs(int unixSec) {
     if (unixSec <= 0) {
@@ -50,6 +102,8 @@ class _EditHistoryModal extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final store = widget.store;
+    final message = widget.message;
     return ListenableBuilder(
       listenable: store,
       builder: (context, _) {
@@ -57,139 +111,165 @@ class _EditHistoryModal extends StatelessWidget {
         final config = store.config;
         final fontFamily = ExteraTypography.fontFamily(config.fontMode);
         final entries = store.editHistoryFor(message.peerId, message.msgId);
+        final isLoaded =
+            _loaded || !identical(entries, const <EditHistoryEntry>[]);
         final surfaceStyle =
             config.glassSurfaceStyle == GlassSurfaceStyle.solid
                 ? GlassSurfaceStyle.frosted
                 : config.glassSurfaceStyle;
 
         final screen = MediaQuery.sizeOf(context);
-        return Dialog(
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          insetPadding: const EdgeInsets.all(24),
-          child: GlassSurface(
-            palette: p,
-            baseColor: p.settingsCanvas,
-            surfaceStyle: surfaceStyle,
-            outlineStyle: config.glassOutlineStyle,
-            borderRadius: BorderRadius.circular(24),
-            width: math.min(460.0, math.max(240.0, screen.width - 48)),
-            height: math.min(520.0, math.max(260.0, screen.height - 48)),
-            padding: EdgeInsets.zero,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 16, 14, 12),
-                  child: Row(
-                    children: <Widget>[
-                      Container(
-                        width: 34,
-                        height: 34,
-                        decoration: BoxDecoration(
-                          color: p.accentSoft,
-                          borderRadius: BorderRadius.circular(11),
-                        ),
-                        alignment: Alignment.center,
-                        child: SolarIcon(
-                          'history',
-                          size: 18,
-                          color: p.accent,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            Text(
-                              'Edit History',
-                              style: TextStyle(
-                                color: p.textPrimary,
-                                fontSize: 16,
-                                fontWeight: FontWeight.w700,
-                                fontFamily: fontFamily,
-                                fontFamilyFallback:
-                                    ExteraTypography.fallbackChain,
-                              ),
+        return Material(
+          type: MaterialType.transparency,
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: GlassSurface(
+                palette: p,
+                baseColor: p.settingsCanvas,
+                surfaceStyle: surfaceStyle,
+                outlineStyle: config.glassOutlineStyle,
+                borderRadius: BorderRadius.circular(24),
+                width: math.min(460.0, math.max(240.0, screen.width - 48)),
+                height: math.min(520.0, math.max(260.0, screen.height - 48)),
+                padding: EdgeInsets.zero,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(18, 16, 14, 12),
+                      child: Row(
+                        children: <Widget>[
+                          Container(
+                            width: 34,
+                            height: 34,
+                            decoration: BoxDecoration(
+                              color: p.accentSoft,
+                              borderRadius: BorderRadius.circular(11),
                             ),
-                            Text(
-                              '${entries.length} recorded versions',
-                              style: TextStyle(
-                                color: p.textSecondary,
-                                fontSize: 12,
-                                fontFamily: fontFamily,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      _CloseCircleButton(
-                        palette: p,
-                        onTap: () => Navigator.of(context).pop(),
-                      ),
-                    ],
-                  ),
-                ),
-                Divider(height: 1, color: p.divider),
-                Expanded(
-                  child: ListView(
-                    padding: const EdgeInsets.all(16),
-                    children: <Widget>[
-                      _VersionCard(
-                        palette: p,
-                        fontFamily: fontFamily,
-                        badge: 'Current',
-                        timestamp: _formatTs(
-                          message.editDate > 0 ? message.editDate : message.date,
-                        ),
-                        text: message.text,
-                        previousText:
-                            entries.isNotEmpty ? entries.first.prevText : null,
-                        mediaLabel: message.mediaLabel,
-                        highlighted: true,
-                        onCopy: () {
-                          Clipboard.setData(ClipboardData(text: message.text));
-                          store.showToast('Copied version');
-                        },
-                      ),
-                      if (entries.isEmpty && message.editHistoryCount > 0)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 28),
-                          child: Center(
-                            child: ExteraM3Loader(
+                            alignment: Alignment.center,
+                            child: SolarIcon(
+                              'history',
+                              size: 18,
                               color: p.accent,
-                              size: 28,
-                              enabled: config.newLoadingStyle,
                             ),
                           ),
-                        )
-                      else
-                        for (var i = 0; i < entries.length; i++) ...<Widget>[
-                          const SizedBox(height: 10),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Text(
+                                  'Edit History',
+                                  style: TextStyle(
+                                    color: p.textPrimary,
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w700,
+                                    fontFamily: fontFamily,
+                                    fontFamilyFallback:
+                                        ExteraTypography.fallbackChain,
+                                  ),
+                                ),
+                                Text(
+                                  '${entries.length} recorded versions',
+                                  style: TextStyle(
+                                    color: p.textSecondary,
+                                    fontSize: 12,
+                                    fontFamily: fontFamily,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          _CloseCircleButton(
+                            palette: p,
+                            onTap: () => Navigator.of(context).pop(),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Container(height: 1, color: p.divider),
+                    Expanded(
+                      child: ListView(
+                        padding: const EdgeInsets.all(16),
+                        children: <Widget>[
                           _VersionCard(
                             palette: p,
                             fontFamily: fontFamily,
-                            badge: 'Version ${entries.length - i}',
-                            timestamp: _formatTs(entries[i].editedAt),
-                            text: entries[i].prevText,
-                            previousText: (i + 1 < entries.length)
-                                ? entries[i + 1].prevText
+                            badge: 'Current',
+                            timestamp: _formatTs(
+                              message.editDate > 0
+                                  ? message.editDate
+                                  : message.date,
+                            ),
+                            text: message.text,
+                            previousText: entries.isNotEmpty
+                                ? entries.first.prevText
                                 : null,
-                            mediaLabel: entries[i].prevMediaLabel,
-                            highlighted: false,
+                            mediaLabel: message.mediaLabel,
+                            highlighted: true,
                             onCopy: () {
                               Clipboard.setData(
-                                ClipboardData(text: entries[i].prevText),
+                                ClipboardData(text: message.text),
                               );
                               store.showToast('Copied version');
                             },
                           ),
+                          if (entries.isEmpty && !isLoaded)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 28),
+                              child: Center(
+                                child: ExteraM3Loader(
+                                  color: p.accent,
+                                  size: 28,
+                                  enabled: config.newLoadingStyle,
+                                ),
+                              ),
+                            )
+                          else if (entries.isEmpty)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 28),
+                              child: Center(
+                                child: Text(
+                                  'No earlier versions recorded',
+                                  style: TextStyle(
+                                    color: p.textSecondary,
+                                    fontSize: 13.0,
+                                    fontFamily: fontFamily,
+                                    fontFamilyFallback:
+                                        ExteraTypography.fallbackChain,
+                                  ),
+                                ),
+                              ),
+                            )
+                          else
+                            for (var i = 0; i < entries.length; i++) ...<Widget>[
+                              const SizedBox(height: 10),
+                              _VersionCard(
+                                palette: p,
+                                fontFamily: fontFamily,
+                                badge: 'Version ${entries.length - i}',
+                                timestamp: _formatTs(entries[i].editedAt),
+                                text: entries[i].prevText,
+                                previousText: (i + 1 < entries.length)
+                                    ? entries[i + 1].prevText
+                                    : null,
+                                mediaLabel: entries[i].prevMediaLabel,
+                                highlighted: false,
+                                onCopy: () {
+                                  Clipboard.setData(
+                                    ClipboardData(text: entries[i].prevText),
+                                  );
+                                  store.showToast('Copied version');
+                                },
+                              ),
+                            ],
                         ],
-                    ],
-                  ),
+                      ),
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
         );

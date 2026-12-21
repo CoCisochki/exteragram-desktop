@@ -264,7 +264,7 @@ class _BubbleVisualMediaFrameState extends State<BubbleVisualMediaFrame> {
                               fallbackBytes: mediaBytes,
                               width: visualSize.width,
                               height: visualSize.height,
-                              fit: BoxFit.contain,
+                              fit: BoxFit.cover,
                               placeholder: ColoredBox(
                                 color: textColor.withValues(alpha: 0.1),
                                 child: Center(
@@ -283,7 +283,7 @@ class _BubbleVisualMediaFrameState extends State<BubbleVisualMediaFrame> {
                               width: visualSize.width,
                               height: visualSize.height,
                               cacheWidth: cacheW,
-                              fit: BoxFit.contain,
+                              fit: isPhoto ? BoxFit.contain : BoxFit.cover,
                               gaplessPlayback: true,
                               errorBuilder: (_, __, ___) => ColoredBox(
                                 color: textColor.withValues(alpha: 0.1),

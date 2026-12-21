@@ -192,6 +192,10 @@ class BubbleMediaTimePill extends StatelessWidget {
   Widget build(BuildContext context) {
     final isOut = message.isOut;
     final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final viewsText = formatCompactViews(
+      message.viewsCount,
+      config.disableNumberRounding,
+    );
 
     return SelectionContainer.disabled(
       child: Container(
@@ -222,6 +226,41 @@ class BubbleMediaTimePill extends StatelessWidget {
                 onTap: forPreview
                     ? null
                     : () => showEditHistoryModal(context, store, message),
+              ),
+              const SizedBox(width: 4),
+            ],
+            if (viewsText.isNotEmpty) ...<Widget>[
+              const SolarIcon('eye', size: 11.5, color: Colors.white),
+              const SizedBox(width: 3),
+              Text(
+                viewsText,
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w500,
+                  height: 1.0,
+                  fontFamily: fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+              const SizedBox(width: 5),
+            ],
+            if (message.postAuthor.isNotEmpty) ...<Widget>[
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 96),
+                child: Text(
+                  '${message.postAuthor},',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w500,
+                    height: 1.0,
+                    fontFamily: fontFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
               ),
               const SizedBox(width: 4),
             ],

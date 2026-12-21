@@ -134,15 +134,25 @@ class RenderBubbleTextWithMeta extends RenderBox
     return len;
   }
 
-  ({double maxLineRight, double lastLineRight}) _groupLineBoxes(
+  ({
+    double maxLineRight,
+    double lastLineRight,
+    double lastLineLeft,
+    bool lastLineRtl,
+  }) _groupLineBoxes(
     List<ui.TextBox> boxes,
     double clampWidth,
     bool endsWithNewline,
+    TextDirection? fallbackDirection,
   ) {
     final lineTops = <double>[];
     final lineRights = <double>[];
+    final lineLefts = <double>[];
+    final lineRtls = <bool>[];
     for (final box in boxes) {
+      final left = box.left.clamp(0.0, clampWidth);
       final right = box.right.clamp(0.0, clampWidth);
+      final isRtl = box.direction == ui.TextDirection.rtl;
       var matchedIdx = -1;
       for (var i = 0; i < lineTops.length; i++) {
         if ((box.top - lineTops[i]).abs() <= 2.0) {
@@ -152,52 +162,95 @@ class RenderBubbleTextWithMeta extends RenderBox
       }
       if (matchedIdx < 0) {
         lineTops.add(box.top);
+        lineLefts.add(left);
         lineRights.add(right);
-      } else if (right > lineRights[matchedIdx]) {
-        lineRights[matchedIdx] = right;
+        lineRtls.add(isRtl);
+      } else {
+        if (left < lineLefts[matchedIdx]) {
+          lineLefts[matchedIdx] = left;
+        }
+        if (right > lineRights[matchedIdx]) {
+          lineRights[matchedIdx] = right;
+        }
+        if (isRtl) {
+          lineRtls[matchedIdx] = true;
+        }
       }
     }
 
     var maxLineRight = 0.0;
     var bottomLineTop = -double.infinity;
     var lastLineRight = 0.0;
+    var lastLineLeft = 0.0;
+    var lastLineRtl = fallbackDirection == TextDirection.rtl;
     for (var i = 0; i < lineTops.length; i++) {
+      final spanW = lineRights[i] - lineLefts[i];
       if (lineRights[i] > maxLineRight) {
         maxLineRight = lineRights[i];
+      }
+      if (spanW > maxLineRight) {
+        maxLineRight = spanW;
       }
       if (lineTops[i] > bottomLineTop) {
         bottomLineTop = lineTops[i];
         lastLineRight = lineRights[i];
+        lastLineLeft = lineLefts[i];
+        lastLineRtl =
+            lineRtls[i] || fallbackDirection == TextDirection.rtl;
       }
     }
     if (endsWithNewline) {
       lastLineRight = 0.0;
+      lastLineLeft = clampWidth;
     }
     return (
       maxLineRight: maxLineRight.clamp(0.0, clampWidth),
       lastLineRight: lastLineRight.clamp(0.0, clampWidth),
+      lastLineLeft: lastLineLeft.clamp(0.0, clampWidth),
+      lastLineRtl: lastLineRtl,
     );
   }
 
-  ({double maxLineRight, double lastLineRight}) _measureTextLines(
+  ({
+    double maxLineRight,
+    double lastLineRight,
+    double lastLineLeft,
+    bool lastLineRtl,
+  }) _measureTextLines(
     RenderBox textChild,
     Size textSize,
   ) {
     final paragraph = _findRenderParagraph(textChild);
     if (paragraph == null) {
-      return (maxLineRight: textSize.width, lastLineRight: textSize.width);
+      return (
+        maxLineRight: textSize.width,
+        lastLineRight: textSize.width,
+        lastLineLeft: 0.0,
+        lastLineRtl: false,
+      );
     }
+    final isRtlDir = paragraph.textDirection == TextDirection.rtl;
     final plain = paragraph.text.toPlainText(
       includePlaceholders: true,
       includeSemanticsLabels: false,
     );
     if (plain.isEmpty) {
-      return (maxLineRight: 0.0, lastLineRight: 0.0);
+      return (
+        maxLineRight: 0.0,
+        lastLineRight: 0.0,
+        lastLineLeft: textSize.width,
+        lastLineRtl: isRtlDir,
+      );
     }
     final endsWithNewline = plain.endsWith('\n');
     final trimmedLen = _trimmedTextLength(plain);
     if (trimmedLen == 0) {
-      return (maxLineRight: 0.0, lastLineRight: 0.0);
+      return (
+        maxLineRight: 0.0,
+        lastLineRight: 0.0,
+        lastLineLeft: textSize.width,
+        lastLineRtl: isRtlDir,
+      );
     }
     final boxes = paragraph.getBoxesForSelection(
       TextSelection(baseOffset: 0, extentOffset: trimmedLen),
@@ -206,13 +259,25 @@ class RenderBubbleTextWithMeta extends RenderBox
       return (
         maxLineRight: textSize.width,
         lastLineRight: endsWithNewline ? 0.0 : textSize.width,
+        lastLineLeft: endsWithNewline ? textSize.width : 0.0,
+        lastLineRtl: isRtlDir,
       );
     }
-    return _groupLineBoxes(boxes, textSize.width, endsWithNewline);
+    return _groupLineBoxes(
+      boxes,
+      textSize.width,
+      endsWithNewline,
+      paragraph.textDirection,
+    );
   }
 
-  ({double maxLineRight, double lastLineRight, double height})?
-      _measureWrappedAt(RenderBox textChild, double wrapMaxW) {
+  ({
+    double maxLineRight,
+    double lastLineRight,
+    double lastLineLeft,
+    bool lastLineRtl,
+    double height,
+  })? _measureWrappedAt(RenderBox textChild, double wrapMaxW) {
     if (!wrapMaxW.isFinite || wrapMaxW <= 0.0) {
       return null;
     }
@@ -225,7 +290,13 @@ class RenderBubbleTextWithMeta extends RenderBox
       includeSemanticsLabels: false,
     );
     if (plain.isEmpty) {
-      return (maxLineRight: 0.0, lastLineRight: 0.0, height: 0.0);
+      return (
+        maxLineRight: 0.0,
+        lastLineRight: 0.0,
+        lastLineLeft: wrapMaxW,
+        lastLineRtl: paragraph.textDirection == TextDirection.rtl,
+        height: 0.0,
+      );
     }
 
     var placeholderCount = 0;
@@ -274,7 +345,13 @@ class RenderBubbleTextWithMeta extends RenderBox
       final endsWithNewline = plain.endsWith('\n');
       final trimmedLen = _trimmedTextLength(plain);
       if (trimmedLen == 0) {
-        return (maxLineRight: 0.0, lastLineRight: 0.0, height: tp.height);
+        return (
+          maxLineRight: 0.0,
+          lastLineRight: 0.0,
+          lastLineLeft: wrapMaxW,
+          lastLineRtl: paragraph.textDirection == TextDirection.rtl,
+          height: tp.height,
+        );
       }
       final boxes = tp.getBoxesForSelection(
         TextSelection(baseOffset: 0, extentOffset: trimmedLen),
@@ -284,13 +361,22 @@ class RenderBubbleTextWithMeta extends RenderBox
         return (
           maxLineRight: w,
           lastLineRight: endsWithNewline ? 0.0 : w,
+          lastLineLeft: endsWithNewline ? wrapMaxW : 0.0,
+          lastLineRtl: paragraph.textDirection == TextDirection.rtl,
           height: tp.height,
         );
       }
-      final grouped = _groupLineBoxes(boxes, wrapMaxW, endsWithNewline);
+      final grouped = _groupLineBoxes(
+        boxes,
+        wrapMaxW,
+        endsWithNewline,
+        paragraph.textDirection,
+      );
       return (
         maxLineRight: grouped.maxLineRight,
         lastLineRight: grouped.lastLineRight,
+        lastLineLeft: grouped.lastLineLeft,
+        lastLineRtl: grouped.lastLineRtl,
         height: tp.height,
       );
     } finally {
@@ -451,20 +537,28 @@ class RenderBubbleTextWithMeta extends RenderBox
     final measured = _measureTextLines(textChild, textSize);
     final maxLineRight = measured.maxLineRight;
     final lastLineRight = measured.lastLineRight;
+    final lastLineLeft = measured.lastLineLeft;
+    final lastLineRtl = measured.lastLineRtl;
 
-    final fitsInline =
-        lastLineRight + _metaGap + metaSize.width <= maxW + 0.5;
+    // For RTL paragraphs, trailing metadata sits on the left edge so it never
+    // overlaps right-anchored Arabic/Hebrew text on the last line.
+    final bool fitsInline = lastLineRtl
+        ? (lastLineLeft >= metaSize.width + _metaGap - 0.5 ||
+            (textSize.width - lastLineLeft) + _metaGap + metaSize.width <=
+                maxW + 0.5)
+        : (lastLineRight + _metaGap + metaSize.width <= maxW + 0.5);
 
     final double resolvedWidth;
     if (constraints.hasTightWidth) {
       resolvedWidth = maxW;
     } else if (fitsInline) {
-      resolvedWidth = constraints.constrainWidth(
-        math.max(
-          minW,
-          math.max(maxLineRight, lastLineRight + _metaGap + metaSize.width),
-        ),
-      );
+      final neededInline = lastLineRtl
+          ? math.max(
+              maxLineRight,
+              (textSize.width - lastLineLeft) + _metaGap + metaSize.width,
+            )
+          : math.max(maxLineRight, lastLineRight + _metaGap + metaSize.width);
+      resolvedWidth = constraints.constrainWidth(math.max(minW, neededInline));
     } else {
       resolvedWidth = constraints.constrainWidth(
         math.max(minW, math.max(maxLineRight, metaSize.width)),
@@ -472,20 +566,31 @@ class RenderBubbleTextWithMeta extends RenderBox
     }
 
     final placeInline = fitsInline &&
-        lastLineRight + _metaGap + metaSize.width <= resolvedWidth + 0.5;
+        (lastLineRtl
+            ? (lastLineLeft >= metaSize.width + _metaGap - 0.5 ||
+                (resolvedWidth - (textSize.width - lastLineLeft)) >=
+                    metaSize.width + _metaGap - 0.5)
+            : (lastLineRight + _metaGap + metaSize.width <=
+                resolvedWidth + 0.5));
 
     final double resolvedHeight;
     final Offset metaOffset;
     if (placeInline) {
       resolvedHeight = math.max(textSize.height, metaSize.height);
+      final metaX = lastLineRtl
+          ? 0.0
+          : math.max(0.0, resolvedWidth - metaSize.width);
       metaOffset = Offset(
-        math.max(0.0, resolvedWidth - metaSize.width),
+        metaX,
         math.max(0.0, resolvedHeight - metaSize.height),
       );
     } else {
       resolvedHeight = textSize.height + _metaBottomSpacing + metaSize.height;
+      final metaX = lastLineRtl
+          ? 0.0
+          : math.max(0.0, resolvedWidth - metaSize.width);
       metaOffset = Offset(
-        math.max(0.0, resolvedWidth - metaSize.width),
+        metaX,
         textSize.height + _metaBottomSpacing,
       );
     }
@@ -589,17 +694,60 @@ class _BubbleSpoilerParticlesBoxState extends State<BubbleSpoilerParticlesBox>
     super.dispose();
   }
 
+  static List<Rect> _computeLineRects(
+    String text,
+    TextStyle style,
+    double maxWidth,
+    TextDirection textDirection,
+    TextScaler textScaler,
+  ) {
+    if (text.isEmpty || maxWidth <= 0) {
+      return const <Rect>[];
+    }
+    final tp = TextPainter(
+      text: TextSpan(text: text, style: style),
+      textDirection: textDirection,
+      textScaler: textScaler,
+    )..layout(maxWidth: maxWidth);
+    try {
+      final boxes = tp.getBoxesForSelection(
+        TextSelection(baseOffset: 0, extentOffset: text.length),
+      );
+      final rects = <Rect>[];
+      for (final b in boxes) {
+        final r = Rect.fromLTRB(b.left, b.top, b.right, b.bottom);
+        if (r.isEmpty) continue;
+        final idx = rects.indexWhere((prev) => (prev.top - r.top).abs() <= 2.0);
+        if (idx >= 0) {
+          rects[idx] = rects[idx].expandToInclude(r);
+        } else {
+          rects.add(r);
+        }
+      }
+      return rects;
+    } finally {
+      tp.dispose();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final textDirection = Directionality.of(context);
+    final textScaler = MediaQuery.textScalerOf(context);
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: widget.onReveal,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(4),
+        child: ClipPath(
+          clipper: _SpoilerLinesClipper(
+            text: widget.text,
+            style: widget.style,
+            textDirection: textDirection,
+            textScaler: textScaler,
+          ),
           child: Stack(
-            alignment: Alignment.center,
+            alignment: Alignment.topLeft,
             children: <Widget>[
               ImageFiltered(
                 imageFilter: ui.ImageFilter.blur(sigmaX: 5.5, sigmaY: 5.5),
@@ -611,6 +759,10 @@ class _BubbleSpoilerParticlesBoxState extends State<BubbleSpoilerParticlesBox>
                     progress: _ctrl,
                     color: widget.particleColor,
                     seed: widget.text.hashCode,
+                    text: widget.text,
+                    style: widget.style,
+                    textDirection: textDirection,
+                    textScaler: textScaler,
                   ),
                 ),
               ),
@@ -622,48 +774,136 @@ class _BubbleSpoilerParticlesBoxState extends State<BubbleSpoilerParticlesBox>
   }
 }
 
+class _SpoilerLinesClipper extends CustomClipper<Path> {
+  const _SpoilerLinesClipper({
+    required this.text,
+    required this.style,
+    required this.textDirection,
+    required this.textScaler,
+  });
+
+  final String text;
+  final TextStyle style;
+  final TextDirection textDirection;
+  final TextScaler textScaler;
+
+  @override
+  Path getClip(Size size) {
+    final lineRects = size.width > 0 && size.width.isFinite
+        ? _BubbleSpoilerParticlesBoxState._computeLineRects(
+            text,
+            style,
+            size.width,
+            textDirection,
+            textScaler,
+          )
+        : const <Rect>[];
+    final path = Path();
+    if (lineRects.isEmpty) {
+      path.addRRect(
+        RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(4)),
+      );
+      return path;
+    }
+    for (final r in lineRects) {
+      path.addRRect(
+        RRect.fromRectAndRadius(r.inflate(1.5), const Radius.circular(4)),
+      );
+    }
+    return path;
+  }
+
+  @override
+  bool shouldReclip(covariant _SpoilerLinesClipper oldClipper) {
+    return oldClipper.text != text ||
+        oldClipper.style != style ||
+        oldClipper.textDirection != textDirection ||
+        oldClipper.textScaler != textScaler;
+  }
+}
+
 class _SpoilerDotsPainter extends CustomPainter {
   _SpoilerDotsPainter({
     required this.progress,
     required this.color,
     required this.seed,
+    required this.text,
+    required this.style,
+    required this.textDirection,
+    required this.textScaler,
   }) : super(repaint: progress);
 
   final Animation<double> progress;
   final Color color;
   final int seed;
+  final String text;
+  final TextStyle style;
+  final TextDirection textDirection;
+  final TextScaler textScaler;
+  double _cachedWidth = -1;
+  List<Rect> _cachedRects = const <Rect>[];
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) {
       return;
     }
+    if ((_cachedWidth - size.width).abs() > 0.5) {
+      _cachedWidth = size.width;
+      _cachedRects = size.width > 0 && size.width.isFinite
+          ? _BubbleSpoilerParticlesBoxState._computeLineRects(
+              text,
+              style,
+              size.width,
+              textDirection,
+              textScaler,
+            )
+          : const <Rect>[];
+    }
+    final targets =
+        _cachedRects.isNotEmpty ? _cachedRects : <Rect>[Offset.zero & size];
     final paint = Paint()..style = PaintingStyle.fill;
-    final count =
-        math.max(8, (size.width * size.height / 36).round().clamp(8, 60));
     final t = progress.value * math.pi * 2;
     var state = seed == 0 ? 1337 : seed;
-    for (var i = 0; i < count; i++) {
-      state = (state * 1664525 + 1013904223) & 0x7fffffff;
-      final fx = (state % 1000) / 1000.0;
-      state = (state * 1664525 + 1013904223) & 0x7fffffff;
-      final fy = (state % 1000) / 1000.0;
-      final phase = (i * 0.73) % (math.pi * 2);
-      final alpha = 0.25 + 0.65 * (0.5 + 0.5 * math.sin(t + phase));
-      final dx = (fx * size.width) + math.sin(t * 0.5 + phase) * 1.6;
-      final dy = (fy * size.height) + math.cos(t * 0.5 + phase) * 1.6;
-      paint.color = color.withValues(alpha: alpha);
-      canvas.drawCircle(
-        Offset(dx.clamp(0, size.width), dy.clamp(0, size.height)),
-        1.25,
-        paint,
+    for (final rect in targets) {
+      final count = math.max(
+        6,
+        (rect.width * rect.height / 36).round().clamp(6, 48),
       );
+      for (var i = 0; i < count; i++) {
+        state = (state * 1664525 + 1013904223) & 0x7fffffff;
+        final fx = (state % 1000) / 1000.0;
+        state = (state * 1664525 + 1013904223) & 0x7fffffff;
+        final fy = (state % 1000) / 1000.0;
+        final phase = (i * 0.73) % (math.pi * 2);
+        final alpha = 0.25 + 0.65 * (0.5 + 0.5 * math.sin(t + phase));
+        final dx = rect.left +
+            (fx * rect.width) +
+            math.sin(t * 0.5 + phase) * 1.6;
+        final dy = rect.top +
+            (fy * rect.height) +
+            math.cos(t * 0.5 + phase) * 1.6;
+        paint.color = color.withValues(alpha: alpha);
+        canvas.drawCircle(
+          Offset(
+            dx.clamp(rect.left, rect.right),
+            dy.clamp(rect.top, rect.bottom),
+          ),
+          1.25,
+          paint,
+        );
+      }
     }
   }
 
   @override
   bool shouldRepaint(covariant _SpoilerDotsPainter oldDelegate) =>
-      oldDelegate.color != color || oldDelegate.seed != seed;
+      oldDelegate.color != color ||
+      oldDelegate.seed != seed ||
+      oldDelegate.text != text ||
+      oldDelegate.style != style ||
+      oldDelegate.textDirection != textDirection ||
+      oldDelegate.textScaler != textScaler;
 }
 
 class BubbleTailPainter extends CustomPainter {

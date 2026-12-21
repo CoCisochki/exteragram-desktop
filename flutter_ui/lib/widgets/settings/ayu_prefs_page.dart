@@ -547,7 +547,7 @@ class _AyuPreferencesPageState extends State<AyuPreferencesPage> {
         ExteraSectionCard(
           palette: p,
           radius: radius,
-          dividerIndent: 58.0,
+          dividerIndent: 16,
           children: <Widget>[
             _switchRow(
               title: 'Log Online / Offline Activity',
@@ -1468,9 +1468,13 @@ class _AyuSpyLogDialogState extends State<_AyuSpyLogDialog> {
                     : ListView.separated(
                         padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
                         itemCount: entries.length,
-                        separatorBuilder: (_, __) => Divider(
-                          height: 1,
-                          color: p.divider,
+                        separatorBuilder: (_, __) => ColoredBox(
+                          color: (p.isDark ? Colors.white : Colors.black)
+                              .withValues(alpha: 0.05),
+                          child: const SizedBox(
+                            width: double.infinity,
+                            height: 0.75,
+                          ),
                         ),
                         itemBuilder: (ctx, i) {
                           final item = entries[i];

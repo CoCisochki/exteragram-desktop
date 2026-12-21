@@ -29,12 +29,14 @@ class AnimatedCustomEmoji extends StatefulWidget {
 
 class _AnimatedCustomEmojiState extends State<AnimatedCustomEmoji> {
   bool _capturedStatic = false;
+  bool _tickerEnabled = true;
 
   void _onFrameTick() {
     if (!mounted) {
       return;
     }
-    if (!widget.animate && _capturedStatic) {
+    final active = widget.animate && _tickerEnabled;
+    if (!active && _capturedStatic) {
       return;
     }
     setState(() {});
@@ -46,6 +48,12 @@ class _AnimatedCustomEmojiState extends State<AnimatedCustomEmoji> {
     if (widget.docId != 0) {
       widget.store.customEmojiNotifier(widget.docId).addListener(_onFrameTick);
     }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _tickerEnabled = TickerMode.of(context);
   }
 
   @override
@@ -61,6 +69,9 @@ class _AnimatedCustomEmojiState extends State<AnimatedCustomEmoji> {
       if (widget.docId != 0) {
         widget.store.customEmojiNotifier(widget.docId).addListener(_onFrameTick);
       }
+    } else if (oldWidget.animate != widget.animate ||
+        oldWidget.size != widget.size) {
+      _capturedStatic = false;
     }
   }
 

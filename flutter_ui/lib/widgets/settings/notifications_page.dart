@@ -407,7 +407,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
               min: 0,
               max: 100,
               divisions: 20,
-              md3Controls: cfg.md3Controls,
+              md3Controls: cfg.newSliderStyle,
               onChanged: (v) =>
                   widget.store.setCoreInt('notificationsVolume', v.round()),
             ),

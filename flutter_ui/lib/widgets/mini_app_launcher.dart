@@ -176,7 +176,7 @@ class _BotMenuAppPillState extends State<BotMenuAppPill> {
   }
 }
 
-class InlineButtonsStrip extends StatelessWidget {
+class InlineButtonsStrip extends StatefulWidget {
   const InlineButtonsStrip({
     super.key,
     required this.rows,
@@ -198,51 +198,224 @@ class InlineButtonsStrip extends StatelessWidget {
   final String? fontFamily;
   final ValueChanged<String>? onSwitchInline;
 
-  void _handleTap(InlineMessageButton btn) {
-    if (btn.isWebApp) {
+  @override
+  State<InlineButtonsStrip> createState() => _InlineButtonsStripState();
+}
+
+class _InlineButtonsStripState extends State<InlineButtonsStrip> {
+  final Set<String> _pendingKeys = <String>{};
+  final Map<String, Timer> _pendingTimers = <String, Timer>{};
+
+  @override
+  void initState() {
+    super.initState();
+    widget.store.botCallbackAlertNotifier.addListener(_onCallbackAlert);
+  }
+
+  @override
+  void didUpdateWidget(covariant InlineButtonsStrip oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.store != widget.store) {
+      oldWidget.store.botCallbackAlertNotifier
+          .removeListener(_onCallbackAlert);
+      widget.store.botCallbackAlertNotifier.addListener(_onCallbackAlert);
+    }
+    if (oldWidget.chatPeerId != widget.chatPeerId ||
+        oldWidget.msgId != widget.msgId) {
+      _clearPending();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.store.botCallbackAlertNotifier.removeListener(_onCallbackAlert);
+    for (final t in _pendingTimers.values) {
+      t.cancel();
+    }
+    _pendingTimers.clear();
+    super.dispose();
+  }
+
+  void _onCallbackAlert() {
+    final alert = widget.store.botCallbackAlertNotifier.value;
+    if (alert.peerId == widget.chatPeerId &&
+        alert.msgId == widget.msgId &&
+        _pendingKeys.isNotEmpty) {
+      _clearPending();
+    }
+  }
+
+  void _clearPending() {
+    for (final t in _pendingTimers.values) {
+      t.cancel();
+    }
+    _pendingTimers.clear();
+    if (_pendingKeys.isNotEmpty && mounted) {
+      setState(() => _pendingKeys.clear());
+    } else {
+      _pendingKeys.clear();
+    }
+  }
+
+  String _keyFor(int row, int col, InlineMessageButton btn) =>
+      '$row:$col:${btn.type}:${btn.callbackData}';
+
+  void _markPending(String key) {
+    _pendingTimers.remove(key)?.cancel();
+    setState(() => _pendingKeys.add(key));
+    _pendingTimers[key] = Timer(const Duration(milliseconds: 2400), () {
+      _pendingTimers.remove(key);
+      if (mounted && _pendingKeys.contains(key)) {
+        setState(() => _pendingKeys.remove(key));
+      }
+    });
+  }
+
+  void _openUrlOrCopy(String url) {
+    unawaited(
+      openExternalUrl(url).then((ok) {
+        if (!ok) {
+          Clipboard.setData(ClipboardData(text: url));
+          widget.store.showToast('Link copied');
+        }
+      }),
+    );
+  }
+
+  void _handleTap(String key, InlineMessageButton btn) {
+    final store = widget.store;
+    if (_pendingKeys.contains(key)) {
+      return;
+    }
+    if (btn.isWebApp || btn.type == 'web_app') {
       launchInlineWebApp(
         store,
-        botPeerId: botPeerId,
-        chatPeerId: chatPeerId,
+        botPeerId: widget.botPeerId,
+        chatPeerId: widget.chatPeerId,
         url: btn.url,
       );
       return;
     }
-    if (btn.type == 'url' && btn.url.isNotEmpty) {
-      unawaited(
-        openExternalUrl(btn.url).then((ok) {
-          if (!ok) {
-            Clipboard.setData(ClipboardData(text: btn.url));
-            store.showToast('Link copied');
-          }
-        }),
-      );
-      return;
+    switch (btn.type) {
+      case 'url':
+        if (btn.url.isNotEmpty) {
+          _openUrlOrCopy(btn.url);
+        } else {
+          store.showToast('Link unavailable');
+        }
+        return;
+      case 'auth':
+        if (btn.url.isNotEmpty) {
+          _openUrlOrCopy(btn.url);
+        } else {
+          store.showToast('Authorization link unavailable');
+        }
+        return;
+      case 'buy':
+        if (btn.url.isNotEmpty) {
+          _openUrlOrCopy(btn.url);
+        } else if (widget.msgId > 0 && btn.callbackData.isNotEmpty) {
+          _markPending(key);
+          store.bridge.pressCallbackButton(
+            widget.chatPeerId,
+            widget.msgId,
+            btn.callbackData,
+          );
+        } else {
+          store.showToast('Open this invoice on Telegram mobile to pay');
+        }
+        return;
+      case 'game':
+        if (widget.msgId > 0 && btn.callbackData.isNotEmpty) {
+          _markPending(key);
+          store.bridge.pressCallbackButton(
+            widget.chatPeerId,
+            widget.msgId,
+            btn.callbackData,
+          );
+        } else if (btn.url.isNotEmpty) {
+          launchInlineWebApp(
+            store,
+            botPeerId: widget.botPeerId,
+            chatPeerId: widget.chatPeerId,
+            url: btn.url,
+          );
+        } else {
+          store.showToast('Game launch unavailable');
+        }
+        return;
+      case 'user_profile':
+        final uri = Uri.tryParse(btn.url);
+        final idParam = uri?.queryParameters['id'] ?? '';
+        final parsedId = int.tryParse(idParam) ??
+            int.tryParse(btn.callbackData) ??
+            0;
+        if (parsedId > 0) {
+          store.openChat(parsedId);
+        } else if (btn.url.isNotEmpty) {
+          _openUrlOrCopy(btn.url);
+        } else {
+          store.showToast('Profile link unavailable');
+        }
+        return;
+      case 'callback':
+      case 'callback_password':
+        if (btn.callbackData.isNotEmpty && widget.msgId > 0) {
+          _markPending(key);
+          store.bridge.pressCallbackButton(
+            widget.chatPeerId,
+            widget.msgId,
+            btn.callbackData,
+          );
+        } else {
+          store.showToast('Action unavailable');
+        }
+        return;
+      case 'copy':
+      case 'copy_text':
+        if (btn.copyText.isNotEmpty) {
+          Clipboard.setData(ClipboardData(text: btn.copyText));
+          store.showToast('Copied to clipboard');
+        } else {
+          store.showToast('Nothing to copy');
+        }
+        return;
+      case 'switch_inline':
+      case 'switch_inline_same':
+        final cb = widget.onSwitchInline;
+        if (cb != null) {
+          cb(btn.switchInline);
+        } else {
+          store.showToast('Inline query: ${btn.switchInline}');
+        }
+        return;
+      case 'request_location':
+      case 'request_geo_location':
+        store.showToast('Location sharing is not available on desktop');
+        return;
+      case 'request_phone':
+        store.showToast('Phone contact sharing is not supported on desktop');
+        return;
+      case 'request_poll':
+        store.showToast('Use the attachment menu to create a poll');
+        return;
+      case 'request_peer':
+        store.showToast('Peer selection from bot buttons is not supported');
+        return;
+      default:
+        if (btn.type.startsWith('request_')) {
+          store.showToast('Request action is not supported on desktop');
+        } else {
+          store.showToast('Action not available');
+        }
+        return;
     }
-    if (btn.type == 'callback' && btn.callbackData.isNotEmpty && msgId > 0) {
-      store.bridge.pressCallbackButton(chatPeerId, msgId, btn.callbackData);
-      return;
-    }
-    if (btn.type == 'copy' && btn.copyText.isNotEmpty) {
-      Clipboard.setData(ClipboardData(text: btn.copyText));
-      store.showToast('Copied to clipboard');
-      return;
-    }
-    if (btn.type == 'switch_inline') {
-      final cb = onSwitchInline;
-      if (cb != null) {
-        cb(btn.switchInline);
-      } else {
-        store.showToast('Inline query: ${btn.switchInline}');
-      }
-      return;
-    }
-    store.showToast('Action not available');
   }
 
   @override
   Widget build(BuildContext context) {
-    final visibleRows = rows.where((r) => r.isNotEmpty).toList(growable: false);
+    final visibleRows =
+        widget.rows.where((r) => r.isNotEmpty).toList(growable: false);
     if (visibleRows.isEmpty) {
       return const SizedBox.shrink();
     }
@@ -258,12 +431,19 @@ class InlineButtonsStrip extends StatelessWidget {
               for (int c = 0; c < visibleRows[r].length; c++) ...<Widget>[
                 if (c > 0) const SizedBox(width: 4),
                 Expanded(
-                  child: _InlineButtonTile(
-                    button: visibleRows[r][c],
-                    store: store,
-                    palette: palette,
-                    fontFamily: fontFamily,
-                    onTap: () => _handleTap(visibleRows[r][c]),
+                  child: Builder(
+                    builder: (_) {
+                      final btn = visibleRows[r][c];
+                      final key = _keyFor(r, c, btn);
+                      return _InlineButtonTile(
+                        button: btn,
+                        store: widget.store,
+                        palette: widget.palette,
+                        fontFamily: widget.fontFamily,
+                        isPending: _pendingKeys.contains(key),
+                        onTap: () => _handleTap(key, btn),
+                      );
+                    },
                   ),
                 ),
               ],
@@ -281,6 +461,7 @@ class _InlineButtonTile extends StatefulWidget {
     required this.store,
     required this.palette,
     required this.onTap,
+    this.isPending = false,
     this.fontFamily,
   });
 
@@ -288,6 +469,7 @@ class _InlineButtonTile extends StatefulWidget {
   final ChatStore store;
   final ExteraPalette palette;
   final VoidCallback onTap;
+  final bool isPending;
   final String? fontFamily;
 
   @override
@@ -304,10 +486,21 @@ class _InlineButtonTileState extends State<_InlineButtonTile> {
     final btn = widget.button;
 
     final String? trailingIcon;
-    if (btn.isWebApp) {
+    if (btn.isWebApp || btn.type == 'web_app' || btn.type == 'auth') {
       trailingIcon = 'external';
     } else if (btn.type == 'url') {
       trailingIcon = 'link';
+    } else if (btn.type == 'copy' || btn.type == 'copy_text') {
+      trailingIcon = 'copy';
+    } else if (btn.type == 'switch_inline' ||
+        btn.type == 'switch_inline_same') {
+      trailingIcon = 'forward';
+    } else if (btn.type == 'buy') {
+      trailingIcon = 'settings_stars';
+    } else if (btn.type == 'game') {
+      trailingIcon = 'filter_game';
+    } else if (btn.type == 'user_profile') {
+      trailingIcon = 'profile';
     } else {
       trailingIcon = null;
     }
@@ -423,7 +616,19 @@ class _InlineButtonTileState extends State<_InlineButtonTile> {
                         textAlign: TextAlign.center,
                       ),
                     ),
-                  if (trailingIcon != null) ...<Widget>[
+                  if (widget.isPending) ...<Widget>[
+                    if (hasText || hasIcon) const SizedBox(width: 6),
+                    SizedBox(
+                      width: 11,
+                      height: 11,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 1.6,
+                        color: semanticBase != null
+                            ? labelColor
+                            : p.accent,
+                      ),
+                    ),
+                  ] else if (trailingIcon != null) ...<Widget>[
                     if (hasText || hasIcon) const SizedBox(width: 5),
                     SolarIcon(
                       trailingIcon,

@@ -121,7 +121,7 @@ class HeaderSettingsCell extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Text(
-            'v0.1.0 Desktop',
+            '13.4.6',
             textAlign: TextAlign.center,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,

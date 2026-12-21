@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 
 import '../../kit/extera_kit.dart';
@@ -7,7 +5,6 @@ import '../../state/extera_config.dart';
 import '../../theme/extera_motion.dart';
 import '../../theme/extera_theme.dart';
 import '../extera_m3_controls.dart';
-import '../glass_surface.dart';
 import '../solar_icon.dart';
 
 enum SettingsPageId {
@@ -295,153 +292,30 @@ class _ExteraSettingsPickerRowState<T>
       renderBox.size.bottomRight(Offset.zero),
       ancestor: overlayBox,
     );
-    const menuWidth = 240.0;
-    final menuHeight = math.min(340.0, widget.options.length * 42.0 + 24.0);
-    final left = (bottomRight.dx - menuWidth - 12)
-        .clamp(
-          12.0,
-          math.max(12.0, overlayBox.size.width - menuWidth - 12.0),
-        )
-        .toDouble();
-    final top = (bottomRight.dy - 6)
-        .clamp(
-          12.0,
-          math.max(12.0, overlayBox.size.height - menuHeight),
-        )
-        .toDouble();
-
-    final selected = await showGeneralDialog<T>(
+    final selected = await showExteraGlassMenu<T>(
       context: context,
-      barrierDismissible: true,
-      barrierLabel: 'Dismiss picker',
-      barrierColor: Colors.transparent,
-      transitionDuration: const Duration(milliseconds: 140),
-      pageBuilder: (dialogCtx, _, __) {
-        final p = widget.palette;
-        final cfg = widget.config;
-        return Stack(
-          children: <Widget>[
-            Positioned.fill(
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => Navigator.of(dialogCtx).pop(),
-              ),
+      anchorGlobal: Offset(bottomRight.dx - 12.0, bottomRight.dy - 12.0),
+      palette: widget.palette,
+      surfaceStyle: widget.config.glassSurfaceStyle,
+      outlineStyle: widget.config.glassOutlineStyle,
+      menuStyle: widget.config.messageMenuStyle,
+      fontFamily: widget.fontFamily,
+      width: 240.0,
+      options: widget.options
+          .map(
+            (opt) => (
+              value: opt.value,
+              label: opt.label,
+              selected: opt.value == widget.value,
+              icon: null,
             ),
-            Positioned(
-              left: left,
-              top: top,
-              width: menuWidth,
-              child: Material(
-                type: MaterialType.transparency,
-                child: GlassSurface(
-                  palette: p,
-                  surfaceStyle: cfg.glassSurfaceStyle,
-                  outlineStyle: cfg.glassOutlineStyle,
-                  baseColor: p.settingsCard,
-                  borderRadius: BorderRadius.circular(18),
-                  padding: const EdgeInsets.symmetric(vertical: 6),
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 340),
-                    child: SingleChildScrollView(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: widget.options.map((opt) {
-                          final active = opt.value == widget.value;
-                          return MouseRegion(
-                            cursor: SystemMouseCursors.click,
-                            child: GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTap: () => Navigator.of(dialogCtx).pop(opt.value),
-                              child: Container(
-                                color: active
-                                    ? p.accent.withValues(alpha: 0.12)
-                                    : Colors.transparent,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 14,
-                                  vertical: 9,
-                                ),
-                                child: Row(
-                                  children: <Widget>[
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: <Widget>[
-                                          Text(
-                                            opt.label,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              color: active
-                                                  ? p.accent
-                                                  : p.textPrimary,
-                                              fontSize: 13.8,
-                                              fontWeight: active
-                                                  ? FontWeight.w500
-                                                  : FontWeight.w400,
-                                              fontFamily: widget.fontFamily,
-                                              fontFamilyFallback:
-                                                  ExteraTypography.fallbackChain,
-                                            ),
-                                          ),
-                                          if (opt.subtitle != null &&
-                                              opt.subtitle!.isNotEmpty)
-                                            Text(
-                                              opt.subtitle!,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                color: p.textSecondary,
-                                                fontSize: 11.8,
-                                                fontFamily: widget.fontFamily,
-                                              ),
-                                            ),
-                                        ],
-                                      ),
-                                    ),
-                                    if (active)
-                                      SolarIcon(
-                                        'check',
-                                        size: 16,
-                                        color: p.accent,
-                                      ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          );
-                        }).toList(growable: false),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        );
-      },
-      transitionBuilder: (_, anim, __, child) {
-        final curved = CurvedAnimation(
-          parent: anim,
-          curve: Curves.easeOutCubic,
-        );
-        return FadeTransition(
-          opacity: curved,
-          child: ScaleTransition(
-            scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
-            alignment: Alignment.topRight,
-            child: child,
-          ),
-        );
-      },
+          )
+          .toList(growable: false),
     );
 
     if (selected != null && selected != widget.value) {
       widget.onChanged(selected);
     }
-    // Keep lint clean if topLeft is adjusted later.
     assert(topLeft.dx.isFinite);
   }
 

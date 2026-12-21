@@ -110,7 +110,7 @@ class _SpeakersAndCameraPageState extends State<SpeakersAndCameraPage> {
           dividerIndent: 58,
           children: _buildDeviceRows(
             kind: 'playback',
-            icon: 'settings_devices',
+            icon: 'unmute',
             activeId: media.playbackId,
             devices: media.playback,
           ),

@@ -13,7 +13,10 @@ import '../models/chat_models.dart';
 import '../state/chat_store.dart';
 import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
+import '../utils/url_launcher.dart';
+import 'animated_custom_emoji.dart';
 import 'animated_media_frame.dart';
+import 'apple_emoji_atlas.dart';
 import 'bubbles/bubble_media.dart';
 import 'bubbles/bubble_meta.dart';
 import 'extera_m3_controls.dart';
@@ -85,6 +88,10 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog>
     with TickerProviderStateMixin {
   final TransformationController _transformCtrl = TransformationController();
   final FocusNode _focusNode = FocusNode();
+  final List<TapGestureRecognizer> _captionRecognizers =
+      <TapGestureRecognizer>[];
+  String _captionMsgKey = '';
+  TextSpan? _cachedCaptionSpan;
   final GlobalKey _deleteBtnKey = GlobalKey();
   late final AnimationController _zoomCtrl;
   late final AnimationController _swipeReturnCtrl;
@@ -157,6 +164,7 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog>
 
   @override
   void dispose() {
+    _disposeCaptionRecognizers();
     _cancelSavePicker();
     _closeVideoViewerIfNeeded();
     _zoomCtrl.dispose();
@@ -165,6 +173,64 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog>
     _transformCtrl.dispose();
     _focusNode.dispose();
     super.dispose();
+  }
+
+  void _disposeCaptionRecognizers() {
+    for (final r in _captionRecognizers) {
+      r.dispose();
+    }
+    _captionRecognizers.clear();
+  }
+
+  TextSpan _buildCaptionForMessage(
+    ChatMessage msg,
+    ExteraPalette p,
+    String? fontFamily,
+  ) {
+    final key =
+        '${msg.peerId}:${msg.msgId}:${msg.text.hashCode}:${msg.entities.length}:${p.accent.toARGB32()}:${p.textPrimary.toARGB32()}:$fontFamily';
+    if (key == _captionMsgKey && _cachedCaptionSpan != null) {
+      return _cachedCaptionSpan!;
+    }
+    final stale = List<TapGestureRecognizer>.of(_captionRecognizers);
+    _captionRecognizers.clear();
+    _captionMsgKey = key;
+    if (stale.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        for (final r in stale) {
+          r.dispose();
+        }
+      });
+    }
+    final built = _buildCaptionSpan(
+      msg,
+      p,
+      fontFamily,
+      store: widget.store,
+      recognizersOut: _captionRecognizers,
+      onOpenUrl: (url) {
+        unawaited(
+          openExternalUrl(url).then((ok) {
+            if (!ok) {
+              Clipboard.setData(ClipboardData(text: url));
+              widget.store.showToast('Link copied');
+            }
+          }),
+        );
+      },
+      onHashtagTap: (tag) {
+        final prev = widget.store.openSearchQueryNotifier.value;
+        widget.store.openSearchQueryNotifier.value = (
+          query: tag,
+          seq: prev.seq + 1,
+        );
+        if (mounted) {
+          Navigator.of(context).pop();
+        }
+      },
+    );
+    _cachedCaptionSpan = built;
+    return built;
   }
 
   void _cancelSavePicker() {
@@ -471,6 +537,31 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog>
         ? box.localToGlobal(Offset(box.size.width, box.size.height + 6))
         : const Offset(480, 72);
 
+    final info = (store.peerInfo?.peerId == msg.peerId)
+        ? store.peerInfo
+        : store.profileFor(msg.peerId);
+    DialogItem? dialog;
+    for (final d in store.dialogs) {
+      if (d.peerId == msg.peerId) {
+        dialog = d;
+        break;
+      }
+    }
+    final peerKind = info?.peerKind ?? dialog?.peerKind ?? '';
+    final isSavedMessages = msg.peerId == store.session.selfId;
+    final isPrivateChat = peerKind == 'user' && !isSavedMessages;
+    final isChannel = peerKind == 'channel';
+    final admin = (store.chatAdmin?.peerId == msg.peerId)
+        ? store.chatAdmin
+        : null;
+    final canAdminDelete = admin != null &&
+        (admin.canBanUsers || admin.canEditInfo || admin.canManageAdmins);
+    final canRevoke =
+        !isSavedMessages && (msg.isOut || isPrivateChat || canAdminDelete);
+    final revokeLabel = isPrivateChat
+        ? 'Delete for everyone'
+        : (isChannel ? 'Delete for all subscribers' : 'Delete for all members');
+
     final choice = await showExteraGlassMenu<String>(
       context: context,
       anchorGlobal: anchor,
@@ -479,20 +570,21 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog>
       outlineStyle: config.glassOutlineStyle,
       menuStyle: config.messageMenuStyle,
       fontFamily: ExteraTypography.fontFamily(config.fontMode),
-      width: 220,
-      options: const <({String value, String label, bool selected, String? icon})>[
-        (
+      width: 230,
+      options: <({String value, String label, bool selected, String? icon})>[
+        const (
           value: 'me',
           label: 'Delete for me',
           selected: false,
           icon: 'delete',
         ),
-        (
-          value: 'all',
-          label: 'Delete for everyone',
-          selected: false,
-          icon: 'delete',
-        ),
+        if (canRevoke)
+          (
+            value: 'all',
+            label: revokeLabel,
+            selected: false,
+            icon: 'delete',
+          ),
       ],
     );
     if (!mounted || choice == null) {
@@ -679,6 +771,47 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog>
         _isStreamingVideo(_current)) {
       widget.store.videoViewerControl('toggle');
       return KeyEventResult.handled;
+    }
+    if (_isStreamingVideo(_current)) {
+      final vs = widget.store.videoViewerStateNotifier.value;
+      final durMs =
+          vs.durationMs > 0 ? vs.durationMs : _current.durationMs;
+      if (key == LogicalKeyboardKey.keyJ) {
+        final target = math.max(0, vs.positionMs - 10000);
+        widget.store.videoViewerControl('seek_ms', target.toDouble());
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.keyL) {
+        final target = durMs > 0
+            ? math.min(durMs, vs.positionMs + 10000)
+            : vs.positionMs + 10000;
+        widget.store.videoViewerControl('seek_ms', target.toDouble());
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.arrowUp) {
+        final nextVol = (vs.volume + 0.1).clamp(0.0, 1.0);
+        if (nextVol > 0.05) _lastNonZeroVolume = nextVol;
+        widget.store.videoViewerControl('volume', nextVol);
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.arrowDown) {
+        final nextVol = (vs.volume - 0.1).clamp(0.0, 1.0);
+        if (nextVol > 0.05) _lastNonZeroVolume = nextVol;
+        widget.store.videoViewerControl('volume', nextVol);
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.keyM && event is KeyDownEvent) {
+        if (vs.volume <= 0.01) {
+          widget.store.videoViewerControl(
+            'volume',
+            _lastNonZeroVolume > 0.05 ? _lastNonZeroVolume : 1.0,
+          );
+        } else {
+          _lastNonZeroVolume = vs.volume;
+          widget.store.videoViewerControl('volume', 0.0);
+        }
+        return KeyEventResult.handled;
+      }
     }
     if (key == LogicalKeyboardKey.arrowLeft) {
       _step(-1);
@@ -1348,10 +1481,12 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog>
                                         const SizedBox(width: 4),
                                         _ViewerIconButton(
                                           palette: p,
-                                          icon: 'save',
-                                          tooltip: 'Save to Downloads',
-                                          onTap: () =>
-                                              store.saveMediaToDownloads(msg),
+                                          icon: 'download',
+                                          tooltip: 'Save / Download',
+                                          onTap: () {
+                                            store.downloadMedia(msg);
+                                            store.saveMediaToDownloads(msg);
+                                          },
                                         ),
                                         if (_items.length > 1) ...<Widget>[
                                           const SizedBox(width: 4),
@@ -1362,13 +1497,6 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog>
                                             onTap: _saveAllMedia,
                                           ),
                                         ],
-                                        const SizedBox(width: 4),
-                                        _ViewerIconButton(
-                                          palette: p,
-                                          icon: 'download',
-                                          tooltip: 'Download media',
-                                          onTap: () => store.downloadMedia(msg),
-                                        ),
                                         const SizedBox(width: 4),
                                         Builder(
                                           key: _deleteBtnKey,
@@ -1455,7 +1583,7 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog>
                                   ),
                                   child: SingleChildScrollView(
                                     child: SelectableText.rich(
-                                      _buildCaptionSpan(
+                                      _buildCaptionForMessage(
                                         msg,
                                         p,
                                         fontFamily,
@@ -1799,32 +1927,84 @@ class _GalleryArrowPillState extends State<_GalleryArrowPill> {
 TextSpan _buildCaptionSpan(
   ChatMessage msg,
   ExteraPalette p,
-  String? fontFamily,
-) {
+  String? fontFamily, {
+  ChatStore? store,
+  List<TapGestureRecognizer>? recognizersOut,
+  ValueChanged<String>? onOpenUrl,
+  ValueChanged<String>? onHashtagTap,
+}) {
   final text = msg.text;
-  if (msg.entities.isEmpty || text.isEmpty) {
-    return TextSpan(text: text);
+  final baseStyle = TextStyle(
+    color: p.textPrimary,
+    fontSize: 13.5,
+    height: 1.38,
+    fontFamily: fontFamily,
+    fontFamilyFallback: ExteraTypography.fallbackChain,
+  );
+  if (text.isEmpty) {
+    return const TextSpan(text: '');
+  }
+  if (msg.entities.isEmpty) {
+    return TextSpan(
+      children: buildAppleEmojiSpans(text, style: baseStyle),
+    );
   }
   final len = text.length;
+  final customEmojiRanges = <({int start, int end, int docId})>[];
   final boundaries = <int>{0, len};
   for (final e in msg.entities) {
     final s = e.offset.clamp(0, len);
     final end = (e.offset + e.length).clamp(0, len);
+    if (s >= end) continue;
     boundaries.add(s);
     boundaries.add(end);
+    if (e.type == 'custom_emoji' && store != null) {
+      final docId = int.tryParse(e.data) ?? 0;
+      if (docId != 0) {
+        customEmojiRanges.add((start: s, end: end, docId: docId));
+      }
+    }
   }
   final pts = boundaries.toList()..sort();
   final spans = <InlineSpan>[];
+  var skipUntil = 0;
   for (var i = 0; i < pts.length - 1; i++) {
     final a = pts[i];
     final b = pts[i + 1];
-    if (a >= b) continue;
+    if (a >= b || a < skipUntil) continue;
+    ({int start, int end, int docId})? customMatch;
+    for (final c in customEmojiRanges) {
+      if (c.start == a) {
+        customMatch = c;
+        break;
+      }
+    }
+    if (customMatch != null && store != null) {
+      spans.add(
+        WidgetSpan(
+          alignment: PlaceholderAlignment.middle,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 1),
+            child: AnimatedCustomEmoji(
+              store: store,
+              docId: customMatch.docId,
+              size: 17,
+            ),
+          ),
+        ),
+      );
+      skipUntil = customMatch.end;
+      continue;
+    }
+
     var bold = false;
     var italic = false;
     var underline = false;
     var strike = false;
     var code = false;
     var link = false;
+    String? urlTarget;
+    String? hashtagTarget;
     for (final e in msg.entities) {
       if (e.offset <= a && (e.offset + e.length) >= b) {
         switch (e.type) {
@@ -1845,11 +2025,37 @@ TextSpan _buildCaptionSpan(
             code = true;
             break;
           case 'url':
+            link = true;
+            final raw = text.substring(
+              e.offset.clamp(0, len),
+              (e.offset + e.length).clamp(0, len),
+            );
+            urlTarget = raw.contains('://') ? raw : 'https://$raw';
+            break;
           case 'text_url':
           case 'custom_url':
+            link = true;
+            if (e.data.isNotEmpty) {
+              urlTarget = e.data;
+            }
+            break;
           case 'mention':
+            link = true;
+            final raw = text.substring(
+              e.offset.clamp(0, len),
+              (e.offset + e.length).clamp(0, len),
+            ).trim();
+            final handle = raw.startsWith('@') ? raw.substring(1) : raw;
+            if (handle.isNotEmpty) {
+              urlTarget = 'https://t.me/$handle';
+            }
+            break;
           case 'hashtag':
             link = true;
+            hashtagTarget = text.substring(
+              e.offset.clamp(0, len),
+              (e.offset + e.length).clamp(0, len),
+            ).trim();
             break;
         }
       }
@@ -1858,19 +2064,36 @@ TextSpan _buildCaptionSpan(
       if (underline || link) TextDecoration.underline,
       if (strike) TextDecoration.lineThrough,
     ];
-    spans.add(
-      TextSpan(
-        text: text.substring(a, b),
-        style: TextStyle(
-          color: link ? p.accent : p.textPrimary,
-          fontWeight: bold ? FontWeight.w700 : null,
-          fontStyle: italic ? FontStyle.italic : null,
-          fontFamily: code ? 'monospace' : fontFamily,
-          decoration:
-              decs.isEmpty ? null : TextDecoration.combine(decs),
-        ),
-      ),
+    final segStyle = baseStyle.copyWith(
+      color: link ? p.accent : p.textPrimary,
+      fontWeight: bold ? FontWeight.w700 : null,
+      fontStyle: italic ? FontStyle.italic : null,
+      fontFamily: code ? 'monospace' : fontFamily,
+      decoration: decs.isEmpty ? null : TextDecoration.combine(decs),
     );
+    final chunk = text.substring(a, b);
+    if (link && ((urlTarget != null && onOpenUrl != null) || (hashtagTarget != null && onHashtagTap != null))) {
+      final rec = TapGestureRecognizer()
+        ..onTap = () {
+          if (urlTarget != null && onOpenUrl != null) {
+            onOpenUrl(urlTarget);
+          } else if (hashtagTarget != null && onHashtagTap != null) {
+            onHashtagTap(hashtagTarget);
+          }
+        };
+      recognizersOut?.add(rec);
+      spans.add(
+        TextSpan(
+          text: chunk,
+          style: segStyle,
+          recognizer: rec,
+        ),
+      );
+    } else if (code) {
+      spans.add(TextSpan(text: chunk, style: segStyle));
+    } else {
+      spans.addAll(buildAppleEmojiSpans(chunk, style: segStyle));
+    }
   }
   return TextSpan(children: spans);
 }
@@ -2045,7 +2268,7 @@ class _VideoControlsBar extends StatelessWidget {
   }
 }
 
-class _ViewerThumbStrip extends StatelessWidget {
+class _ViewerThumbStrip extends StatefulWidget {
   const _ViewerThumbStrip({
     required this.store,
     required this.palette,
@@ -2065,34 +2288,82 @@ class _ViewerThumbStrip extends StatelessWidget {
   final ValueChanged<int> onSelect;
 
   @override
+  State<_ViewerThumbStrip> createState() => _ViewerThumbStripState();
+}
+
+class _ViewerThumbStripState extends State<_ViewerThumbStrip> {
+  final ScrollController _scrollCtrl = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _scrollActiveIntoView(animate: false));
+  }
+
+  @override
+  void didUpdateWidget(covariant _ViewerThumbStrip oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.activeIndex != widget.activeIndex ||
+        oldWidget.items.length != widget.items.length) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _scrollActiveIntoView(animate: true));
+    }
+  }
+
+  @override
+  void dispose() {
+    _scrollCtrl.dispose();
+    super.dispose();
+  }
+
+  void _scrollActiveIntoView({required bool animate}) {
+    if (!mounted || !_scrollCtrl.hasClients) {
+      return;
+    }
+    const stride = 50.0; // 44px thumb + 6px gap
+    final viewport = _scrollCtrl.position.viewportDimension;
+    final desired = (widget.activeIndex * stride + 22.0) - viewport * 0.5;
+    final clamped = desired.clamp(0.0, _scrollCtrl.position.maxScrollExtent);
+    if (animate) {
+      _scrollCtrl.animateTo(
+        clamped,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+      );
+    } else {
+      _scrollCtrl.jumpTo(clamped);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final p = palette;
-    final maxStripW = math.min(640.0, items.length * 52.0 + 16.0);
+    final p = widget.palette;
+    final maxStripW = math.min(640.0, widget.items.length * 52.0 + 16.0);
     return GlassSurface(
       palette: p,
-      surfaceStyle: surfaceStyle,
-      outlineStyle: outlineStyle,
+      surfaceStyle: widget.surfaceStyle,
+      outlineStyle: widget.outlineStyle,
       borderRadius: BorderRadius.circular(14),
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
       child: SizedBox(
         width: maxStripW,
         height: 44,
         child: ListView.separated(
+          controller: _scrollCtrl,
           scrollDirection: Axis.horizontal,
-          itemCount: items.length,
+          itemCount: widget.items.length,
           separatorBuilder: (_, __) => const SizedBox(width: 6),
           itemBuilder: (context, i) {
-            final item = items[i];
-            final selected = i == activeIndex;
+            final item = widget.items[i];
+            final selected = i == widget.activeIndex;
             final isPhoto = item.mediaType == 'photo';
             final listenable = isPhoto
-                ? store.photoNotifier(item.peerId, item.msgId)
-                : store.docThumbNotifier(item.peerId, item.msgId);
+                ? widget.store.photoNotifier(item.peerId, item.msgId)
+                : widget.store.docThumbNotifier(item.peerId, item.msgId);
             return MouseRegion(
               cursor: SystemMouseCursors.click,
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onTap: () => onSelect(i),
+                onTap: () => widget.onSelect(i),
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 120),
                   width: 44,
@@ -2110,8 +2381,8 @@ class _ViewerThumbStrip extends StatelessWidget {
                       valueListenable: listenable,
                       builder: (context, _, __) {
                         final bytes = isPhoto
-                            ? store.photoFor(item.peerId, item.msgId)
-                            : store.docThumbFor(item.peerId, item.msgId);
+                            ? widget.store.photoFor(item.peerId, item.msgId)
+                            : widget.store.docThumbFor(item.peerId, item.msgId);
                         if (bytes != null) {
                           return Image.memory(
                             bytes,

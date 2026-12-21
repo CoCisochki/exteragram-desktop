@@ -797,7 +797,6 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
 
     return Column(
       children: <Widget>[
-        const SizedBox(height: 22),
         MouseRegion(
           cursor: SystemMouseCursors.click,
           child: GestureDetector(
@@ -878,16 +877,7 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
             ),
           ),
         ),
-        const SizedBox(height: 18),
-        Center(
-          child: _ShopSegmentedPillBar(
-            palette: p,
-            fontFamily: fontFamily,
-            activeTab: _tab,
-            onChanged: _onTabChanged,
-          ),
-        ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 14),
       ],
     );
   }
@@ -1229,27 +1219,38 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
     required List<StarGiftCatalogItem> catalog,
     required bool animateStickers,
   }) {
-    return NotificationListener<ScrollNotification>(
-      onNotification: (notification) {
-        if (notification.depth == 0 &&
-            notification.metrics.axis == Axis.vertical) {
-          final t = ((notification.metrics.pixels - 4.0) / 32.0)
-              .clamp(0.0, 1.0);
-          if ((t - _catalogScrimProgress.value).abs() > 0.01 ||
-              (t == 0.0 && _catalogScrimProgress.value != 0.0) ||
-              (t == 1.0 && _catalogScrimProgress.value != 1.0)) {
-            _catalogScrimProgress.value = t;
+    return Padding(
+      padding: const EdgeInsets.only(top: 62),
+      child: NotificationListener<ScrollNotification>(
+        onNotification: (notification) {
+          if (notification.depth == 0 &&
+              notification.metrics.axis == Axis.vertical) {
+            final t = ((notification.metrics.pixels - 4.0) / 32.0)
+                .clamp(0.0, 1.0);
+            if ((t - _catalogScrimProgress.value).abs() > 0.01 ||
+                (t == 0.0 && _catalogScrimProgress.value != 0.0) ||
+                (t == 1.0 && _catalogScrimProgress.value != 1.0)) {
+              _catalogScrimProgress.value = t;
+            }
           }
-        }
-        return false;
-      },
-      child: CustomScrollView(
-      key: const ValueKey<String>('catalog'),
-      slivers: <Widget>[
-        SliverToBoxAdapter(
-          child: _buildShopHeroAndTabs(p, config, fontFamily),
-        ),
-        if (catalog.isEmpty)
+          return false;
+        },
+        child: CustomScrollView(
+          key: const ValueKey<String>('catalog'),
+          slivers: <Widget>[
+            SliverToBoxAdapter(
+              child: _buildShopHeroAndTabs(p, config, fontFamily),
+            ),
+            SliverPersistentHeader(
+              pinned: true,
+              delegate: _ShopTabBarHeaderDelegate(
+                palette: p,
+                fontFamily: fontFamily,
+                activeTab: _tab,
+                onChanged: _onTabChanged,
+              ),
+            ),
+            if (catalog.isEmpty)
           SliverFillRemaining(
             hasScrollBody: false,
             child: Center(
@@ -1302,6 +1303,7 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
             ),
           ),
       ],
+        ),
       ),
     );
   }
@@ -2982,6 +2984,85 @@ class _GiftCatalogTileState extends State<_GiftCatalogTile> {
         ),
       ),
     );
+  }
+}
+
+class _ShopTabBarHeaderDelegate extends SliverPersistentHeaderDelegate {
+  const _ShopTabBarHeaderDelegate({
+    required this.palette,
+    required this.fontFamily,
+    required this.activeTab,
+    required this.onChanged,
+  });
+
+  final ExteraPalette palette;
+  final String fontFamily;
+  final _ShopTab activeTab;
+  final ValueChanged<_ShopTab> onChanged;
+
+  static const double _height = 56.0;
+
+  @override
+  double get minExtent => _height;
+
+  @override
+  double get maxExtent => _height;
+
+  @override
+  Widget build(
+    BuildContext context,
+    double shrinkOffset,
+    bool overlapsContent,
+  ) {
+    final p = palette;
+    final pinned = shrinkOffset > 0.5 || overlapsContent;
+    final bar = DecoratedBox(
+      decoration: BoxDecoration(
+        color: pinned
+            ? p.settingsCanvas.withValues(alpha: 0.90)
+            : p.settingsCanvas,
+        border: pinned
+            ? Border(
+                bottom: BorderSide(
+                  color: p.divider.withValues(alpha: p.isDark ? 0.35 : 0.65),
+                  width: 0.8,
+                ),
+              )
+            : null,
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        child: Center(
+          child: _ShopSegmentedPillBar(
+            palette: p,
+            fontFamily: fontFamily,
+            activeTab: activeTab,
+            onChanged: onChanged,
+          ),
+        ),
+      ),
+    );
+    if (!pinned) {
+      return bar;
+    }
+    return ClipRect(
+      child: BackdropFilter(
+        filter: ui.ImageFilter.blur(
+          sigmaX: 12.0,
+          sigmaY: 12.0,
+          tileMode: TileMode.clamp,
+        ),
+        child: bar,
+      ),
+    );
+  }
+
+  @override
+  bool shouldRebuild(covariant _ShopTabBarHeaderDelegate oldDelegate) {
+    return oldDelegate.palette != palette ||
+        oldDelegate.fontFamily != fontFamily ||
+        oldDelegate.activeTab != activeTab ||
+        oldDelegate.onChanged != onChanged;
   }
 }
 

@@ -618,13 +618,16 @@ class _Premium3dPainter extends CustomPainter {
     required double shimmer,
     required _MeshRenderBuffers buf,
   }) {
-    // grad1 = #6B93FF, grad2 = #E46ACE
-    const g1r = 0x6B / 255.0;
-    const g1g = 0x93 / 255.0;
+    // Vibrant sky-blue -> violet -> magenta-violet gradient matching mobile hero.
+    const g1r = 0x5A / 255.0;
+    const g1g = 0x9B / 255.0;
     const g1b = 0xFF / 255.0;
-    const g2r = 0xE4 / 255.0;
-    const g2g = 0x6A / 255.0;
-    const g2b = 0xCE / 255.0;
+    const gmr = 0x9A / 255.0;
+    const gmg = 0x6B / 255.0;
+    const gmb = 0xFF / 255.0;
+    const g2r = 0xD2 / 255.0;
+    const g2g = 0x6B / 255.0;
+    const g2b = 0xF6 / 255.0;
 
     // Pre-normalized half-vectors matching premium_star.frag:96-126 (viewDir = (0,0,1)).
     // angleW = normalize(vec3(0,0,1) + L)
@@ -697,30 +700,47 @@ class _Premium3dPainter extends CustomPainter {
 
       final d2 = nwx * h2x + nwy * h2y + nwz * h2z;
       final specComp2 = d2 > 0.0 ? math.pow(d2, 128.0).toDouble() * 2.0 : 0.0;
-      final specComp3 = nwz > 0.0 ? math.pow(nwz, 30.0).toDouble() * 0.13 : 0.0;
+      final specComp3 = nwz > 0.0 ? math.pow(nwz, 26.0).toDouble() * 0.18 : 0.0;
 
-      final diffuse = math.max(nwz, 0.2);
+      final diffuse = math.max(nwz, 0.22);
 
       final du = u - 1.0;
       final mixVal = math.sqrt(du * du + v * v).clamp(0.0, 1.0);
-      final gr = g1r + (g2r - g1r) * mixVal;
-      final gg = g1g + (g2g - g1g) * mixVal;
-      final gb = g1b + (g2b - g1b) * mixVal;
+      final double gr;
+      final double gg;
+      final double gb;
+      if (mixVal < 0.5) {
+        final t = mixVal * 2.0;
+        gr = g1r + (gmr - g1r) * t;
+        gg = g1g + (gmg - g1g) * t;
+        gb = g1b + (gmb - g1b) * t;
+      } else {
+        final t = (mixVal - 0.5) * 2.0;
+        gr = gmr + (g2r - gmr) * t;
+        gg = gmg + (g2g - gmg) * t;
+        gb = gmb + (g2b - gmb) * t;
+      }
 
       final dn1 = fnx * hnx + fny * hny + fnz * hnz;
       final normalSpec1 =
-          dn1 > 0.0 ? math.pow(dn1, 128.0).toDouble() * 0.2 : 0.0;
+          dn1 > 0.0 ? math.pow(dn1, 112.0).toDouble() * 0.36 : 0.0;
       final dn2 = fnx * h2x + fny * h2y + fnz * h2z;
       final normalSpec2 =
-          dn2 > 0.0 ? math.pow(dn2, 128.0).toDouble() * 0.2 : 0.0;
+          dn2 > 0.0 ? math.pow(dn2, 112.0).toDouble() * 0.36 : 0.0;
       final ns = normalSpec1 + normalSpec2;
       final sp = specComp2 + specComp3;
 
+      final ndotv = nwz.clamp(0.0, 1.0);
+      final rim = math.pow(1.0 - ndotv, 2.5).toDouble() * 0.38;
+
       // Bake grazing diffuse into opaque RGB so overlapping star arms never bleed through.
       final shade = 0.72 + 0.28 * diffuse;
-      final r = gr * shade + sr * sp + ns;
-      final g = gg * shade + sg * sp + ns;
-      final b = gb * shade + sb * sp + ns;
+      final baseR = gr * shade + sr * sp + ns;
+      final baseG = gg * shade + sg * sp + ns;
+      final baseB = gb * shade + sb * sp + ns;
+      final r = baseR + (0.86 - baseR) * rim;
+      final g = baseG + (0.80 - baseG) * rim;
+      final b = baseB + (1.0 - baseB) * rim;
       buf.colors[i] = _packArgb(r, g, b, 1.0);
     }
   }
@@ -1663,7 +1683,9 @@ class _StarParticlesPainter extends CustomPainter {
     }
     final cx = size.width * 0.5;
     final cy = size.height * 0.5;
-    final radius = math.min(size.width, size.height) * 0.5;
+    final rx = size.width * 0.44;
+    final ry = size.height * 0.48;
+    final rBase = math.max(1.0, math.min(rx, ry));
     final now = nowMs();
 
     for (final pt in particles) {
@@ -1683,11 +1705,11 @@ class _StarParticlesPainter extends CustomPainter {
         continue;
       }
 
-      final radial = pt.radiusFactor * radius + pt.distance;
+      final rf = pt.radiusFactor + (pt.distance / rBase);
       final theta = pt.angle +
           (mode == StarParticleMode.dollar ? 0.0 : fieldAngles[pt.sizeIndex]);
-      final px = cx + radial * math.cos(theta);
-      final py = cy + radial * math.sin(theta);
+      final px = cx + rf * rx * math.cos(theta);
+      final py = cy + rf * ry * math.sin(theta);
 
       final sprite = sprites[pt.sizeIndex][pt.colorIndex];
       final side = sprite.logicalSize * scale;
@@ -1761,7 +1783,7 @@ class _TelegramStarParticlesWidgetState
     extends State<TelegramStarParticlesWidget>
     with SingleTickerProviderStateMixin {
   static const int _kColorSteps = 8;
-  static const double _kFatness = 0.98;
+  static const double _kFatness = 0.74;
   static const double _kBoundsFactor = 1.6;
   static const double _kDriftDp = 4.0;
   static const double _kDriftDivisor = 660.0;
@@ -2006,17 +2028,17 @@ class _TelegramStarParticlesWidgetState
       StarParticleMode.premium => (
           const Color(0xFF6B93FF),
           const Color(0xFFE46ACE),
-          const <double>[3.0, 8.0, 7.0],
+          const <double>[6.0, 10.5, 13.5],
         ),
       StarParticleMode.stars => (
           const Color(0xFFFA5416),
           const Color(0xFFFFC837),
-          const <double>[8.0, 9.0, 10.0],
+          const <double>[6.0, 10.5, 13.5],
         ),
       StarParticleMode.dollar => (
           const Color(0xFFF478EF),
           const Color(0xFF767EFE),
-          const <double>[16.0, 8.0, 7.0],
+          const <double>[16.0, 10.0, 12.0],
         ),
     };
 
@@ -2120,7 +2142,7 @@ class _TelegramStarParticlesWidgetState
                   final h = constraints.maxHeight.isFinite
                       ? constraints.maxHeight
                       : 140.0;
-                  _lastRadius = math.min(w, h) * 0.5;
+                  _lastRadius = math.max(1.0, math.min(w * 0.44, h * 0.48));
                   return CustomPaint(
                     painter: _StarParticlesPainter(
                       particles: _particles,

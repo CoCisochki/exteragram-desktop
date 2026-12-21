@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -7,6 +9,7 @@ import '../state/chat_store.dart';
 import '../state/extera_config.dart';
 import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
+import 'apple_emoji_atlas.dart';
 import 'extera_m3_controls.dart';
 import 'glass_surface.dart';
 import 'peer_avatar.dart';
@@ -42,6 +45,7 @@ class _ForwardCandidate {
     required this.initials,
     required this.hasAvatar,
     required this.isVerified,
+    this.isForum = false,
     this.unreadCount = 0,
     this.isMuted = false,
   });
@@ -53,6 +57,7 @@ class _ForwardCandidate {
   final String initials;
   final bool hasAvatar;
   final bool isVerified;
+  final bool isForum;
   final int unreadCount;
   final bool isMuted;
 }
@@ -81,8 +86,11 @@ class _ForwardPickerDialogState extends State<_ForwardPickerDialog> {
   final FocusNode _dialogFocus = FocusNode();
 
   final Set<int> _selectedPeerIds = <int>{};
+  final Map<int, int> _selectedTopicByPeer = <int, int>{};
+  final Set<int> _requestedForumTopics = <int>{};
   String _query = '';
   bool _hideSender = false;
+  bool _hideCaptions = false;
 
   @override
   void initState() {
@@ -125,7 +133,22 @@ class _ForwardPickerDialogState extends State<_ForwardPickerDialog> {
     return out;
   }
 
-  void _toggleRecipient(int peerId) {
+  void _toggleRecipient(_ForwardCandidate candidate) {
+    final peerId = candidate.peerId;
+    if (peerId == 0) {
+      return;
+    }
+    setState(() {
+      if (!_selectedPeerIds.add(peerId)) {
+        _selectedPeerIds.remove(peerId);
+        _selectedTopicByPeer.remove(peerId);
+      } else if (candidate.isForum && _requestedForumTopics.add(peerId)) {
+        widget.store.bridge.loadForumTopics(peerId);
+      }
+    });
+  }
+
+  void _toggleRawRecipient(int peerId) {
     if (peerId == 0) {
       return;
     }
@@ -231,6 +254,7 @@ class _ForwardPickerDialogState extends State<_ForwardPickerDialog> {
           initials: d.initials,
           hasAvatar: d.hasAvatar,
           isVerified: d.isVerified,
+          isForum: d.isForum,
           unreadCount: d.unreadCount,
           isMuted: d.isMuted,
         ),
@@ -328,6 +352,17 @@ class _ForwardPickerDialogState extends State<_ForwardPickerDialog> {
               final totalCount =
                   candidates.length + (showSavedShortcut ? 1 : 0);
 
+              final screen = MediaQuery.sizeOf(context);
+              final dialogW =
+                  math.min(420.0, math.max(280.0, screen.width - 32.0));
+              final dialogH =
+                  math.min(600.0, math.max(360.0, screen.height * 0.85));
+              final selectedForumPeers = candidates
+                  .where(
+                    (c) => c.isForum && _selectedPeerIds.contains(c.peerId),
+                  )
+                  .toList(growable: false);
+
               return SelectionContainer.disabled(
                 child: GlassSurface(
                   palette: p,
@@ -335,8 +370,8 @@ class _ForwardPickerDialogState extends State<_ForwardPickerDialog> {
                   surfaceStyle: surfaceStyle,
                   outlineStyle: outlineStyle,
                   borderRadius: BorderRadius.circular(24),
-                  width: 420,
-                  height: 600,
+                  width: dialogW,
+                  height: dialogH,
                   padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -431,33 +466,42 @@ class _ForwardPickerDialogState extends State<_ForwardPickerDialog> {
                             ),
                             const SizedBox(width: 8),
                             Expanded(
-                              child: TextField(
-                                controller: _searchController,
-                                focusNode: _searchFocus,
-                                onChanged: (val) {
-                                  setState(() => _query = val);
-                                  store.searchGlobalDebounced(val);
-                                },
-                                style: TextStyle(
-                                  color: p.textPrimary,
-                                  fontSize: 13.5,
-                                  fontFamily: fontFamily,
-                                  fontFamilyFallback:
-                                      ExteraTypography.fallbackChain,
-                                ),
-                                cursorColor: p.accent,
-                                decoration: InputDecoration(
-                                  isCollapsed: true,
-                                  border: InputBorder.none,
-                                  hintText: 'Search all chats & contacts',
-                                  hintStyle: TextStyle(
-                                    color: p.textSecondary,
-                                    fontSize: 13.5,
-                                    fontFamily: fontFamily,
-                                    fontFamilyFallback:
-                                        ExteraTypography.fallbackChain,
+                              child: Stack(
+                                alignment: Alignment.centerLeft,
+                                children: <Widget>[
+                                  if (_query.isEmpty)
+                                    IgnorePointer(
+                                      child: Text(
+                                        'Search all chats & contacts',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: p.textSecondary,
+                                          fontSize: 13.5,
+                                          fontFamily: fontFamily,
+                                          fontFamilyFallback:
+                                              ExteraTypography.fallbackChain,
+                                        ),
+                                      ),
+                                    ),
+                                  EditableText(
+                                    controller: _searchController,
+                                    focusNode: _searchFocus,
+                                    onChanged: (val) {
+                                      setState(() => _query = val);
+                                      store.searchGlobalDebounced(val);
+                                    },
+                                    style: TextStyle(
+                                      color: p.textPrimary,
+                                      fontSize: 13.5,
+                                      fontFamily: fontFamily,
+                                      fontFamilyFallback:
+                                          ExteraTypography.fallbackChain,
+                                    ),
+                                    cursorColor: p.accent,
+                                    backgroundCursorColor: p.searchBg,
                                   ),
-                                ),
+                                ],
                               ),
                             ),
                             if (_query.isNotEmpty)
@@ -509,7 +553,7 @@ class _ForwardPickerDialogState extends State<_ForwardPickerDialog> {
                                       fontFamily: fontFamily,
                                       selected:
                                           _selectedPeerIds.contains(selfId),
-                                      onTap: () => _toggleRecipient(selfId),
+                                      onTap: () => _toggleRawRecipient(selfId),
                                     );
                                   }
                                   final candidateIndex =
@@ -524,17 +568,33 @@ class _ForwardPickerDialogState extends State<_ForwardPickerDialog> {
                                     fontFamily: fontFamily,
                                     selected: _selectedPeerIds
                                         .contains(candidate.peerId),
-                                    onTap: () =>
-                                        _toggleRecipient(candidate.peerId),
+                                    onTap: () => _toggleRecipient(candidate),
                                   );
                                 },
                               ),
                       ),
+                      if (selectedForumPeers.isNotEmpty) ...<Widget>[
+                        const SizedBox(height: 6),
+                        for (final forum in selectedForumPeers)
+                          _ForumTopicChooser(
+                            forum: forum,
+                            topics: store.forumTopicsFor(forum.peerId),
+                            selectedTopicRootId:
+                                _selectedTopicByPeer[forum.peerId] ?? 0,
+                            palette: p,
+                            fontFamily: fontFamily,
+                            onSelectTopic: (rootId) {
+                              setState(() {
+                                _selectedTopicByPeer[forum.peerId] = rootId;
+                              });
+                            },
+                          ),
+                      ],
                       const SizedBox(height: 8),
                       Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 10,
-                          vertical: 6,
+                          vertical: 5,
                         ),
                         decoration: BoxDecoration(
                           color: p.isDark
@@ -542,33 +602,90 @@ class _ForwardPickerDialogState extends State<_ForwardPickerDialog> {
                               : Colors.black.withValues(alpha: 0.035),
                           borderRadius: BorderRadius.circular(14),
                         ),
-                        child: Row(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
                           children: <Widget>[
-                            SolarIcon(
-                              'eye_off',
-                              size: 16,
-                              color: p.iconSecondary,
-                            ),
-                            const SizedBox(width: 9),
-                            Expanded(
-                              child: Text(
-                                'Hide sender name',
-                                style: TextStyle(
-                                  color: p.textPrimary,
-                                  fontSize: 13.0,
-                                  fontWeight: FontWeight.w500,
-                                  fontFamily: fontFamily,
-                                  fontFamilyFallback:
-                                      ExteraTypography.fallbackChain,
+                            Row(
+                              children: <Widget>[
+                                SolarIcon(
+                                  'eye_off',
+                                  size: 16,
+                                  color: p.iconSecondary,
                                 ),
-                              ),
+                                const SizedBox(width: 9),
+                                Expanded(
+                                  child: Text(
+                                    'Hide sender name',
+                                    style: TextStyle(
+                                      color: p.textPrimary,
+                                      fontSize: 13.0,
+                                      fontWeight: FontWeight.w500,
+                                      fontFamily: fontFamily,
+                                      fontFamilyFallback:
+                                          ExteraTypography.fallbackChain,
+                                    ),
+                                  ),
+                                ),
+                                ExteraM3Switch(
+                                  palette: p,
+                                  value: _hideSender,
+                                  md3: config.md3Controls,
+                                  transitionMode: config.transitionMode,
+                                  onChanged: (v) =>
+                                      setState(() => _hideSender = v),
+                                ),
+                              ],
                             ),
-                            ExteraM3Switch(
-                              palette: p,
-                              value: _hideSender,
-                              md3: config.md3Controls,
-                              transitionMode: config.transitionMode,
-                              onChanged: (v) => setState(() => _hideSender = v),
+                            Container(
+                              height: 0.75,
+                              margin: const EdgeInsets.symmetric(vertical: 4),
+                              color: p.divider.withValues(alpha: 0.45),
+                            ),
+                            Row(
+                              children: <Widget>[
+                                SolarIcon(
+                                  'edit',
+                                  size: 16,
+                                  color: p.iconSecondary,
+                                ),
+                                const SizedBox(width: 9),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: <Widget>[
+                                      Text(
+                                        'Hide captions',
+                                        style: TextStyle(
+                                          color: p.textPrimary,
+                                          fontSize: 13.0,
+                                          fontWeight: FontWeight.w500,
+                                          fontFamily: fontFamily,
+                                          fontFamilyFallback:
+                                              ExteraTypography.fallbackChain,
+                                        ),
+                                      ),
+                                      if (_hideCaptions)
+                                        Text(
+                                          'Applied once native bridge supports drop captions',
+                                          style: TextStyle(
+                                            color: p.textMuted,
+                                            fontSize: 10.6,
+                                            fontFamily: fontFamily,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                                ExteraM3Switch(
+                                  palette: p,
+                                  value: _hideCaptions,
+                                  md3: config.md3Controls,
+                                  transitionMode: config.transitionMode,
+                                  onChanged: (v) =>
+                                      setState(() => _hideCaptions = v),
+                                ),
+                              ],
                             ),
                           ],
                         ),
@@ -866,20 +983,32 @@ class _ForwardDialogRowState extends State<_ForwardDialogRow> {
                     Row(
                       children: <Widget>[
                         Flexible(
-                          child: Text(
-                            c.title,
+                          child: Text.rich(
+                            TextSpan(
+                              children: buildAppleEmojiSpans(
+                                c.title,
+                                style: TextStyle(
+                                  color: p.textPrimary,
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600,
+                                  fontFamily: widget.fontFamily,
+                                  fontFamilyFallback:
+                                      ExteraTypography.fallbackChain,
+                                ),
+                              ),
+                            ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: p.textPrimary,
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w600,
-                              fontFamily: widget.fontFamily,
-                              fontFamilyFallback:
-                                  ExteraTypography.fallbackChain,
-                            ),
                           ),
                         ),
+                        if (c.isForum) ...<Widget>[
+                          const SizedBox(width: 4),
+                          SolarIcon(
+                            'chat_bubble',
+                            size: 12.5,
+                            color: p.textMuted,
+                          ),
+                        ],
                         if (c.isVerified) ...<Widget>[
                           const SizedBox(width: 4),
                           SolarIcon('verified', size: 14, color: p.accent),
@@ -910,6 +1039,114 @@ class _ForwardDialogRowState extends State<_ForwardDialogRow> {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _ForumTopicChooser extends StatelessWidget {
+  const _ForumTopicChooser({
+    required this.forum,
+    required this.topics,
+    required this.selectedTopicRootId,
+    required this.palette,
+    required this.fontFamily,
+    required this.onSelectTopic,
+  });
+
+  final _ForwardCandidate forum;
+  final List<ForumTopicItem> topics;
+  final int selectedTopicRootId;
+  final ExteraPalette palette;
+  final String fontFamily;
+  final ValueChanged<int> onSelectTopic;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    final visible = topics.where((t) => !t.hidden).toList(growable: false);
+    final items = visible.isNotEmpty ? visible : topics;
+
+    return Container(
+      margin: const EdgeInsets.only(top: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(
+        color: p.accentSoft.withValues(alpha: 0.65),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            'Topic in ${forum.title}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: p.accent,
+              fontSize: 11.4,
+              fontWeight: FontWeight.w600,
+              fontFamily: fontFamily,
+              fontFamilyFallback: ExteraTypography.fallbackChain,
+            ),
+          ),
+          const SizedBox(height: 6),
+          if (items.isEmpty)
+            Text(
+              'Loading topics…',
+              style: TextStyle(
+                color: p.textSecondary,
+                fontSize: 11.5,
+                fontFamily: fontFamily,
+              ),
+            )
+          else
+            SizedBox(
+              height: 28,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: items.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 6),
+                itemBuilder: (context, i) {
+                  final topic = items[i];
+                  final isSelected = selectedTopicRootId == topic.rootId ||
+                      (selectedTopicRootId == 0 && i == 0);
+                  final label = topic.title.isEmpty ? 'General' : topic.title;
+                  return MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => onSelectTopic(topic.rootId),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: isSelected ? p.accent : p.settingsCard,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text.rich(
+                          TextSpan(
+                            children: buildAppleEmojiSpans(
+                              label,
+                              style: TextStyle(
+                                color: isSelected ? p.onAccent : p.textPrimary,
+                                fontSize: 11.8,
+                                fontWeight: FontWeight.w600,
+                                fontFamily: fontFamily,
+                                fontFamilyFallback:
+                                    ExteraTypography.fallbackChain,
+                              ),
+                            ),
+                          ),
+                          maxLines: 1,
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+        ],
       ),
     );
   }

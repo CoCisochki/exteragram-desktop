@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../models/chat_models.dart';
@@ -7,8 +9,11 @@ import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import 'bubbles/bubble_media.dart';
 import 'bubbles/bubble_meta.dart';
+import 'extera_m3_controls.dart';
 import 'glass_surface.dart';
 import 'solar_icon.dart';
+
+enum _AudioRepeatMode { off, all, one }
 
 class AudioPlayerBar extends StatefulWidget {
   const AudioPlayerBar({
@@ -27,22 +32,71 @@ class AudioPlayerBar extends StatefulWidget {
 }
 
 class _AudioPlayerBarState extends State<AudioPlayerBar> {
+  final math.Random _rng = math.Random();
   String _dismissedTrackKey = '';
   bool _wasPlayingOnTrack = false;
+  String _lastAutoAdvanceKey = '';
+  _AudioRepeatMode _repeatMode = _AudioRepeatMode.off;
+  bool _shuffle = false;
+  double _volume = 1.0;
+  double _lastNonZeroVolume = 1.0;
+  bool _muted = false;
 
   String _trackKey(AudioPlayerState st) =>
       '${st.peerId}:${st.msgId}:${st.docId}';
 
   double _nextSpeed(double current) {
+    if (current < 0.75) return 1.0;
     if (current < 1.25) return 1.5;
     if (current < 1.75) return 2.0;
-    return 1.0;
+    return 0.5;
   }
 
   String _speedLabel(double speed) {
+    if ((speed - 0.5).abs() < 0.1) return '0.5x';
     if ((speed - 1.5).abs() < 0.1) return '1.5x';
     if ((speed - 2.0).abs() < 0.1) return '2x';
     return '1x';
+  }
+
+  void _cycleRepeatMode() {
+    setState(() {
+      _repeatMode = switch (_repeatMode) {
+        _AudioRepeatMode.off => _AudioRepeatMode.all,
+        _AudioRepeatMode.all => _AudioRepeatMode.one,
+        _AudioRepeatMode.one => _AudioRepeatMode.off,
+      };
+    });
+  }
+
+  String _repeatTooltip() => switch (_repeatMode) {
+        _AudioRepeatMode.off => 'Repeat off',
+        _AudioRepeatMode.all => 'Repeat all',
+        _AudioRepeatMode.one => 'Repeat one',
+      };
+
+  void _stepTrack(int delta, AudioPlayerState st) {
+    final playlist = widget.store.audioPlaylistMessages;
+    if (_shuffle && playlist.length > 1) {
+      final activeIdx = widget.store.activeAudioPlaylistIndex;
+      var pick = _rng.nextInt(playlist.length - 1);
+      if (pick >= activeIdx && activeIdx >= 0) pick += 1;
+      widget.store.playAudioFromPlaylist(playlist[pick]);
+      return;
+    }
+    if (_repeatMode == _AudioRepeatMode.one && playlist.isNotEmpty) {
+      widget.store.bridge.voiceSeek(st.peerId, st.msgId, 0.0);
+      return;
+    }
+    if ((delta > 0 && st.canNext) || (delta < 0 && st.canPrev)) {
+      widget.store.playerNextPrev(delta);
+      return;
+    }
+    if (_repeatMode == _AudioRepeatMode.all && playlist.isNotEmpty) {
+      widget.store.playAudioFromPlaylist(
+        delta > 0 ? playlist.first : playlist.last,
+      );
+    }
   }
 
   Future<void> _openQueuePopover(BuildContext anchorContext) async {
@@ -253,9 +307,13 @@ class _AudioPlayerBarState extends State<AudioPlayerBar> {
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<AudioPlayerState>(
-      valueListenable: widget.store.audioPlayerStateNotifier,
-      builder: (context, st, _) {
+    return ListenableBuilder(
+      listenable: Listenable.merge(<Listenable>[
+        widget.store,
+        widget.store.audioPlayerStateNotifier,
+      ]),
+      builder: (context, _) {
+        final st = widget.store.audioPlayerStateNotifier.value;
         final key = _trackKey(st);
         if (!st.active || st.stopped) {
           if (_dismissedTrackKey.isNotEmpty) {
@@ -287,6 +345,23 @@ class _AudioPlayerBarState extends State<AudioPlayerBar> {
         }
         _wasPlayingOnTrack = st.playing;
 
+        if (_repeatMode == _AudioRepeatMode.one &&
+            st.durationMs > 0 &&
+            st.positionMs >= st.durationMs - 250 &&
+            _lastAutoAdvanceKey != '$key:${st.durationMs}') {
+          _lastAutoAdvanceKey = '$key:${st.durationMs}';
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && st.peerId != 0 && st.msgId != 0) {
+              widget.store.bridge.voiceSeek(st.peerId, st.msgId, 0.0);
+              if (st.paused || !st.playing) {
+                widget.store.bridge.voicePlayPause(st.peerId, st.msgId);
+              }
+            }
+          });
+        } else if (st.durationMs > 0 && st.positionMs < st.durationMs - 1000) {
+          _lastAutoAdvanceKey = '';
+        }
+
         final p = widget.palette;
         final config = widget.config;
         final fontFamily = ExteraTypography.fontFamily(config.fontMode);
@@ -312,13 +387,18 @@ class _AudioPlayerBarState extends State<AudioPlayerBar> {
             ? '$performer · $timeText'
             : timeText;
 
+        final playlist = widget.store.audioPlaylistMessages;
         final canSeek = st.peerId != 0 && st.msgId != 0 && durMs > 0;
         final canJump = st.peerId != 0 && st.msgId != 0;
+        final canPrevEffective =
+            st.canPrev || (_repeatMode == _AudioRepeatMode.all && playlist.isNotEmpty) || (_shuffle && playlist.length > 1);
+        final canNextEffective =
+            st.canNext || (_repeatMode == _AudioRepeatMode.all && playlist.isNotEmpty) || (_shuffle && playlist.length > 1);
 
         return SelectionContainer.disabled(
           child: Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 640),
+              constraints: const BoxConstraints(maxWidth: 680),
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 14),
                 child: GlassSurface(
@@ -346,11 +426,11 @@ class _AudioPlayerBarState extends State<AudioPlayerBar> {
                             palette: p,
                             icon: 'back',
                             tooltip: 'Previous',
-                            enabled: st.canPrev,
+                            enabled: canPrevEffective,
                             size: 28,
                             iconSize: 15,
-                            onTap: st.canPrev
-                                ? () => widget.store.playerNextPrev(-1)
+                            onTap: canPrevEffective
+                                ? () => _stepTrack(-1, st)
                                 : null,
                           ),
                           const SizedBox(width: 2),
@@ -369,11 +449,11 @@ class _AudioPlayerBarState extends State<AudioPlayerBar> {
                             palette: p,
                             icon: 'chevron_right',
                             tooltip: 'Next',
-                            enabled: st.canNext,
+                            enabled: canNextEffective,
                             size: 28,
                             iconSize: 15,
-                            onTap: st.canNext
-                                ? () => widget.store.playerNextPrev(1)
+                            onTap: canNextEffective
+                                ? () => _stepTrack(1, st)
                                 : null,
                           ),
                           const SizedBox(width: 8),
@@ -430,14 +510,69 @@ class _AudioPlayerBarState extends State<AudioPlayerBar> {
                               ),
                             ),
                           ),
-                          const SizedBox(width: 8),
+                          const SizedBox(width: 6),
+                          _ToggleChipIcon(
+                            palette: p,
+                            icon: 'filter_party',
+                            tooltip: _shuffle ? 'Shuffle on' : 'Shuffle off',
+                            active: _shuffle,
+                            onTap: () => setState(() => _shuffle = !_shuffle),
+                          ),
+                          const SizedBox(width: 2),
+                          _RepeatButton(
+                            palette: p,
+                            fontFamily: fontFamily,
+                            mode: _repeatMode,
+                            tooltip: _repeatTooltip(),
+                            onTap: _cycleRepeatMode,
+                          ),
+                          const SizedBox(width: 2),
+                          _BarIconButton(
+                            palette: p,
+                            icon: _muted || _volume <= 0.01 ? 'mute' : 'unmute',
+                            tooltip: _muted || _volume <= 0.01
+                                ? 'Unmute'
+                                : 'Mute',
+                            enabled: true,
+                            size: 26,
+                            iconSize: 14,
+                            onTap: () => setState(() {
+                              if (_muted || _volume <= 0.01) {
+                                _muted = false;
+                                _volume = _lastNonZeroVolume > 0.05
+                                    ? _lastNonZeroVolume
+                                    : 0.7;
+                              } else {
+                                _lastNonZeroVolume = _volume;
+                                _muted = true;
+                              }
+                            }),
+                          ),
+                          SizedBox(
+                            width: 56,
+                            child: ExteraM3Slider(
+                              palette: p,
+                              value: _muted ? 0.0 : _volume,
+                              min: 0.0,
+                              max: 1.0,
+                              onChanged: (v) => setState(() {
+                                _volume = v.clamp(0.0, 1.0);
+                                if (_volume > 0.01) {
+                                  _muted = false;
+                                  _lastNonZeroVolume = _volume;
+                                } else {
+                                  _muted = true;
+                                }
+                              }),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
                           Builder(
                             builder: (btnCtx) => _BarIconButton(
                               palette: p,
                               icon: 'menu',
                               tooltip: 'Playlist queue',
-                              enabled:
-                                  widget.store.audioPlaylistMessages.isNotEmpty,
+                              enabled: playlist.isNotEmpty,
                               size: 28,
                               iconSize: 15,
                               onTap: () => _openQueuePopover(btnCtx),
@@ -793,6 +928,150 @@ class _SpeedChipState extends State<_SpeedChip> {
                 fontFamily: widget.fontFamily,
                 fontFamilyFallback: ExteraTypography.fallbackChain,
               ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ToggleChipIcon extends StatefulWidget {
+  const _ToggleChipIcon({
+    required this.palette,
+    required this.icon,
+    required this.tooltip,
+    required this.active,
+    required this.onTap,
+  });
+
+  final ExteraPalette palette;
+  final String icon;
+  final String tooltip;
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  State<_ToggleChipIcon> createState() => _ToggleChipIconState();
+}
+
+class _ToggleChipIconState extends State<_ToggleChipIcon> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: Tooltip(
+        message: widget.tooltip,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 110),
+            width: 26,
+            height: 26,
+            decoration: BoxDecoration(
+              color: widget.active
+                  ? p.accentSoft
+                  : (_hovered ? p.hoverRow : Colors.transparent),
+              borderRadius: BorderRadius.circular(13),
+            ),
+            alignment: Alignment.center,
+            child: SolarIcon(
+              widget.icon,
+              size: 13.5,
+              color: widget.active
+                  ? p.accent
+                  : (_hovered ? p.textPrimary : p.textSecondary),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RepeatButton extends StatefulWidget {
+  const _RepeatButton({
+    required this.palette,
+    required this.fontFamily,
+    required this.mode,
+    required this.tooltip,
+    required this.onTap,
+  });
+
+  final ExteraPalette palette;
+  final String? fontFamily;
+  final _AudioRepeatMode mode;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  @override
+  State<_RepeatButton> createState() => _RepeatButtonState();
+}
+
+class _RepeatButtonState extends State<_RepeatButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final active = widget.mode != _AudioRepeatMode.off;
+    final fg = active
+        ? p.accent
+        : (_hovered ? p.textPrimary : p.textSecondary);
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: Tooltip(
+        message: widget.tooltip,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 110),
+            width: 26,
+            height: 26,
+            decoration: BoxDecoration(
+              color: active
+                  ? p.accentSoft
+                  : (_hovered ? p.hoverRow : Colors.transparent),
+              borderRadius: BorderRadius.circular(13),
+            ),
+            child: Stack(
+              alignment: Alignment.center,
+              children: <Widget>[
+                SolarIcon('history', size: 13.5, color: fg),
+                if (widget.mode == _AudioRepeatMode.one)
+                  Positioned(
+                    right: 3,
+                    bottom: 2,
+                    child: Container(
+                      width: 10,
+                      height: 10,
+                      decoration: BoxDecoration(
+                        color: p.accent,
+                        shape: BoxShape.circle,
+                      ),
+                      alignment: Alignment.center,
+                      child: Text(
+                        '1',
+                        style: TextStyle(
+                          color: p.onAccent,
+                          fontSize: 7.5,
+                          fontWeight: FontWeight.w800,
+                          height: 1.0,
+                          fontFamily: widget.fontFamily,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ),
         ),

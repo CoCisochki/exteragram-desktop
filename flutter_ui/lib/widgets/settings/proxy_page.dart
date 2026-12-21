@@ -97,22 +97,24 @@ class _ProxyPageState extends State<ProxyPage> {
         ),
         ExteraSectionCard(
           palette: p,
-          radius: 20.0,
-          showDividers: false,
-          padding: const EdgeInsets.all(12),
-          children: <Widget>[
-            ExteraPillSelector<String>(
+          radius: cfg.sectionRadius,
+          dividerIndent: 16,
+          children: const <({String value, String label})>[
+            (value: 'disabled', label: 'Disabled'),
+            (value: 'system', label: 'System'),
+            (value: 'enabled', label: 'Custom'),
+          ].map((opt) {
+            final selected = activeMode == opt.value;
+            return ExteraSettingsRow(
               palette: p,
               fontFamily: widget.fontFamily,
-              value: activeMode,
-              options: const <({String value, String label})>[
-                (value: 'disabled', label: 'Disabled'),
-                (value: 'system', label: 'System'),
-                (value: 'enabled', label: 'Custom'),
-              ],
-              onChanged: (mode) => widget.store.setProxyMode(mode),
-            ),
-          ],
+              title: opt.label,
+              trailing: selected
+                  ? SolarIcon('check', size: 18, color: p.accent)
+                  : null,
+              onTap: () => widget.store.setProxyMode(opt.value),
+            );
+          }).toList(growable: false),
         ),
         ExteraSectionCaption(
           text: _modeCaption(activeMode),
@@ -126,7 +128,7 @@ class _ProxyPageState extends State<ProxyPage> {
         ),
         ExteraSectionCard(
           palette: p,
-          radius: 20.0,
+          radius: cfg.sectionRadius,
           dividerIndent: 60,
           children: <Widget>[
             for (var i = 0; i < st.proxies.length; i++)
@@ -181,7 +183,7 @@ class _ProxyPageState extends State<ProxyPage> {
         ),
         ExteraSectionCard(
           palette: p,
-          radius: 20.0,
+          radius: cfg.sectionRadius,
           dividerIndent: 16,
           children: <Widget>[
             ExteraSettingsRow(

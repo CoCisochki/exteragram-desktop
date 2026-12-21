@@ -9,6 +9,7 @@ import '../state/chat_store.dart';
 import '../state/extera_config.dart';
 import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
+import '../utils/url_launcher.dart';
 import 'animated_media_frame.dart';
 import 'extera_m3_controls.dart';
 import 'glass_surface.dart';
@@ -80,178 +81,226 @@ class _StickerPackPreviewModal extends StatelessWidget {
             !activePreview.isMasks;
 
         final screen = MediaQuery.sizeOf(context);
-        return Dialog(
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          insetPadding: const EdgeInsets.all(24),
-          child: GlassSurface(
-            palette: p,
-            baseColor: p.settingsCanvas,
-            surfaceStyle: surfaceStyle,
-            outlineStyle: config.glassOutlineStyle,
-            borderRadius: BorderRadius.circular(24),
-            width: math.min(460.0, math.max(240.0, screen.width - 48)),
-            height: math.min(560.0, math.max(260.0, screen.height - 48)),
-            padding: EdgeInsets.zero,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 16, 14, 12),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: <Widget>[
-                      Container(
-                        width: 36,
-                        height: 36,
-                        decoration: BoxDecoration(
-                          color: p.accentSoft,
-                          borderRadius: BorderRadius.circular(11),
-                        ),
-                        alignment: Alignment.center,
-                        child: SolarIcon(
-                          'sticker',
-                          size: 19,
-                          color: p.accent,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            Row(
-                              children: <Widget>[
-                                Flexible(
-                                  child: Text(
-                                    activePreview != null &&
-                                            activePreview.title.isNotEmpty
-                                        ? activePreview.title
-                                        : (requestedShortName.isNotEmpty
-                                            ? requestedShortName
-                                            : 'Sticker Pack'),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: p.textPrimary,
-                                      fontSize: 16,
-                                      fontWeight: FontWeight.w700,
-                                      fontFamily: fontFamily,
-                                      fontFamilyFallback:
-                                          ExteraTypography.fallbackChain,
-                                    ),
-                                  ),
-                                ),
-                                if (activePreview?.isOfficial ?? false) ...<Widget>[
-                                  const SizedBox(width: 5),
-                                  SolarIcon(
-                                    'verified',
-                                    size: 15,
-                                    color: p.accent,
-                                  ),
-                                ],
-                              ],
+        final packLink = (activePreview != null &&
+                activePreview.shortName.trim().isNotEmpty)
+            ? 'https://t.me/${activePreview.isEmoji ? 'addemoji' : 'addstickers'}/${activePreview.shortName.trim()}'
+            : '';
+        return Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Material(
+              type: MaterialType.transparency,
+              child: GlassSurface(
+                palette: p,
+                baseColor: p.settingsCanvas,
+                surfaceStyle: surfaceStyle,
+                outlineStyle: config.glassOutlineStyle,
+                borderRadius: BorderRadius.circular(24),
+                width: math.min(460.0, math.max(240.0, screen.width - 48)),
+                height: math.min(560.0, math.max(260.0, screen.height - 48)),
+                padding: EdgeInsets.zero,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(18, 16, 14, 12),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: <Widget>[
+                          Container(
+                            width: 36,
+                            height: 36,
+                            decoration: BoxDecoration(
+                              color: p.accentSoft,
+                              borderRadius: BorderRadius.circular(11),
                             ),
-                            const SizedBox(height: 3),
-                            Wrap(
-                              spacing: 6,
-                              runSpacing: 4,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: <Widget>[
-                                if (activePreview != null)
-                                  Text(
-                                    '${activePreview.count} ${activePreview.isEmoji ? 'emojis' : 'stickers'}',
-                                    style: TextStyle(
-                                      color: p.textSecondary,
-                                      fontSize: 12,
-                                      fontFamily: fontFamily,
-                                      fontFamilyFallback:
-                                          ExteraTypography.fallbackChain,
-                                    ),
-                                  ),
-                                if (activePreview?.isOfficial ?? false)
-                                  _PackBadge(
-                                    label: 'Official',
-                                    color: p.accent,
-                                    bg: p.accentSoft,
-                                    fontFamily: fontFamily,
-                                  ),
-                                if (activePreview?.isEmoji ?? false)
-                                  _PackBadge(
-                                    label: 'Emoji',
-                                    color: p.textSecondary,
-                                    bg: p.hoverRow,
-                                    fontFamily: fontFamily,
-                                  ),
-                                if (hasAnimated)
-                                  _PackBadge(
-                                    label: 'Animated',
-                                    color: p.textSecondary,
-                                    bg: p.hoverRow,
-                                    fontFamily: fontFamily,
-                                  ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      _PackCloseButton(
-                        palette: p,
-                        onTap: () => Navigator.of(context).pop(),
-                      ),
-                    ],
-                  ),
-                ),
-                Divider(height: 1, color: p.divider),
-                Expanded(
-                  child: _buildBody(
-                    context,
-                    p,
-                    config,
-                    fontFamily,
-                    activePreview,
-                    loading,
-                    animateStickers,
-                    canSend,
-                  ),
-                ),
-                if (activePreview != null &&
-                    activePreview.setId != 0) ...<Widget>[
-                  Divider(height: 1, color: p.divider),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
-                    child: activePreview.isInstalled
-                        ? ExteraTonalButton(
-                            palette: p,
-                            fontFamily: fontFamily,
-                            danger: true,
-                            label: 'Remove Pack',
-                            onTap: () => store.toggleStickerSetInstalled(
-                              activePreview.setId,
-                              activePreview.accessHash != 0
-                                  ? activePreview.accessHash
-                                  : requestedAccessHash,
-                              false,
-                            ),
-                          )
-                        : ExteraPrimaryButton(
-                            palette: p,
-                            fontFamily: fontFamily,
-                            label:
-                                'Add ${activePreview.count > 0 ? activePreview.count : activePreview.stickers.length} ${activePreview.isEmoji ? 'Emojis' : 'Stickers'}',
-                            onTap: () => store.toggleStickerSetInstalled(
-                              activePreview.setId,
-                              activePreview.accessHash != 0
-                                  ? activePreview.accessHash
-                                  : requestedAccessHash,
-                              true,
+                            alignment: Alignment.center,
+                            child: SolarIcon(
+                              'sticker',
+                              size: 19,
+                              color: p.accent,
                             ),
                           ),
-                  ),
-                ],
-              ],
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                Row(
+                                  children: <Widget>[
+                                    Flexible(
+                                      child: Text(
+                                        activePreview != null &&
+                                                activePreview.title.isNotEmpty
+                                            ? activePreview.title
+                                            : (requestedShortName.isNotEmpty
+                                                ? requestedShortName
+                                                : 'Sticker Pack'),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: p.textPrimary,
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.w700,
+                                          fontFamily: fontFamily,
+                                          fontFamilyFallback:
+                                              ExteraTypography.fallbackChain,
+                                        ),
+                                      ),
+                                    ),
+                                    if (activePreview?.isOfficial ??
+                                        false) ...<Widget>[
+                                      const SizedBox(width: 5),
+                                      SolarIcon(
+                                        'verified',
+                                        size: 15,
+                                        color: p.accent,
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                                const SizedBox(height: 3),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 4,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: <Widget>[
+                                    if (activePreview != null)
+                                      Text(
+                                        '${activePreview.count} ${activePreview.isEmoji ? 'emojis' : 'stickers'}',
+                                        style: TextStyle(
+                                          color: p.textSecondary,
+                                          fontSize: 12,
+                                          fontFamily: fontFamily,
+                                          fontFamilyFallback:
+                                              ExteraTypography.fallbackChain,
+                                        ),
+                                      ),
+                                    if (activePreview?.isOfficial ?? false)
+                                      _PackBadge(
+                                        label: 'Official',
+                                        color: p.accent,
+                                        bg: p.accentSoft,
+                                        fontFamily: fontFamily,
+                                      ),
+                                    if (activePreview?.isEmoji ?? false)
+                                      _PackBadge(
+                                        label: 'Emoji',
+                                        color: p.textSecondary,
+                                        bg: p.hoverRow,
+                                        fontFamily: fontFamily,
+                                      ),
+                                    if (hasAnimated)
+                                      _PackBadge(
+                                        label: 'Animated',
+                                        color: p.textSecondary,
+                                        bg: p.hoverRow,
+                                        fontFamily: fontFamily,
+                                      ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (packLink.isNotEmpty) ...<Widget>[
+                            const SizedBox(width: 6),
+                            _PackHeaderIconButton(
+                              palette: p,
+                              icon: 'link',
+                              tooltip: 'Copy link',
+                              onTap: () {
+                                Clipboard.setData(
+                                  ClipboardData(text: packLink),
+                                );
+                                store.showToast('Pack link copied');
+                              },
+                            ),
+                            const SizedBox(width: 2),
+                            _PackHeaderIconButton(
+                              palette: p,
+                              icon: 'share',
+                              tooltip: 'Share pack',
+                              onTap: () {
+                                final shareUrl =
+                                    'https://t.me/share/url?url=${Uri.encodeComponent(packLink)}';
+                                openExternalUrl(shareUrl).then((ok) {
+                                  if (!ok) {
+                                    Clipboard.setData(
+                                      ClipboardData(text: packLink),
+                                    );
+                                    store.showToast('Pack link copied');
+                                  }
+                                });
+                              },
+                            ),
+                          ],
+                          const SizedBox(width: 4),
+                          _PackHeaderIconButton(
+                            palette: p,
+                            icon: 'close',
+                            tooltip: 'Close',
+                            onTap: () => Navigator.of(context).pop(),
+                          ),
+                        ],
+                      ),
+                    ),
+                    ColoredBox(
+                      color: p.divider,
+                      child: const SizedBox(height: 1),
+                    ),
+                    Expanded(
+                      child: _buildBody(
+                        context,
+                        p,
+                        config,
+                        fontFamily,
+                        activePreview,
+                        loading,
+                        animateStickers,
+                        canSend,
+                      ),
+                    ),
+                    if (activePreview != null &&
+                        activePreview.setId != 0) ...<Widget>[
+                      ColoredBox(
+                        color: p.divider,
+                        child: const SizedBox(height: 1),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+                        child: activePreview.isInstalled
+                            ? ExteraTonalButton(
+                                palette: p,
+                                fontFamily: fontFamily,
+                                danger: true,
+                                label: 'Remove Pack',
+                                onTap: () => store.toggleStickerSetInstalled(
+                                  activePreview.setId,
+                                  activePreview.accessHash != 0
+                                      ? activePreview.accessHash
+                                      : requestedAccessHash,
+                                  false,
+                                ),
+                              )
+                            : ExteraPrimaryButton(
+                                palette: p,
+                                fontFamily: fontFamily,
+                                label:
+                                    'Add ${activePreview.count > 0 ? activePreview.count : activePreview.stickers.length} ${activePreview.isEmoji ? 'Emojis' : 'Stickers'}',
+                                onTap: () => store.toggleStickerSetInstalled(
+                                  activePreview.setId,
+                                  activePreview.accessHash != 0
+                                      ? activePreview.accessHash
+                                      : requestedAccessHash,
+                                  true,
+                                ),
+                              ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
             ),
           ),
         );
@@ -352,6 +401,7 @@ class _StickerPackPreviewModal extends StatelessWidget {
           palette: p,
           config: config,
           animate: animateStickers && (st.isLottie || st.isWebm),
+          isEmoji: preview.isEmoji,
           isFaved: isFaved,
           canSend: canSend,
           onTap: () {
@@ -378,6 +428,7 @@ class _StickerPreviewCell extends StatefulWidget {
     required this.palette,
     required this.config,
     required this.animate,
+    required this.isEmoji,
     required this.isFaved,
     required this.canSend,
     required this.onTap,
@@ -389,6 +440,7 @@ class _StickerPreviewCell extends StatefulWidget {
   final ExteraPalette palette;
   final ExteraConfig config;
   final bool animate;
+  final bool isEmoji;
   final bool isFaved;
   final bool canSend;
   final VoidCallback onTap;
@@ -427,7 +479,7 @@ class _StickerPreviewCellState extends State<_StickerPreviewCell> {
       child: ExteraSpringTap(
         pressScale: 0.93,
         onTap: widget.onTap,
-        onSecondaryTapUp: (_) => widget.onToggleFav(),
+        onSecondaryTapUp: widget.isEmoji ? null : (_) => widget.onToggleFav(),
         onHoverChanged: (v) => setState(() => _hovered = v),
         child: Container(
           decoration: BoxDecoration(
@@ -482,7 +534,7 @@ class _StickerPreviewCellState extends State<_StickerPreviewCell> {
                   },
                 ),
               ),
-              if (_hovered || widget.isFaved)
+              if (!widget.isEmoji && (_hovered || widget.isFaved))
                 Positioned(
                   top: 4,
                   right: 4,
@@ -550,20 +602,24 @@ class _PackBadge extends StatelessWidget {
   }
 }
 
-class _PackCloseButton extends StatefulWidget {
-  const _PackCloseButton({
+class _PackHeaderIconButton extends StatefulWidget {
+  const _PackHeaderIconButton({
     required this.palette,
+    required this.icon,
+    required this.tooltip,
     required this.onTap,
   });
 
   final ExteraPalette palette;
+  final String icon;
+  final String tooltip;
   final VoidCallback onTap;
 
   @override
-  State<_PackCloseButton> createState() => _PackCloseButtonState();
+  State<_PackHeaderIconButton> createState() => _PackHeaderIconButtonState();
 }
 
-class _PackCloseButtonState extends State<_PackCloseButton> {
+class _PackHeaderIconButtonState extends State<_PackHeaderIconButton> {
   bool _hovered = false;
 
   @override
@@ -573,19 +629,22 @@ class _PackCloseButtonState extends State<_PackCloseButton> {
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 140),
-          width: 32,
-          height: 32,
-          decoration: BoxDecoration(
-            color: _hovered ? p.hoverRow : Colors.transparent,
-            shape: BoxShape.circle,
+      child: Tooltip(
+        message: widget.tooltip,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 140),
+            width: 32,
+            height: 32,
+            decoration: BoxDecoration(
+              color: _hovered ? p.hoverRow : Colors.transparent,
+              shape: BoxShape.circle,
+            ),
+            alignment: Alignment.center,
+            child: SolarIcon(widget.icon, size: 16, color: p.textSecondary),
           ),
-          alignment: Alignment.center,
-          child: SolarIcon('close', size: 16, color: p.textSecondary),
         ),
       ),
     );

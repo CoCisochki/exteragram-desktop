@@ -78,7 +78,7 @@ class _LanguagePageState extends State<LanguagePage> {
           ExteraSectionCard(
             palette: p,
             radius: cfg.sectionRadius,
-            dividerIndent: 16,
+            dividerIndent: 58,
             children: <Widget>[
               ExteraSettingsRow(
                 palette: p,

@@ -356,7 +356,7 @@ class _MainMenuDrawerState extends State<MainMenuDrawer> {
                             fit: StackFit.expand,
                             children: <Widget>[
                               Opacity(
-                                opacity: p.isDark ? 0.28 : 0.20,
+                                opacity: p.isDark ? 0.46 : 0.42,
                                 child: ImageFiltered(
                                   imageFilter: ui.ImageFilter.blur(
                                     sigmaX: 28,
@@ -380,8 +380,8 @@ class _MainMenuDrawerState extends State<MainMenuDrawer> {
                                     begin: Alignment.topCenter,
                                     end: Alignment.bottomCenter,
                                     colors: <Color>[
-                                      p.headerBg.withValues(alpha: 0.48),
-                                      p.headerBg.withValues(alpha: 0.94),
+                                      Colors.black.withValues(alpha: 0.25),
+                                      Colors.black.withValues(alpha: 0.60),
                                     ],
                                   ),
                                 ),
@@ -764,61 +764,6 @@ class _MainMenuDrawerState extends State<MainMenuDrawer> {
               ),
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-class _HeaderIconButton extends StatefulWidget {
-  const _HeaderIconButton({
-    required this.icon,
-    required this.tooltip,
-    required this.iconColor,
-    required this.hoverBg,
-    required this.onTap,
-  });
-
-  final String icon;
-  final String tooltip;
-  final Color iconColor;
-  final Color hoverBg;
-  final VoidCallback onTap;
-
-  @override
-  State<_HeaderIconButton> createState() => _HeaderIconButtonState();
-}
-
-class _HeaderIconButtonState extends State<_HeaderIconButton> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: Tooltip(
-          message: widget.tooltip,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 120),
-            curve: Curves.easeOutCubic,
-            width: 32,
-            height: 32,
-            decoration: BoxDecoration(
-              color: _hovered ? widget.hoverBg : Colors.transparent,
-              borderRadius: BorderRadius.circular(999),
-            ),
-            alignment: Alignment.center,
-            child: SolarIcon(
-              widget.icon,
-              size: 18,
-              color: widget.iconColor,
-            ),
-          ),
         ),
       ),
     );

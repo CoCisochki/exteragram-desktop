@@ -1843,7 +1843,7 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
                                       left: 0,
                                       right: 0,
                                       bottom: 0,
-                                      height: 60,
+                                      height: 22,
                                       child: IgnorePointer(
                                         child: DecoratedBox(
                                           decoration: BoxDecoration(
@@ -3586,17 +3586,39 @@ class _SlidingProfileTabBarState extends State<_SlidingProfileTabBar> {
         oldWidget.giftThumbDocIds.length != widget.giftThumbDocIds.length) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _syncPill();
-        final tabCtx = _keyFor(widget.activeTab).currentContext;
-        if (tabCtx != null) {
-          Scrollable.ensureVisible(
-            tabCtx,
-            duration: ExteraMotion.duration(
-              context,
-              const Duration(milliseconds: 220),
-            ),
-            curve: Curves.easeOutCubic,
-            alignment: 0.5,
-          );
+        if (_scrollCtrl.hasClients) {
+          final rowCtx = _rowKey.currentContext;
+          final tabCtx = _keyFor(widget.activeTab).currentContext;
+          if (rowCtx != null && tabCtx != null) {
+            final rowBox = rowCtx.findRenderObject() as RenderBox?;
+            final tabBox = tabCtx.findRenderObject() as RenderBox?;
+            if (rowBox != null &&
+                tabBox != null &&
+                rowBox.hasSize &&
+                tabBox.hasSize) {
+              final pos = _scrollCtrl.position;
+              final dx = tabBox.localToGlobal(Offset.zero, ancestor: rowBox).dx;
+              final target = (dx +
+                      tabBox.size.width * 0.5 -
+                      pos.viewportDimension * 0.5)
+                  .clamp(0.0, pos.maxScrollExtent);
+              if ((target - pos.pixels).abs() >= 0.5) {
+                final dur = ExteraMotion.duration(
+                  context,
+                  const Duration(milliseconds: 220),
+                );
+                if (dur == Duration.zero) {
+                  _scrollCtrl.jumpTo(target);
+                } else {
+                  _scrollCtrl.animateTo(
+                    target,
+                    duration: dur,
+                    curve: Curves.easeOutCubic,
+                  );
+                }
+              }
+            }
+          }
         }
         _syncFade();
       });

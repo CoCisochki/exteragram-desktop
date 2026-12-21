@@ -125,7 +125,7 @@ class _FullAccountExportDialogState extends State<_FullAccountExportDialog> {
                 ExteraSectionCard(
                   palette: p,
                   margin: EdgeInsets.zero,
-                  radius: 20.0,
+                  radius: cfg.sectionRadius,
                   showDividers: false,
                   padding: const EdgeInsets.all(14),
                   children: <Widget>[
@@ -192,7 +192,7 @@ class _FullAccountExportDialogState extends State<_FullAccountExportDialog> {
                   ExteraSectionCard(
                     palette: p,
                     margin: EdgeInsets.zero,
-                    radius: 20.0,
+                    radius: cfg.sectionRadius,
                     showDividers: false,
                     padding: const EdgeInsets.all(14),
                     children: <Widget>[
@@ -279,7 +279,7 @@ class _FullAccountExportDialogState extends State<_FullAccountExportDialog> {
                   ExteraSectionCard(
                     palette: p,
                     margin: EdgeInsets.zero,
-                    radius: 20.0,
+                    radius: cfg.sectionRadius,
                     showDividers: false,
                     padding: const EdgeInsets.all(14),
                     children: <Widget>[
@@ -503,7 +503,7 @@ class _WebsitesPageState extends State<WebsitesPage> {
         ),
         ExteraSectionCard(
           palette: p,
-          radius: 20.0,
+          radius: cfg.sectionRadius,
           dividerIndent: 62,
           children: sites.isEmpty
               ? <Widget>[
@@ -650,7 +650,7 @@ class _PasskeysPageState extends State<PasskeysPage> {
         ),
         ExteraSectionCard(
           palette: p,
-          radius: 20.0,
+          radius: cfg.sectionRadius,
           dividerIndent: 62,
           children: <Widget>[
             if (st.loading && st.items.isEmpty)
@@ -1751,7 +1751,7 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
                   ExteraSectionCard(
                     palette: p,
                     margin: EdgeInsets.zero,
-                    radius: 20.0,
+                    radius: cfg.sectionRadius,
                     dividerIndent: 58,
                     children: <Widget>[
                       if (b.quickReplies.isEmpty)
@@ -1994,7 +1994,7 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
               child: ExteraSectionCard(
                 palette: p,
                 margin: EdgeInsets.zero,
-                radius: 20.0,
+                radius: cfg.sectionRadius,
                 dividerIndent: 58,
                 children: <Widget>[
                   if (b.chatLinks.isEmpty)
@@ -2142,7 +2142,7 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
               child: ExteraSectionCard(
                 palette: p,
                 margin: EdgeInsets.zero,
-                radius: 20.0,
+                radius: cfg.sectionRadius,
                 dividerIndent: 58,
                 children: <Widget>[
                   if (b.bots.isEmpty)
@@ -2252,7 +2252,7 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
         ),
         ExteraSectionCard(
           palette: p,
-          radius: 20.0,
+          radius: cfg.sectionRadius,
           dividerIndent: 64,
           children: <Widget>[
             _BusinessMenuRow(
@@ -2358,7 +2358,7 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
   }
 }
 
-class _BusinessHeroSection extends StatefulWidget {
+class _BusinessHeroSection extends StatelessWidget {
   const _BusinessHeroSection({
     required this.palette,
     required this.fontFamily,
@@ -2372,53 +2372,15 @@ class _BusinessHeroSection extends StatefulWidget {
   final bool isPremium;
 
   @override
-  State<_BusinessHeroSection> createState() => _BusinessHeroSectionState();
-}
-
-class _BusinessHeroSectionState extends State<_BusinessHeroSection>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _twinkleCtrl;
-
-  @override
-  void initState() {
-    super.initState();
-    _twinkleCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 3600),
-    );
-    if (widget.animate) {
-      _twinkleCtrl.repeat();
-    }
-  }
-
-  @override
-  void didUpdateWidget(covariant _BusinessHeroSection oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.animate != widget.animate) {
-      if (widget.animate) {
-        _twinkleCtrl.repeat();
-      } else {
-        _twinkleCtrl.stop();
-      }
-    }
-  }
-
-  @override
-  void dispose() {
-    _twinkleCtrl.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final p = widget.palette;
+    final p = palette;
     final topBg = p.isDark
         ? const Color(0xFF070713)
         : Color.lerp(p.settingsCanvas, const Color(0xFFEDE8FF), 0.55)!;
 
     return ClipRect(
       child: SizedBox(
-        height: 302,
+        height: 312,
         child: Stack(
           fit: StackFit.expand,
           children: <Widget>[
@@ -2436,84 +2398,88 @@ class _BusinessHeroSectionState extends State<_BusinessHeroSection>
                 ),
               ),
             ),
-            AnimatedBuilder(
-              animation: _twinkleCtrl,
-              builder: (context, _) {
-                return CustomPaint(
-                  painter: _BusinessStarryPainter(
-                    phase: _twinkleCtrl.value,
-                    isDark: p.isDark,
-                  ),
-                );
-              },
-            ),
-            TelegramStarParticlesWidget(
-              mode: StarParticleMode.dollar,
-              animationsEnabled: widget.animate,
-              child: SizedBox(
-                width: double.infinity,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(28, 36, 28, 12),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: <Widget>[
-                      Premium3dHeroWidget(
-                        kind: Premium3dKind.businessCoin,
-                        size: 156,
-                        animationsEnabled: widget.animate,
-                        isDark: p.isDark,
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        'Telegram Business',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: p.textPrimary,
-                          fontSize: 23.0,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: -0.2,
-                          fontFamily: widget.fontFamily,
-                          fontFamilyFallback: ExteraTypography.fallbackChain,
-                        ),
-                      ),
-                      const SizedBox(height: 7),
-                      Text.rich(
-                        TextSpan(
-                          style: TextStyle(
-                            color: p.textSecondary,
-                            fontSize: 13.5,
-                            height: 1.35,
-                            fontFamily: widget.fontFamily,
-                            fontFamilyFallback: ExteraTypography.fallbackChain,
+            Padding(
+              padding: const EdgeInsets.fromLTRB(28, 24, 28, 12),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: <Widget>[
+                  SizedBox(
+                    width: double.infinity,
+                    height: 190,
+                    child: ShaderMask(
+                      blendMode: BlendMode.dstIn,
+                      shaderCallback: (rect) => const LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        stops: <double>[0.0, 0.72, 1.0],
+                        colors: <Color>[
+                          Colors.white,
+                          Colors.white,
+                          Colors.transparent,
+                        ],
+                      ).createShader(rect),
+                      child: TelegramStarParticlesWidget(
+                        mode: StarParticleMode.dollar,
+                        animationsEnabled: animate,
+                        child: Center(
+                          child: Premium3dHeroWidget(
+                            kind: Premium3dKind.businessCoin,
+                            size: 156,
+                            animationsEnabled: animate,
+                            isDark: p.isDark,
                           ),
-                          children: widget.isPremium
-                              ? const <InlineSpan>[
-                                  TextSpan(
-                                    text:
-                                        'You have now unlocked Telegram Business features. These features are ',
-                                  ),
-                                  TextSpan(
-                                    text: 'temporarily included',
-                                    style: TextStyle(fontWeight: FontWeight.w700),
-                                  ),
-                                  TextSpan(
-                                    text: ' with your Premium Subscription.',
-                                  ),
-                                ]
-                              : const <InlineSpan>[
-                                  TextSpan(
-                                    text:
-                                        'Upgrade your account with business features such as location, opening hours and quick replies.',
-                                  ),
-                                ],
                         ),
-                        textAlign: TextAlign.center,
-                        maxLines: 3,
-                        overflow: TextOverflow.ellipsis,
                       ),
-                    ],
+                    ),
                   ),
-                ),
+                  Text(
+                    'Telegram Business',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: p.textPrimary,
+                      fontSize: 23.0,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -0.2,
+                      fontFamily: fontFamily,
+                      fontFamilyFallback: ExteraTypography.fallbackChain,
+                    ),
+                  ),
+                  const SizedBox(height: 7),
+                  Text.rich(
+                    TextSpan(
+                      style: TextStyle(
+                        color: p.textSecondary,
+                        fontSize: 13.5,
+                        height: 1.35,
+                        fontFamily: fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                      children: isPremium
+                          ? const <InlineSpan>[
+                              TextSpan(
+                                text:
+                                    'You have now unlocked Telegram Business features. These features are ',
+                              ),
+                              TextSpan(
+                                text: 'temporarily included',
+                                style: TextStyle(fontWeight: FontWeight.w700),
+                              ),
+                              TextSpan(
+                                text: ' with your Premium Subscription.',
+                              ),
+                            ]
+                          : const <InlineSpan>[
+                              TextSpan(
+                                text:
+                                    'Upgrade your account with business features such as location, opening hours and quick replies.',
+                              ),
+                            ],
+                    ),
+                    textAlign: TextAlign.center,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
               ),
             ),
           ],
@@ -2577,137 +2543,6 @@ String _formatOpeningHoursSummary(BusinessStateData b) {
       : status;
 }
 
-class _BusinessStarryPainter extends CustomPainter {
-  const _BusinessStarryPainter({
-    required this.phase,
-    required this.isDark,
-  });
-
-  final double phase;
-  final bool isDark;
-
-  static const List<({double nx, double ny, double r, double speed, double offset})>
-      _stars = <({double nx, double ny, double r, double speed, double offset})>[
-    (nx: 0.08, ny: 0.18, r: 5.5, speed: 1.0, offset: 0.2),
-    (nx: 0.14, ny: 0.42, r: 4.0, speed: 1.4, offset: 1.1),
-    (nx: 0.19, ny: 0.24, r: 6.5, speed: 0.8, offset: 2.3),
-    (nx: 0.25, ny: 0.62, r: 4.8, speed: 1.2, offset: 3.4),
-    (nx: 0.30, ny: 0.15, r: 4.2, speed: 1.5, offset: 0.8),
-    (nx: 0.34, ny: 0.48, r: 3.6, speed: 1.1, offset: 4.2),
-    (nx: 0.66, ny: 0.16, r: 5.0, speed: 1.3, offset: 1.7),
-    (nx: 0.71, ny: 0.44, r: 4.4, speed: 0.9, offset: 2.9),
-    (nx: 0.76, ny: 0.25, r: 6.2, speed: 1.2, offset: 0.5),
-    (nx: 0.82, ny: 0.58, r: 4.8, speed: 1.4, offset: 3.9),
-    (nx: 0.87, ny: 0.22, r: 4.0, speed: 1.0, offset: 5.1),
-    (nx: 0.92, ny: 0.41, r: 5.5, speed: 1.3, offset: 2.0),
-    (nx: 0.12, ny: 0.74, r: 3.8, speed: 1.1, offset: 1.5),
-    (nx: 0.88, ny: 0.72, r: 4.2, speed: 1.0, offset: 4.7),
-    (nx: 0.42, ny: 0.12, r: 3.5, speed: 1.6, offset: 3.0),
-    (nx: 0.58, ny: 0.13, r: 3.8, speed: 1.2, offset: 0.9),
-  ];
-
-  static const List<({double nx, double ny, double r, double speed, double offset})>
-      _coins = <({double nx, double ny, double r, double speed, double offset})>[
-    (nx: 0.35, ny: 0.14, r: 9.0, speed: 1.0, offset: 0.0),
-    (nx: 0.40, ny: 0.25, r: 7.5, speed: 1.2, offset: 1.4),
-    (nx: 0.28, ny: 0.30, r: 6.0, speed: 0.9, offset: 2.8),
-    (nx: 0.62, ny: 0.12, r: 8.5, speed: 1.1, offset: 0.9),
-    (nx: 0.68, ny: 0.26, r: 7.0, speed: 1.3, offset: 2.1),
-    (nx: 0.34, ny: 0.46, r: 6.5, speed: 1.0, offset: 3.6),
-    (nx: 0.65, ny: 0.44, r: 6.0, speed: 0.8, offset: 4.5),
-  ];
-
-  void _drawFourPointStar(Canvas canvas, Offset c, double r, Paint paint) {
-    final inner = r * 0.26;
-    final path = Path()
-      ..moveTo(c.dx, c.dy - r)
-      ..lineTo(c.dx + inner, c.dy - inner)
-      ..lineTo(c.dx + r, c.dy)
-      ..lineTo(c.dx + inner, c.dy + inner)
-      ..lineTo(c.dx, c.dy + r)
-      ..lineTo(c.dx - inner, c.dy + inner)
-      ..lineTo(c.dx - r, c.dy)
-      ..lineTo(c.dx - inner, c.dy - inner)
-      ..close();
-    canvas.drawPath(path, paint);
-  }
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final center = Offset(size.width * 0.5, 108.0);
-    final glowRect = Rect.fromCircle(center: center, radius: 138.0);
-    final glowPaint = Paint()
-      ..shader = RadialGradient(
-        colors: <Color>[
-          const Color(0xFFEC4899).withValues(alpha: isDark ? 0.30 : 0.18),
-          const Color(0xFF8B5CF6).withValues(alpha: isDark ? 0.18 : 0.10),
-          Colors.transparent,
-        ],
-        stops: const <double>[0.0, 0.48, 1.0],
-      ).createShader(glowRect);
-    canvas.drawCircle(center, 138.0, glowPaint);
-
-    final baseColor = isDark
-        ? const Color(0xFFC4B5FD)
-        : const Color(0xFF7C3AED);
-    for (final s in _stars) {
-      final pulse =
-          0.45 + 0.55 * (0.5 + 0.5 * math.sin(phase * 2.0 * math.pi * s.speed + s.offset));
-      final alpha = (isDark ? 0.65 : 0.38) * pulse;
-      final paint = Paint()
-        ..color = baseColor.withValues(alpha: alpha)
-        ..isAntiAlias = true;
-      _drawFourPointStar(
-        canvas,
-        Offset(size.width * s.nx, size.height * s.ny),
-        s.r * (0.82 + 0.18 * pulse),
-        paint,
-      );
-    }
-
-    for (final coin in _coins) {
-      final drift = math.sin(phase * 2.0 * math.pi * coin.speed + coin.offset);
-      final pos = Offset(
-        size.width * coin.nx,
-        size.height * coin.ny + drift * 3.5,
-      );
-      final coinAlpha = isDark ? (0.34 + 0.18 * drift.abs()) : 0.22;
-      canvas.drawCircle(
-        pos,
-        coin.r,
-        Paint()
-          ..shader = LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: <Color>[
-              const Color(0xFFC084FC).withValues(alpha: coinAlpha),
-              const Color(0xFF6366F1).withValues(alpha: coinAlpha),
-            ],
-          ).createShader(Rect.fromCircle(center: pos, radius: coin.r)),
-      );
-      final tp = TextPainter(
-        text: TextSpan(
-          text: '\$',
-          style: TextStyle(
-            color: (isDark ? Colors.white : const Color(0xFF312E81))
-                .withValues(alpha: coinAlpha + 0.28),
-            fontSize: coin.r * 1.18,
-            fontWeight: FontWeight.w800,
-            height: 1.0,
-          ),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      tp.paint(canvas, pos - Offset(tp.width * 0.5, tp.height * 0.5));
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _BusinessStarryPainter oldDelegate) {
-    return oldDelegate.phase != phase || oldDelegate.isDark != isDark;
-  }
-}
-
 class _BusinessMenuRow extends StatefulWidget {
   const _BusinessMenuRow({
     required this.palette,
@@ -2756,7 +2591,7 @@ class _BusinessMenuRowState extends State<_BusinessMenuRow> {
                 width: 34,
                 height: 34,
                 decoration: BoxDecoration(
-                  shape: BoxShape.circle,
+                  borderRadius: BorderRadius.circular(10),
                   gradient: LinearGradient(
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
@@ -2885,7 +2720,7 @@ class _SpellcheckDictionariesPageState
         ),
         ExteraSectionCard(
           palette: p,
-          radius: 20.0,
+          radius: cfg.sectionRadius,
           dividerIndent: 16,
           children: <Widget>[
             ExteraSettingsRow(
@@ -2938,7 +2773,7 @@ class _SpellcheckDictionariesPageState
         ),
         ExteraSectionCard(
           palette: p,
-          radius: 20.0,
+          radius: cfg.sectionRadius,
           dividerIndent: 16,
           children: filtered.isEmpty
               ? <Widget>[
@@ -3151,7 +2986,7 @@ class _HotkeysSettingsPageState extends State<HotkeysSettingsPage> {
         ),
         ExteraSectionCard(
           palette: p,
-          radius: 20.0,
+          radius: widget.config.sectionRadius,
           dividerIndent: 16,
           children: filtered.isEmpty
               ? <Widget>[
@@ -3251,7 +3086,7 @@ class _HotkeysSettingsPageState extends State<HotkeysSettingsPage> {
           const SizedBox(height: 8),
           ExteraSectionCard(
             palette: p,
-            radius: 20.0,
+            radius: widget.config.sectionRadius,
             dividerIndent: 60,
             children: <Widget>[
               ExteraDestructiveRow(

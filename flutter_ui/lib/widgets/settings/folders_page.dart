@@ -9,6 +9,7 @@ import '../../state/chat_store.dart';
 import '../../state/extera_config.dart';
 import '../../theme/extera_motion.dart';
 import '../../theme/extera_theme.dart';
+import '../extera_m3_controls.dart';
 import '../peer_avatar.dart';
 import '../solar_icon.dart';
 import 'settings_routes.dart';
@@ -132,6 +133,7 @@ class _FoldersPageState extends State<FoldersPage> {
     _lastExportedSeq = widget.store.exportedFolderLinkNotifier.value?.seq ?? 0;
     widget.store.exportedFolderLinkNotifier.addListener(_onExportedFolderLink);
     widget.store.loadFoldersDetail();
+    widget.store.businessAction(const <String, dynamic>{'action': 'load'});
   }
 
   @override
@@ -291,7 +293,8 @@ class _FoldersPageState extends State<FoldersPage> {
     final ff = widget.fontFamily;
     final folders = _resolvedFolders();
     final radius = cfg.sectionRadius;
-    final dividerColor = p.divider.withValues(alpha: p.isDark ? 0.36 : 0.72);
+    final dividerColor =
+        (p.isDark ? Colors.white : Colors.black).withValues(alpha: 0.05);
 
     final showUnreadRec = !_hasFolderNamed('Unread');
     final showPersonalRec = !_hasFolderNamed('Personal');
@@ -449,32 +452,6 @@ class _FoldersPageState extends State<FoldersPage> {
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: <Widget>[
-                            _FolderRowIconButton(
-                              palette: p,
-                              icon: 'link',
-                              color: p.accent,
-                              tooltip: 'Share Folder Link',
-                              onTap: () =>
-                                  widget.store.exportFolderLink(f.id, f.title),
-                            ),
-                            const SizedBox(width: 2),
-                            _FolderRowIconButton(
-                              palette: p,
-                              icon: 'edit',
-                              color: p.accent,
-                              tooltip: 'Edit folder',
-                              onTap: () =>
-                                  _openFolderEditor(context, existing: f),
-                            ),
-                            const SizedBox(width: 2),
-                            _FolderRowIconButton(
-                              palette: p,
-                              icon: 'delete',
-                              color: p.danger,
-                              tooltip: 'Delete folder',
-                              onTap: () => _confirmDeleteFolder(context, f),
-                            ),
-                            const SizedBox(width: 2),
                             ReorderableDragStartListener(
                               index: index,
                               child: MouseRegion(
@@ -485,6 +462,121 @@ class _FoldersPageState extends State<FoldersPage> {
                                     'menu',
                                     size: 16,
                                     color: p.textMuted,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            Builder(
+                              builder: (btnCtx) => Tooltip(
+                                message: 'Folder actions',
+                                child: MouseRegion(
+                                  cursor: SystemMouseCursors.click,
+                                  child: GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onTap: () async {
+                                      final box = btnCtx.findRenderObject()
+                                          as RenderBox?;
+                                      final overlayBox = Overlay.of(btnCtx)
+                                          .context
+                                          .findRenderObject() as RenderBox?;
+                                      if (box == null || overlayBox == null) {
+                                        return;
+                                      }
+                                      final anchor = box.localToGlobal(
+                                        box.size.bottomRight(Offset.zero),
+                                        ancestor: overlayBox,
+                                      );
+                                      final action =
+                                          await showExteraGlassMenu<String>(
+                                        context: btnCtx,
+                                        anchorGlobal: anchor,
+                                        palette: p,
+                                        surfaceStyle: cfg.glassSurfaceStyle,
+                                        outlineStyle: cfg.glassOutlineStyle,
+                                        menuStyle: cfg.messageMenuStyle,
+                                        fontFamily: ff,
+                                        width: 190.0,
+                                        options: <({
+                                          String value,
+                                          String label,
+                                          bool selected,
+                                          String? icon,
+                                        })>[
+                                          (
+                                            value: 'edit',
+                                            label: 'Edit',
+                                            selected: false,
+                                            icon: null,
+                                          ),
+                                          (
+                                            value: 'share',
+                                            label: 'Share',
+                                            selected: false,
+                                            icon: null,
+                                          ),
+                                          if (index > 0)
+                                            (
+                                              value: 'up',
+                                              label: 'Move Up',
+                                              selected: false,
+                                              icon: null,
+                                            ),
+                                          if (index < folders.length - 1)
+                                            (
+                                              value: 'down',
+                                              label: 'Move Down',
+                                              selected: false,
+                                              icon: null,
+                                            ),
+                                          (
+                                            value: 'delete',
+                                            label: 'Delete',
+                                            selected: false,
+                                            icon: null,
+                                          ),
+                                        ],
+                                      );
+                                      if (!mounted || action == null) {
+                                        return;
+                                      }
+                                      switch (action) {
+                                        case 'edit':
+                                          _openFolderEditor(
+                                            context,
+                                            existing: f,
+                                          );
+                                          break;
+                                        case 'share':
+                                          widget.store
+                                              .exportFolderLink(f.id, f.title);
+                                          break;
+                                        case 'up':
+                                          _onReorderFolders(
+                                            folders,
+                                            index,
+                                            index - 1,
+                                          );
+                                          break;
+                                        case 'down':
+                                          _onReorderFolders(
+                                            folders,
+                                            index,
+                                            index + 2,
+                                          );
+                                          break;
+                                        case 'delete':
+                                          _confirmDeleteFolder(context, f);
+                                          break;
+                                      }
+                                    },
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(6),
+                                      child: SolarIcon(
+                                        'more',
+                                        size: 16,
+                                        color: p.textSecondary,
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ),
@@ -524,6 +616,28 @@ class _FoldersPageState extends State<FoldersPage> {
               title: 'Create New Folder',
               titleColor: p.accent,
               onTap: () => _openFolderEditor(context),
+            ),
+          ],
+        ),
+        ExteraSectionHeader(
+          title: 'Folder Tags',
+          palette: p,
+          fontFamily: ff,
+        ),
+        ExteraSectionCard(
+          palette: p,
+          radius: radius,
+          dividerIndent: 16,
+          children: <Widget>[
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: ff,
+              title: 'Show Folder Tags',
+              subtitle: 'Display folder names as colored tags in the chat list',
+              switchValue: widget.store.businessState.folderTags,
+              md3Controls: cfg.md3Controls,
+              transitionMode: cfg.transitionMode,
+              onSwitchChanged: widget.store.toggleBusinessFolderTags,
             ),
           ],
         ),
@@ -579,59 +693,6 @@ class _AccentAddPillState extends State<_AccentAddPill> {
               fontWeight: FontWeight.w500,
               fontFamily: widget.fontFamily,
               fontFamilyFallback: ExteraTypography.fallbackChain,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _FolderRowIconButton extends StatefulWidget {
-  const _FolderRowIconButton({
-    required this.palette,
-    required this.icon,
-    required this.color,
-    required this.tooltip,
-    required this.onTap,
-  });
-
-  final ExteraPalette palette;
-  final String icon;
-  final Color color;
-  final String tooltip;
-  final VoidCallback onTap;
-
-  @override
-  State<_FolderRowIconButton> createState() => _FolderRowIconButtonState();
-}
-
-class _FolderRowIconButtonState extends State<_FolderRowIconButton> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: widget.tooltip,
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() => _hovered = false),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: widget.onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 110),
-            width: 30,
-            height: 30,
-            decoration: BoxDecoration(
-              color: _hovered
-                  ? widget.color.withValues(alpha: 0.14)
-                  : Colors.transparent,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Center(
-              child: SolarIcon(widget.icon, size: 16.5, color: widget.color),
             ),
           ),
         ),

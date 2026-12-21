@@ -2796,7 +2796,7 @@ class _ComposerBarState extends State<ComposerBar> {
                                 Expanded(
                                   child: _buildTextField(
                                     p,
-                                    verticalPadding: 13.5,
+                                    verticalPadding: 13.0,
                                   ),
                                 ),
                                 if (_buildReplyKeyboardToggle(
@@ -3050,7 +3050,7 @@ class _ComposerBarState extends State<ComposerBar> {
                                     Expanded(
                                       child: _buildTextField(
                                         p,
-                                        verticalPadding: 14.0,
+                                        verticalPadding: 13.0,
                                       ),
                                     ),
                                     if (_buildReplyKeyboardToggle(

@@ -10,7 +10,6 @@ import 'package:flutter/services.dart';
 import '../state/chat_store.dart';
 import '../state/extera_config.dart';
 import '../theme/extera_theme.dart';
-import 'extera_m3_controls.dart';
 import 'glass_surface.dart';
 import 'scheduled_messages_modal.dart';
 import 'solar_icon.dart';
@@ -73,25 +72,92 @@ class AttachmentPreviewDialog extends StatefulWidget {
       _AttachmentPreviewDialogState();
 }
 
+enum _AttachmentSendMode { photo, hd, file }
+
+enum _CropDragHandle { none, move, topLeft, topRight, bottomLeft, bottomRight }
+
 class _AttachmentPreviewDialogState extends State<AttachmentPreviewDialog> {
   final TextEditingController _captionCtrl = TextEditingController();
   final FocusNode _focusNode = FocusNode();
 
-  bool _compressImages = true;
-  bool _sendAsFile = false;
-  bool _hdPhoto = false;
+  _AttachmentSendMode _sendMode = _AttachmentSendMode.photo;
   bool _spoiler = false;
   bool _oneViewTtl = false;
+  bool _captionAbove = false;
   bool _silent = false;
   int _scheduleDate = 0;
   bool _submitting = false;
 
+  late List<String> _orderedPaths;
   int? _editingIndex;
+  _CropDragHandle _activeCropHandle = _CropDragHandle.none;
   final Map<String, _ImageEditState> _edits = <String, _ImageEditState>{};
   final Map<String, Size> _imageSizes = <String, Size>{};
 
+  bool get _isPrivateChat {
+    final store = widget.store;
+    if (store == null) return false;
+    final isSavedMessages = store.activePeerId == store.session.selfId;
+    return store.peerInfo?.peerKind == 'user' && !isSavedMessages;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _orderedPaths = List<String>.of(widget.paths);
+    _captionCtrl.addListener(_onCaptionChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant AttachmentPreviewDialog oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.paths != widget.paths) {
+      final incoming = Set<String>.of(widget.paths);
+      final kept = _orderedPaths.where(incoming.contains).toList();
+      final keptSet = Set<String>.of(kept);
+      for (final path in widget.paths) {
+        if (!keptSet.contains(path)) {
+          kept.add(path);
+        }
+      }
+      _orderedPaths = kept;
+    }
+  }
+
+  void _onCaptionChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _moveItem(int fromIdx, int toIdx) {
+    if (toIdx < 0 || toIdx >= _orderedPaths.length || fromIdx == toIdx) {
+      return;
+    }
+    setState(() {
+      final item = _orderedPaths.removeAt(fromIdx);
+      _orderedPaths.insert(toIdx, item);
+    });
+  }
+
+  void _removeAtOrdered(int idx) {
+    if (idx < 0 || idx >= _orderedPaths.length) return;
+    final path = _orderedPaths[idx];
+    final parentIdx = widget.paths.indexOf(path);
+    setState(() {
+      _orderedPaths.removeAt(idx);
+      if (_editingIndex == idx) {
+        _editingIndex = null;
+      } else if (_editingIndex != null && _editingIndex! > idx) {
+        _editingIndex = _editingIndex! - 1;
+      }
+    });
+    if (parentIdx >= 0) {
+      widget.onRemove(parentIdx);
+    }
+  }
+
   @override
   void dispose() {
+    _captionCtrl.removeListener(_onCaptionChanged);
     _captionCtrl.dispose();
     _focusNode.dispose();
     super.dispose();
@@ -229,7 +295,7 @@ class _AttachmentPreviewDialogState extends State<AttachmentPreviewDialog> {
       final cropH =
           (edit.cropRect.height * rotH).clamp(16.0, rotH - cropTop);
 
-      final maxEdge = _hdPhoto ? 4096.0 : 1920.0;
+      final maxEdge = _sendMode == _AttachmentSendMode.hd ? 4096.0 : 1920.0;
       final scale = (cropW > maxEdge || cropH > maxEdge)
           ? (maxEdge / math.max(cropW, cropH))
           : 1.0;
@@ -296,7 +362,7 @@ class _AttachmentPreviewDialogState extends State<AttachmentPreviewDialog> {
 
   String _formatScheduleLabel(int unixSec) {
     if (unixSec <= 0) return '';
-    if (unixSec == 0x7fffffff) return 'When online';
+    if (unixSec == 0x7FFFFFFE) return 'When online';
     final dt = DateTime.fromMillisecondsSinceEpoch(unixSec * 1000).toLocal();
     final mm = dt.month.toString().padLeft(2, '0');
     final dd = dt.day.toString().padLeft(2, '0');
@@ -306,19 +372,24 @@ class _AttachmentPreviewDialogState extends State<AttachmentPreviewDialog> {
   }
 
   Future<void> _submit() async {
-    if (_submitting || widget.paths.isEmpty) {
+    if (_submitting || _orderedPaths.isEmpty) {
       return;
     }
     final store = widget.store;
     if (store == null || store.activePeerId == 0) {
-      widget.onSend(_captionCtrl.text, _compressImages && !_sendAsFile);
+      widget.onSend(
+        _captionCtrl.text,
+        _sendMode != _AttachmentSendMode.file,
+      );
       return;
     }
     setState(() => _submitting = true);
-    final pathsSnapshot = List<String>.of(widget.paths);
+    final pathsSnapshot = List<String>.of(_orderedPaths);
     final caption = _captionCtrl.text;
     final peerId = store.activePeerId;
-    final ttl = _oneViewTtl ? 0x7FFFFFFF : 0;
+    final ttl = (_isPrivateChat && _oneViewTtl) ? 0x7FFFFFFF : 0;
+    final isHd = _sendMode == _AttachmentSendMode.hd;
+    final sendAsFile = _sendMode == _AttachmentSendMode.file;
 
     final resolvedPaths = <String>[];
     for (final p in pathsSnapshot) {
@@ -336,7 +407,7 @@ class _AttachmentPreviewDialogState extends State<AttachmentPreviewDialog> {
       final origPath = pathsSnapshot[i];
       final effectivePath = resolvedPaths[i];
       final isImg = _isImageFile(origPath);
-      final sendAsPhoto = isImg && !_sendAsFile && (_compressImages || _hdPhoto);
+      final sendAsPhoto = isImg && !sendAsFile;
       if (i == 0) {
         firstIsPhoto = sendAsPhoto;
       }
@@ -349,6 +420,17 @@ class _AttachmentPreviewDialogState extends State<AttachmentPreviewDialog> {
 
     String encodePaths(List<String> list) =>
         list.any((p) => p.contains(',')) ? jsonEncode(list) : list.join(',');
+
+    final inlineCaption = _captionAbove ? '' : caption;
+    if (_captionAbove && caption.trim().isNotEmpty) {
+      store.sendMessageEx(
+        peerId,
+        caption,
+        silent: _silent,
+        scheduleDate: _scheduleDate,
+        invertMedia: true,
+      );
+    }
 
     void dispatchBatch(
       List<String> batch, {
@@ -374,8 +456,8 @@ class _AttachmentPreviewDialogState extends State<AttachmentPreviewDialog> {
       dispatchBatch(
         photoPaths,
         asDocument: false,
-        hdPhoto: _hdPhoto,
-        batchCaption: caption,
+        hdPhoto: isHd,
+        batchCaption: inlineCaption,
       );
       dispatchBatch(
         docPaths,
@@ -388,12 +470,12 @@ class _AttachmentPreviewDialogState extends State<AttachmentPreviewDialog> {
         docPaths,
         asDocument: true,
         hdPhoto: false,
-        batchCaption: caption,
+        batchCaption: inlineCaption,
       );
       dispatchBatch(
         photoPaths,
         asDocument: false,
-        hdPhoto: _hdPhoto,
+        hdPhoto: isHd,
         batchCaption: '',
       );
     }
@@ -409,13 +491,13 @@ class _AttachmentPreviewDialogState extends State<AttachmentPreviewDialog> {
     final p = widget.palette;
     final config = widget.config;
     final fontFamily = ExteraTypography.fontFamily(config.fontMode);
-    final hasAnyImage = widget.paths.any(_isImageFile);
+    final hasAnyImage = _orderedPaths.any(_isImageFile);
     final editingIdx = (_editingIndex != null &&
             _editingIndex! >= 0 &&
-            _editingIndex! < widget.paths.length)
+            _editingIndex! < _orderedPaths.length)
         ? _editingIndex
         : null;
-    final editingPath = editingIdx != null ? widget.paths[editingIdx] : null;
+    final editingPath = editingIdx != null ? _orderedPaths[editingIdx] : null;
     if (editingPath != null && !_imageSizes.containsKey(editingPath)) {
       _ensureImageSize(editingPath);
     }
@@ -480,9 +562,9 @@ class _AttachmentPreviewDialogState extends State<AttachmentPreviewDialog> {
                                 child: Text(
                                   editingPath != null
                                       ? 'Crop & Rotate'
-                                      : (widget.paths.length == 1
+                                      : (_orderedPaths.length == 1
                                           ? 'Send Media'
-                                          : 'Send ${widget.paths.length} Files'),
+                                          : 'Send ${_orderedPaths.length} Files'),
                                   style: TextStyle(
                                     color: p.textPrimary,
                                     fontSize: 16,
@@ -514,11 +596,11 @@ class _AttachmentPreviewDialogState extends State<AttachmentPreviewDialog> {
                               constraints: const BoxConstraints(maxHeight: 200),
                               child: ListView.separated(
                                 shrinkWrap: true,
-                                itemCount: widget.paths.length,
+                                itemCount: _orderedPaths.length,
                                 separatorBuilder: (_, __) =>
                                     const SizedBox(height: 8),
                                 itemBuilder: (context, idx) {
-                                  final path = widget.paths[idx];
+                                  final path = _orderedPaths[idx];
                                   final name =
                                       path.split(RegExp(r'[/\\]')).last;
                                   final isImg = _isImageFile(path);
@@ -615,6 +697,24 @@ class _AttachmentPreviewDialogState extends State<AttachmentPreviewDialog> {
                                             ],
                                           ),
                                         ),
+                                        if (_orderedPaths.length > 1) ...<Widget>[
+                                          if (idx > 0)
+                                            _IconCircleBtn(
+                                              palette: p,
+                                              icon: 'back',
+                                              tooltip: 'Move earlier',
+                                              onTap: () =>
+                                                  _moveItem(idx, idx - 1),
+                                            ),
+                                          if (idx < _orderedPaths.length - 1)
+                                            _IconCircleBtn(
+                                              palette: p,
+                                              icon: 'chevron_right',
+                                              tooltip: 'Move later',
+                                              onTap: () =>
+                                                  _moveItem(idx, idx + 1),
+                                            ),
+                                        ],
                                         if (isImg) ...<Widget>[
                                           _IconCircleBtn(
                                             palette: p,
@@ -630,7 +730,7 @@ class _AttachmentPreviewDialogState extends State<AttachmentPreviewDialog> {
                                           palette: p,
                                           icon: 'close',
                                           tooltip: 'Remove',
-                                          onTap: () => widget.onRemove(idx),
+                                          onTap: () => _removeAtOrdered(idx),
                                         ),
                                       ],
                                     ),
@@ -638,11 +738,30 @@ class _AttachmentPreviewDialogState extends State<AttachmentPreviewDialog> {
                                 },
                               ),
                             ),
+                            if (hasAnyImage) ...<Widget>[
+                              const SizedBox(height: 10),
+                              _SendModeSegment(
+                                palette: p,
+                                fontFamily: fontFamily,
+                                mode: _sendMode,
+                                onChanged: (m) => setState(() => _sendMode = m),
+                              ),
+                            ],
                             const SizedBox(height: 10),
                             Wrap(
                               spacing: 6,
                               runSpacing: 6,
                               children: <Widget>[
+                                if (widget.store != null)
+                                  _OptionChip(
+                                    palette: p,
+                                    fontFamily: fontFamily,
+                                    icon: 'add',
+                                    label: 'Add files',
+                                    active: false,
+                                    onTap: () => widget.store!
+                                        .pickFileAndSend(mediaOnly: false),
+                                  ),
                                 _OptionChip(
                                   palette: p,
                                   fontFamily: fontFamily,
@@ -652,49 +771,27 @@ class _AttachmentPreviewDialogState extends State<AttachmentPreviewDialog> {
                                   onTap: () =>
                                       setState(() => _spoiler = !_spoiler),
                                 ),
+                                if (_isPrivateChat)
+                                  _OptionChip(
+                                    palette: p,
+                                    fontFamily: fontFamily,
+                                    icon: 'autodelete',
+                                    label: '1-View TTL',
+                                    active: _oneViewTtl,
+                                    onTap: () => setState(
+                                      () => _oneViewTtl = !_oneViewTtl,
+                                    ),
+                                  ),
                                 _OptionChip(
                                   palette: p,
                                   fontFamily: fontFamily,
-                                  icon: 'autodelete',
-                                  label: '1-View TTL',
-                                  active: _oneViewTtl,
+                                  icon: 'mini_quote',
+                                  label: 'Caption above',
+                                  active: _captionAbove,
                                   onTap: () => setState(
-                                    () => _oneViewTtl = !_oneViewTtl,
+                                    () => _captionAbove = !_captionAbove,
                                   ),
                                 ),
-                                if (hasAnyImage && !_sendAsFile)
-                                  _OptionChip(
-                                    palette: p,
-                                    fontFamily: fontFamily,
-                                    icon: 'photo',
-                                    label: 'HD Photo',
-                                    active: _hdPhoto,
-                                    onTap: () => setState(() {
-                                      _hdPhoto = !_hdPhoto;
-                                      if (_hdPhoto) {
-                                        _compressImages = false;
-                                      }
-                                    }),
-                                  ),
-                                if (hasAnyImage)
-                                  _OptionChip(
-                                    palette: p,
-                                    fontFamily: fontFamily,
-                                    icon: 'file',
-                                    label: _sendAsFile
-                                        ? 'Send as File'
-                                        : 'Compress',
-                                    active: _sendAsFile || _compressImages,
-                                    onTap: () => setState(() {
-                                      if (_sendAsFile) {
-                                        _sendAsFile = false;
-                                        _compressImages = true;
-                                      } else {
-                                        _sendAsFile = true;
-                                        _hdPhoto = false;
-                                      }
-                                    }),
-                                  ),
                                 _OptionChip(
                                   palette: p,
                                   fontFamily: fontFamily,
@@ -718,42 +815,6 @@ class _AttachmentPreviewDialogState extends State<AttachmentPreviewDialog> {
                                 ),
                               ],
                             ),
-                            if (hasAnyImage && !_sendAsFile) ...<Widget>[
-                              const SizedBox(height: 10),
-                              GestureDetector(
-                                behavior: HitTestBehavior.opaque,
-                                onTap: () => setState(() {
-                                  _compressImages = !_compressImages;
-                                  if (_compressImages) _hdPhoto = false;
-                                }),
-                                child: Row(
-                                  children: <Widget>[
-                                    Expanded(
-                                      child: Text(
-                                        'Compress images',
-                                        style: TextStyle(
-                                          color: p.textPrimary,
-                                          fontSize: 13.2,
-                                          fontFamily: fontFamily,
-                                          fontFamilyFallback:
-                                              ExteraTypography.fallbackChain,
-                                        ),
-                                      ),
-                                    ),
-                                    ExteraM3Switch(
-                                      palette: p,
-                                      value: _compressImages,
-                                      md3: config.md3Controls,
-                                      transitionMode: config.transitionMode,
-                                      onChanged: (v) => setState(() {
-                                        _compressImages = v;
-                                        if (v) _hdPhoto = false;
-                                      }),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
                             const SizedBox(height: 10),
                             Container(
                               decoration: BoxDecoration(
@@ -762,36 +823,42 @@ class _AttachmentPreviewDialogState extends State<AttachmentPreviewDialog> {
                               ),
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 12,
-                                vertical: 8,
+                                vertical: 10,
                               ),
-                              child: TextField(
-                                controller: _captionCtrl,
-                                focusNode: _focusNode,
-                                autofocus: true,
-                                minLines: 1,
-                                maxLines: 4,
-                                textInputAction: TextInputAction.send,
-                                onSubmitted: (_) => _submit(),
-                                style: TextStyle(
-                                  color: p.textPrimary,
-                                  fontSize: 13.5,
-                                  fontFamily: fontFamily,
-                                  fontFamilyFallback:
-                                      ExteraTypography.fallbackChain,
-                                ),
-                                cursorColor: p.accent,
-                                decoration: InputDecoration(
-                                  isCollapsed: true,
-                                  border: InputBorder.none,
-                                  hintText: 'Add a caption…',
-                                  hintStyle: TextStyle(
-                                    color: p.textSecondary,
-                                    fontSize: 13.5,
-                                    fontFamily: fontFamily,
-                                    fontFamilyFallback:
-                                        ExteraTypography.fallbackChain,
+                              child: Stack(
+                                children: <Widget>[
+                                  if (_captionCtrl.text.isEmpty)
+                                    IgnorePointer(
+                                      child: Text(
+                                        'Add a caption…',
+                                        style: TextStyle(
+                                          color: p.textSecondary,
+                                          fontSize: 13.5,
+                                          fontFamily: fontFamily,
+                                          fontFamilyFallback:
+                                              ExteraTypography.fallbackChain,
+                                        ),
+                                      ),
+                                    ),
+                                  EditableText(
+                                    controller: _captionCtrl,
+                                    focusNode: _focusNode,
+                                    autofocus: true,
+                                    minLines: 1,
+                                    maxLines: 4,
+                                    textInputAction: TextInputAction.send,
+                                    onSubmitted: (_) => _submit(),
+                                    style: TextStyle(
+                                      color: p.textPrimary,
+                                      fontSize: 13.5,
+                                      fontFamily: fontFamily,
+                                      fontFamilyFallback:
+                                          ExteraTypography.fallbackChain,
+                                    ),
+                                    cursorColor: p.accent,
+                                    backgroundCursorColor: p.searchBg,
                                   ),
-                                ),
+                                ],
                               ),
                             ),
                           ],
@@ -884,24 +951,85 @@ class _AttachmentPreviewDialogState extends State<AttachmentPreviewDialog> {
                       ),
                       GestureDetector(
                         behavior: HitTestBehavior.opaque,
+                        onPanStart: (d) {
+                          final r = edit.cropRect;
+                          final pxRect = Rect.fromLTWH(
+                            r.left * w,
+                            r.top * h,
+                            r.width * w,
+                            r.height * h,
+                          );
+                          const hit = 22.0;
+                          final pos = d.localPosition;
+                          if ((pos - pxRect.topLeft).distance <= hit) {
+                            _activeCropHandle = _CropDragHandle.topLeft;
+                          } else if ((pos - pxRect.topRight).distance <= hit) {
+                            _activeCropHandle = _CropDragHandle.topRight;
+                          } else if ((pos - pxRect.bottomLeft).distance <= hit) {
+                            _activeCropHandle = _CropDragHandle.bottomLeft;
+                          } else if ((pos - pxRect.bottomRight).distance <=
+                              hit) {
+                            _activeCropHandle = _CropDragHandle.bottomRight;
+                          } else {
+                            _activeCropHandle = _CropDragHandle.move;
+                          }
+                        },
+                        onPanEnd: (_) =>
+                            _activeCropHandle = _CropDragHandle.none,
+                        onPanCancel: () =>
+                            _activeCropHandle = _CropDragHandle.none,
                         onPanUpdate: (d) {
                           if (w <= 0 || h <= 0) return;
                           final dx = d.delta.dx / w;
                           final dy = d.delta.dy / h;
                           final r = edit.cropRect;
-                          final newLeft =
-                              (r.left + dx).clamp(0.0, 1.0 - r.width);
-                          final newTop =
-                              (r.top + dy).clamp(0.0, 1.0 - r.height);
-                          setState(() {
-                            _edits[path] = edit.copyWith(
-                              cropRect: Rect.fromLTWH(
+                          const minSize = 0.14;
+                          Rect next = r;
+                          switch (_activeCropHandle) {
+                            case _CropDragHandle.topLeft:
+                              final newL =
+                                  (r.left + dx).clamp(0.0, r.right - minSize);
+                              final newT =
+                                  (r.top + dy).clamp(0.0, r.bottom - minSize);
+                              next = Rect.fromLTRB(newL, newT, r.right, r.bottom);
+                              break;
+                            case _CropDragHandle.topRight:
+                              final newR =
+                                  (r.right + dx).clamp(r.left + minSize, 1.0);
+                              final newT =
+                                  (r.top + dy).clamp(0.0, r.bottom - minSize);
+                              next = Rect.fromLTRB(r.left, newT, newR, r.bottom);
+                              break;
+                            case _CropDragHandle.bottomLeft:
+                              final newL =
+                                  (r.left + dx).clamp(0.0, r.right - minSize);
+                              final newB =
+                                  (r.bottom + dy).clamp(r.top + minSize, 1.0);
+                              next = Rect.fromLTRB(newL, r.top, r.right, newB);
+                              break;
+                            case _CropDragHandle.bottomRight:
+                              final newR =
+                                  (r.right + dx).clamp(r.left + minSize, 1.0);
+                              final newB =
+                                  (r.bottom + dy).clamp(r.top + minSize, 1.0);
+                              next = Rect.fromLTRB(r.left, r.top, newR, newB);
+                              break;
+                            case _CropDragHandle.move:
+                            case _CropDragHandle.none:
+                              final newLeft =
+                                  (r.left + dx).clamp(0.0, 1.0 - r.width);
+                              final newTop =
+                                  (r.top + dy).clamp(0.0, 1.0 - r.height);
+                              next = Rect.fromLTWH(
                                 newLeft,
                                 newTop,
                                 r.width,
                                 r.height,
-                              ),
-                            );
+                              );
+                              break;
+                          }
+                          setState(() {
+                            _edits[path] = edit.copyWith(cropRect: next);
                           });
                         },
                         child: CustomPaint(
@@ -994,11 +1122,114 @@ class _CropOverlayPainter extends CustomPainter {
       canvas.drawLine(Offset(x, rect.top), Offset(x, rect.bottom), gridPaint);
       canvas.drawLine(Offset(rect.left, y), Offset(rect.right, y), gridPaint);
     }
+    final cornerLen = math.min(18.0, math.min(rect.width, rect.height) * 0.25);
+    final cornerPaint = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3.2
+      ..strokeCap = StrokeCap.round;
+    void drawCorner(Offset origin, double sx, double sy) {
+      canvas.drawLine(
+        origin,
+        Offset(origin.dx + sx * cornerLen, origin.dy),
+        cornerPaint,
+      );
+      canvas.drawLine(
+        origin,
+        Offset(origin.dx, origin.dy + sy * cornerLen),
+        cornerPaint,
+      );
+    }
+
+    drawCorner(rect.topLeft, 1, 1);
+    drawCorner(rect.topRight, -1, 1);
+    drawCorner(rect.bottomLeft, 1, -1);
+    drawCorner(rect.bottomRight, -1, -1);
   }
 
   @override
   bool shouldRepaint(covariant _CropOverlayPainter oldDelegate) {
     return oldDelegate.cropRect != cropRect || oldDelegate.accent != accent;
+  }
+}
+
+class _SendModeSegment extends StatelessWidget {
+  const _SendModeSegment({
+    required this.palette,
+    required this.fontFamily,
+    required this.mode,
+    required this.onChanged,
+  });
+
+  final ExteraPalette palette;
+  final String fontFamily;
+  final _AttachmentSendMode mode;
+  final ValueChanged<_AttachmentSendMode> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    const entries = <({_AttachmentSendMode mode, String label, String icon})>[
+      (mode: _AttachmentSendMode.photo, label: 'Photo', icon: 'photo'),
+      (mode: _AttachmentSendMode.hd, label: 'HD', icon: 'photo'),
+      (mode: _AttachmentSendMode.file, label: 'File', icon: 'file'),
+    ];
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: p.searchBg.withValues(alpha: 0.72),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: <Widget>[
+          for (final entry in entries)
+            Expanded(
+              child: MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => onChanged(entry.mode),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 140),
+                    height: 30,
+                    decoration: BoxDecoration(
+                      color: mode == entry.mode ? p.accent : Colors.transparent,
+                      borderRadius: BorderRadius.circular(9),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: <Widget>[
+                        SolarIcon(
+                          entry.icon,
+                          size: 13.5,
+                          color: mode == entry.mode
+                              ? p.onAccent
+                              : p.textSecondary,
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          entry.label,
+                          style: TextStyle(
+                            color: mode == entry.mode
+                                ? p.onAccent
+                                : p.textPrimary,
+                            fontSize: 12.2,
+                            fontWeight: mode == entry.mode
+                                ? FontWeight.w600
+                                : FontWeight.w500,
+                            fontFamily: fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
   }
 }
 

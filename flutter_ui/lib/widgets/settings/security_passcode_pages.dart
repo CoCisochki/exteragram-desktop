@@ -729,7 +729,7 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
         ),
         ExteraSectionCard(
           palette: p,
-          radius: 20.0,
+          radius: cfg.sectionRadius,
           showDividers: false,
           children: <Widget>[
             ExteraSettingsRow(
@@ -770,7 +770,7 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
           ),
           ExteraSectionCard(
             palette: p,
-            radius: 20.0,
+            radius: cfg.sectionRadius,
             showDividers: false,
             children: <Widget>[
               ExteraSettingsRow(
@@ -793,7 +793,7 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
             ),
             ExteraSectionCard(
               palette: p,
-              radius: 20.0,
+              radius: cfg.sectionRadius,
               showDividers: false,
               padding: const EdgeInsets.all(14),
               children: <Widget>[
@@ -845,7 +845,7 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
             ),
             ExteraSectionCard(
               palette: p,
-              radius: 20.0,
+              radius: cfg.sectionRadius,
               showDividers: false,
               padding: const EdgeInsets.all(14),
               children: <Widget>[
@@ -911,7 +911,7 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
             ),
             ExteraSectionCard(
               palette: p,
-              radius: 20.0,
+              radius: cfg.sectionRadius,
               showDividers: false,
               padding: const EdgeInsets.all(14),
               children: <Widget>[
@@ -974,7 +974,7 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
             ),
             ExteraSectionCard(
               palette: p,
-              radius: 20.0,
+              radius: cfg.sectionRadius,
               dividerIndent: 60,
               children: <Widget>[
                 ExteraSettingsRow(
@@ -1063,7 +1063,7 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
             ),
             ExteraSectionCard(
               palette: p,
-              radius: 20.0,
+              radius: cfg.sectionRadius,
               showDividers: _showChangeForm,
               dividerIndent: 60,
               children: <Widget>[
@@ -1151,7 +1151,7 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
             ),
             ExteraSectionCard(
               palette: p,
-              radius: 20.0,
+              radius: cfg.sectionRadius,
               dividerIndent: 60,
               children: <Widget>[
                 ExteraDestructiveRow(
@@ -1201,7 +1201,7 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
               ),
               ExteraSectionCard(
                 palette: p,
-                radius: 20.0,
+                radius: cfg.sectionRadius,
                 showDividers: false,
                 padding: const EdgeInsets.all(14),
                 children: <Widget>[
@@ -1465,7 +1465,7 @@ class _PasscodeLockPageState extends State<PasscodeLockPage> {
           ),
           ExteraSectionCard(
             palette: p,
-            radius: 20.0,
+            radius: cfg.sectionRadius,
             showDividers: false,
             padding: const EdgeInsets.all(14),
             children: <Widget>[
@@ -1509,7 +1509,7 @@ class _PasscodeLockPageState extends State<PasscodeLockPage> {
           ),
           ExteraSectionCard(
             palette: p,
-            radius: 20.0,
+            radius: cfg.sectionRadius,
             showDividers: false,
             padding: const EdgeInsets.all(14),
             children: <Widget>[
@@ -1569,7 +1569,7 @@ class _PasscodeLockPageState extends State<PasscodeLockPage> {
           ),
           ExteraSectionCard(
             palette: p,
-            radius: 20.0,
+            radius: cfg.sectionRadius,
             showDividers: false,
             children: <Widget>[
               ExteraSettingsPickerRow<int>(
@@ -1610,7 +1610,7 @@ class _PasscodeLockPageState extends State<PasscodeLockPage> {
           ),
           ExteraSectionCard(
             palette: p,
-            radius: 20.0,
+            radius: cfg.sectionRadius,
             showDividers: false,
             padding: const EdgeInsets.all(14),
             children: <Widget>[
@@ -1651,7 +1651,7 @@ class _PasscodeLockPageState extends State<PasscodeLockPage> {
           const SizedBox(height: 8),
           ExteraSectionCard(
             palette: p,
-            radius: 20.0,
+            radius: cfg.sectionRadius,
             showDividers: false,
             children: <Widget>[
               ExteraDestructiveRow(

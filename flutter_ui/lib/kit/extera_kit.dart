@@ -908,6 +908,7 @@ class ExteraGlassHeader extends StatelessWidget {
     this.height = 72.0,
     this.titleOpacity = 1.0,
     this.scrollOffset = 0.0,
+    this.isHeroPage = false,
   });
 
   final ExteraPalette palette;
@@ -920,6 +921,7 @@ class ExteraGlassHeader extends StatelessWidget {
   final double height;
   final double titleOpacity;
   final double scrollOffset;
+  final bool isHeroPage;
 
   Widget _pillButton({
     required String icon,
@@ -952,8 +954,10 @@ class ExteraGlassHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final useBlur =
-        config.headerBlurStyle != HeaderBlurStyle.solid && scrollOffset > 4.0;
+    final isSolid = config.headerBlurStyle == HeaderBlurStyle.solid;
+    final scrimFactor =
+        isHeroPage ? (scrollOffset / 24.0).clamp(0.0, 1.0) : 1.0;
+    final useBlur = !isSolid && scrollOffset > 4.0 && scrimFactor > 0.0;
     return SizedBox(
       height: height,
       child: Stack(
@@ -964,37 +968,47 @@ class ExteraGlassHeader extends StatelessWidget {
               fit: StackFit.expand,
               children: <Widget>[
                 if (useBlur)
-                  Positioned(
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    height: height * 0.56,
+                  Positioned.fill(
                     child: ClipRect(
                       child: BackdropFilter(
                         filter: ui.ImageFilter.blur(
-                          sigmaX: 12.0,
-                          sigmaY: 12.0,
+                          sigmaX: 16.0,
+                          sigmaY: 16.0,
                           tileMode: TileMode.clamp,
                         ),
                         child: const SizedBox.expand(),
                       ),
                     ),
                   ),
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      stops: const <double>[0.0, 0.48, 0.78, 1.0],
-                      colors: <Color>[
-                        palette.settingsCanvas,
-                        palette.settingsCanvas.withValues(alpha: 0.94),
-                        palette.settingsCanvas.withValues(alpha: 0.52),
-                        palette.settingsCanvas.withValues(alpha: 0.0),
-                      ],
+                if (scrimFactor > 0.001)
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        stops: const <double>[0.0, 0.66, 0.86, 1.0],
+                        colors: isSolid
+                            ? <Color>[
+                                palette.settingsCanvas
+                                    .withValues(alpha: scrimFactor),
+                                palette.settingsCanvas
+                                    .withValues(alpha: scrimFactor),
+                                palette.settingsCanvas
+                                    .withValues(alpha: 0.88 * scrimFactor),
+                                palette.settingsCanvas.withValues(alpha: 0.0),
+                              ]
+                            : <Color>[
+                                palette.settingsCanvas
+                                    .withValues(alpha: scrimFactor),
+                                palette.settingsCanvas
+                                    .withValues(alpha: 0.96 * scrimFactor),
+                                palette.settingsCanvas
+                                    .withValues(alpha: 0.72 * scrimFactor),
+                                palette.settingsCanvas.withValues(alpha: 0.0),
+                              ],
+                      ),
                     ),
                   ),
-                ),
               ],
             ),
           ),

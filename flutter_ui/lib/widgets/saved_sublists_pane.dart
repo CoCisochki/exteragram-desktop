@@ -222,12 +222,6 @@ class _SavedSublistsPaneState extends State<SavedSublistsPane>
                         ),
                       ),
                       const SizedBox(width: 4),
-                      _HeaderActionButton(
-                        tooltip: 'Close',
-                        icon: 'close',
-                        palette: p,
-                        onTap: widget.onClose,
-                      ),
                     ],
                   ),
                 ),
@@ -410,7 +404,8 @@ class _SavedSublistsPaneState extends State<SavedSublistsPane>
                               itemBuilder: (context, index) {
                                 final item = sublists[index];
                                 final selected = item.peerId != 0 &&
-                                    item.peerId == store.activePeerId;
+                                    item.peerId ==
+                                        store.activeSavedSublistPeerId;
                                 return _SavedSublistRow(
                                   key: ValueKey<int>(item.peerId),
                                   store: store,
@@ -422,9 +417,50 @@ class _SavedSublistsPaneState extends State<SavedSublistsPane>
                                   selected: selected,
                                   onTap: () {
                                     if (item.peerId != 0) {
-                                      store.openChat(item.peerId);
+                                      store.openSavedSublist(item.peerId);
                                     } else {
                                       store.openSavedMessages();
+                                    }
+                                  },
+                                  onContextMenu: (pos) async {
+                                    final choice =
+                                        await showExteraGlassMenu<String>(
+                                      context: context,
+                                      anchorGlobal: pos,
+                                      palette: p,
+                                      surfaceStyle: cfg.glassSurfaceStyle,
+                                      outlineStyle: cfg.glassOutlineStyle,
+                                      menuStyle: cfg.messageMenuStyle,
+                                      fontFamily: fontFamily,
+                                      options: <({
+                                        String value,
+                                        String label,
+                                        bool selected,
+                                        String? icon,
+                                      })>[
+                                        if (item.peerId != 0)
+                                          (
+                                            value: 'open',
+                                            label: 'Open Chat',
+                                            selected: false,
+                                            icon: 'chat_bubble',
+                                          ),
+                                        (
+                                          value: 'pin',
+                                          label: item.isPinned ? 'Unpin' : 'Pin',
+                                          selected: false,
+                                          icon: item.isPinned ? 'unpin' : 'pin',
+                                        ),
+                                      ],
+                                    );
+                                    if (choice == 'open' && item.peerId != 0) {
+                                      store.openChat(item.peerId);
+                                    } else if (choice == 'pin' &&
+                                        item.peerId != 0) {
+                                      store.pinDialog(
+                                        item.peerId,
+                                        !item.isPinned,
+                                      );
                                     }
                                   },
                                 );
@@ -845,6 +881,7 @@ class _SavedSublistRow extends StatefulWidget {
     required this.dateLabel,
     required this.selected,
     required this.onTap,
+    this.onContextMenu,
   });
 
   final ChatStore store;
@@ -855,6 +892,7 @@ class _SavedSublistRow extends StatefulWidget {
   final String dateLabel;
   final bool selected;
   final VoidCallback onTap;
+  final ValueChanged<Offset>? onContextMenu;
 
   @override
   State<_SavedSublistRow> createState() => _SavedSublistRowState();
@@ -905,6 +943,9 @@ class _SavedSublistRowState extends State<_SavedSublistRow> {
       child: ExteraSpringTap(
         pressScale: 0.985,
         onTap: widget.onTap,
+        onSecondaryTapUp: widget.onContextMenu != null
+            ? (details) => widget.onContextMenu!(details.globalPosition)
+            : null,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 100),
           curve: Curves.easeOut,
@@ -939,25 +980,25 @@ class _SavedSublistRowState extends State<_SavedSublistRow> {
                     Row(
                       children: <Widget>[
                         Expanded(
-                          child: Text(
-                            displayTitle,
+                          child: Text.rich(
+                            TextSpan(
+                              children: buildAppleEmojiSpans(
+                                displayTitle,
+                                style: TextStyle(
+                                  color: titleColor,
+                                  fontSize: 14.0,
+                                  fontWeight: FontWeight.w600,
+                                  height: 1.2,
+                                  fontFamily: widget.fontFamily,
+                                  fontFamilyFallback:
+                                      ExteraTypography.fallbackChain,
+                                ),
+                              ),
+                            ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: titleColor,
-                              fontSize: 14.0,
-                              fontWeight: FontWeight.w600,
-                              height: 1.2,
-                              fontFamily: widget.fontFamily,
-                              fontFamilyFallback:
-                                  ExteraTypography.fallbackChain,
-                            ),
                           ),
                         ),
-                        if (item.isPinned) ...<Widget>[
-                          const SizedBox(width: 4),
-                          SolarIcon('list_pin', size: 12, color: metaColor),
-                        ],
                         if (widget.dateLabel.isNotEmpty) ...<Widget>[
                           const SizedBox(width: 6),
                           Text(
@@ -977,20 +1018,28 @@ class _SavedSublistRowState extends State<_SavedSublistRow> {
                     Row(
                       children: <Widget>[
                         Expanded(
-                          child: Text(
-                            displayPreview,
+                          child: Text.rich(
+                            TextSpan(
+                              children: buildAppleEmojiSpans(
+                                displayPreview,
+                                style: TextStyle(
+                                  color: previewColor,
+                                  fontSize: 13.0,
+                                  height: 1.25,
+                                  fontFamily: widget.fontFamily,
+                                  fontFamilyFallback:
+                                      ExteraTypography.fallbackChain,
+                                ),
+                              ),
+                            ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: previewColor,
-                              fontSize: 13.0,
-                              height: 1.25,
-                              fontFamily: widget.fontFamily,
-                              fontFamilyFallback:
-                                  ExteraTypography.fallbackChain,
-                            ),
                           ),
                         ),
+                        if (item.isPinned) ...<Widget>[
+                          const SizedBox(width: 6),
+                          SolarIcon('list_pin', size: 12.5, color: metaColor),
+                        ],
                         if (item.count > 0) ...<Widget>[
                           const SizedBox(width: 6),
                           ExteraBouncePop(

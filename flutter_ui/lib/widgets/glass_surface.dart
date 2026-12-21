@@ -496,22 +496,67 @@ class GlassProgressiveFade extends StatelessWidget {
     final edgeAlpha = palette.isDark ? 0.86 : 0.90;
     final overlayColor = palette.chatCanvas;
 
+    const bands = <({double fraction, double sigma, double fadeStart})>[
+      (fraction: 0.42, sigma: 16.0, fadeStart: 0.55),
+      (fraction: 0.64, sigma: 10.0, fadeStart: 0.45),
+      (fraction: 0.84, sigma: 5.0, fadeStart: 0.35),
+      (fraction: 1.00, sigma: 2.0, fadeStart: 0.25),
+    ];
+
     return IgnorePointer(
       child: SizedBox(
         width: double.infinity,
         height: height,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: begin,
-              end: end,
-              stops: _stops,
-              colors: <Color>[
-                for (final a in _alphas)
-                  overlayColor.withValues(alpha: (a * edgeAlpha).clamp(0.0, 1.0)),
-              ],
+        child: Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            for (var i = bands.length - 1; i >= 0; i--)
+              Positioned(
+                top: isBottom ? null : 0,
+                bottom: isBottom ? 0 : null,
+                left: 0,
+                right: 0,
+                height: height * bands[i].fraction,
+                child: ClipRect(
+                  child: ShaderMask(
+                    blendMode: BlendMode.dstIn,
+                    shaderCallback: (bounds) => LinearGradient(
+                      begin: begin,
+                      end: end,
+                      stops: <double>[0.0, bands[i].fadeStart, 1.0],
+                      colors: const <Color>[
+                        Colors.white,
+                        Colors.white,
+                        Colors.transparent,
+                      ],
+                    ).createShader(bounds),
+                    child: BackdropFilter(
+                      filter: ui.ImageFilter.blur(
+                        sigmaX: bands[i].sigma,
+                        sigmaY: bands[i].sigma,
+                        tileMode: TileMode.clamp,
+                      ),
+                      child: const SizedBox.expand(),
+                    ),
+                  ),
+                ),
+              ),
+            DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: begin,
+                  end: end,
+                  stops: _stops,
+                  colors: <Color>[
+                    for (final a in _alphas)
+                      overlayColor.withValues(
+                        alpha: (a * edgeAlpha).clamp(0.0, 1.0),
+                      ),
+                  ],
+                ),
+              ),
             ),
-          ),
+          ],
         ),
       ),
     );

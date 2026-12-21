@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -10,6 +11,7 @@ import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import 'animated_custom_emoji.dart';
 import 'apple_emoji_atlas.dart';
+import 'extera_m3_controls.dart';
 import 'glass_surface.dart';
 import 'peer_avatar.dart';
 import 'settings/settings_routes.dart';
@@ -222,7 +224,7 @@ class DialogMediaMiniThumb extends StatelessWidget {
 
 /// Forum Topics sub-pane rendered inside `DialogsColumn` when a forum supergroup
 /// is selected. Zero stock Material widgets (`ListTile`, `Icons.*`, etc.).
-class ForumTopicsPane extends StatelessWidget {
+class ForumTopicsPane extends StatefulWidget {
   const ForumTopicsPane({
     super.key,
     required this.store,
@@ -231,6 +233,71 @@ class ForumTopicsPane extends StatelessWidget {
 
   final ChatStore store;
   final int forumPeerId;
+
+  @override
+  State<ForumTopicsPane> createState() => _ForumTopicsPaneState();
+}
+
+class _ForumTopicsPaneState extends State<ForumTopicsPane> {
+  final TextEditingController _searchCtrl = TextEditingController();
+  bool _searchOpen = false;
+  String _searchQuery = '';
+  bool _topicsLoaded = false;
+  Timer? _loadTimer;
+
+  ChatStore get store => widget.store;
+  int get forumPeerId => widget.forumPeerId;
+
+  @override
+  void initState() {
+    super.initState();
+    _initForum();
+  }
+
+  @override
+  void didUpdateWidget(covariant ForumTopicsPane oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.forumPeerId != widget.forumPeerId) {
+      _searchCtrl.clear();
+      _searchQuery = '';
+      _searchOpen = false;
+      _initForum();
+    }
+  }
+
+  @override
+  void dispose() {
+    _loadTimer?.cancel();
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  void _initForum() {
+    _loadTimer?.cancel();
+    final existing = store.forumTopicsFor(forumPeerId);
+    _topicsLoaded = !identical(existing, const <ForumTopicItem>[]);
+    if (!_topicsLoaded) {
+      _loadTimer = Timer(const Duration(seconds: 2), () {
+        if (mounted && !_topicsLoaded) {
+          setState(() => _topicsLoaded = true);
+        }
+      });
+    }
+    if (forumPeerId != 0 && store.chatAdmin?.peerId != forumPeerId) {
+      store.loadChatAdmin(forumPeerId);
+    }
+  }
+
+  bool _canManageTopics() {
+    final admin = store.chatAdmin;
+    if (admin == null || admin.peerId != forumPeerId) {
+      return false;
+    }
+    return admin.canEditInfo ||
+        admin.canManageAdmins ||
+        admin.canBanUsers ||
+        admin.canInvite;
+  }
 
   String _formatDate(int unixSec) {
     if (unixSec <= 0) {
@@ -280,97 +347,46 @@ class ForumTopicsPane extends StatelessWidget {
       Offset(box.size.width, box.size.height + 4),
       ancestor: overlayBox,
     );
-    const menuWidth = 196.0;
-    final maxLeft =
-        (overlayBox.size.width - menuWidth - 10.0).clamp(10.0, double.infinity);
-    final left = (topRight.dx - menuWidth).clamp(10.0, maxLeft);
-    final top = topRight.dy.clamp(10.0, overlayBox.size.height - 100.0);
 
     final topics = store.forumTopicsFor(forumPeerId);
     final generalTopic = topics
         .cast<ForumTopicItem?>()
         .firstWhere((t) => t?.isGeneral == true, orElse: () => null);
+    final canManage = _canManageTopics();
 
-    final action = await showGeneralDialog<String>(
+    final action = await showExteraGlassMenu<String>(
       context: anchorContext,
-      barrierDismissible: true,
-      barrierLabel: 'Dismiss forum menu',
-      barrierColor: Colors.transparent,
-      transitionDuration: const Duration(milliseconds: 130),
-      pageBuilder: (dialogCtx, _, __) {
-        return Stack(
-          children: <Widget>[
-            Positioned.fill(
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => Navigator.of(dialogCtx).pop(),
-                onSecondaryTap: () => Navigator.of(dialogCtx).pop(),
-              ),
-            ),
-            Positioned(
-              left: left,
-              top: top,
-              width: menuWidth,
-              child: Material(
-                type: MaterialType.transparency,
-                child: GlassSurface(
-                  palette: p,
-                  surfaceStyle: cfg.glassSurfaceStyle,
-                  outlineStyle: cfg.glassOutlineStyle,
-                  baseColor: p.settingsCard,
-                  borderRadius: BorderRadius.circular(16),
-                  padding: const EdgeInsets.symmetric(vertical: 6),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      _TopicMenuItem(
-                        palette: p,
-                        icon: 'all_chats',
-                        label: 'View as Messages',
-                        fontFamily: fontFamily,
-                        onTap: () => Navigator.of(dialogCtx).pop('messages'),
-                      ),
-                      _TopicMenuItem(
-                        palette: p,
-                        icon: 'add',
-                        label: 'New Topic',
-                        fontFamily: fontFamily,
-                        onTap: () => Navigator.of(dialogCtx).pop('new_topic'),
-                      ),
-                      if (generalTopic != null)
-                        _TopicMenuItem(
-                          palette: p,
-                          icon: generalTopic.hidden ? 'eye' : 'eye_off',
-                          label: generalTopic.hidden
-                              ? 'Show General Topic'
-                              : 'Hide General Topic',
-                          fontFamily: fontFamily,
-                          onTap: () =>
-                              Navigator.of(dialogCtx).pop('toggle_general'),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ],
-        );
-      },
-      transitionBuilder: (_, anim, __, child) {
-        final curved = CurvedAnimation(
-          parent: anim,
-          curve: Curves.easeOutCubic,
-        );
-        return FadeTransition(
-          opacity: curved,
-          child: ScaleTransition(
-            scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
-            alignment: Alignment.topRight,
-            child: child,
+      anchorGlobal: topRight,
+      palette: p,
+      surfaceStyle: cfg.glassSurfaceStyle,
+      outlineStyle: cfg.glassOutlineStyle,
+      menuStyle: cfg.messageMenuStyle,
+      fontFamily: fontFamily,
+      width: 210,
+      options: <({String value, String label, bool selected, String? icon})>[
+        (
+          value: 'messages',
+          label: 'View as Messages',
+          selected: false,
+          icon: 'all_chats',
+        ),
+        if (canManage)
+          (
+            value: 'new_topic',
+            label: 'New Topic',
+            selected: false,
+            icon: 'add',
           ),
-        );
-      },
+        if (canManage && generalTopic != null)
+          (
+            value: 'toggle_general',
+            label: generalTopic.hidden
+                ? 'Show General Topic'
+                : 'Hide General Topic',
+            selected: false,
+            icon: generalTopic.hidden ? 'eye' : 'eye_off',
+          ),
+      ],
     );
 
     if (action == null || !anchorContext.mounted) {
@@ -419,130 +435,70 @@ class ForumTopicsPane extends StatelessWidget {
     final cfg = store.config;
     final fontFamily = ExteraTypography.fontFamily(cfg.fontMode);
 
-    final overlayBox =
-        Overlay.of(context).context.findRenderObject() as RenderBox?;
-    if (overlayBox == null) {
-      return;
-    }
+    final canManage = _canManageTopics();
+    const menuWidth = 206.0;
+    final anchor = Offset(globalPosition.dx + menuWidth, globalPosition.dy);
 
-    const itemCount = 6;
-    const menuWidth = 196.0;
-    final estHeight = itemCount * 38.0 + 16.0;
-    final maxLeft = (overlayBox.size.width - menuWidth - 10.0).clamp(10.0, double.infinity);
-    final maxTop = (overlayBox.size.height - estHeight - 10.0).clamp(10.0, double.infinity);
-    final left = globalPosition.dx.clamp(10.0, maxLeft);
-    final top = globalPosition.dy.clamp(10.0, maxTop);
-
-    final action = await showGeneralDialog<String>(
+    final action = await showExteraGlassMenu<String>(
       context: context,
-      barrierDismissible: true,
-      barrierLabel: 'Dismiss topic menu',
-      barrierColor: Colors.transparent,
-      transitionDuration: const Duration(milliseconds: 130),
-      pageBuilder: (dialogCtx, _, __) {
-        return Stack(
-          children: <Widget>[
-            Positioned.fill(
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => Navigator.of(dialogCtx).pop(),
-                onSecondaryTap: () => Navigator.of(dialogCtx).pop(),
-              ),
-            ),
-            Positioned(
-              left: left,
-              top: top,
-              width: menuWidth,
-              child: Material(
-                type: MaterialType.transparency,
-                child: GlassSurface(
-                  palette: p,
-                  surfaceStyle: cfg.glassSurfaceStyle,
-                  outlineStyle: cfg.glassOutlineStyle,
-                  baseColor: p.settingsCard,
-                  borderRadius: BorderRadius.circular(16),
-                  padding: const EdgeInsets.symmetric(vertical: 6),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      _TopicMenuItem(
-                        palette: p,
-                        icon: 'edit',
-                        label: topic.isGeneral ? 'Edit Title' : 'Edit Topic',
-                        fontFamily: fontFamily,
-                        onTap: () => Navigator.of(dialogCtx).pop('edit'),
-                      ),
-                      _TopicMenuItem(
-                        palette: p,
-                        icon: topic.isPinned ? 'unpin' : 'pin',
-                        label: topic.isPinned ? 'Unpin Topic' : 'Pin Topic',
-                        fontFamily: fontFamily,
-                        onTap: () => Navigator.of(dialogCtx).pop('pin'),
-                      ),
-                      _TopicMenuItem(
-                        palette: p,
-                        icon: topic.isMuted ? 'unmute' : 'mute',
-                        label: topic.isMuted ? 'Unmute' : 'Mute',
-                        fontFamily: fontFamily,
-                        onTap: () => Navigator.of(dialogCtx).pop('mute'),
-                      ),
-                      _TopicMenuItem(
-                        palette: p,
-                        icon: 'check_double',
-                        label: 'Mark as Read',
-                        fontFamily: fontFamily,
-                        onTap: () => Navigator.of(dialogCtx).pop('read'),
-                      ),
-                      _TopicMenuItem(
-                        palette: p,
-                        icon: topic.closed ? 'check' : 'privacy',
-                        label: topic.closed ? 'Reopen Topic' : 'Close Topic',
-                        fontFamily: fontFamily,
-                        onTap: () => Navigator.of(dialogCtx).pop('close'),
-                      ),
-                      if (topic.isGeneral)
-                        _TopicMenuItem(
-                          palette: p,
-                          icon: topic.hidden ? 'eye' : 'eye_off',
-                          label: topic.hidden
-                              ? 'Show General Topic'
-                              : 'Hide General Topic',
-                          fontFamily: fontFamily,
-                          onTap: () =>
-                              Navigator.of(dialogCtx).pop('toggle_hidden'),
-                        )
-                      else
-                        _TopicMenuItem(
-                          palette: p,
-                          icon: 'delete',
-                          label: 'Delete Topic',
-                          danger: true,
-                          fontFamily: fontFamily,
-                          onTap: () => Navigator.of(dialogCtx).pop('delete'),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ],
-        );
-      },
-      transitionBuilder: (_, anim, __, child) {
-        final curved = CurvedAnimation(
-          parent: anim,
-          curve: Curves.easeOutCubic,
-        );
-        return FadeTransition(
-          opacity: curved,
-          child: ScaleTransition(
-            scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
-            alignment: Alignment.topLeft,
-            child: child,
+      anchorGlobal: anchor,
+      palette: p,
+      surfaceStyle: cfg.glassSurfaceStyle,
+      outlineStyle: cfg.glassOutlineStyle,
+      menuStyle: cfg.messageMenuStyle,
+      fontFamily: fontFamily,
+      width: menuWidth,
+      options: <({String value, String label, bool selected, String? icon})>[
+        if (canManage)
+          (
+            value: 'edit',
+            label: topic.isGeneral ? 'Edit Title' : 'Edit Topic',
+            selected: false,
+            icon: 'edit',
           ),
-        );
-      },
+        if (canManage)
+          (
+            value: 'pin',
+            label: topic.isPinned ? 'Unpin Topic' : 'Pin Topic',
+            selected: false,
+            icon: topic.isPinned ? 'unpin' : 'pin',
+          ),
+        (
+          value: 'mute',
+          label: topic.isMuted ? 'Unmute' : 'Mute',
+          selected: false,
+          icon: topic.isMuted ? 'unmute' : 'mute',
+        ),
+        (
+          value: 'read',
+          label: 'Mark as Read',
+          selected: false,
+          icon: 'check_double',
+        ),
+        if (canManage)
+          (
+            value: 'close',
+            label: topic.closed ? 'Reopen Topic' : 'Close Topic',
+            selected: false,
+            icon: topic.closed ? 'check' : 'privacy',
+          ),
+        if (canManage && topic.isGeneral)
+          (
+            value: 'toggle_hidden',
+            label: topic.hidden
+                ? 'Show General Topic'
+                : 'Hide General Topic',
+            selected: false,
+            icon: topic.hidden ? 'eye' : 'eye_off',
+          ),
+        if (canManage && !topic.isGeneral)
+          (
+            value: 'delete',
+            label: 'Delete Topic',
+            selected: false,
+            icon: 'delete',
+          ),
+      ],
     );
 
     if (action == null || !context.mounted) {
@@ -609,13 +565,11 @@ class ForumTopicsPane extends StatelessWidget {
         store.pinForumTopic(forumPeerId, topic.rootId, !topic.isPinned);
         break;
       case 'mute':
-        store.setPeerMuted(forumPeerId, !topic.isMuted);
-        store.showToast(topic.isMuted ? 'Unmuted' : 'Muted');
-        store.bridge.loadForumTopics(forumPeerId);
+        store.setForumTopicMuted(forumPeerId, topic.rootId, !topic.isMuted);
+        store.showToast(topic.isMuted ? 'Topic unmuted' : 'Topic muted');
         break;
       case 'read':
-        store.markPeerReadExplicit(forumPeerId);
-        store.bridge.loadForumTopics(forumPeerId);
+        store.markForumTopicRead(forumPeerId, topic.rootId);
         break;
       case 'close':
         store.editForumTopic(
@@ -653,12 +607,24 @@ class ForumTopicsPane extends StatelessWidget {
     final config = store.config;
     final fontFamily = ExteraTypography.fontFamily(config.fontMode);
     final topics = store.forumTopicsFor(forumPeerId);
+    final isLoaded =
+        _topicsLoaded || !identical(topics, const <ForumTopicItem>[]);
     final visibleTopics = topics.where((t) => !t.hidden).toList(growable: false);
-    final displayTopics = visibleTopics.isNotEmpty ? visibleTopics : topics;
+    final baseTopics = visibleTopics.isNotEmpty ? visibleTopics : topics;
+    final query = _searchQuery.trim().toLowerCase();
+    final displayTopics = query.isEmpty
+        ? baseTopics
+        : baseTopics.where((t) {
+            final name = (t.title.isEmpty ? 'general' : t.title).toLowerCase();
+            return name.contains(query) ||
+                t.lastPreview.toLowerCase().contains(query) ||
+                t.lastSenderName.toLowerCase().contains(query) ||
+                t.lastFromName.toLowerCase().contains(query);
+          }).toList(growable: false);
     final membersCount = store.activeForumMembersCount;
     final subtitleText = membersCount > 0
         ? '$membersCount ${membersCount == 1 ? 'member' : 'members'}'
-        : '${displayTopics.length} ${displayTopics.length == 1 ? 'topic' : 'topics'}';
+        : '${baseTopics.length} ${baseTopics.length == 1 ? 'topic' : 'topics'}';
     final dialog = store.dialogs
         .cast<DialogItem?>()
         .firstWhere((d) => d?.peerId == forumPeerId, orElse: () => null);
@@ -770,6 +736,20 @@ class ForumTopicsPane extends StatelessWidget {
                     ],
                   ),
                 ),
+                _TopicHeaderButton(
+                  icon: _searchOpen ? 'close' : 'search',
+                  palette: p,
+                  tooltip: _searchOpen ? 'Close search' : 'Search topics',
+                  onTap: () {
+                    setState(() {
+                      _searchOpen = !_searchOpen;
+                      if (!_searchOpen) {
+                        _searchCtrl.clear();
+                        _searchQuery = '';
+                      }
+                    });
+                  },
+                ),
                 Builder(
                   builder: (btnCtx) => _TopicHeaderButton(
                     icon: 'more',
@@ -781,6 +761,22 @@ class ForumTopicsPane extends StatelessWidget {
               ],
             ),
           ),
+          if (_searchOpen)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
+              child: ExteraSearchBar(
+                controller: _searchCtrl,
+                palette: p,
+                fontFamily: fontFamily,
+                hintText: 'Search topics',
+                autofocus: true,
+                onChanged: (v) => setState(() => _searchQuery = v),
+                onClear: () => setState(() {
+                  _searchCtrl.clear();
+                  _searchQuery = '';
+                }),
+              ),
+            ),
           Expanded(
             child: AnimatedSwitcher(
               duration: switchDuration,
@@ -790,15 +786,39 @@ class ForumTopicsPane extends StatelessWidget {
               transitionBuilder: _slideFadeTransition,
               child: displayTopics.isEmpty
                   ? Center(
-                      key: ValueKey<String>('topics_empty_$forumPeerId'),
-                      child: Text(
-                        'Loading topics…',
-                        style: TextStyle(
-                          color: p.textSecondary,
-                          fontSize: 13.0,
-                          fontFamily: fontFamily,
-                        ),
+                      key: ValueKey<String>(
+                        'topics_empty_${forumPeerId}_${isLoaded}_$query',
                       ),
+                      child: !isLoaded
+                          ? Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                ExteraM3Loader(
+                                  color: p.accent,
+                                  size: 24,
+                                  enabled: config.newLoadingStyle,
+                                ),
+                                const SizedBox(height: 10),
+                                Text(
+                                  'Loading topics…',
+                                  style: TextStyle(
+                                    color: p.textSecondary,
+                                    fontSize: 13.0,
+                                    fontFamily: fontFamily,
+                                  ),
+                                ),
+                              ],
+                            )
+                          : Text(
+                              query.isNotEmpty
+                                  ? 'No matching topics'
+                                  : 'No topics',
+                              style: TextStyle(
+                                color: p.textSecondary,
+                                fontSize: 13.0,
+                                fontFamily: fontFamily,
+                              ),
+                            ),
                     )
                   : ListView.builder(
                       key: ValueKey<String>('topics_list_$forumPeerId'),
@@ -1107,32 +1127,22 @@ class _TopicRowState extends State<_TopicRow> {
                     Row(
                       children: <Widget>[
                         Expanded(
-                          child: Row(
-                            children: <Widget>[
-                              Flexible(
-                                child: Text(
-                                  widget.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: titleColor,
-                                    fontSize: 13.8,
-                                    fontWeight: FontWeight.w500,
-                                    fontFamily: widget.fontFamily,
-                                    fontFamilyFallback:
-                                        ExteraTypography.fallbackChain,
-                                  ),
+                          child: Text.rich(
+                            TextSpan(
+                              children: buildAppleEmojiSpans(
+                                widget.title,
+                                style: TextStyle(
+                                  color: titleColor,
+                                  fontSize: 13.8,
+                                  fontWeight: FontWeight.w500,
+                                  fontFamily: widget.fontFamily,
+                                  fontFamilyFallback:
+                                      ExteraTypography.fallbackChain,
                                 ),
                               ),
-                              if (widget.closed) ...<Widget>[
-                                const SizedBox(width: 4),
-                                SolarIcon(
-                                  'privacy',
-                                  size: 12.5,
-                                  color: subColor,
-                                ),
-                              ],
-                            ],
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
                         ),
                         if (widget.lastMsgOut) ...<Widget>[
@@ -1141,6 +1151,14 @@ class _TopicRowState extends State<_TopicRow> {
                             widget.lastMsgRead ? 'check_double' : 'check_single',
                             size: 13.5,
                             color: checkColor,
+                          ),
+                        ],
+                        if (widget.closed) ...<Widget>[
+                          const SizedBox(width: 5),
+                          SolarIcon(
+                            'privacy',
+                            size: 12.5,
+                            color: subColor,
                           ),
                         ],
                         if (widget.timeText.isNotEmpty) ...<Widget>[
@@ -1274,10 +1292,12 @@ class _TopicRowState extends State<_TopicRow> {
                               padding: const EdgeInsets.symmetric(horizontal: 5.5),
                               alignment: Alignment.center,
                               decoration: BoxDecoration(
-                                color: widget.isMuted
-                                    ? p.mutedBadge
-                                    : (solidSelected
-                                        ? Colors.white
+                                color: solidSelected
+                                    ? (widget.isMuted
+                                        ? Colors.white.withValues(alpha: 0.34)
+                                        : Colors.white)
+                                    : (widget.isMuted
+                                        ? p.mutedBadge
                                         : p.unreadBadge),
                                 borderRadius: BorderRadius.circular(9.5),
                               ),
@@ -1288,7 +1308,9 @@ class _TopicRowState extends State<_TopicRow> {
                                 ),
                                 style: TextStyle(
                                   color: solidSelected
-                                      ? p.accent
+                                      ? (widget.isMuted
+                                          ? Colors.white
+                                          : p.accent)
                                       : Colors.white,
                                   fontSize: 11.0,
                                   fontWeight: FontWeight.w500,
@@ -1397,71 +1419,6 @@ class _TopicMoreButtonState extends State<_TopicMoreButton> {
             ),
             alignment: Alignment.center,
             child: SolarIcon('more', size: 15, color: widget.color),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _TopicMenuItem extends StatefulWidget {
-  const _TopicMenuItem({
-    required this.palette,
-    required this.icon,
-    required this.label,
-    required this.onTap,
-    this.danger = false,
-    this.fontFamily,
-  });
-
-  final ExteraPalette palette;
-  final String icon;
-  final String label;
-  final bool danger;
-  final String? fontFamily;
-  final VoidCallback onTap;
-
-  @override
-  State<_TopicMenuItem> createState() => _TopicMenuItemState();
-}
-
-class _TopicMenuItemState extends State<_TopicMenuItem> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = widget.palette;
-    final fg = widget.danger ? p.danger : p.textPrimary;
-    final iconColor = widget.danger ? p.danger : p.textSecondary;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: Container(
-          color: _hovered ? p.hoverRow : Colors.transparent,
-          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
-          child: Row(
-            children: <Widget>[
-              SolarIcon(widget.icon, size: 16, color: iconColor),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  widget.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: fg,
-                    fontSize: 13.4,
-                    fontWeight: FontWeight.w400,
-                    fontFamily: widget.fontFamily,
-                    fontFamilyFallback: ExteraTypography.fallbackChain,
-                  ),
-                ),
-              ),
-            ],
           ),
         ),
       ),

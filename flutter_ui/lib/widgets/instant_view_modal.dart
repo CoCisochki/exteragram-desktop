@@ -57,14 +57,66 @@ class _InstantViewDialogState extends State<_InstantViewDialog> {
   final Set<String> _expandedKeys = <String>{};
   final Set<String> _initializedExpandKeys = <String>{};
   final Set<String> _copiedCodeKeys = <String>{};
-  final List<TapGestureRecognizer> _recognizers = <TapGestureRecognizer>[];
+  final Set<int> _requestedDocIds = <int>{};
+  final Map<String, TapGestureRecognizer> _recognizerCache =
+      <String, TapGestureRecognizer>{};
+  double _fontScale = 1.0;
+  int _readerThemeIdx = 0; // 0: Auto, 1: Light, 2: Sepia, 3: Dark
+
+  static const ExteraPalette _kSepiaPalette = ExteraPalette(
+    mode: ExteraThemeMode.day,
+    brightness: Brightness.light,
+    windowBg: Color(0xFFF4ECD8),
+    settingsCanvas: Color(0xFFF4ECD8),
+    settingsCard: Color(0xFFEDE2C7),
+    railBg: Color(0xFFECE0C4),
+    railActiveBg: Color(0xFFE2D3AE),
+    headerBg: Color(0xFFEDE2C7),
+    composerBg: Color(0xFFEDE2C7),
+    searchBg: Color(0xFFE6D9B8),
+    cardBg: Color(0xFFFAF4E4),
+    elevatedBg: Color(0xFFFAF4E4),
+    chatCanvas: Color(0xFFF4ECD8),
+    wallpaperColors: <Color>[
+      Color(0xFFF4ECD8),
+      Color(0xFFEDE2C7),
+      Color(0xFFE6D9B8),
+      Color(0xFFDFD0AC),
+    ],
+    inBubble: Color(0xFFFAF4E4),
+    outBubble: Color(0xFF8C5B2B),
+    outBubbleGradientTop: Color(0xFFA6703B),
+    serviceBg: Color(0xD8EDE2C7),
+    serviceText: Color(0xFF4A3B28),
+    selectedRowSoft: Color(0x143E3121),
+    selectedRowSolid: Color(0xFF8C5B2B),
+    hoverRow: Color(0x103E3121),
+    pinnedRow: Color(0x0A3E3121),
+    divider: Color(0xFFD9CBA8),
+    hairlineGlare: Color(0x1A3E3121),
+    textPrimary: Color(0xFF3E3121),
+    textSecondary: Color(0xFF6E5A40),
+    textMuted: Color(0xFF8E7B61),
+    inTime: Color(0xFF8E7B61),
+    outTime: Color(0xFFEEDCC4),
+    outCheck: Color(0xF5FFFFFF),
+    outText: Color(0xFFFFFFFF),
+    inReplyLine: Color(0xFF8C5B2B),
+    outReplyLine: Color(0xFFFFFFFF),
+    accent: Color(0xFF8C5B2B),
+    accentSoft: Color(0x1F8C5B2B),
+    unreadBadge: Color(0xFF8C5B2B),
+    mutedBadge: Color(0xFFB3A284),
+    onlineDot: Color(0xFF8C5B2B),
+    danger: Color(0xFFC04848),
+  );
 
   @override
   void dispose() {
-    for (final r in _recognizers) {
+    for (final r in _recognizerCache.values) {
       r.dispose();
     }
-    _recognizers.clear();
+    _recognizerCache.clear();
     _scrollController.dispose();
     super.dispose();
   }
@@ -72,11 +124,113 @@ class _InstantViewDialogState extends State<_InstantViewDialog> {
   GlobalKey _anchorKeyFor(String name) =>
       _anchorKeys.putIfAbsent(name, GlobalKey.new);
 
-  void _disposeRecognizers() {
-    for (final r in _recognizers) {
-      r.dispose();
+  ExteraPalette _resolveReaderPalette(ExteraPalette base) {
+    return switch (_readerThemeIdx) {
+      1 => ExteraPalette.day,
+      2 => _kSepiaPalette,
+      3 => ExteraPalette.night,
+      _ => base,
+    };
+  }
+
+  void _ensureDocThumb(int docId) {
+    if (docId == 0 || !_requestedDocIds.add(docId)) {
+      return;
     }
-    _recognizers.clear();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        widget.store.ensureDocThumbById(docId);
+      }
+    });
+  }
+
+  void _showMediaOverlay(InstantViewBlock block, ExteraPalette p, String ff) {
+    final bytes =
+        block.docId != 0 ? widget.store.docThumbById(block.docId) : null;
+    if (bytes == null) {
+      if (block.url.isNotEmpty) {
+        _handleLinkTap(block.url);
+      }
+      return;
+    }
+    showExteraDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierColor: Colors.black87,
+      builder: (ctx) => Material(
+        type: MaterialType.transparency,
+        child: Stack(
+          children: <Widget>[
+            Positioned.fill(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => Navigator.of(ctx).pop(),
+              ),
+            ),
+            Center(
+              child: InteractiveViewer(
+                maxScale: 4.0,
+                child: Image.memory(
+                  bytes,
+                  fit: BoxFit.contain,
+                  gaplessPlayback: true,
+                ),
+              ),
+            ),
+            if (block.caption.isNotEmpty || block.text.isNotEmpty)
+              Positioned(
+                left: 24,
+                right: 24,
+                bottom: 24,
+                child: Center(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.black54,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      block.caption.isNotEmpty ? block.caption : block.text,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 13.0,
+                        fontFamily: ff,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            Positioned(
+              top: 20,
+              right: 20,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => Navigator.of(ctx).pop(),
+                child: Container(
+                  width: 36,
+                  height: 36,
+                  decoration: const BoxDecoration(
+                    color: Colors.black54,
+                    shape: BoxShape.circle,
+                  ),
+                  alignment: Alignment.center,
+                  child: const SolarIcon(
+                    'close',
+                    size: 18,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   void _scrollToAnchor(String anchorName) {
@@ -242,9 +396,10 @@ class _InstantViewDialogState extends State<_InstantViewDialog> {
       TapGestureRecognizer? recognizer;
       if (linkUrl != null && linkUrl.isNotEmpty) {
         final captured = linkUrl;
-        recognizer = TapGestureRecognizer()
-          ..onTap = () => _handleLinkTap(captured);
-        _recognizers.add(recognizer);
+        recognizer = _recognizerCache.putIfAbsent(
+          captured,
+          () => TapGestureRecognizer()..onTap = () => _handleLinkTap(captured),
+        );
       }
       spans.add(
         TextSpan(
@@ -303,7 +458,7 @@ class _InstantViewDialogState extends State<_InstantViewDialog> {
     final kind = block.type.trim().toLowerCase();
     final bodyStyle = TextStyle(
       color: p.textPrimary,
-      fontSize: 14.5,
+      fontSize: 14.5 * _fontScale,
       height: 1.55,
       fontFamily: fontFamily,
       fontFamilyFallback: ExteraTypography.fallbackChain,
@@ -321,11 +476,12 @@ class _InstantViewDialogState extends State<_InstantViewDialog> {
       case 'header':
         final isPrimary = kind == 'h1' || kind == 'title' || kind == 'heading';
         final isKicker = kind == 'kicker';
-        final fontSize = isPrimary
-            ? 20.0
-            : (kind == 'h2' || kind == 'header'
-                ? 17.5
-                : (isKicker ? 12.0 : 15.5));
+        final fontSize = (isPrimary
+                ? 20.0
+                : (kind == 'h2' || kind == 'header'
+                    ? 17.5
+                    : (isKicker ? 12.0 : 15.5))) *
+            _fontScale;
         final textWidget = _buildRichText(
           block.text,
           block.entities,
@@ -367,7 +523,7 @@ class _InstantViewDialogState extends State<_InstantViewDialog> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              Divider(height: 1, color: p.divider),
+              Container(height: 1, color: p.divider),
               const SizedBox(height: 8),
               _buildRichText(
                 block.text,
@@ -489,7 +645,7 @@ class _InstantViewDialogState extends State<_InstantViewDialog> {
                   ],
                 ),
               ),
-              Divider(height: 1, color: p.divider),
+              Container(height: 1, color: p.divider),
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.all(12),
@@ -512,7 +668,7 @@ class _InstantViewDialogState extends State<_InstantViewDialog> {
       case 'hr':
         return Padding(
           padding: const EdgeInsets.symmetric(vertical: 6),
-          child: Divider(height: 1, color: p.divider),
+          child: Container(height: 1, color: p.divider),
         );
 
       case 'anchor':
@@ -1063,7 +1219,7 @@ class _InstantViewDialogState extends State<_InstantViewDialog> {
                 ),
               ),
               if (open && block.children.isNotEmpty) ...<Widget>[
-                Divider(height: 1, color: p.divider),
+                Container(height: 1, color: p.divider),
                 Padding(
                   padding: const EdgeInsets.all(12),
                   child: _buildBlocksColumn(
@@ -1266,16 +1422,20 @@ class _InstantViewDialogState extends State<_InstantViewDialog> {
       );
     }
 
+    if (block.docId != 0) {
+      _ensureDocThumb(block.docId);
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         MouseRegion(
-          cursor: block.url.isNotEmpty
+          cursor: (block.docId != 0 || block.url.isNotEmpty)
               ? SystemMouseCursors.click
               : MouseCursor.defer,
           child: GestureDetector(
-            onTap: block.url.isNotEmpty
-                ? () => _handleLinkTap(block.url)
+            onTap: (block.docId != 0 || block.url.isNotEmpty)
+                ? () => _showMediaOverlay(block, p, fontFamily)
                 : null,
             child: ClipRRect(
               borderRadius: BorderRadius.circular(12),
@@ -1448,13 +1608,13 @@ class _InstantViewDialogState extends State<_InstantViewDialog> {
     return ListenableBuilder(
       listenable: widget.store,
       builder: (context, _) {
-        _disposeRecognizers();
         final store = widget.store;
-        final p = store.palette;
+        final p = _resolveReaderPalette(store.palette);
         final cfg = store.config;
         final ff = ExteraTypography.fontFamily(cfg.fontMode);
         final page = store.instantViewPage;
         final activeUrl = page.url.isNotEmpty ? page.url : widget.initialUrl;
+        const themeLabels = <String>['Auto', 'Light', 'Sepia', 'Dark'];
 
         return ExteraDialogShell(
           palette: p,
@@ -1464,6 +1624,96 @@ class _InstantViewDialogState extends State<_InstantViewDialog> {
           width: 720,
           maxHeight: 780,
           headerActions: <Widget>[
+            Tooltip(
+              message: 'Decrease text size',
+              child: MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: GestureDetector(
+                  onTap: () => setState(
+                    () => _fontScale = (_fontScale - 0.1).clamp(0.85, 1.45),
+                  ),
+                  child: Container(
+                    height: 30,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    decoration: BoxDecoration(
+                      color: p.hoverRow,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    alignment: Alignment.center,
+                    child: Text(
+                      'A-',
+                      style: TextStyle(
+                        color: p.textPrimary,
+                        fontSize: 12.0,
+                        fontWeight: FontWeight.w600,
+                        fontFamily: ff,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 4),
+            Tooltip(
+              message: 'Increase text size',
+              child: MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: GestureDetector(
+                  onTap: () => setState(
+                    () => _fontScale = (_fontScale + 0.1).clamp(0.85, 1.45),
+                  ),
+                  child: Container(
+                    height: 30,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    decoration: BoxDecoration(
+                      color: p.hoverRow,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    alignment: Alignment.center,
+                    child: Text(
+                      'A+',
+                      style: TextStyle(
+                        color: p.textPrimary,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        fontFamily: ff,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Tooltip(
+              message: 'Reader theme (${themeLabels[_readerThemeIdx]})',
+              child: MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: GestureDetector(
+                  onTap: () => setState(
+                    () => _readerThemeIdx = (_readerThemeIdx + 1) % 4,
+                  ),
+                  child: Container(
+                    height: 30,
+                    padding: const EdgeInsets.symmetric(horizontal: 9),
+                    decoration: BoxDecoration(
+                      color: _readerThemeIdx == 0 ? p.hoverRow : p.accentSoft,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    alignment: Alignment.center,
+                    child: Text(
+                      themeLabels[_readerThemeIdx],
+                      style: TextStyle(
+                        color: _readerThemeIdx == 0 ? p.textPrimary : p.accent,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        fontFamily: ff,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
             Tooltip(
               message: 'Copy Link',
               child: MouseRegion(
@@ -1685,7 +1935,7 @@ class _InstantViewDialogState extends State<_InstantViewDialog> {
                                 page.publishedDate > 0)
                               Padding(
                                 padding: const EdgeInsets.only(bottom: 14),
-                                child: Divider(height: 1, color: p.divider),
+                                child: Container(height: 1, color: p.divider),
                               ),
                             if (page.blocks.isEmpty)
                               Padding(

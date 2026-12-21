@@ -259,9 +259,16 @@ class _ChatWallpaperState extends State<ChatWallpaper> {
     }
 
     final preset = ExteraWallpaperPresets.byId(widget.presetId);
-    final colors = preset.id != 0 ? preset.colors : palette.wallpaperColors;
+    final presetCanvas = preset.canvas;
+    final presetMatchesTheme = preset.id != 0 &&
+        presetCanvas != null &&
+        (palette.isDark
+            ? presetCanvas.computeLuminance() <= 0.45
+            : presetCanvas.computeLuminance() > 0.45);
+    final colors =
+        presetMatchesTheme ? preset.colors : palette.wallpaperColors;
     final canvasBg =
-        (preset.id != 0 ? preset.canvas : null) ?? palette.chatCanvas;
+        (presetMatchesTheme ? presetCanvas : null) ?? palette.chatCanvas;
 
     final c0 = colors.isNotEmpty ? colors[0] : canvasBg;
     final c1 = colors.length > 1 ? colors[1] : c0;

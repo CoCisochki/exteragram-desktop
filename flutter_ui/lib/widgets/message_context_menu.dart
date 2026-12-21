@@ -607,7 +607,6 @@ class _MessageContextMenuOverlayState extends State<_MessageContextMenuOverlay>
   static const double _capsuleGap = 8.0;
   static const double _rowHeight = 38.0;
   static const double _margin = 14.0;
-  static const double _gap = 8.0;
 
   late final AnimationController _entryController;
   final FocusNode _focusNode = FocusNode();

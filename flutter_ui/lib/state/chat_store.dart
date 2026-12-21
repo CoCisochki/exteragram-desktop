@@ -803,6 +803,9 @@ class ChatStore extends ChangeNotifier {
   List<SavedSublistItem> _savedSublists = const <SavedSublistItem>[];
   List<SavedSublistItem> get savedSublists => _savedSublists;
 
+  int _activeSavedSublistPeerId = 0;
+  int get activeSavedSublistPeerId => _activeSavedSublistPeerId;
+
   bool _archiveAndMute = false;
   bool get archiveAndMute => _archiveAndMute;
 
@@ -1291,6 +1294,7 @@ class ChatStore extends ChangeNotifier {
           _folderInviteInfo = null;
           folderLinkJoinResultNotifier.value = null;
           _savedSublists = const <SavedSublistItem>[];
+          _activeSavedSublistPeerId = 0;
           _archiveAndMute = false;
           _peerOnline.clear();
           _peerOnlineText.clear();
@@ -1600,8 +1604,17 @@ class ChatStore extends ChangeNotifier {
       case 'history_slice':
         final peerId =
             parseUint64Id(event.payload['peerId']);
+        final sublistPeerId =
+            parseUint64Id(event.payload['savedSublistPeerId']);
         if (peerId != _activePeerId) {
           return;
+        }
+        if (sublistPeerId != 0) {
+          if (sublistPeerId != _activeSavedSublistPeerId) {
+            return;
+          }
+        } else if (_activeSavedSublistPeerId != 0) {
+          _activeSavedSublistPeerId = 0;
         }
         _activeTopicRootId =
             parseUint64Id(event.payload['topicRootId']);
@@ -4177,6 +4190,72 @@ class ChatStore extends ChangeNotifier {
     _jsonSub?.cancel();
     _mediaSub?.cancel();
     super.dispose();
+  }
+
+  void unpinAllMessages(int peerId, {int topMsgId = 0}) {
+    if (peerId == 0) {
+      return;
+    }
+    bridge.messageExtraAction(<String, dynamic>{
+      'action': 'unpin_all',
+      'peerId': '$peerId',
+      if (topMsgId > 0) 'topMsgId': '$topMsgId',
+    });
+    _pinnedMessagesByPeer.remove(peerId);
+    _pinnedTotalCountByPeer[peerId] = 0;
+    _notifyMessages();
+    showToast('All messages unpinned');
+  }
+
+  void setForumTopicMuted(int forumPeerId, int rootId, bool muted) {
+    if (forumPeerId == 0 || rootId <= 0) {
+      return;
+    }
+    bridge.messageExtraAction(<String, dynamic>{
+      'action': 'topic_mute',
+      'peerId': '$forumPeerId',
+      'rootId': '$rootId',
+      'muted': muted,
+    });
+  }
+
+  void markForumTopicRead(int forumPeerId, int rootId) {
+    if (forumPeerId == 0 || rootId <= 0) {
+      return;
+    }
+    bridge.messageExtraAction(<String, dynamic>{
+      'action': 'topic_read',
+      'peerId': '$forumPeerId',
+      'rootId': '$rootId',
+    });
+  }
+
+  void openSavedSublist(int sublistPeerId) {
+    if (sublistPeerId == 0 || _session.selfId == 0) {
+      return;
+    }
+    _activePeerId = _session.selfId;
+    _activeTopicRootId = 0;
+    _activeTopicTitle = '';
+    _activeTopicColorId = 0;
+    _activeSavedSublistPeerId = sublistPeerId;
+    _messages = const <ChatMessage>[];
+    _hasMoreOlder = false;
+    _hasMoreNewer = false;
+    bridge.messageExtraAction(<String, dynamic>{
+      'action': 'load_saved_sublist_messages',
+      'sublistPeerId': '$sublistPeerId',
+    });
+    messagesTick.value++;
+    notifyListeners();
+  }
+
+  void clearSavedSublistFilter() {
+    if (_activeSavedSublistPeerId == 0) {
+      return;
+    }
+    _activeSavedSublistPeerId = 0;
+    notifyListeners();
   }
 
   void forwardMessagesBatch(

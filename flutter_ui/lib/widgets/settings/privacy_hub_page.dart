@@ -115,7 +115,7 @@ class _PrivacyPageState extends State<PrivacyPage> {
                 ExteraSectionCard(
                   palette: p,
                   margin: EdgeInsets.zero,
-                  radius: 20.0,
+                  radius: cfg.sectionRadius,
                   dividerIndent: 16,
                   children: <Widget>[
                     ExteraSettingsRow(
@@ -214,7 +214,7 @@ class _PrivacyPageState extends State<PrivacyPage> {
                 ExteraSectionCard(
                   palette: p,
                   margin: EdgeInsets.zero,
-                  radius: 20.0,
+                  radius: cfg.sectionRadius,
                   dividerIndent: 16,
                   children: <Widget>[
                     for (final item in _giftTypes)
@@ -341,7 +341,7 @@ class _PrivacyPageState extends State<PrivacyPage> {
         ),
         ExteraSectionCard(
           palette: p,
-          radius: 20.0,
+          radius: cfg.sectionRadius,
           dividerIndent: 64,
           children: <Widget>[
             ExteraSettingsRow(
@@ -449,7 +449,7 @@ class _PrivacyPageState extends State<PrivacyPage> {
         ),
         ExteraSectionCard(
           palette: p,
-          radius: 20.0,
+          radius: cfg.sectionRadius,
           dividerIndent: 16,
           children: <Widget>[
             _ruleRow(keyId: 'phone_number', p: p),
@@ -484,7 +484,7 @@ class _PrivacyPageState extends State<PrivacyPage> {
         ),
         ExteraSectionCard(
           palette: p,
-          radius: 20.0,
+          radius: cfg.sectionRadius,
           dividerIndent: 64,
           children: <Widget>[
             ExteraSettingsRow(
@@ -528,7 +528,7 @@ class _PrivacyPageState extends State<PrivacyPage> {
         ),
         ExteraSectionCard(
           palette: p,
-          radius: 20.0,
+          radius: cfg.sectionRadius,
           dividerIndent: 64,
           children: <Widget>[
             ExteraSettingsRow(
@@ -566,7 +566,7 @@ class _PrivacyPageState extends State<PrivacyPage> {
         ),
         ExteraSectionCard(
           palette: p,
-          radius: 20.0,
+          radius: cfg.sectionRadius,
           dividerIndent: 64,
           children: <Widget>[
             AnimatedOpacity(
@@ -638,7 +638,7 @@ class _BlockedUsersPageState extends State<BlockedUsersPage> {
         ),
         ExteraSectionCard(
           palette: p,
-          radius: 20.0,
+          radius: cfg.sectionRadius,
           dividerIndent: 68,
           children: peers.isEmpty
               ? <Widget>[
@@ -785,7 +785,7 @@ class _AutoDeleteTtlPageState extends State<AutoDeleteTtlPage> {
         ),
         ExteraSectionCard(
           palette: p,
-          radius: 20.0,
+          radius: widget.config.sectionRadius,
           dividerIndent: 16,
           children: _historyOptions.map((opt) {
             final selected = historySec == opt.sec;
@@ -820,25 +820,26 @@ class _AutoDeleteTtlPageState extends State<AutoDeleteTtlPage> {
         ),
         ExteraSectionCard(
           palette: p,
-          radius: 20.0,
-          showDividers: false,
-          padding: const EdgeInsets.all(12),
-          children: <Widget>[
-            ExteraPillSelector<int>(
+          radius: widget.config.sectionRadius,
+          dividerIndent: 16,
+          children: _accountOptions.map((opt) {
+            final selected = accountDays == opt.value;
+            return ExteraSettingsRow(
               palette: p,
               fontFamily: widget.fontFamily,
-              value: accountDays,
-              options: _accountOptions,
-              onChanged: (days) {
-                setState(() => _localAccountTtlDays = days);
-                widget.store.setGlobalTtl(-1, accountTtlDays: days);
-                final label = _accountOptions
-                    .firstWhere((o) => o.value == days)
-                    .label;
-                widget.store.showToast('Account self-destruct set to $label');
+              title: opt.label,
+              trailing: selected
+                  ? SolarIcon('check', size: 18, color: p.accent)
+                  : null,
+              onTap: () {
+                setState(() => _localAccountTtlDays = opt.value);
+                widget.store.setGlobalTtl(-1, accountTtlDays: opt.value);
+                widget.store.showToast(
+                  'Account self-destruct set to ${opt.label}',
+                );
               },
-            ),
-          ],
+            );
+          }).toList(growable: false),
         ),
         ExteraSectionCaption(
           text:

@@ -17,6 +17,7 @@ import 'extera_m3_controls.dart';
 import 'extera_settings_modal.dart';
 import 'forum_topics_pane.dart';
 import 'glass_surface.dart';
+import 'global_search_modal.dart';
 import 'peer_avatar.dart';
 import 'peer_badges_row.dart';
 import 'profile_modal.dart';
@@ -470,16 +471,30 @@ class _DialogsColumnState extends State<DialogsColumn> {
                             ),
                           ),
                         ),
-                        if (inSearchMode &&
-                            _searchController.text.isEmpty) ...<Widget>[
+                        if (inSearchMode) ...<Widget>[
                           const SizedBox(width: 4),
                           _HeaderIconButton(
-                            tooltip: 'Close search (Esc)',
-                            icon: 'close',
+                            tooltip: 'Open global search',
+                            icon: 'external',
                             palette: p,
                             compact: true,
-                            onTap: _exitSearch,
+                            onTap: () => showGlobalSearchModal(
+                              context,
+                              store,
+                              initialQuery: _searchController.text.trim(),
+                              initialTab: _searchTab,
+                            ),
                           ),
+                          if (_searchController.text.isEmpty) ...<Widget>[
+                            const SizedBox(width: 2),
+                            _HeaderIconButton(
+                              tooltip: 'Close search (Esc)',
+                              icon: 'close',
+                              palette: p,
+                              compact: true,
+                              onTap: _exitSearch,
+                            ),
+                          ],
                         ],
                         if (connState != 'connected') ...<Widget>[
                           const SizedBox(width: 8),
@@ -3380,53 +3395,65 @@ class _ForumRecentTopicsStrip extends StatelessWidget {
 
     return SizedBox(
       height: 20,
-      child: Row(
-        children: <Widget>[
-          for (var i = 0; i < visible.length; i++) ...<Widget>[
-            if (i > 0) const SizedBox(width: 4),
-            Flexible(
-              child: Container(
-                height: 20,
-                padding: const EdgeInsets.symmetric(horizontal: 5),
-                decoration: BoxDecoration(
-                  color: pillBg,
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    _ForumTopicPillIcon(
-                      store: store,
-                      iconEmojiId: visible[i].iconEmojiId,
-                      iconColor: visible[i].iconColor,
-                      selectedSolid: selectedSolid,
-                      animate: animateCe,
-                      fontFamily: fontFamily,
+      child: ShaderMask(
+        blendMode: BlendMode.dstIn,
+        shaderCallback: (bounds) => const LinearGradient(
+          begin: Alignment.centerLeft,
+          end: Alignment.centerRight,
+          stops: <double>[0.0, 0.86, 1.0],
+          colors: <Color>[Colors.white, Colors.white, Colors.transparent],
+        ).createShader(bounds),
+        child: ClipRect(
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            physics: const NeverScrollableScrollPhysics(),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                for (var i = 0; i < visible.length; i++) ...<Widget>[
+                  if (i > 0) const SizedBox(width: 4),
+                  Container(
+                    height: 20,
+                    padding: const EdgeInsets.symmetric(horizontal: 5),
+                    decoration: BoxDecoration(
+                      color: pillBg,
+                      borderRadius: BorderRadius.circular(6),
                     ),
-                    const SizedBox(width: 3),
-                    Flexible(
-                      child: Text(
-                        visible[i].title.isEmpty
-                            ? 'General'
-                            : visible[i].title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: textColor,
-                          fontSize: 11.4,
-                          fontWeight: FontWeight.w500,
-                          height: 1.0,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        _ForumTopicPillIcon(
+                          store: store,
+                          iconEmojiId: visible[i].iconEmojiId,
+                          iconColor: visible[i].iconColor,
+                          selectedSolid: selectedSolid,
+                          animate: animateCe,
                           fontFamily: fontFamily,
-                          fontFamilyFallback: ExteraTypography.fallbackChain,
                         ),
-                      ),
+                        const SizedBox(width: 3),
+                        Text(
+                          visible[i].title.isEmpty
+                              ? 'General'
+                              : visible[i].title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: textColor,
+                            fontSize: 11.4,
+                            fontWeight: FontWeight.w500,
+                            height: 1.0,
+                            fontFamily: fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
-              ),
+                  ),
+                ],
+              ],
             ),
-          ],
-        ],
+          ),
+        ),
       ),
     );
   }

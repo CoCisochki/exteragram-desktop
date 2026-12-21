@@ -589,14 +589,16 @@ class TelegramOrbitingGiftsLayer extends StatelessWidget {
         final acx = ax + aw * 0.5;
         final acy = ay + ah * 0.5;
 
-        // Exact 6 slot definitions from info_profile_top_bar.cpp:3786-3825 + .style:58-64.
+        // Exact 6 slot definitions from info_profile_top_bar.cpp:3786-3825 + .style:58-64,
+        // scaled horizontally with hero width so wider modals spread orbits evenly.
+        final xScale = (w / 340.0).clamp(0.70, 1.55);
         final slots = <({double x, double y, double delay})>[
-          (x: ax - 60.0, y: acy - 13.0, delay: 1.6), // L
-          (x: ax - 20.0, y: ay - 4.0, delay: 0.0), // TL
-          (x: ax - 25.0, y: ay + ah - 16.0, delay: 0.9), // BL
-          (x: ax + aw + 50.0, y: acy - 13.0, delay: 1.6), // R
-          (x: acx + aw / 3.0 + 30.0, y: ay - 4.0, delay: 0.9), // TR
-          (x: acx + aw / 3.0 + 40.0, y: ay + ah - 13.0, delay: 0.0), // BR
+          (x: ax - 60.0 * xScale, y: acy - 13.0, delay: 1.6), // L
+          (x: ax - 20.0 * xScale, y: ay - 4.0, delay: 0.0), // TL
+          (x: ax - 25.0 * xScale, y: ay + ah - 16.0, delay: 0.9), // BL
+          (x: ax + aw + 50.0 * xScale, y: acy - 13.0, delay: 1.6), // R
+          (x: acx + (aw / 3.0 + 30.0) * xScale, y: ay - 4.0, delay: 0.9), // TR
+          (x: acx + (aw / 3.0 + 40.0) * xScale, y: ay + ah - 13.0, delay: 0.0), // BR
         ];
 
         const delayFraction = 0.2;

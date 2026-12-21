@@ -13,13 +13,25 @@ import 'solar_icon.dart';
 
 const List<({String id, String label, String icon})> _kSearchTabs =
     <({String id, String label, String icon})>[
-  (id: 'all', label: 'All', icon: 'search'),
-  (id: 'photos', label: 'Photos', icon: 'photo'),
-  (id: 'videos', label: 'Videos', icon: 'video'),
-  (id: 'files', label: 'Files', icon: 'file'),
+  (id: 'chats', label: 'Chats', icon: 'all_chats'),
+  (id: 'channels', label: 'Channels', icon: 'channel'),
+  (id: 'apps', label: 'Apps', icon: 'bot'),
+  (id: 'posts', label: 'Posts', icon: 'mini_quote'),
+  (id: 'media', label: 'Media', icon: 'photo'),
+  (id: 'downloads', label: 'Downloads', icon: 'download'),
   (id: 'links', label: 'Links', icon: 'link'),
+  (id: 'files', label: 'Files', icon: 'file'),
   (id: 'music', label: 'Music', icon: 'play'),
   (id: 'voice', label: 'Voice', icon: 'mic'),
+];
+
+const List<({String id, String label, int seconds})> _kDatePresets =
+    <({String id, String label, int seconds})>[
+  (id: 'any', label: 'Any time', seconds: 0),
+  (id: 'day', label: 'Today', seconds: 86400),
+  (id: 'week', label: '7 days', seconds: 7 * 86400),
+  (id: 'month', label: '30 days', seconds: 30 * 86400),
+  (id: 'year', label: 'This year', seconds: 365 * 86400),
 ];
 
 const List<String> _kMonths = <String>[
@@ -102,7 +114,7 @@ Future<void> showGlobalSearchModal(
   BuildContext context,
   ChatStore store, {
   String initialQuery = '',
-  String initialTab = 'all',
+  String initialTab = 'chats',
 }) {
   return showExteraDialog<void>(
     context: context,
@@ -132,49 +144,118 @@ class _GlobalSearchDialog extends StatefulWidget {
 
 class _GlobalSearchDialogState extends State<_GlobalSearchDialog> {
   late final TextEditingController _controller;
+  final ScrollController _scrollController = ScrollController();
+  final GlobalKey _senderChipKey = GlobalKey();
+  final GlobalKey _dateChipKey = GlobalKey();
   late String _tab;
+  String _senderFilter = '';
+  String _datePresetId = 'any';
   Timer? _debounceTimer;
+
+  bool get _isPeerTab =>
+      _tab == 'chats' || _tab == 'channels' || _tab == 'apps';
+
+  String _backendTabFor(String tab) {
+    switch (tab) {
+      case 'chats':
+      case 'posts':
+        return 'all';
+      case 'downloads':
+        return 'files';
+      case 'media':
+      case 'links':
+      case 'files':
+      case 'music':
+      case 'voice':
+        return tab;
+      default:
+        return 'all';
+    }
+  }
+
+  String _normalizeInitialTab(String raw) {
+    if (_kSearchTabs.any((t) => t.id == raw)) {
+      return raw;
+    }
+    if (raw == 'all') return 'chats';
+    if (raw == 'photos' || raw == 'videos') return 'media';
+    return 'chats';
+  }
 
   @override
   void initState() {
     super.initState();
-    _tab = _kSearchTabs.any((t) => t.id == widget.initialTab)
-        ? widget.initialTab
-        : 'all';
+    _tab = _normalizeInitialTab(widget.initialTab);
     _controller = TextEditingController(text: widget.initialQuery);
+    _scrollController.addListener(_onScroll);
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) {
         return;
       }
-      if (_tab != 'all' || _controller.text.trim().isNotEmpty) {
-        widget.store.globalSearchTabbed(_tab, _controller.text);
-      } else {
-        widget.store.clearGlobalSearchTabbed();
-      }
+      _dispatchSearch(_controller.text);
     });
   }
 
   @override
   void dispose() {
     _debounceTimer?.cancel();
+    _scrollController.removeListener(_onScroll);
+    _scrollController.dispose();
     _controller.dispose();
     super.dispose();
   }
 
+  void _onScroll() {
+    if (_isPeerTab || !_scrollController.hasClients) {
+      return;
+    }
+    final pos = _scrollController.position;
+    if (pos.pixels >= pos.maxScrollExtent - 160 &&
+        widget.store.globalSearchHasMore &&
+        !widget.store.globalSearchLoading) {
+      widget.store.globalSearchTabbed(
+        _backendTabFor(_tab),
+        _controller.text,
+        loadMore: true,
+      );
+    }
+  }
+
+  void _dispatchSearch(String text) {
+    final trimmed = text.trim();
+    if (_isPeerTab) {
+      if (trimmed.isNotEmpty) {
+        widget.store.searchGlobalDebounced(trimmed);
+      }
+      if (_tab == 'chats' && trimmed.isNotEmpty) {
+        widget.store.globalSearchTabbed('all', trimmed);
+      } else {
+        widget.store.clearGlobalSearchTabbed();
+      }
+      return;
+    }
+    if (_tab == 'posts' && trimmed.isEmpty) {
+      widget.store.clearGlobalSearchTabbed();
+      return;
+    }
+    widget.store.globalSearchTabbed(_backendTabFor(_tab), trimmed);
+  }
+
   void _onQueryChanged(String text) {
+    setState(() {});
     _debounceTimer?.cancel();
-    _debounceTimer = Timer(const Duration(milliseconds: 300), () {
+    _debounceTimer = Timer(const Duration(milliseconds: 280), () {
       if (!mounted) {
         return;
       }
-      widget.store.globalSearchTabbed(_tab, text);
+      _dispatchSearch(text);
     });
   }
 
   void _onSubmitted(String text) {
     _debounceTimer?.cancel();
-    widget.store.globalSearchTabbed(_tab, text);
+    _dispatchSearch(text);
   }
 
   void _selectTab(String nextTab) {
@@ -182,14 +263,23 @@ class _GlobalSearchDialogState extends State<_GlobalSearchDialog> {
       return;
     }
     _debounceTimer?.cancel();
-    setState(() => _tab = nextTab);
-    widget.store.globalSearchTabbed(nextTab, _controller.text);
+    setState(() {
+      _tab = nextTab;
+      if (_isPeerTab) {
+        _senderFilter = '';
+      }
+    });
+    if (_scrollController.hasClients) {
+      _scrollController.jumpTo(0);
+    }
+    _dispatchSearch(_controller.text);
   }
 
   void _clearQuery() {
     _debounceTimer?.cancel();
     _controller.clear();
-    widget.store.globalSearchTabbed(_tab, '');
+    setState(() {});
+    _dispatchSearch('');
   }
 
   String _activeTabIcon() {
@@ -199,6 +289,239 @@ class _GlobalSearchDialogState extends State<_GlobalSearchDialog> {
       }
     }
     return 'search';
+  }
+
+  ({String id, String label, int seconds}) get _activeDatePreset {
+    for (final p in _kDatePresets) {
+      if (p.id == _datePresetId) return p;
+    }
+    return _kDatePresets.first;
+  }
+
+  int _dateMinUnix() {
+    final secs = _activeDatePreset.seconds;
+    if (secs <= 0) return 0;
+    return (DateTime.now().millisecondsSinceEpoch ~/ 1000) - secs;
+  }
+
+  Future<void> _openSenderMenu(ChatStore store) async {
+    final box =
+        _senderChipKey.currentContext?.findRenderObject() as RenderBox?;
+    final anchor = box != null
+        ? box.localToGlobal(Offset(0, box.size.height + 6))
+        : const Offset(120, 180);
+    final senders = <String>{};
+    for (final item in store.globalSearchTabbedItems) {
+      final s = item.senderName.trim();
+      if (s.isNotEmpty) senders.add(s);
+    }
+    for (final d in store.dialogs.take(20)) {
+      final s = d.title.trim();
+      if (s.isNotEmpty && senders.length < 18) senders.add(s);
+    }
+    final options = <({String value, String label, bool selected, String? icon})>[
+      (
+        value: '',
+        label: 'Anyone',
+        selected: _senderFilter.isEmpty,
+        icon: 'profile',
+      ),
+      for (final name in senders)
+        (
+          value: name,
+          label: name,
+          selected: _senderFilter == name,
+          icon: null,
+        ),
+    ];
+    final cfg = store.config;
+    final choice = await showExteraGlassMenu<String>(
+      context: context,
+      anchorGlobal: anchor,
+      palette: store.palette,
+      surfaceStyle: cfg.glassSurfaceStyle,
+      outlineStyle: cfg.glassOutlineStyle,
+      menuStyle: cfg.messageMenuStyle,
+      fontFamily: ExteraTypography.fontFamily(cfg.fontMode),
+      width: 220,
+      options: options,
+    );
+    if (!mounted || choice == null) return;
+    setState(() => _senderFilter = choice);
+  }
+
+  Future<void> _openDateMenu(ChatStore store) async {
+    final box = _dateChipKey.currentContext?.findRenderObject() as RenderBox?;
+    final anchor = box != null
+        ? box.localToGlobal(Offset(0, box.size.height + 6))
+        : const Offset(240, 180);
+    final cfg = store.config;
+    final choice = await showExteraGlassMenu<String>(
+      context: context,
+      anchorGlobal: anchor,
+      palette: store.palette,
+      surfaceStyle: cfg.glassSurfaceStyle,
+      outlineStyle: cfg.glassOutlineStyle,
+      menuStyle: cfg.messageMenuStyle,
+      fontFamily: ExteraTypography.fontFamily(cfg.fontMode),
+      width: 170,
+      options: <({String value, String label, bool selected, String? icon})>[
+        for (final preset in _kDatePresets)
+          (
+            value: preset.id,
+            label: preset.label,
+            selected: _datePresetId == preset.id,
+            icon: 'history',
+          ),
+      ],
+    );
+    if (!mounted || choice == null) return;
+    setState(() => _datePresetId = choice);
+  }
+
+  List<GlobalSearchMessageItem> _applyFilters(
+    ChatStore store,
+    List<GlobalSearchMessageItem> raw,
+  ) {
+    final minDate = _dateMinUnix();
+    final channelPeerIds = _tab == 'posts'
+        ? <int>{
+            for (final d in store.dialogs)
+              if (d.peerKind == 'channel') d.peerId,
+          }
+        : const <int>{};
+    return raw.where((item) {
+      if (minDate > 0 && item.date > 0 && item.date < minDate) {
+        return false;
+      }
+      if (_senderFilter.isNotEmpty &&
+          item.senderName.toLowerCase() != _senderFilter.toLowerCase() &&
+          item.peerTitle.toLowerCase() != _senderFilter.toLowerCase()) {
+        return false;
+      }
+      if (_tab == 'posts' && channelPeerIds.isNotEmpty) {
+        if (!channelPeerIds.contains(item.peerId)) {
+          return false;
+        }
+      }
+      return true;
+    }).toList(growable: false);
+  }
+
+  Widget _buildRecentPeersStrip(
+    ChatStore store,
+    ExteraPalette p,
+    String fontFamily,
+    double avatarCorners,
+  ) {
+    final peers = store.dialogs.where((d) => !d.isArchived).take(14).toList();
+    if (peers.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    return SizedBox(
+      height: 76,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.fromLTRB(14, 2, 14, 6),
+        itemCount: peers.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 8),
+        itemBuilder: (context, idx) {
+          final d = peers[idx];
+          return MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () {
+                store.openChat(d.peerId);
+                Navigator.of(context).pop();
+              },
+              child: SizedBox(
+                width: 56,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    PeerAvatar(
+                      size: 42,
+                      colorIndex: d.colorIndex,
+                      initials: d.initials,
+                      store: store,
+                      peerId: d.peerId,
+                      hasAvatar: d.hasAvatar,
+                      avatarCorners: avatarCorners,
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      d.title.split(' ').first,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: p.textSecondary,
+                        fontSize: 10.8,
+                        fontFamily: fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildFilterRow(ChatStore store, ExteraPalette p, String fontFamily) {
+    if (_isPeerTab) {
+      return const SizedBox.shrink();
+    }
+    final hasAnyFilter = _senderFilter.isNotEmpty || _datePresetId != 'any';
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: <Widget>[
+            _FilterChipBtn(
+              key: _senderChipKey,
+              palette: p,
+              fontFamily: fontFamily,
+              icon: 'profile',
+              label: _senderFilter.isEmpty
+                  ? 'Sender: Anyone'
+                  : 'From: $_senderFilter',
+              active: _senderFilter.isNotEmpty,
+              onTap: () => _openSenderMenu(store),
+            ),
+            const SizedBox(width: 6),
+            _FilterChipBtn(
+              key: _dateChipKey,
+              palette: p,
+              fontFamily: fontFamily,
+              icon: 'history',
+              label: _activeDatePreset.label,
+              active: _datePresetId != 'any',
+              onTap: () => _openDateMenu(store),
+            ),
+            if (hasAnyFilter) ...<Widget>[
+              const SizedBox(width: 6),
+              _FilterChipBtn(
+                palette: p,
+                fontFamily: fontFamily,
+                icon: 'clear',
+                label: 'Reset',
+                active: false,
+                onTap: () => setState(() {
+                  _senderFilter = '';
+                  _datePresetId = 'any';
+                }),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _buildTabBar(ExteraPalette p, String fontFamily) {
@@ -277,6 +600,361 @@ class _GlobalSearchDialogState extends State<_GlobalSearchDialog> {
     );
   }
 
+  Widget _buildPeerResults(
+    ChatStore store,
+    ExteraPalette p,
+    String fontFamily,
+    double avatarCorners,
+    double cardRadius,
+  ) {
+    final query = _controller.text.trim().toLowerCase();
+    bool matchesKind(String kind) {
+      switch (_tab) {
+        case 'channels':
+          return kind == 'channel';
+        case 'apps':
+          return kind == 'bot';
+        default:
+          return true;
+      }
+    }
+
+    final seen = <int>{};
+    final peers = <({
+      int peerId,
+      String title,
+      String subtitle,
+      String peerKind,
+      int colorIndex,
+      String initials,
+      bool hasAvatar,
+      bool isVerified,
+    })>[];
+
+    for (final d in store.dialogs) {
+      if (!matchesKind(d.peerKind)) continue;
+      if (query.isNotEmpty && !d.title.toLowerCase().contains(query)) continue;
+      if (seen.add(d.peerId)) {
+        peers.add((
+          peerId: d.peerId,
+          title: d.title,
+          subtitle: d.peerKind == 'channel'
+              ? 'Channel'
+              : (d.peerKind == 'bot'
+                  ? 'Mini App / Bot'
+                  : (d.lastPreview.isNotEmpty ? d.lastPreview : 'Chat')),
+          peerKind: d.peerKind,
+          colorIndex: d.colorIndex,
+          initials: d.initials,
+          hasAvatar: d.hasAvatar,
+          isVerified: d.isVerified,
+        ));
+      }
+    }
+    if (query.isNotEmpty) {
+      for (final g in store.globalSearchResults) {
+        if (!matchesKind(g.peerKind)) continue;
+        if (seen.add(g.peerId)) {
+          peers.add((
+            peerId: g.peerId,
+            title: g.title,
+            subtitle: g.username.isNotEmpty ? '@${g.username}' : g.peerKind,
+            peerKind: g.peerKind,
+            colorIndex: g.colorIndex,
+            initials: g.initials,
+            hasAvatar: g.hasAvatar,
+            isVerified: g.isVerified,
+          ));
+        }
+      }
+    }
+
+    final msgItems = _tab == 'chats' && query.isNotEmpty
+        ? _applyFilters(store, store.globalSearchTabbedItems)
+        : const <GlobalSearchMessageItem>[];
+
+    if (peers.isEmpty && msgItems.isEmpty) {
+      return _buildEmptyOrStatus(
+        p: p,
+        fontFamily: fontFamily,
+        icon: _activeTabIcon(),
+        message: query.isEmpty
+            ? 'No matching ${_tab == 'apps' ? 'apps or bots' : _tab}'
+            : 'No results found',
+      );
+    }
+
+    final dividerColor = p.divider.withValues(alpha: p.isDark ? 0.36 : 0.72);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+      child: Container(
+        decoration: BoxDecoration(
+          color: p.settingsCard,
+          borderRadius: BorderRadius.circular(cardRadius),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: ListView(
+          controller: _scrollController,
+          padding: EdgeInsets.zero,
+          children: <Widget>[
+            for (var i = 0; i < peers.length; i++) ...<Widget>[
+              _PeerSearchRow(
+                store: store,
+                palette: p,
+                fontFamily: fontFamily,
+                peerId: peers[i].peerId,
+                title: peers[i].title,
+                subtitle: peers[i].subtitle,
+                query: _controller.text.trim(),
+                colorIndex: peers[i].colorIndex,
+                initials: peers[i].initials,
+                hasAvatar: peers[i].hasAvatar,
+                isVerified: peers[i].isVerified,
+                avatarCorners: avatarCorners,
+                onTap: () {
+                  store.openChat(peers[i].peerId);
+                  Navigator.of(context).pop();
+                },
+              ),
+              if (i < peers.length - 1 || msgItems.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(left: 64),
+                  child: ColoredBox(
+                    color: dividerColor,
+                    child: const SizedBox(width: double.infinity, height: 0.75),
+                  ),
+                ),
+            ],
+            if (msgItems.isNotEmpty) ...<Widget>[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
+                child: Text(
+                  'Messages',
+                  style: TextStyle(
+                    color: p.accent,
+                    fontSize: 11.8,
+                    fontWeight: FontWeight.w600,
+                    fontFamily: fontFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+              ),
+              for (var i = 0; i < msgItems.length; i++) ...<Widget>[
+                _GlobalSearchResultRow(
+                  store: store,
+                  palette: p,
+                  fontFamily: fontFamily,
+                  item: msgItems[i],
+                  query: _controller.text.trim(),
+                  avatarCorners: avatarCorners,
+                  onTap: () {
+                    if (msgItems[i].msgId != 0) {
+                      store.jumpToMessage(msgItems[i].peerId, msgItems[i].msgId);
+                    } else if (msgItems[i].peerId != 0) {
+                      store.openChat(msgItems[i].peerId);
+                    }
+                    Navigator.of(context).pop();
+                  },
+                ),
+                if (i < msgItems.length - 1)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 64),
+                    child: ColoredBox(
+                      color: dividerColor,
+                      child:
+                          const SizedBox(width: double.infinity, height: 0.75),
+                    ),
+                  ),
+              ],
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMediaGrid(
+    ChatStore store,
+    ExteraPalette p,
+    String fontFamily,
+    List<GlobalSearchMessageItem> items,
+    bool hasMore,
+    bool loading,
+    double cardRadius,
+    bool useM3Loader,
+  ) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+      child: Container(
+        decoration: BoxDecoration(
+          color: p.settingsCard,
+          borderRadius: BorderRadius.circular(cardRadius),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: CustomScrollView(
+          controller: _scrollController,
+          slivers: <Widget>[
+            SliverPadding(
+              padding: const EdgeInsets.all(10),
+              sliver: SliverGrid(
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 3,
+                  mainAxisSpacing: 6,
+                  crossAxisSpacing: 6,
+                ),
+                delegate: SliverChildBuilderDelegate(
+                  (context, index) {
+                    final item = items[index];
+                    final isVideo = item.mediaType.toLowerCase().contains('video');
+                    final listenable = isVideo
+                        ? store.docThumbNotifier(item.peerId, item.msgId)
+                        : store.photoNotifier(item.peerId, item.msgId);
+                    return MouseRegion(
+                      cursor: SystemMouseCursors.click,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () {
+                          if (item.msgId != 0) {
+                            store.jumpToMessage(item.peerId, item.msgId);
+                          } else {
+                            store.openChat(item.peerId);
+                          }
+                          Navigator.of(context).pop();
+                        },
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(10),
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: <Widget>[
+                              ValueListenableBuilder<int>(
+                                valueListenable: listenable,
+                                builder: (_, __, ___) {
+                                  final bytes = isVideo
+                                      ? store.docThumbFor(
+                                          item.peerId,
+                                          item.msgId,
+                                        )
+                                      : store.photoFor(
+                                          item.peerId,
+                                          item.msgId,
+                                        );
+                                  if (bytes != null) {
+                                    return Image.memory(
+                                      bytes,
+                                      fit: BoxFit.cover,
+                                      cacheWidth: 220,
+                                      gaplessPlayback: true,
+                                    );
+                                  }
+                                  return ColoredBox(
+                                    color: p.hoverRow,
+                                    child: Center(
+                                      child: SolarIcon(
+                                        isVideo ? 'video' : 'photo',
+                                        size: 22,
+                                        color: p.textSecondary,
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                              if (isVideo)
+                                Positioned(
+                                  top: 6,
+                                  right: 6,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xAA000000),
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: const SolarIcon(
+                                      'video',
+                                      size: 11,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ),
+                              Positioned(
+                                left: 0,
+                                right: 0,
+                                bottom: 0,
+                                child: Container(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    6,
+                                    14,
+                                    6,
+                                    4,
+                                  ),
+                                  decoration: const BoxDecoration(
+                                    gradient: LinearGradient(
+                                      begin: Alignment.topCenter,
+                                      end: Alignment.bottomCenter,
+                                      colors: <Color>[
+                                        Color(0x00000000),
+                                        Color(0xAA000000),
+                                      ],
+                                    ),
+                                  ),
+                                  child: Text(
+                                    item.peerTitle,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 10.2,
+                                      fontWeight: FontWeight.w500,
+                                      fontFamily: fontFamily,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                  childCount: items.length,
+                ),
+              ),
+            ),
+            if (hasMore || loading)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+                  child: hasMore
+                      ? ExteraTonalButton(
+                          palette: p,
+                          fontFamily: fontFamily,
+                          label: loading ? 'Loading...' : 'Load More',
+                          height: 36,
+                          onTap: loading
+                              ? null
+                              : () => store.globalSearchTabbed(
+                                    _backendTabFor(_tab),
+                                    _controller.text,
+                                    loadMore: true,
+                                  ),
+                        )
+                      : Center(
+                          child: ExteraM3Loader(
+                            color: p.accent,
+                            size: 22,
+                            enabled: useM3Loader,
+                          ),
+                        ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildResults(
     ChatStore store,
     ExteraPalette p,
@@ -285,12 +963,17 @@ class _GlobalSearchDialogState extends State<_GlobalSearchDialog> {
     double cardRadius,
     bool useM3Loader,
   ) {
-    final items = store.globalSearchTabbedItems;
+    if (_isPeerTab) {
+      return _buildPeerResults(store, p, fontFamily, avatarCorners, cardRadius);
+    }
+
+    final rawItems = store.globalSearchTabbedItems;
+    final items = _applyFilters(store, rawItems);
     final loading = store.globalSearchLoading;
     final hasMore = store.globalSearchHasMore;
     final error = store.globalSearchError.trim();
 
-    if (loading && items.isEmpty) {
+    if (loading && rawItems.isEmpty) {
       return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -315,7 +998,7 @@ class _GlobalSearchDialogState extends State<_GlobalSearchDialog> {
       );
     }
 
-    if (error.isNotEmpty && items.isEmpty) {
+    if (error.isNotEmpty && rawItems.isEmpty) {
       return _buildEmptyOrStatus(
         p: p,
         fontFamily: fontFamily,
@@ -329,21 +1012,36 @@ class _GlobalSearchDialogState extends State<_GlobalSearchDialog> {
           label: 'Retry',
           expanded: false,
           height: 36,
-          onTap: () => store.globalSearchTabbed(_tab, _controller.text),
+          onTap: () => _dispatchSearch(_controller.text),
         ),
       );
     }
 
     if (items.isEmpty) {
       final isInitialPrompt =
-          _tab == 'all' && _controller.text.trim().isEmpty;
+          _tab == 'posts' && _controller.text.trim().isEmpty;
       return _buildEmptyOrStatus(
         p: p,
         fontFamily: fontFamily,
         icon: _activeTabIcon(),
         message: isInitialPrompt
-            ? 'Type to search messages across all chats'
-            : 'No results found',
+            ? 'Type to search channel posts'
+            : (rawItems.isNotEmpty
+                ? 'No results match active filters'
+                : 'No results found'),
+      );
+    }
+
+    if (_tab == 'media') {
+      return _buildMediaGrid(
+        store,
+        p,
+        fontFamily,
+        items,
+        hasMore,
+        loading,
+        cardRadius,
+        useM3Loader,
       );
     }
 
@@ -360,6 +1058,7 @@ class _GlobalSearchDialogState extends State<_GlobalSearchDialog> {
         ),
         clipBehavior: Clip.antiAlias,
         child: ListView.builder(
+          controller: _scrollController,
           padding: EdgeInsets.zero,
           itemCount: totalCount,
           itemBuilder: (context, index) {
@@ -392,7 +1091,7 @@ class _GlobalSearchDialogState extends State<_GlobalSearchDialog> {
                         onTap: loading
                             ? null
                             : () => store.globalSearchTabbed(
-                                  _tab,
+                                  _backendTabFor(_tab),
                                   _controller.text,
                                   loadMore: true,
                                 ),
@@ -423,6 +1122,7 @@ class _GlobalSearchDialogState extends State<_GlobalSearchDialog> {
                   palette: p,
                   fontFamily: fontFamily,
                   item: item,
+                  query: _controller.text.trim(),
                   avatarCorners: avatarCorners,
                   onTap: () {
                     if (item.msgId != 0) {
@@ -510,7 +1210,10 @@ class _GlobalSearchDialogState extends State<_GlobalSearchDialog> {
                 ),
               ),
               _buildTabBar(p, fontFamily),
-              const SizedBox(height: 10),
+              const SizedBox(height: 8),
+              if (_controller.text.trim().isEmpty)
+                _buildRecentPeersStrip(store, p, fontFamily, cfg.avatarCorners),
+              _buildFilterRow(store, p, fontFamily),
               Expanded(
                 child: _buildResults(
                   store,
@@ -608,12 +1311,242 @@ class _SearchTabPillState extends State<_SearchTabPill> {
   }
 }
 
+List<InlineSpan> _highlightQuerySpans(
+  String text,
+  String query,
+  ExteraPalette p,
+  TextStyle? baseStyle,
+) {
+  final needle = query.trim().toLowerCase();
+  if (needle.isEmpty || text.isEmpty) {
+    return <InlineSpan>[TextSpan(text: text, style: baseStyle)];
+  }
+  final lower = text.toLowerCase();
+  final spans = <InlineSpan>[];
+  var start = 0;
+  while (start < text.length) {
+    final idx = lower.indexOf(needle, start);
+    if (idx < 0) {
+      spans.add(TextSpan(text: text.substring(start), style: baseStyle));
+      break;
+    }
+    if (idx > start) {
+      spans.add(TextSpan(text: text.substring(start, idx), style: baseStyle));
+    }
+    final end = idx + needle.length;
+    spans.add(
+      TextSpan(
+        text: text.substring(idx, end),
+        style: (baseStyle ?? const TextStyle()).copyWith(
+          color: p.accent,
+          backgroundColor: p.accentSoft,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+    start = end;
+  }
+  return spans;
+}
+
+class _FilterChipBtn extends StatefulWidget {
+  const _FilterChipBtn({
+    super.key,
+    required this.palette,
+    required this.fontFamily,
+    required this.icon,
+    required this.label,
+    required this.active,
+    required this.onTap,
+  });
+
+  final ExteraPalette palette;
+  final String fontFamily;
+  final String icon;
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  State<_FilterChipBtn> createState() => _FilterChipBtnState();
+}
+
+class _FilterChipBtnState extends State<_FilterChipBtn> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final bg = widget.active
+        ? p.accentSoft
+        : (_hovered ? p.hoverRow : p.searchBg.withValues(alpha: 0.65));
+    final fg = widget.active ? p.accent : p.textSecondary;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 110),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              SolarIcon(widget.icon, size: 12.5, color: fg),
+              const SizedBox(width: 5),
+              Text(
+                widget.label,
+                maxLines: 1,
+                style: TextStyle(
+                  color: widget.active ? p.accent : p.textPrimary,
+                  fontSize: 11.8,
+                  fontWeight: widget.active ? FontWeight.w600 : FontWeight.w500,
+                  fontFamily: widget.fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PeerSearchRow extends StatefulWidget {
+  const _PeerSearchRow({
+    required this.store,
+    required this.palette,
+    required this.fontFamily,
+    required this.peerId,
+    required this.title,
+    required this.subtitle,
+    required this.query,
+    required this.colorIndex,
+    required this.initials,
+    required this.hasAvatar,
+    required this.isVerified,
+    required this.avatarCorners,
+    required this.onTap,
+  });
+
+  final ChatStore store;
+  final ExteraPalette palette;
+  final String fontFamily;
+  final int peerId;
+  final String title;
+  final String subtitle;
+  final String query;
+  final int colorIndex;
+  final String initials;
+  final bool hasAvatar;
+  final bool isVerified;
+  final double avatarCorners;
+  final VoidCallback onTap;
+
+  @override
+  State<_PeerSearchRow> createState() => _PeerSearchRowState();
+}
+
+class _PeerSearchRowState extends State<_PeerSearchRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 110),
+          color: _hovered ? p.hoverRow : Colors.transparent,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+          child: Row(
+            children: <Widget>[
+              PeerAvatar(
+                size: 38,
+                colorIndex: widget.colorIndex,
+                initials: widget.initials,
+                store: widget.store,
+                peerId: widget.peerId,
+                hasAvatar: widget.hasAvatar,
+                avatarCorners: widget.avatarCorners,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Row(
+                      children: <Widget>[
+                        Flexible(
+                          child: Text.rich(
+                            TextSpan(
+                              children: _highlightQuerySpans(
+                                widget.title,
+                                widget.query,
+                                p,
+                                TextStyle(
+                                  color: p.textPrimary,
+                                  fontSize: 14.0,
+                                  fontWeight: FontWeight.w500,
+                                  fontFamily: widget.fontFamily,
+                                  fontFamilyFallback:
+                                      ExteraTypography.fallbackChain,
+                                ),
+                              ),
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        if (widget.isVerified) ...<Widget>[
+                          const SizedBox(width: 4),
+                          SolarIcon('verified', size: 13.5, color: p.accent),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      widget.subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: p.textSecondary,
+                        fontSize: 12.2,
+                        fontFamily: widget.fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _GlobalSearchResultRow extends StatefulWidget {
   const _GlobalSearchResultRow({
     required this.store,
     required this.palette,
     required this.fontFamily,
     required this.item,
+    required this.query,
     required this.avatarCorners,
     required this.onTap,
   });
@@ -622,6 +1555,7 @@ class _GlobalSearchResultRow extends StatefulWidget {
   final ExteraPalette palette;
   final String fontFamily;
   final GlobalSearchMessageItem item;
+  final String query;
   final double avatarCorners;
   final VoidCallback onTap;
 
@@ -748,10 +1682,13 @@ class _GlobalSearchResultRowState extends State<_GlobalSearchResultRow> {
                                 fontWeight: FontWeight.w500,
                               ),
                             ),
-                          TextSpan(
-                            text: snippet.isNotEmpty
+                          ..._highlightQuerySpans(
+                            snippet.isNotEmpty
                                 ? snippet
                                 : (badge.isNotEmpty ? badge : 'Message'),
+                            widget.query,
+                            p,
+                            null,
                           ),
                         ],
                       ),

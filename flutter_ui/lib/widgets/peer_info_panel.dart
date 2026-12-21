@@ -1138,6 +1138,7 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
                               palette: p,
                               visible: config.showWindowButtons &&
                                   store.infoPanelOpen,
+                              isMaximized: store.isWindowMaximized,
                             ),
                           ],
                         ],
@@ -1514,6 +1515,8 @@ class _ProfileHeroHeader extends StatelessWidget {
       heroPatternColor = info.wornCollectiblePatternColor;
     }
 
+    final hasCollectible = collectibleCenter != null && collectibleEdge != null;
+
     return ClipRect(
       child: Stack(
         children: <Widget>[
@@ -1521,26 +1524,22 @@ class _ProfileHeroHeader extends StatelessWidget {
             child: Stack(
               fit: StackFit.expand,
               children: <Widget>[
-                if (collectibleCenter != null && collectibleEdge != null)
+                if (hasCollectible)
                   DecoratedBox(
                     decoration: BoxDecoration(
                       gradient: RadialGradient(
                         center: const Alignment(0, -0.35),
                         radius: 1.05,
                         colors: <Color>[
-                          collectibleCenter.withValues(
-                            alpha: p.isDark ? 0.72 : 0.48,
-                          ),
-                          collectibleEdge.withValues(
-                            alpha: p.isDark ? 0.56 : 0.34,
-                          ),
+                          collectibleCenter.withValues(alpha: 1.0),
+                          collectibleEdge.withValues(alpha: 1.0),
                         ],
                       ),
                     ),
                     child: Align(
                       alignment: Alignment.bottomCenter,
                       child: Container(
-                        height: 64,
+                        height: 24,
                         decoration: BoxDecoration(
                           gradient: LinearGradient(
                             begin: Alignment.topCenter,
@@ -1591,7 +1590,7 @@ class _ProfileHeroHeader extends StatelessWidget {
                       gradient: LinearGradient(
                         begin: Alignment.topCenter,
                         end: Alignment.bottomCenter,
-                        stops: const <double>[0.0, 0.58, 1.0],
+                        stops: const <double>[0.0, 0.74, 1.0],
                         colors: <Color>[
                           peerTint.withValues(alpha: p.isDark ? 0.26 : 0.16),
                           p.settingsCanvas.withValues(alpha: 0.72),
@@ -1609,7 +1608,7 @@ class _ProfileHeroHeader extends StatelessWidget {
                         ? resolveRgb(heroPatternColor)
                         : (p.isDark ? Colors.white : peerTint),
                     avatarSize: 88,
-                    avatarTop: 18,
+                    avatarTop: 26,
                     scrollProgress: 0.0,
                   )
                 else if (info.profileBackgroundEmojiId != 0)
@@ -1625,7 +1624,7 @@ class _ProfileHeroHeader extends StatelessWidget {
                       gifts: orbitingGifts,
                       store: store,
                       avatarSize: 88,
-                      avatarTop: 18,
+                      avatarTop: 26,
                       centerColor: collectibleCenter ?? peerTint,
                       edgeColor: collectibleEdge ?? p.settingsCanvas,
                       scrollProgress: 0.0,
@@ -1644,7 +1643,7 @@ class _ProfileHeroHeader extends StatelessWidget {
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(12, 18, 12, 10),
+            padding: const EdgeInsets.fromLTRB(12, 26, 12, 10),
             child: Column(
               children: <Widget>[
                 SizedBox(
@@ -1756,7 +1755,9 @@ class _ProfileHeroHeader extends StatelessWidget {
                             children: buildAppleEmojiSpans(
                               info.title,
                               style: TextStyle(
-                                color: p.textPrimary,
+                                color: hasCollectible
+                                    ? Colors.white
+                                    : p.textPrimary,
                                 fontSize: 17.0,
                                 fontWeight: FontWeight.w700,
                                 height: 1.2,
@@ -1782,7 +1783,7 @@ class _ProfileHeroHeader extends StatelessWidget {
                         isFake: info.isFake,
                         isChannel: info.peerKind == 'channel',
                         emojiStatusDocId: info.emojiStatusDocId,
-                        color: p.accent,
+                        color: hasCollectible ? Colors.white : p.accent,
                       ),
                     ],
                   ),
@@ -1822,9 +1823,13 @@ class _ProfileHeroHeader extends StatelessWidget {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                color: (isOnline || subtitle == 'online')
-                                    ? p.onlineDot
-                                    : p.textSecondary,
+                                color: hasCollectible
+                                    ? ((isOnline || subtitle == 'online')
+                                        ? Colors.white
+                                        : Colors.white.withValues(alpha: 0.80))
+                                    : ((isOnline || subtitle == 'online')
+                                        ? p.onlineDot
+                                        : p.textSecondary),
                                 fontSize: 12.5,
                                 fontWeight: (isOnline || subtitle == 'online')
                                     ? FontWeight.w500
@@ -1848,6 +1853,7 @@ class _ProfileHeroHeader extends StatelessWidget {
                   transitionMode: transitionMode,
                   fontFamily: fontFamily,
                   actions: actions,
+                  overHero: hasCollectible,
                 ),
                 if (isSelf) ...<Widget>[
                   const SizedBox(height: 10),
@@ -1890,6 +1896,7 @@ class _ProfileActionsSection extends StatelessWidget {
     required this.transitionMode,
     required this.fontFamily,
     required this.actions,
+    this.overHero = false,
   });
 
   final ExteraPalette palette;
@@ -1898,13 +1905,18 @@ class _ProfileActionsSection extends StatelessWidget {
   final TransitionMode transitionMode;
   final String fontFamily;
   final List<_ProfileActionSpec> actions;
+  final bool overHero;
 
   @override
   Widget build(BuildContext context) {
     if (style == ProfileActionsStyle.classicTiles) {
       return Container(
         decoration: BoxDecoration(
-          color: palette.settingsCard,
+          color: overHero
+              ? Colors.black.withValues(alpha: 0.22)
+              : palette.settingsCard.withValues(
+                  alpha: palette.isDark ? 0.72 : 0.84,
+                ),
           borderRadius: BorderRadius.circular(cardRadius),
         ),
         clipBehavior: Clip.antiAlias,
@@ -1919,6 +1931,7 @@ class _ProfileActionsSection extends StatelessWidget {
                   palette: palette,
                   spec: actions[i],
                   fontFamily: fontFamily,
+                  overHero: overHero,
                 ),
               ),
             ],
@@ -1940,6 +1953,7 @@ class _ProfileActionsSection extends StatelessWidget {
               spec: actions[i],
               transitionMode: transitionMode,
               fontFamily: fontFamily,
+              overHero: overHero,
             ),
           ),
         ],
@@ -1955,12 +1969,14 @@ class _ExpressiveActionPill extends StatefulWidget {
     required this.spec,
     required this.transitionMode,
     required this.fontFamily,
+    this.overHero = false,
   });
 
   final ExteraPalette palette;
   final _ProfileActionSpec spec;
   final TransitionMode transitionMode;
   final String fontFamily;
+  final bool overHero;
 
   @override
   State<_ExpressiveActionPill> createState() => _ExpressiveActionPillState();
@@ -2012,17 +2028,27 @@ class _ExpressiveActionPillState extends State<_ExpressiveActionPill>
   Widget build(BuildContext context) {
     final p = widget.palette;
     final active = widget.spec.active;
-    final bgColor = active
-        ? p.accentSoft
-        : (_hovered
-            ? Color.lerp(p.settingsCard, p.accent, 0.10)!
-            : p.settingsCard.withValues(alpha: p.isDark ? 0.92 : 0.96));
-    final fgColor = active
-        ? p.accent
-        : (_hovered ? p.accent : p.textPrimary);
-    final labelColor = active
-        ? p.accent
-        : (_hovered ? p.textPrimary : p.textSecondary);
+    final Color bgColor;
+    final Color fgColor;
+    final Color labelColor;
+    if (widget.overHero) {
+      bgColor = active
+          ? Colors.white.withValues(alpha: 0.28)
+          : (_hovered
+              ? Colors.white.withValues(alpha: 0.22)
+              : Colors.black.withValues(alpha: 0.22));
+      fgColor = Colors.white;
+      labelColor = Colors.white;
+    } else {
+      bgColor = active
+          ? p.accentSoft
+          : (_hovered
+              ? Color.lerp(p.settingsCard, p.accent, 0.10)!
+              : p.settingsCard.withValues(alpha: p.isDark ? 0.72 : 0.84));
+      fgColor = active ? p.accent : (_hovered ? p.accent : p.textPrimary);
+      labelColor =
+          active ? p.accent : (_hovered ? p.textPrimary : p.textSecondary);
+    }
 
     return MouseRegion(
       cursor: SystemMouseCursors.click,
@@ -2114,11 +2140,13 @@ class _ClassicActionTile extends StatefulWidget {
     required this.palette,
     required this.spec,
     required this.fontFamily,
+    this.overHero = false,
   });
 
   final ExteraPalette palette;
   final _ProfileActionSpec spec;
   final String fontFamily;
+  final bool overHero;
 
   @override
   State<_ClassicActionTile> createState() => _ClassicActionTileState();
@@ -2131,10 +2159,19 @@ class _ClassicActionTileState extends State<_ClassicActionTile> {
   Widget build(BuildContext context) {
     final p = widget.palette;
     final active = widget.spec.active;
-    final bgColor = active
-        ? p.accentSoft
-        : (_hovered ? p.hoverRow : Colors.transparent);
-    final fgColor = active ? p.accent : p.textPrimary;
+    final bgColor = widget.overHero
+        ? (active
+            ? Colors.white.withValues(alpha: 0.24)
+            : (_hovered
+                ? Colors.white.withValues(alpha: 0.16)
+                : Colors.transparent))
+        : (active ? p.accentSoft : (_hovered ? p.hoverRow : Colors.transparent));
+    final fgColor = widget.overHero
+        ? Colors.white
+        : (active ? p.accent : p.textPrimary);
+    final iconColor = widget.overHero
+        ? Colors.white
+        : (active ? p.accent : p.textSecondary);
 
     return MouseRegion(
       cursor: SystemMouseCursors.click,
@@ -2158,7 +2195,7 @@ class _ClassicActionTileState extends State<_ClassicActionTile> {
               SolarIcon(
                 widget.spec.icon,
                 size: 19,
-                color: active ? p.accent : p.textSecondary,
+                color: iconColor,
               ),
               const SizedBox(height: 4),
               FittedBox(
@@ -3622,19 +3659,39 @@ class _SlidingMediaTabBarState extends State<_SlidingMediaTabBar> {
   }
 
   void _ensureSelectedVisible() {
-    final tabCtx = _keyFor(widget.activeTab).currentContext;
-    if (tabCtx == null) {
+    if (!_scrollCtrl.hasClients) {
       return;
     }
-    Scrollable.ensureVisible(
-      tabCtx,
-      duration: ExteraMotion.duration(
-        context,
-        const Duration(milliseconds: 220),
-      ),
-      curve: Curves.easeOutCubic,
-      alignment: 0.5,
+    final rowCtx = _rowKey.currentContext;
+    final tabCtx = _keyFor(widget.activeTab).currentContext;
+    if (rowCtx == null || tabCtx == null) {
+      return;
+    }
+    final rowBox = rowCtx.findRenderObject() as RenderBox?;
+    final tabBox = tabCtx.findRenderObject() as RenderBox?;
+    if (rowBox == null || tabBox == null || !rowBox.hasSize || !tabBox.hasSize) {
+      return;
+    }
+    final pos = _scrollCtrl.position;
+    final dx = tabBox.localToGlobal(Offset.zero, ancestor: rowBox).dx;
+    final target = (dx + tabBox.size.width * 0.5 - pos.viewportDimension * 0.5)
+        .clamp(0.0, pos.maxScrollExtent);
+    if ((target - pos.pixels).abs() < 0.5) {
+      return;
+    }
+    final dur = ExteraMotion.duration(
+      context,
+      const Duration(milliseconds: 220),
     );
+    if (dur == Duration.zero) {
+      _scrollCtrl.jumpTo(target);
+    } else {
+      _scrollCtrl.animateTo(
+        target,
+        duration: dur,
+        curve: Curves.easeOutCubic,
+      );
+    }
   }
 
   void _syncPill() {

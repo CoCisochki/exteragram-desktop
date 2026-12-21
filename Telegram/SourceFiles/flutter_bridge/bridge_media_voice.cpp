@@ -1370,6 +1370,9 @@ void CoreBridgeController::StartMediaStream(
 	if (doc) {
 		entry->media = doc->createMediaView();
 		entry->origin = origin;
+		if (doc->dimensions.width() > 0 && doc->dimensions.height() > 0) {
+			entry->sourceDimensions = doc->dimensions;
+		}
 		if (TryCreateStreamGenerator(*entry, doc)) {
 			_mediaStreamOrder.push_back(streamKey);
 			_mediaStreams.emplace(streamKey, std::move(entry));
@@ -1458,10 +1461,10 @@ void CoreBridgeController::RequestCustomEmoji(int64_t docIdRaw, int32_t sizePx) 
 	const auto docId = static_cast<DocumentId>(docIdRaw);
 	const int dpr = std::max(1, style::DevicePixelRatio());
 	const auto tag = (sizePx <= 64)
-		? Data::CustomEmojiManager::SizeTag::Normal
+		? Data::CustomEmojiManager::SizeTag::Isolated
 		: Data::CustomEmojiManager::SizeTag::Large;
 	const int targetPhysicalPx =
-		(tag == Data::CustomEmojiManager::SizeTag::Normal) ? 64 : 128;
+		(tag == Data::CustomEmojiManager::SizeTag::Isolated) ? 64 : 128;
 	// Divide out DPR once because CustomEmojiManager multiplies sizeOverride by DPR.
 	const int logicalSize = std::max(16, targetPhysicalPx / dpr);
 	const auto alive = _aliveToken;
@@ -1833,6 +1836,9 @@ bool CoreBridgeController::EmitDocThumbForDoc(
 bool CoreBridgeController::TryCreateStreamGenerator(
 		MediaStreamEntry &entry,
 		not_null<DocumentData*> doc) {
+	if (doc->dimensions.width() > 0 && doc->dimensions.height() > 0) {
+		entry.sourceDimensions = doc->dimensions;
+	}
 	if (auto factory = Data::DocumentIconFrameGenerator(entry.media)) {
 		entry.generator = factory();
 		if (entry.generator) {
@@ -1888,7 +1894,12 @@ void CoreBridgeController::TickMediaStream(const std::string &streamKey) {
 		}
 		return;
 	}
-	const QSize targetSize(entry.targetSize, entry.targetSize);
+	const QSize targetSize = (entry.sourceDimensions.width() > 0
+			&& entry.sourceDimensions.height() > 0)
+		? entry.sourceDimensions
+			.scaled(entry.targetSize, entry.targetSize, Qt::KeepAspectRatio)
+			.expandedTo(QSize(2, 2))
+		: QSize(entry.targetSize, entry.targetSize);
 	auto frame = entry.generator->renderNext(
 		std::move(entry.storage),
 		targetSize,
@@ -1932,7 +1943,9 @@ void CoreBridgeController::PaintCustomEmoji(DocumentId docId) {
 	auto &entry = *it->second;
 	const int dpr = std::max(1, style::DevicePixelRatio());
 	const int logicalSz = std::max(16, entry.sizePx);
-	const int bufPx = logicalSz * dpr;
+	// Match the real cached icon size (0 before ready() clamps to 16).
+	const int actualLogical = std::clamp(entry.emoji->width(), 16, logicalSz);
+	const int bufPx = actualLogical * dpr;
 	QImage img(bufPx, bufPx, QImage::Format_RGBA8888_Premultiplied);
 	img.setDevicePixelRatio(dpr);
 	img.fill(Qt::transparent);
@@ -1942,7 +1955,7 @@ void CoreBridgeController::PaintCustomEmoji(DocumentId docId) {
 		p.setRenderHint(QPainter::SmoothPixmapTransform);
 		Ui::Text::CustomEmoji::Context ctx{
 			.textColor = QColor(255, 255, 255),
-			.size = QSize(logicalSz, logicalSz),
+			.size = QSize(actualLogical, actualLogical),
 			.now = crl::now(),
 			.scale = 1.0,
 			.position = QPoint(0, 0),

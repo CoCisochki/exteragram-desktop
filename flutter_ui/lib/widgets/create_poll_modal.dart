@@ -1,3 +1,5 @@
+import 'dart:ui' show FontFeature;
+
 import 'package:flutter/material.dart';
 
 import '../kit/extera_kit.dart';
@@ -41,22 +43,44 @@ class _CreatePollDialog extends StatefulWidget {
 class _CreatePollDialogState extends State<_CreatePollDialog> {
   static const int _kMinOptions = 2;
   static const int _kMaxOptions = 10;
+  static const int _kMaxQuestionLen = 255;
+  static const int _kMaxOptionLen = 100;
+  static const int _kMaxExplanationLen = 200;
+  static const List<({int seconds, String label})> _kCloseTimerOptions =
+      <({int seconds, String label})>[
+    (seconds: 0, label: 'Off'),
+    (seconds: 30, label: '30s'),
+    (seconds: 60, label: '1m'),
+    (seconds: 120, label: '2m'),
+    (seconds: 300, label: '5m'),
+    (seconds: 600, label: '10m'),
+  ];
 
   late final TextEditingController _questionCtrl;
   late final TextEditingController _explanationCtrl;
   late final List<TextEditingController> _optionCtrls;
 
+  bool _isBroadcastChannel = false;
   bool _anonymousVoting = true;
   bool _multipleAnswers = false;
   bool _quizMode = false;
   bool _shuffleAnswers = false;
+  int _closePeriodSec = 0;
   int? _correctIndex;
 
   @override
   void initState() {
     super.initState();
+    final info = widget.store.peerInfo;
+    if (info != null && info.peerId == widget.peerId) {
+      _isBroadcastChannel = info.peerKind == 'channel';
+    } else {
+      _isBroadcastChannel = widget.store.dialogs.any(
+        (d) => d.peerId == widget.peerId && d.peerKind == 'channel',
+      );
+    }
     _questionCtrl = TextEditingController()..addListener(_onFormChanged);
-    _explanationCtrl = TextEditingController();
+    _explanationCtrl = TextEditingController()..addListener(_onFormChanged);
     _optionCtrls = List<TextEditingController>.generate(
       _kMinOptions,
       (_) => TextEditingController()..addListener(_onFormChanged),
@@ -101,16 +125,39 @@ class _CreatePollDialogState extends State<_CreatePollDialog> {
     });
   }
 
+  void _moveOption(int from, int to) {
+    if (to < 0 || to >= _optionCtrls.length || from == to) return;
+    setState(() {
+      final ctrl = _optionCtrls.removeAt(from);
+      _optionCtrls.insert(to, ctrl);
+      if (_correctIndex != null) {
+        if (_correctIndex == from) {
+          _correctIndex = to;
+        } else if (from < _correctIndex! && _correctIndex! <= to) {
+          _correctIndex = _correctIndex! - 1;
+        } else if (to <= _correctIndex! && _correctIndex! < from) {
+          _correctIndex = _correctIndex! + 1;
+        }
+      }
+    });
+  }
+
   bool get _canCreate {
-    if (_questionCtrl.text.trim().isEmpty) return false;
+    final qLen = _questionCtrl.text.trim().length;
+    if (qLen == 0 || qLen > _kMaxQuestionLen) return false;
     var nonEmptyCount = 0;
     for (final ctrl in _optionCtrls) {
-      if (ctrl.text.trim().isNotEmpty) {
+      final len = ctrl.text.trim().length;
+      if (len > _kMaxOptionLen) return false;
+      if (len > 0) {
         nonEmptyCount++;
       }
     }
     if (nonEmptyCount < _kMinOptions) return false;
     if (_quizMode) {
+      if (_explanationCtrl.text.trim().length > _kMaxExplanationLen) {
+        return false;
+      }
       if (_correctIndex == null ||
           _correctIndex! < 0 ||
           _correctIndex! >= _optionCtrls.length) {
@@ -143,9 +190,10 @@ class _CreatePollDialogState extends State<_CreatePollDialog> {
       answers: answers,
       quiz: _quizMode,
       multipleChoice: !_quizMode && _multipleAnswers,
-      publicVotes: !_anonymousVoting,
+      publicVotes: _isBroadcastChannel ? false : !_anonymousVoting,
       shuffle: _shuffleAnswers,
       solution: _quizMode ? _explanationCtrl.text.trim() : '',
+      closePeriod: _closePeriodSec,
     );
     Navigator.of(context).pop();
   }
@@ -179,11 +227,30 @@ class _CreatePollDialogState extends State<_CreatePollDialog> {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: <Widget>[
-                        ExteraSectionHeader(
-                          title: 'Question',
-                          palette: p,
-                          fontFamily: fontFamily,
+                        Padding(
                           padding: const EdgeInsets.fromLTRB(22, 6, 22, 6),
+                          child: Row(
+                            children: <Widget>[
+                              Expanded(
+                                child: Text(
+                                  'QUESTION',
+                                  style: TextStyle(
+                                    color: p.accent,
+                                    fontSize: 11.8,
+                                    fontWeight: FontWeight.w600,
+                                    letterSpacing: 0.4,
+                                    fontFamily: fontFamily,
+                                  ),
+                                ),
+                              ),
+                              _CharCounter(
+                                count: _questionCtrl.text.length,
+                                max: _kMaxQuestionLen,
+                                palette: p,
+                                fontFamily: fontFamily,
+                              ),
+                            ],
+                          ),
                         ),
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -211,14 +278,19 @@ class _CreatePollDialogState extends State<_CreatePollDialog> {
                           (i) => _PollOptionInputRow(
                             controller: _optionCtrls[i],
                             index: i,
+                            maxChars: _kMaxOptionLen,
                             quizMode: _quizMode,
                             isCorrect: _correctIndex == i,
+                            canMoveUp: i > 0,
+                            canMoveDown: i < _optionCtrls.length - 1,
                             canRemove: _optionCtrls.length > _kMinOptions,
                             palette: p,
                             fontFamily: fontFamily,
                             onSelectCorrect: () {
                               setState(() => _correctIndex = i);
                             },
+                            onMoveUp: () => _moveOption(i, i - 1),
+                            onMoveDown: () => _moveOption(i, i + 1),
                             onRemove: () => _removeOption(i),
                           ),
                         ),
@@ -261,12 +333,16 @@ class _CreatePollDialogState extends State<_CreatePollDialog> {
                             palette: p,
                             fontFamily: fontFamily,
                             title: 'Anonymous Voting',
-                            switchValue: _anonymousVoting,
+                            subtitle: _isBroadcastChannel
+                                ? 'Required in broadcast channels'
+                                : null,
+                            switchValue:
+                                _isBroadcastChannel ? true : _anonymousVoting,
                             md3Controls: cfg.md3Controls,
                             transitionMode: cfg.transitionMode,
-                            onSwitchChanged: (v) {
-                              setState(() => _anonymousVoting = v);
-                            },
+                            onSwitchChanged: _isBroadcastChannel
+                                ? null
+                                : (v) => setState(() => _anonymousVoting = v),
                           ),
                           ExteraSettingsRow(
                             palette: p,
@@ -313,12 +389,56 @@ class _CreatePollDialogState extends State<_CreatePollDialog> {
                           ),
                         ],
                       ),
+                      ExteraSectionHeader(
+                        title: 'Close Timer',
+                        palette: p,
+                        fontFamily: fontFamily,
+                        padding: const EdgeInsets.fromLTRB(22, 12, 22, 6),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        child: Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: <Widget>[
+                            for (final opt in _kCloseTimerOptions)
+                              _PollTimerPill(
+                                label: opt.label,
+                                selected: _closePeriodSec == opt.seconds,
+                                palette: p,
+                                fontFamily: fontFamily,
+                                onTap: () => setState(
+                                  () => _closePeriodSec = opt.seconds,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
                       if (_quizMode) ...<Widget>[
-                        ExteraSectionHeader(
-                          title: 'Explanation',
-                          palette: p,
-                          fontFamily: fontFamily,
-                          padding: const EdgeInsets.fromLTRB(22, 10, 22, 6),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(22, 12, 22, 6),
+                          child: Row(
+                            children: <Widget>[
+                              Expanded(
+                                child: Text(
+                                  'EXPLANATION',
+                                  style: TextStyle(
+                                    color: p.accent,
+                                    fontSize: 11.8,
+                                    fontWeight: FontWeight.w600,
+                                    letterSpacing: 0.4,
+                                    fontFamily: fontFamily,
+                                  ),
+                                ),
+                              ),
+                              _CharCounter(
+                                count: _explanationCtrl.text.length,
+                                max: _kMaxExplanationLen,
+                                palette: p,
+                                fontFamily: fontFamily,
+                              ),
+                            ],
+                          ),
                         ),
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -367,26 +487,124 @@ class _CreatePollDialogState extends State<_CreatePollDialog> {
   }
 }
 
+class _CharCounter extends StatelessWidget {
+  const _CharCounter({
+    required this.count,
+    required this.max,
+    required this.palette,
+    this.fontFamily,
+  });
+
+  final int count;
+  final int max;
+  final ExteraPalette palette;
+  final String? fontFamily;
+
+  @override
+  Widget build(BuildContext context) {
+    final over = count > max;
+    return Text(
+      '$count/$max',
+      style: TextStyle(
+        color: over ? palette.danger : palette.textMuted,
+        fontSize: 11.2,
+        fontWeight: over ? FontWeight.w600 : FontWeight.w500,
+        fontFamily: fontFamily,
+        fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+      ),
+    );
+  }
+}
+
+class _PollTimerPill extends StatefulWidget {
+  const _PollTimerPill({
+    required this.label,
+    required this.selected,
+    required this.palette,
+    required this.onTap,
+    this.fontFamily,
+  });
+
+  final String label;
+  final bool selected;
+  final ExteraPalette palette;
+  final VoidCallback onTap;
+  final String? fontFamily;
+
+  @override
+  State<_PollTimerPill> createState() => _PollTimerPillState();
+}
+
+class _PollTimerPillState extends State<_PollTimerPill> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          height: 30,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(
+            color: widget.selected
+                ? p.accent
+                : (_hovered ? p.hoverRow : p.settingsCard),
+            borderRadius: BorderRadius.circular(999),
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            widget.label,
+            style: TextStyle(
+              color: widget.selected ? p.onAccent : p.textPrimary,
+              fontSize: 12.2,
+              fontWeight: FontWeight.w600,
+              fontFamily: widget.fontFamily,
+              fontFamilyFallback: ExteraTypography.fallbackChain,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _PollOptionInputRow extends StatefulWidget {
   const _PollOptionInputRow({
     required this.controller,
     required this.index,
+    required this.maxChars,
     required this.quizMode,
     required this.isCorrect,
+    required this.canMoveUp,
+    required this.canMoveDown,
     required this.canRemove,
     required this.palette,
     required this.onSelectCorrect,
+    required this.onMoveUp,
+    required this.onMoveDown,
     required this.onRemove,
     this.fontFamily,
   });
 
   final TextEditingController controller;
   final int index;
+  final int maxChars;
   final bool quizMode;
   final bool isCorrect;
+  final bool canMoveUp;
+  final bool canMoveDown;
   final bool canRemove;
   final ExteraPalette palette;
   final VoidCallback onSelectCorrect;
+  final VoidCallback onMoveUp;
+  final VoidCallback onMoveDown;
   final VoidCallback onRemove;
   final String? fontFamily;
 
@@ -398,9 +616,43 @@ class _PollOptionInputRowState extends State<_PollOptionInputRow> {
   static const Color _kCorrectGreen = Color(0xFF34C759);
   bool _removeHovered = false;
 
+  Widget _reorderBtn({
+    required String tooltip,
+    required bool enabled,
+    required bool flipUp,
+    required VoidCallback onTap,
+    required ExteraPalette p,
+  }) {
+    final icon = SolarIcon(
+      'arrow_down',
+      size: 13,
+      color: enabled ? p.textSecondary : p.textMuted.withValues(alpha: 0.35),
+    );
+    return Tooltip(
+      message: tooltip,
+      child: MouseRegion(
+        cursor: enabled ? SystemMouseCursors.click : MouseCursor.defer,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: enabled ? onTap : null,
+          child: SizedBox(
+            width: 22,
+            height: 24,
+            child: Center(
+              child: flipUp
+                  ? Transform.rotate(angle: 3.14159265, child: icon)
+                  : icon,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
+    final charCount = widget.controller.text.length;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 3),
       child: Row(
@@ -455,6 +707,30 @@ class _PollOptionInputRowState extends State<_PollOptionInputRow> {
               hintText: 'Option ${widget.index + 1}',
               borderless: true,
             ),
+          ),
+          if (charCount > widget.maxChars * 0.7 || charCount > widget.maxChars)
+            Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: _CharCounter(
+                count: charCount,
+                max: widget.maxChars,
+                palette: p,
+                fontFamily: widget.fontFamily,
+              ),
+            ),
+          _reorderBtn(
+            tooltip: 'Move up',
+            enabled: widget.canMoveUp,
+            flipUp: true,
+            onTap: widget.onMoveUp,
+            p: p,
+          ),
+          _reorderBtn(
+            tooltip: 'Move down',
+            enabled: widget.canMoveDown,
+            flipUp: false,
+            onTap: widget.onMoveDown,
+            p: p,
           ),
           if (widget.canRemove)
             Tooltip(

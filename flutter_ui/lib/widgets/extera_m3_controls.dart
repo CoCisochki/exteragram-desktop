@@ -190,8 +190,8 @@ class _ExteraSwitchPainter extends CustomPainter {
     final uncheckedThumb = isDark
         ? const Color(0xFF8E949E)
         : palette.textSecondary.withValues(alpha: 0.85);
-    final checkedThumb = checkedTrack.computeLuminance() > 0.55
-        ? const Color(0xFF0E1621)
+    final checkedThumb = isDark
+        ? Color.lerp(palette.settingsCard, Colors.black, 0.28)!
         : Colors.white;
     final thumbColor = Color.lerp(uncheckedThumb, checkedThumb, p01)!;
 
@@ -737,7 +737,7 @@ Future<T?> showExteraGlassMenu<T>({
   required GlassSurfaceStyle surfaceStyle,
   required GlassOutlineStyle outlineStyle,
   required MessageMenuStyle menuStyle,
-  required String fontFamily,
+  required String? fontFamily,
   required List<({T value, String label, bool selected, String? icon})> options,
   double width = 220.0,
 }) {
@@ -843,7 +843,7 @@ class _ExteraDropdownRow<T> extends StatefulWidget {
   });
 
   final ExteraPalette palette;
-  final String fontFamily;
+  final String? fontFamily;
   final String label;
   final bool selected;
   final bool isPillHover;

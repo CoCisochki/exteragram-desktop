@@ -691,6 +691,7 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
   static bool _isHeroPage(SettingsPageId page) {
     return page == SettingsPageId.root ||
         page == SettingsPageId.exteraMenu ||
+        page == SettingsPageId.ayuPreferences ||
         page == SettingsPageId.business ||
         page == SettingsPageId.premium ||
         page == SettingsPageId.stars;
@@ -881,8 +882,11 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
     }
     setState(() {
       _navForward = false;
-      _currentScrollOffset = 0.0;
       _stack.removeLast();
+      _currentScrollOffset =
+          _currentPage == SettingsPageId.root && _rootScrollCtrl.hasClients
+              ? _rootScrollCtrl.offset
+              : 0.0;
     });
   }
 
@@ -1731,6 +1735,7 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
                               onClose: _closeModal,
                               titleOpacity: _headerTitleOpacity(page),
                               scrollOffset: _currentScrollOffset,
+                              isHeroPage: _isHeroPage(page),
                             ),
                     ),
                   ],

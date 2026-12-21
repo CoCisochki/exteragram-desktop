@@ -4855,6 +4855,199 @@ void CoreBridgeController::MessageExtraAction(const std::string &jsonUtf8) {
 		}).send();
 		return;
 	}
+
+	if (action == u"unpin_all"_q) {
+		const auto peerIdRaw = ParseJsonU64(obj, u"peerId"_q);
+		const auto topMsgIdRaw = ParseJsonI64(obj, u"topMsgId"_q);
+		auto *peer = ResolvePeerForBridge(_session, peerIdRaw);
+		if (!peer) {
+			return;
+		}
+		const auto api = &_session->api();
+		const auto peerId = peer->id;
+		const auto topicRootId = MsgId(
+			static_cast<int32>(std::max<int64_t>(0, topMsgIdRaw)));
+		const auto sendRequest = [
+				this,
+				alive,
+				capturedSession,
+				api,
+				peerId,
+				topicRootId](auto self) -> void {
+			if (!*alive || _session != capturedSession || !_session) {
+				return;
+			}
+			auto *p = _session->data().peerLoaded(peerId);
+			if (!p) {
+				return;
+			}
+			using Flag = MTPmessages_UnpinAllMessages::Flag;
+			api->request(MTPmessages_UnpinAllMessages(
+				MTP_flags(topicRootId ? Flag::f_top_msg_id : Flag(0)),
+				p->input(),
+				MTP_int(topicRootId.bare),
+				MTPInputPeer()
+			)).done([
+					this,
+					alive,
+					capturedSession,
+					api,
+					peerId,
+					topicRootId,
+					self](const MTPmessages_AffectedHistory &result) {
+				if (!*alive || _session != capturedSession || !_session) {
+					return;
+				}
+				auto *loadedPeer = _session->data().peerLoaded(peerId);
+				if (!loadedPeer) {
+					return;
+				}
+				const auto offset = api->applyAffectedHistory(
+					loadedPeer,
+					result);
+				if (offset > 0) {
+					self(self);
+				} else {
+					if (auto *history = _session->data().historyLoaded(peerId)) {
+						history->unpinMessagesFor(topicRootId, PeerId());
+					}
+					QJsonObject out;
+					out[u"peerId"_q] = QString::number(peerId.value);
+					out[u"totalCount"_q] = 0;
+					out[u"messages"_q] = QJsonArray();
+					PostJsonEvent("pinned_messages", ToUtf8Json(out));
+				}
+			}).send();
+		};
+		sendRequest(sendRequest);
+		return;
+	}
+
+	if (action == u"topic_mute"_q) {
+		const auto peerIdRaw = ParseJsonU64(obj, u"peerId"_q);
+		const auto rootIdRaw = ParseJsonU64(obj, u"rootId"_q);
+		const bool muted = obj.value(u"muted"_q).toBool(false);
+		auto *peer = ResolvePeerForBridge(_session, peerIdRaw);
+		auto *topic = (peer && rootIdRaw > 0)
+			? peer->forumTopicFor(MsgId(static_cast<int32>(rootIdRaw)))
+			: nullptr;
+		if (!topic) {
+			return;
+		}
+		Data::MuteValue mute;
+		if (muted) {
+			mute.forever = true;
+		} else {
+			mute.unmute = true;
+		}
+		_session->data().notifySettings().update(
+			topic,
+			mute,
+			std::nullopt,
+			std::nullopt,
+			std::nullopt);
+		EmitForumTopics(peer->id);
+		return;
+	}
+
+	if (action == u"topic_read"_q) {
+		const auto peerIdRaw = ParseJsonU64(obj, u"peerId"_q);
+		const auto rootIdRaw = ParseJsonU64(obj, u"rootId"_q);
+		auto *peer = ResolvePeerForBridge(_session, peerIdRaw);
+		auto *topic = (peer && rootIdRaw > 0)
+			? peer->forumTopicFor(MsgId(static_cast<int32>(rootIdRaw)))
+			: nullptr;
+		if (!topic) {
+			return;
+		}
+		topic->readTillEnd();
+		EmitForumTopics(peer->id);
+		return;
+	}
+
+	if (action == u"load_saved_sublist_messages"_q) {
+		const auto sublistPeerIdRaw = ParseJsonU64(obj, u"sublistPeerId"_q);
+		auto *sublistPeer = ResolvePeerForBridge(_session, sublistPeerIdRaw);
+		if (!sublistPeer) {
+			return;
+		}
+		const auto sublistPeerId = sublistPeer->id;
+		const int limit = 60;
+		using Flag = MTPmessages_GetSavedHistory::Flag;
+		_session->api().request(MTPmessages_GetSavedHistory(
+			MTP_flags(Flag(0)),
+			MTPInputPeer(),
+			sublistPeer->input(),
+			MTP_int(0),
+			MTP_int(0),
+			MTP_int(0),
+			MTP_int(limit),
+			MTP_int(0),
+			MTP_int(0),
+			MTP_long(0)
+		)).done([this, alive, capturedSession, sublistPeerId, limit](
+				const MTPmessages_Messages &result) {
+			if (!*alive || _session != capturedSession || !_session) {
+				return;
+			}
+			const auto selfPeerId = _session->userPeerId();
+			std::vector<MsgId> msgIds;
+			bool hasMoreOlder = false;
+			const auto collect = [&](const QVector<MTPMessage> &messages) {
+				_session->data().processMessages(
+					messages,
+					NewMessageType::Existing);
+				msgIds.reserve(messages.size());
+				for (const auto &tlMsg : messages) {
+					tlMsg.match([&](const MTPDmessage &m) {
+						msgIds.push_back(MsgId(m.vid().v));
+					}, [&](const MTPDmessageService &m) {
+						msgIds.push_back(MsgId(m.vid().v));
+					}, [](const MTPDmessageEmpty &) {});
+				}
+			};
+			result.match([&](const MTPDmessages_messages &d) {
+				_session->data().processUsers(d.vusers());
+				_session->data().processChats(d.vchats());
+				collect(d.vmessages().v);
+			}, [&](const MTPDmessages_messagesSlice &d) {
+				_session->data().processUsers(d.vusers());
+				_session->data().processChats(d.vchats());
+				collect(d.vmessages().v);
+				hasMoreOlder = (d.vmessages().v.size() >= limit);
+			}, [&](const MTPDmessages_channelMessages &d) {
+				_session->data().processUsers(d.vusers());
+				_session->data().processChats(d.vchats());
+				collect(d.vmessages().v);
+				hasMoreOlder = (d.vmessages().v.size() >= limit);
+			}, [](const MTPDmessages_messagesNotModified &) {});
+
+			std::stable_sort(
+				msgIds.begin(),
+				msgIds.end(),
+				[](MsgId a, MsgId b) { return a.bare < b.bare; });
+			QJsonArray messagesArray;
+			for (const auto id : msgIds) {
+				if (auto *item = _session->data().message(selfPeerId, id)) {
+					messagesArray.append(SerializeMessage(item, selfPeerId));
+				}
+			}
+			QJsonObject payload;
+			payload[u"peerId"_q] = QString::number(selfPeerId.value);
+			payload[u"savedSublistPeerId"_q] =
+				QString::number(sublistPeerId.value);
+			if (auto *sp = _session->data().peerLoaded(sublistPeerId)) {
+				payload[u"savedSublistTitle"_q] = sp->name();
+			}
+			payload[u"topicRootId"_q] = u"0"_q;
+			payload[u"hasMoreOlder"_q] = hasMoreOlder;
+			payload[u"hasMoreNewer"_q] = false;
+			payload[u"readInboxMaxId"_q] = u"0"_q;
+			payload[u"messages"_q] = messagesArray;
+			PostJsonEvent("history_slice", ToUtf8Json(payload));
+		}).send();
+		return;
+	}
 }
 
 } // namespace FlutterBridge::detail

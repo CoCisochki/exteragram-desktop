@@ -164,7 +164,7 @@ class ChatSettingsPage extends StatelessWidget {
         ExteraSectionCard(
           palette: p,
           radius: radius,
-          dividerIndent: 58.0,
+          showDividers: false,
           children: <Widget>[
             _InlineSliderRow(
               palette: p,
@@ -192,6 +192,14 @@ class ChatSettingsPage extends StatelessWidget {
               title: 'Change Chat Wallpaper',
               titleColor: p.accent,
               onTap: () => _showWallpaperDialog(context),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(left: 58.0),
+              child: ColoredBox(
+                color: (p.isDark ? Colors.white : Colors.black)
+                    .withValues(alpha: 0.05),
+                child: const SizedBox(width: double.infinity, height: 0.75),
+              ),
             ),
             ExteraSettingsRow(
               palette: p,
@@ -294,10 +302,10 @@ class ChatSettingsPage extends StatelessWidget {
             _InlineSliderRow(
               palette: p,
               fontFamily: resolvedFont,
-              value: cfg.bubbleRadius.clamp(0.0, 24.0),
+              value: cfg.bubbleRadius.clamp(0.0, 17.0),
               min: 0.0,
-              max: 24.0,
-              divisions: 24,
+              max: 17.0,
+              divisions: 17,
               md3: cfg.newSliderStyle,
               valueLabel: '${cfg.bubbleRadius.round()}',
               onChanged: (v) => store.updateConfig(
@@ -359,19 +367,47 @@ class ChatSettingsPage extends StatelessWidget {
           radius: radius,
           dividerIndent: 58.0,
           children: <Widget>[
-            ExteraSettingsRow(
+            ExteraSettingsPickerRow<ExteraThemeMode>(
               palette: p,
+              config: cfg,
               fontFamily: ff,
               icon: 'moon',
               iconColor: p.textSecondary,
-              title: 'Auto-Night Mode',
-              subtitle: p.isDark ? 'Night' : 'Day',
-              splitSwitch: true,
-              switchValue: p.isDark,
-              md3Controls: cfg.md3Controls,
-              transitionMode: cfg.transitionMode,
-              onTap: store.toggleNightMode,
-              onSwitchChanged: (_) => store.toggleNightMode(),
+              title: 'Theme Mode',
+              subtitle: 'Switch between light, dark, and AMOLED palettes',
+              value: cfg.themeMode,
+              options: const <ExteraPickerOption<ExteraThemeMode>>[
+                ExteraPickerOption(value: ExteraThemeMode.day, label: 'Day'),
+                ExteraPickerOption(
+                  value: ExteraThemeMode.arcticBlue,
+                  label: 'Arctic Blue',
+                ),
+                ExteraPickerOption(
+                  value: ExteraThemeMode.darkBlue,
+                  label: 'Dark Blue',
+                ),
+                ExteraPickerOption(
+                  value: ExteraThemeMode.night,
+                  label: 'Night',
+                ),
+                ExteraPickerOption(
+                  value: ExteraThemeMode.amoled,
+                  label: 'AMOLED',
+                ),
+                ExteraPickerOption(
+                  value: ExteraThemeMode.monetLight,
+                  label: 'Monet Light',
+                ),
+                ExteraPickerOption(
+                  value: ExteraThemeMode.monetDark,
+                  label: 'Monet Dark',
+                ),
+                ExteraPickerOption(
+                  value: ExteraThemeMode.monetBlack,
+                  label: 'Monet Black',
+                ),
+              ],
+              onChanged: store.setThemeMode,
             ),
             ExteraSettingsRow(
               palette: p,
@@ -379,10 +415,12 @@ class ChatSettingsPage extends StatelessWidget {
               icon: 'play',
               iconColor: p.textSecondary,
               title: 'Animations',
-              subtitle: 'Reduce motion effects to save power',
+              subtitle: 'Power saving and motion effects',
+              splitSwitch: true,
               switchValue: core.isAnimationEnabled(PowerSavingBits.animations),
               md3Controls: cfg.md3Controls,
               transitionMode: cfg.transitionMode,
+              onTap: () => onNavigate(SettingsPageId.battery),
               onSwitchChanged: (v) =>
                   store.setPowerSavingFlag(PowerSavingBits.animations, v),
             ),
@@ -478,6 +516,18 @@ class ChatSettingsPage extends StatelessWidget {
           radius: radius,
           dividerIndent: 16.0,
           children: <Widget>[
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: ff,
+              title: 'Customize Keyboard Shortcuts',
+              subtitle: 'View and rebind global and chat hotkeys',
+              trailing: SolarIcon(
+                'chevron_right',
+                size: 16,
+                color: p.textMuted,
+              ),
+              onTap: () => onNavigate(SettingsPageId.hotkeys),
+            ),
             _shortcutRow(
               label: 'Global Search',
               keys: const <String>['Ctrl', 'K'],

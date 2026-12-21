@@ -196,7 +196,7 @@ Color _spectrumColor(int index, int total) {
       _kRainbowStops[low];
 }
 
-class _EconomyStarryHero extends StatefulWidget {
+class _EconomyStarryHero extends StatelessWidget {
   const _EconomyStarryHero({
     required this.palette,
     required this.fontFamily,
@@ -214,55 +214,17 @@ class _EconomyStarryHero extends StatefulWidget {
   final bool animate;
 
   @override
-  State<_EconomyStarryHero> createState() => _EconomyStarryHeroState();
-}
-
-class _EconomyStarryHeroState extends State<_EconomyStarryHero>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _twinkleCtrl;
-
-  @override
-  void initState() {
-    super.initState();
-    _twinkleCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 3600),
-    );
-    if (widget.animate) {
-      _twinkleCtrl.repeat();
-    }
-  }
-
-  @override
-  void didUpdateWidget(covariant _EconomyStarryHero oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.animate != widget.animate) {
-      if (widget.animate) {
-        _twinkleCtrl.repeat();
-      } else {
-        _twinkleCtrl.stop();
-      }
-    }
-  }
-
-  @override
-  void dispose() {
-    _twinkleCtrl.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final p = widget.palette;
+    final p = palette;
     final topBg = p.isDark
-        ? (widget.isGold ? const Color(0xFF0A0803) : const Color(0xFF070713))
-        : (widget.isGold
+        ? (isGold ? const Color(0xFF0A0803) : const Color(0xFF070713))
+        : (isGold
             ? Color.lerp(p.settingsCanvas, const Color(0xFFFFF4D6), 0.65)!
             : Color.lerp(p.settingsCanvas, const Color(0xFFEDE8FF), 0.60)!);
 
     return ClipRect(
       child: SizedBox(
-        height: 302,
+        height: 312,
         child: Stack(
           fit: StackFit.expand,
           children: <Widget>[
@@ -280,54 +242,59 @@ class _EconomyStarryHeroState extends State<_EconomyStarryHero>
                 ),
               ),
             ),
-            AnimatedBuilder(
-              animation: _twinkleCtrl,
-              builder: (context, _) => CustomPaint(
-                painter: _EconomyStarryBgPainter(
-                  phase: _twinkleCtrl.value,
-                  isDark: p.isDark,
-                  isGold: widget.isGold,
-                ),
-              ),
-            ),
-            TelegramStarParticlesWidget(
-              mode: widget.isGold
-                  ? StarParticleMode.stars
-                  : StarParticleMode.premium,
-              animationsEnabled: widget.animate,
-              child: SizedBox(
-                width: double.infinity,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(26, 36, 26, 12),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: <Widget>[
-                      Premium3dHeroWidget(
-                        kind: widget.isGold
-                            ? Premium3dKind.goldenStar
-                            : Premium3dKind.premiumStar,
-                        size: 156,
-                        animationsEnabled: widget.animate,
-                        isDark: p.isDark,
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        widget.title,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: p.textPrimary,
-                          fontSize: 23.5,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: -0.25,
-                          fontFamily: widget.fontFamily,
-                          fontFamilyFallback: ExteraTypography.fallbackChain,
+            Padding(
+              padding: const EdgeInsets.fromLTRB(26, 24, 26, 12),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: <Widget>[
+                  SizedBox(
+                    width: double.infinity,
+                    height: 190,
+                    child: ShaderMask(
+                      blendMode: BlendMode.dstIn,
+                      shaderCallback: (rect) => const LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        stops: <double>[0.0, 0.72, 1.0],
+                        colors: <Color>[
+                          Colors.white,
+                          Colors.white,
+                          Colors.transparent,
+                        ],
+                      ).createShader(rect),
+                      child: TelegramStarParticlesWidget(
+                        mode: isGold
+                            ? StarParticleMode.stars
+                            : StarParticleMode.premium,
+                        animationsEnabled: animate,
+                        child: Center(
+                          child: Premium3dHeroWidget(
+                            kind: isGold
+                                ? Premium3dKind.goldenStar
+                                : Premium3dKind.premiumStar,
+                            size: 156,
+                            animationsEnabled: animate,
+                            isDark: p.isDark,
+                          ),
                         ),
                       ),
-                      const SizedBox(height: 6),
-                      widget.subtitle,
-                    ],
+                    ),
                   ),
-                ),
+                  Text(
+                    title,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: p.textPrimary,
+                      fontSize: 23.5,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -0.25,
+                      fontFamily: fontFamily,
+                      fontFamilyFallback: ExteraTypography.fallbackChain,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  subtitle,
+                ],
               ),
             ),
           ],
@@ -337,109 +304,63 @@ class _EconomyStarryHeroState extends State<_EconomyStarryHero>
   }
 }
 
-class _EconomyStarryBgPainter extends CustomPainter {
-  const _EconomyStarryBgPainter({
-    required this.phase,
-    required this.isDark,
-    required this.isGold,
-  });
+class _BalanceStarOrbitPainter extends CustomPainter {
+  const _BalanceStarOrbitPainter({required this.isDark});
 
-  final double phase;
   final bool isDark;
-  final bool isGold;
-
-  static const List<({double nx, double ny, double r, double speed, double offset})>
-      _sparkles = <({double nx, double ny, double r, double speed, double offset})>[
-    (nx: 0.08, ny: 0.16, r: 5.2, speed: 1.0, offset: 0.1),
-    (nx: 0.14, ny: 0.38, r: 4.0, speed: 1.4, offset: 1.2),
-    (nx: 0.21, ny: 0.20, r: 6.8, speed: 0.85, offset: 2.3),
-    (nx: 0.26, ny: 0.56, r: 5.2, speed: 1.2, offset: 3.1),
-    (nx: 0.30, ny: 0.13, r: 4.6, speed: 1.5, offset: 0.7),
-    (nx: 0.34, ny: 0.42, r: 3.8, speed: 1.1, offset: 4.1),
-    (nx: 0.40, ny: 0.11, r: 4.2, speed: 1.35, offset: 2.6),
-    (nx: 0.60, ny: 0.12, r: 4.4, speed: 1.25, offset: 0.9),
-    (nx: 0.66, ny: 0.17, r: 5.6, speed: 1.3, offset: 1.8),
-    (nx: 0.70, ny: 0.40, r: 4.5, speed: 0.95, offset: 2.8),
-    (nx: 0.76, ny: 0.23, r: 6.5, speed: 1.15, offset: 0.4),
-    (nx: 0.82, ny: 0.54, r: 5.0, speed: 1.4, offset: 3.8),
-    (nx: 0.87, ny: 0.20, r: 4.2, speed: 1.05, offset: 5.0),
-    (nx: 0.92, ny: 0.39, r: 5.5, speed: 1.3, offset: 2.1),
-    (nx: 0.17, ny: 0.62, r: 4.0, speed: 1.1, offset: 1.6),
-    (nx: 0.86, ny: 0.64, r: 4.4, speed: 1.0, offset: 4.6),
-    (nx: 0.31, ny: 0.68, r: 3.5, speed: 1.2, offset: 3.4),
-    (nx: 0.69, ny: 0.66, r: 3.8, speed: 1.3, offset: 1.5),
-  ];
-
-  void _drawSparkle(Canvas canvas, Offset c, double r, Paint paint) {
-    final inner = r * 0.24;
-    final path = Path()
-      ..moveTo(c.dx, c.dy - r)
-      ..lineTo(c.dx + inner, c.dy - inner)
-      ..lineTo(c.dx + r, c.dy)
-      ..lineTo(c.dx + inner, c.dy + inner)
-      ..lineTo(c.dx, c.dy + r)
-      ..lineTo(c.dx - inner, c.dy + inner)
-      ..lineTo(c.dx - r, c.dy)
-      ..lineTo(c.dx - inner, c.dy - inner)
-      ..close();
-    canvas.drawPath(path, paint);
-  }
 
   @override
   void paint(Canvas canvas, Size size) {
-    final center = Offset(size.width * 0.5, 108.0);
-    final glowRect = Rect.fromCircle(center: center, radius: 138.0);
+    final c = Offset(size.width * 0.5, size.height * 0.5);
+    final haloRect = Rect.fromCircle(center: c, radius: size.width * 0.5);
     canvas.drawCircle(
-      center,
-      138.0,
+      c,
+      size.width * 0.5,
       Paint()
         ..shader = RadialGradient(
-          colors: isGold
-              ? <Color>[
-                  const Color(0xFFFFC107).withValues(alpha: isDark ? 0.28 : 0.20),
-                  const Color(0xFFFF8F00).withValues(alpha: isDark ? 0.14 : 0.08),
-                  Colors.transparent,
-                ]
-              : <Color>[
-                  const Color(0xFF9B6BFF).withValues(alpha: isDark ? 0.28 : 0.18),
-                  const Color(0xFF537AF8).withValues(alpha: isDark ? 0.16 : 0.10),
-                  Colors.transparent,
-                ],
-          stops: const <double>[0.0, 0.48, 1.0],
-        ).createShader(glowRect),
+          colors: <Color>[
+            const Color(0xFFFFC107).withValues(alpha: isDark ? 0.34 : 0.24),
+            const Color(0xFFFF9800).withValues(alpha: isDark ? 0.14 : 0.08),
+            Colors.transparent,
+          ],
+          stops: const <double>[0.0, 0.56, 1.0],
+        ).createShader(haloRect),
     );
-
-    final primary = isGold
-        ? (isDark ? const Color(0xFFFFD54F) : const Color(0xFFF59E0B))
-        : (isDark ? const Color(0xFFC4B5FD) : const Color(0xFF7C3AED));
-    final secondary = isGold
-        ? (isDark ? const Color(0xFFFFA726) : const Color(0xFFD97706))
-        : (isDark ? const Color(0xFF93C5FD) : const Color(0xFF4F46E5));
-
-    for (var i = 0; i < _sparkles.length; i++) {
-      final s = _sparkles[i];
-      final pulse = 0.42 +
-          0.58 *
-              (0.5 + 0.5 * math.sin(phase * 2.0 * math.pi * s.speed + s.offset));
-      final color = (i.isEven ? primary : secondary)
-          .withValues(alpha: (isDark ? 0.72 : 0.44) * pulse);
-      _drawSparkle(
-        canvas,
-        Offset(size.width * s.nx, size.height * s.ny),
-        s.r * (0.80 + 0.22 * pulse),
-        Paint()
-          ..color = color
-          ..isAntiAlias = true,
-      );
-    }
+    canvas.save();
+    canvas.translate(c.dx, c.dy);
+    canvas.rotate(-0.42);
+    canvas.drawOval(
+      Rect.fromCenter(
+        center: Offset.zero,
+        width: size.width * 0.94,
+        height: size.height * 0.44,
+      ),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.6
+        ..isAntiAlias = true
+        ..shader = LinearGradient(
+          begin: Alignment.centerLeft,
+          end: Alignment.centerRight,
+          colors: <Color>[
+            const Color(0xFFFFD54F).withValues(alpha: isDark ? 0.95 : 0.85),
+            const Color(0xFFFFA000).withValues(alpha: isDark ? 0.35 : 0.28),
+            const Color(0xFFFFE082).withValues(alpha: isDark ? 0.90 : 0.80),
+          ],
+        ).createShader(
+          Rect.fromCenter(
+            center: Offset.zero,
+            width: size.width,
+            height: size.height * 0.5,
+          ),
+        ),
+    );
+    canvas.restore();
   }
 
   @override
-  bool shouldRepaint(covariant _EconomyStarryBgPainter oldDelegate) {
-    return oldDelegate.phase != phase ||
-        oldDelegate.isDark != isDark ||
-        oldDelegate.isGold != isGold;
-  }
+  bool shouldRepaint(covariant _BalanceStarOrbitPainter oldDelegate) =>
+      oldDelegate.isDark != isDark;
 }
 
 class _FragmentLogoPainter extends CustomPainter {
@@ -895,7 +816,7 @@ class _TelegramPremiumPageState extends State<TelegramPremiumPage> {
             width: 34,
             height: 34,
             decoration: BoxDecoration(
-              shape: BoxShape.circle,
+              borderRadius: BorderRadius.circular(10),
               gradient: LinearGradient(
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
@@ -1290,7 +1211,7 @@ class _TelegramPremiumPageState extends State<TelegramPremiumPage> {
                 ),
                 ExteraSectionCard(
                   palette: p,
-                  radius: 20.0,
+                  radius: widget.config.sectionRadius,
                   dividerIndent: 64,
                   children: <Widget>[
                     for (var i = 0; i < _kFeatures.length; i++)
@@ -1300,7 +1221,7 @@ class _TelegramPremiumPageState extends State<TelegramPremiumPage> {
                 const SizedBox(height: 12),
                 ExteraSectionCard(
                   palette: p,
-                  radius: 20.0,
+                  radius: widget.config.sectionRadius,
                   dividerIndent: 64,
                   children: <Widget>[
                     ExteraSettingsRow(
@@ -1309,9 +1230,9 @@ class _TelegramPremiumPageState extends State<TelegramPremiumPage> {
                       leading: Container(
                         width: 34,
                         height: 34,
-                        decoration: const BoxDecoration(
-                          shape: BoxShape.circle,
-                          gradient: LinearGradient(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(10),
+                          gradient: const LinearGradient(
                             begin: Alignment.topLeft,
                             end: Alignment.bottomRight,
                             colors: <Color>[
@@ -1340,9 +1261,9 @@ class _TelegramPremiumPageState extends State<TelegramPremiumPage> {
                       leading: Container(
                         width: 34,
                         height: 34,
-                        decoration: const BoxDecoration(
-                          shape: BoxShape.circle,
-                          gradient: LinearGradient(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(10),
+                          gradient: const LinearGradient(
                             begin: Alignment.topLeft,
                             end: Alignment.bottomRight,
                             colors: <Color>[
@@ -1374,7 +1295,7 @@ class _TelegramPremiumPageState extends State<TelegramPremiumPage> {
                   ),
                   ExteraSectionCard(
                     palette: p,
-                    radius: 20.0,
+                    radius: widget.config.sectionRadius,
                     dividerIndent: 52,
                     children: <Widget>[
                       for (var i = 0; i < opts.length; i++)
@@ -2732,7 +2653,7 @@ class _TelegramStarsPageState extends State<TelegramStarsPage> {
 
     return ExteraSectionCard(
       palette: p,
-      radius: 20.0,
+      radius: cfg.sectionRadius,
       showDividers: false,
       padding: const EdgeInsets.fromLTRB(18, 22, 18, 18),
       children: <Widget>[
@@ -2741,13 +2662,26 @@ class _TelegramStarsPageState extends State<TelegramStarsPage> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.center,
             children: <Widget>[
-              Premium3dHeroWidget(
-                kind: Premium3dKind.goldenStar,
-                size: 42,
-                interactive: false,
-                animationsEnabled: widget.store.coreSettings
-                    .isAnimationEnabled(PowerSavingBits.animations),
-                isDark: p.isDark,
+              SizedBox(
+                width: 58,
+                height: 58,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: <Widget>[
+                    CustomPaint(
+                      size: const Size(58, 58),
+                      painter: _BalanceStarOrbitPainter(isDark: p.isDark),
+                    ),
+                    Premium3dHeroWidget(
+                      kind: Premium3dKind.goldenStar,
+                      size: 42,
+                      interactive: false,
+                      animationsEnabled: widget.store.coreSettings
+                          .isAnimationEnabled(PowerSavingBits.animations),
+                      isDark: p.isDark,
+                    ),
+                  ],
+                ),
               ),
               const SizedBox(width: 10),
               if (!ps.loaded)
@@ -2886,7 +2820,7 @@ class _TelegramStarsPageState extends State<TelegramStarsPage> {
   Widget _buildEarnStarsCard(ExteraPalette p) {
     return ExteraSectionCard(
       palette: p,
-      radius: 20.0,
+      radius: widget.config.sectionRadius,
       showDividers: false,
       children: <Widget>[
         _InteractiveCardRow(
@@ -2986,7 +2920,7 @@ class _TelegramStarsPageState extends State<TelegramStarsPage> {
   ) {
     return ExteraSectionCard(
       palette: p,
-      radius: 20.0,
+      radius: widget.config.sectionRadius,
       dividerIndent: 68,
       children: <Widget>[
         Padding(
@@ -3090,7 +3024,7 @@ class _TelegramStarsPageState extends State<TelegramStarsPage> {
   }) {
     return ExteraSectionCard(
       palette: p,
-      radius: 20.0,
+      radius: cfg.sectionRadius,
       showDividers: false,
       padding: const EdgeInsets.fromLTRB(24, 30, 24, 32),
       children: <Widget>[
@@ -3211,7 +3145,7 @@ class _TelegramStarsPageState extends State<TelegramStarsPage> {
               const SizedBox(height: 10),
               ExteraSectionCard(
                 palette: p,
-                radius: 20.0,
+                radius: cfg.sectionRadius,
                 showDividers: false,
                 children: <Widget>[
                   ExteraSettingsRow(
@@ -3300,7 +3234,7 @@ class _TelegramStarsPageState extends State<TelegramStarsPage> {
             else
               ExteraSectionCard(
                 palette: p,
-                radius: 20.0,
+                radius: widget.config.sectionRadius,
                 dividerIndent: 68,
                 children: <Widget>[
                   for (final tx in transactions)
@@ -3959,7 +3893,7 @@ class _AffiliateProgramsDialogState extends State<_AffiliateProgramsDialog> {
                                 child: ExteraSectionCard(
                                   palette: p,
                                   margin: EdgeInsets.zero,
-                                  radius: 20,
+                                  radius: cfg.sectionRadius,
                                   dividerIndent: 68,
                               children: <Widget>[
                                 for (final prog in programs)

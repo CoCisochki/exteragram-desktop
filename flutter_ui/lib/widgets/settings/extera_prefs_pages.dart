@@ -19,6 +19,8 @@ import 'settings_routes.dart';
 
 const EdgeInsets _kPagePadding = EdgeInsets.fromLTRB(0, 66, 0, 24);
 const String _kSourceCodeUrl = 'https://github.com/exteraSquad/exteraGram';
+const String _kCommunityUrl = 'https://t.me/exteraGram';
+const String _kCrowdinUrl = 'https://crowdin.com/project/exteragram';
 
 ExteraSettingsRow _switchRow({
   required ExteraPalette palette,
@@ -60,6 +62,11 @@ class ExteraMenuPage extends StatelessWidget {
   Future<void> _copySourceUrl() async {
     await Clipboard.setData(const ClipboardData(text: _kSourceCodeUrl));
     store.showToast('Source code link copied');
+  }
+
+  Future<void> _copyLink(String url, String toast) async {
+    await Clipboard.setData(ClipboardData(text: url));
+    store.showToast(toast);
   }
 
   @override
@@ -165,6 +172,30 @@ class ExteraMenuPage extends StatelessWidget {
                     )
                   : null,
               onTap: () => onNavigate(SettingsPageId.themeEditor),
+            ),
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: fontFamily,
+              icon: 'group',
+              iconColor: p.textSecondary,
+              title: 'exteraCommunity',
+              trailingText: '@exteraGram',
+              onTap: () => _copyLink(
+                _kCommunityUrl,
+                'Community link copied',
+              ),
+            ),
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: fontFamily,
+              icon: 'translate',
+              iconColor: p.textSecondary,
+              title: 'Translate (Crowdin)',
+              trailingText: 'Crowdin',
+              onTap: () => _copyLink(
+                _kCrowdinUrl,
+                'Crowdin link copied',
+              ),
             ),
             ExteraSettingsRow(
               palette: p,
@@ -417,6 +448,55 @@ class ExteraGeneralPage extends StatelessWidget {
             ),
           ],
         ),
+        ExteraSectionHeader(
+          title: 'Translate Messages',
+          palette: p,
+          fontFamily: fontFamily,
+        ),
+        ExteraSectionCard(
+          palette: p,
+          radius: radius,
+          dividerIndent: 58,
+          children: <Widget>[
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: fontFamily,
+              icon: 'translate',
+              iconColor: p.textSecondary,
+              title: 'Show Translate Button',
+              switchValue: store.coreSettings.translateButtonEnabled,
+              md3Controls: config.md3Controls,
+              transitionMode: config.transitionMode,
+              onSwitchChanged: (v) =>
+                  store.setCoreBool('translateButtonEnabled', v),
+            ),
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: fontFamily,
+              icon: 'translate',
+              iconColor: p.textSecondary,
+              title: 'Translate Entire Chats',
+              switchValue: store.coreSettings.translateChatEnabled,
+              md3Controls: config.md3Controls,
+              transitionMode: config.transitionMode,
+              onSwitchChanged: (v) =>
+                  store.setCoreBool('translateChatEnabled', v),
+            ),
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: fontFamily,
+              icon: 'language',
+              iconColor: p.textSecondary,
+              title: 'Language & Translation',
+              trailing: SolarIcon(
+                'chevron_right',
+                size: 16,
+                color: p.textMuted,
+              ),
+              onTap: () => onNavigate(SettingsPageId.language),
+            ),
+          ],
+        ),
       ],
     );
   }
@@ -443,71 +523,37 @@ class ExteraAppearancePage extends StatefulWidget {
 }
 
 class _ExteraAppearancePageState extends State<ExteraAppearancePage> {
-  bool _singleCornerRadius = false;
+  StreamSubscription<BridgeJsonEvent>? _wallpaperPickSub;
+  int _wallpaperPickSeq = 1000;
 
-  Future<void> _editCustomWallpaperPath(BuildContext context) async {
-    final result = await showExteraTextInputDialog(
-      context,
-      palette: widget.palette,
-      config: widget.config,
-      fontFamily: widget.fontFamily,
-      title: 'Custom Wallpaper Path',
-      message: 'Enter a local image path or leave empty to clear.',
-      hintText: '/path/to/wallpaper.jpg',
-      initialValue: widget.config.customWallpaperPath,
-      confirmLabel: 'Apply',
-    );
-    if (result != null) {
-      widget.store.updateConfig(
-        (c) => c.copyWith(customWallpaperPath: result.trim()),
-      );
-    }
+  @override
+  void dispose() {
+    _wallpaperPickSub?.cancel();
+    super.dispose();
   }
 
-  Future<void> _openFontPicker(BuildContext context) async {
-    final p = widget.palette;
-    final cfg = widget.config;
-    final ff = widget.fontFamily;
-    final picked = await showExteraDialog<FontMode>(
-      context: context,
-      barrierColor: Colors.black54,
-      builder: (ctx) {
-        return ExteraDialogShell(
-          palette: p,
-          config: cfg,
-          title: 'Fonts',
-          fontFamily: ff,
-          width: 340,
-          maxHeight: 300,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 6, 12, 14),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                for (final opt in const <(FontMode, String, String)>[
-                  (FontMode.system, 'System', 'OS default sans-serif'),
-                  (FontMode.builtIn, 'Roboto', 'exteraGram built-in default'),
-                  (FontMode.inter, 'Inter', 'Clean geometric UI font'),
-                ])
-                  ExteraSettingsRow(
-                    palette: p,
-                    fontFamily: ff,
-                    title: opt.$2,
-                    subtitle: opt.$3,
-                    trailing: cfg.fontMode == opt.$1
-                        ? SolarIcon('check', size: 18, color: p.accent)
-                        : null,
-                    onTap: () => Navigator.of(ctx).pop(opt.$1),
-                  ),
-              ],
-            ),
-          ),
+  void _pickCustomWallpaper(BuildContext context) {
+    _wallpaperPickSub?.cancel();
+    final reqId = ++_wallpaperPickSeq;
+    _wallpaperPickSub = widget.store.bridge.jsonStream.listen((event) {
+      if (!mounted || event.kind != 'file_picked') {
+        return;
+      }
+      final payloadReqId = (event.payload['requestId'] as num?)?.toInt() ?? 0;
+      if (payloadReqId != reqId) {
+        return;
+      }
+      _wallpaperPickSub?.cancel();
+      _wallpaperPickSub = null;
+      final rawPaths = event.payload['paths'] as List<dynamic>? ?? const [];
+      final paths = rawPaths.whereType<String>().toList(growable: false);
+      if (paths.isNotEmpty && paths.first.trim().isNotEmpty) {
+        widget.store.updateConfig(
+          (c) => c.copyWith(customWallpaperPath: paths.first.trim()),
         );
-      },
-    );
-    if (picked != null && picked != cfg.fontMode) {
-      widget.store.updateConfig((c) => c.copyWith(fontMode: picked));
-    }
+      }
+    });
+    widget.store.bridge.pickFile(reqId, mediaOnly: true);
   }
 
   @override
@@ -523,11 +569,6 @@ class _ExteraAppearancePageState extends State<ExteraAppearancePage> {
     final cornersBadge = cfg.avatarCorners >= 26.5
         ? 'CIRCLE'
         : '${cfg.avatarCorners.round()}dp';
-    final fontLabel = switch (cfg.fontMode) {
-      FontMode.system => 'System',
-      FontMode.builtIn => 'Roboto',
-      FontMode.inter => 'Inter',
-    };
 
     return ListView(
       key: const PageStorageKey<SettingsPageId>(
@@ -627,7 +668,7 @@ class _ExteraAppearancePageState extends State<ExteraAppearancePage> {
                       widget.store.updateConfig(
                         (c) => c.copyWith(
                           avatarCorners: v,
-                          sectionRadius: _singleCornerRadius
+                          sectionRadius: c.singleCornerRadius
                               ? v.clamp(0.0, 28.0)
                               : c.sectionRadius,
                         ),
@@ -647,19 +688,19 @@ class _ExteraAppearancePageState extends State<ExteraAppearancePage> {
               config: cfg,
               fontFamily: ff,
               title: 'Single Corner Radius',
-              value: _singleCornerRadius,
+              value: cfg.singleCornerRadius,
               onChanged: (v) {
-                setState(() => _singleCornerRadius = v);
-                if (v) {
-                  widget.store.updateConfig(
-                    (c) => c.copyWith(
-                      sectionRadius: c.avatarCorners.clamp(0.0, 28.0),
-                    ),
-                  );
-                }
+                widget.store.updateConfig(
+                  (c) => c.copyWith(
+                    singleCornerRadius: v,
+                    sectionRadius: v
+                        ? c.avatarCorners.clamp(0.0, 28.0)
+                        : c.sectionRadius,
+                  ),
+                );
               },
             ),
-            if (!_singleCornerRadius)
+            if (!cfg.singleCornerRadius)
               ExteraSliderRow(
                 palette: p,
                 fontFamily: ff,
@@ -971,11 +1012,36 @@ class _ExteraAppearancePageState extends State<ExteraAppearancePage> {
                 (c) => c.copyWith(settingsIconStyle: v),
               ),
             ),
-            _FontsNewRow(
+            ExteraSettingsPickerRow<FontMode>(
               palette: p,
+              config: cfg,
               fontFamily: ff,
-              currentLabel: fontLabel,
-              onTap: () => _openFontPicker(context),
+              leading: SizedBox(
+                width: 30,
+                height: 30,
+                child: Center(
+                  child: Text(
+                    'Aa',
+                    style: TextStyle(
+                      color: p.textSecondary,
+                      fontSize: 16.0,
+                      fontWeight: FontWeight.w500,
+                      fontFamily: ff,
+                      fontFamilyFallback: ExteraTypography.fallbackChain,
+                    ),
+                  ),
+                ),
+              ),
+              title: 'Fonts',
+              value: cfg.fontMode,
+              options: const <ExteraPickerOption<FontMode>>[
+                ExteraPickerOption(value: FontMode.system, label: 'System'),
+                ExteraPickerOption(value: FontMode.builtIn, label: 'Roboto'),
+                ExteraPickerOption(value: FontMode.inter, label: 'Inter'),
+              ],
+              onChanged: (picked) => widget.store.updateConfig(
+                (c) => c.copyWith(fontMode: picked),
+              ),
             ),
             ExteraSettingsRow(
               palette: p,
@@ -1095,7 +1161,7 @@ class _ExteraAppearancePageState extends State<ExteraAppearancePage> {
                   ),
                 ),
               ),
-              onTap: () => _editCustomWallpaperPath(context),
+              onTap: () => _pickCustomWallpaper(context),
             ),
             if (customPath.isNotEmpty)
               ExteraSettingsRow(
@@ -1679,128 +1745,6 @@ class _ChatFoldersBarPreviewState extends State<_ChatFoldersBarPreview> {
   }
 }
 
-class _FontsNewRow extends StatefulWidget {
-  const _FontsNewRow({
-    required this.palette,
-    required this.fontFamily,
-    required this.currentLabel,
-    required this.onTap,
-  });
-
-  final ExteraPalette palette;
-  final String? fontFamily;
-  final String currentLabel;
-  final VoidCallback onTap;
-
-  @override
-  State<_FontsNewRow> createState() => _FontsNewRowState();
-}
-
-class _FontsNewRowState extends State<_FontsNewRow> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = widget.palette;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 110),
-          color: _hovered ? p.hoverRow : Colors.transparent,
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          child: Row(
-            children: <Widget>[
-              SizedBox(
-                width: 30,
-                height: 30,
-                child: Center(
-                  child: Text(
-                    'Aa',
-                    style: TextStyle(
-                      color: p.textSecondary,
-                      fontSize: 16.0,
-                      fontWeight: FontWeight.w500,
-                      fontFamily: widget.fontFamily,
-                      fontFamilyFallback: ExteraTypography.fallbackChain,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        Text(
-                          'Fonts',
-                          style: TextStyle(
-                            color: p.textPrimary,
-                            fontSize: 14.5,
-                            fontWeight: FontWeight.w400,
-                            fontFamily: widget.fontFamily,
-                            fontFamilyFallback: ExteraTypography.fallbackChain,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 7,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: p.accent,
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Text(
-                            'NEW',
-                            style: TextStyle(
-                              color: ThemeData.estimateBrightnessForColor(
-                                        p.accent,
-                                      ) ==
-                                      Brightness.dark
-                                  ? Colors.white
-                                  : const Color(0xFF101418),
-                              fontSize: 10.0,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 0.4,
-                              fontFamily: widget.fontFamily,
-                              fontFamilyFallback:
-                                  ExteraTypography.fallbackChain,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      widget.currentLabel,
-                      style: TextStyle(
-                        color: p.textSecondary,
-                        fontSize: 12.5,
-                        fontFamily: widget.fontFamily,
-                        fontFamilyFallback: ExteraTypography.fallbackChain,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class ExteraChatsPage extends StatelessWidget {
   const ExteraChatsPage({
     super.key,
@@ -1829,7 +1773,7 @@ class ExteraChatsPage extends StatelessWidget {
         ExteraSectionCard(
           palette: p,
           radius: radius,
-          dividerIndent: 16,
+          showDividers: false,
           children: <Widget>[
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
@@ -1936,12 +1880,20 @@ class ExteraChatsPage extends StatelessWidget {
                 (c) => c.copyWith(stickerTimeMode: v),
               ),
             ),
+            Padding(
+              padding: const EdgeInsets.only(left: 16),
+              child: ColoredBox(
+                color: (p.isDark ? Colors.white : Colors.black)
+                    .withValues(alpha: 0.05),
+                child: const SizedBox(width: double.infinity, height: 0.75),
+              ),
+            ),
             ExteraSettingsRow(
               palette: p,
               fontFamily: fontFamily,
               title: 'Replies',
               subtitle: config.replyColors && config.replyBackground
-                  ? '3/3 · Colors & background'
+                  ? 'Colors & background'
                   : (config.replyColors ? 'Colors only' : 'Standard'),
               splitSwitch: true,
               switchValue: config.replyBackground,
@@ -1985,7 +1937,7 @@ class ExteraChatsPage extends StatelessWidget {
         ExteraSectionCard(
           palette: p,
           radius: radius,
-          dividerIndent: 16,
+          showDividers: false,
           children: <Widget>[
             MessagesPreviewCell(
               palette: p,
@@ -2005,6 +1957,14 @@ class ExteraChatsPage extends StatelessWidget {
               md3Controls: config.newSliderStyle,
               onChanged: (v) => store.updateConfig(
                 (c) => c.copyWith(bubbleRadius: v),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(left: 16),
+              child: ColoredBox(
+                color: (p.isDark ? Colors.white : Colors.black)
+                    .withValues(alpha: 0.05),
+                child: const SizedBox(width: double.infinity, height: 0.75),
               ),
             ),
             ExteraSliderRow(

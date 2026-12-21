@@ -373,8 +373,8 @@ class _StoragePageState extends State<StoragePage> {
         ),
         ExteraSectionCard(
           palette: p,
-          radius: 20.0,
-          dividerIndent: 60,
+          radius: cfg.sectionRadius,
+          showDividers: false,
           children: <Widget>[
             _buildDistributionBar(p, detailed, ayuBytes),
             ExteraSettingsRow(
@@ -391,6 +391,14 @@ class _StoragePageState extends State<StoragePage> {
                   ? '$itemCount cached items · DB ${_formatBytes(st.dbBytes)}'
                   : 'Combined local storage',
               trailingText: _formatBytes(totalBytes),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(left: 60),
+              child: ColoredBox(
+                color: (p.isDark ? Colors.white : Colors.black)
+                    .withValues(alpha: 0.05),
+                child: const SizedBox(width: double.infinity, height: 0.75),
+              ),
             ),
             ExteraSettingsRow(
               palette: p,
@@ -410,6 +418,14 @@ class _StoragePageState extends State<StoragePage> {
                   ? _confirmClearAyuMediaCache
                   : null,
             ),
+            Padding(
+              padding: const EdgeInsets.only(left: 60),
+              child: ColoredBox(
+                color: (p.isDark ? Colors.white : Colors.black)
+                    .withValues(alpha: 0.05),
+                child: const SizedBox(width: double.infinity, height: 0.75),
+              ),
+            ),
             ExteraDestructiveRow(
               palette: p,
               fontFamily: widget.fontFamily,
@@ -426,7 +442,7 @@ class _StoragePageState extends State<StoragePage> {
         ),
         ExteraSectionCard(
           palette: p,
-          radius: 20.0,
+          radius: cfg.sectionRadius,
           dividerIndent: 60,
           children: <Widget>[
             for (final cat in _kCategories)
@@ -480,7 +496,7 @@ class _StoragePageState extends State<StoragePage> {
         ),
         ExteraSectionCard(
           palette: p,
-          radius: 20.0,
+          radius: cfg.sectionRadius,
           dividerIndent: 16,
           children: <Widget>[
             ExteraSliderRow(
@@ -525,15 +541,36 @@ class _StoragePageState extends State<StoragePage> {
           fontFamily: widget.fontFamily,
         ),
         ExteraSectionHeader(
-          title: 'Downloads',
+          title: 'Automatic Media Download',
           palette: p,
           fontFamily: widget.fontFamily,
         ),
         ExteraSectionCard(
           palette: p,
-          radius: 20.0,
+          radius: cfg.sectionRadius,
           dividerIndent: 60,
           children: <Widget>[
+            ExteraSettingsPickerRow<int>(
+              palette: p,
+              config: cfg,
+              fontFamily: widget.fontFamily,
+              icon: 'speed',
+              iconColor: p.textSecondary,
+              title: 'Download Speed Boost',
+              subtitle: 'Parallel MTProto download connections for media',
+              value: cfg.downloadBoostLevel.clamp(0, 2),
+              options: const <ExteraPickerOption<int>>[
+                ExteraPickerOption(value: 0, label: 'Off'),
+                ExteraPickerOption(value: 1, label: 'Fast'),
+                ExteraPickerOption(value: 2, label: 'Extreme'),
+              ],
+              onChanged: (level) {
+                widget.store.updateConfig(
+                  (c) => c.copyWith(downloadBoostLevel: level),
+                );
+                widget.store.setDownloadBoost(level);
+              },
+            ),
             ExteraSettingsRow(
               palette: p,
               fontFamily: widget.fontFamily,

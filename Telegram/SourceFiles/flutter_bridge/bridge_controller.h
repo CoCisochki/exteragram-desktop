@@ -212,7 +212,7 @@ struct DocEntry {
 struct CustomEmojiEntry {
 	int32_t sizePx = 64;
 	Data::CustomEmojiManager::SizeTag sizeTag =
-		Data::CustomEmojiManager::SizeTag::Normal;
+		Data::CustomEmojiManager::SizeTag::Isolated;
 	bool forceFirstFrame = true;
 	std::unique_ptr<Ui::Text::CustomEmoji> emoji;
 };
@@ -222,6 +222,7 @@ struct MediaStreamEntry {
 	int64_t msgId = 0;
 	int64_t docId = 0;
 	Data::FileOrigin origin;
+	QSize sourceDimensions;
 	int32_t targetSize = 240;
 	bool loop = true;
 	bool emittedFirstFrame = false;

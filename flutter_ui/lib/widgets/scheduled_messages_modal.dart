@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:ui' show FontFeature;
+
 import 'package:flutter/material.dart';
 
 import '../kit/extera_kit.dart';
@@ -6,6 +9,7 @@ import '../state/chat_store.dart';
 import '../state/extera_config.dart';
 import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
+import 'extera_m3_controls.dart';
 import 'settings/settings_routes.dart';
 import 'solar_icon.dart';
 
@@ -83,10 +87,48 @@ class _ScheduledMessagesDialog extends StatefulWidget {
 }
 
 class _ScheduledMessagesDialogState extends State<_ScheduledMessagesDialog> {
+  bool _loaded = false;
+  Timer? _timeoutTimer;
+
   @override
   void initState() {
     super.initState();
+    widget.store.messagesTick.addListener(_onMessagesTick);
     widget.store.loadScheduled(widget.peerId);
+    _checkLoaded();
+    if (!_loaded) {
+      _timeoutTimer = Timer(const Duration(seconds: 2), () {
+        if (mounted && !_loaded) {
+          setState(() => _loaded = true);
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _timeoutTimer?.cancel();
+    widget.store.messagesTick.removeListener(_onMessagesTick);
+    super.dispose();
+  }
+
+  void _checkLoaded() {
+    final items = widget.store.scheduledFor(widget.peerId);
+    if (!identical(items, const <ScheduledMessageItem>[])) {
+      _loaded = true;
+      _timeoutTimer?.cancel();
+    }
+  }
+
+  void _onMessagesTick() {
+    if (!mounted) {
+      return;
+    }
+    final wasLoaded = _loaded;
+    _checkLoaded();
+    if (!wasLoaded && _loaded) {
+      setState(() {});
+    }
   }
 
   Future<void> _confirmDelete(
@@ -110,6 +152,58 @@ class _ScheduledMessagesDialogState extends State<_ScheduledMessagesDialog> {
     }
   }
 
+  Future<void> _reschedule(
+    ScheduledMessageItem item,
+    ExteraPalette p,
+    ExteraConfig cfg,
+    String fontFamily,
+  ) async {
+    if (item.hasMedia || item.text.trim().isEmpty) {
+      widget.store.showToast('Rescheduling media messages is not supported yet');
+      return;
+    }
+    final nextDate = await showScheduleDatePicker(
+      context,
+      p,
+      cfg,
+      fontFamily: fontFamily,
+    );
+    if (nextDate == null || !mounted) {
+      return;
+    }
+    widget.store.deleteScheduled(widget.peerId, item.remoteMsgId);
+    widget.store.sendScheduledText(widget.peerId, item.text, nextDate);
+    widget.store.loadScheduled(widget.peerId);
+  }
+
+  Future<void> _editScheduled(
+    ScheduledMessageItem item,
+    ExteraPalette p,
+    ExteraConfig cfg,
+    String fontFamily,
+  ) async {
+    if (item.hasMedia) {
+      widget.store.showToast('Editing media messages is not supported yet');
+      return;
+    }
+    final nextText = await showExteraTextInputDialog(
+      context,
+      palette: p,
+      config: cfg,
+      fontFamily: fontFamily,
+      title: 'Edit Scheduled Message',
+      initialValue: item.text,
+      hintText: 'Message text',
+      confirmLabel: 'Save',
+    );
+    if (nextText == null || nextText.trim().isEmpty || !mounted) {
+      return;
+    }
+    widget.store.deleteScheduled(widget.peerId, item.remoteMsgId);
+    widget.store.sendScheduledText(widget.peerId, nextText.trim(), item.date);
+    widget.store.loadScheduled(widget.peerId);
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -119,6 +213,8 @@ class _ScheduledMessagesDialogState extends State<_ScheduledMessagesDialog> {
         final cfg = widget.store.config;
         final fontFamily = ExteraTypography.fontFamily(cfg.fontMode);
         final items = widget.store.scheduledFor(widget.peerId);
+        final isLoaded =
+            _loaded || !identical(items, const <ScheduledMessageItem>[]);
         final dividerColor = p.divider.withValues(alpha: p.isDark ? 0.36 : 0.72);
         final cardRadius = cfg.sectionRadius.clamp(14.0, 22.0);
 
@@ -129,8 +225,19 @@ class _ScheduledMessagesDialogState extends State<_ScheduledMessagesDialog> {
           fontFamily: fontFamily,
           width: 460,
           maxHeight: 580,
-          child: items.isEmpty
+          child: items.isEmpty && !isLoaded
               ? Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 48),
+                  child: Center(
+                    child: ExteraM3Loader(
+                      color: p.accent,
+                      size: 28,
+                      enabled: cfg.newLoadingStyle,
+                    ),
+                  ),
+                )
+              : items.isEmpty
+                  ? Padding(
                   padding: const EdgeInsets.fromLTRB(28, 34, 28, 42),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -208,6 +315,10 @@ class _ScheduledMessagesDialogState extends State<_ScheduledMessagesDialog> {
                             widget.peerId,
                             item.remoteMsgId,
                           ),
+                          onReschedule: () =>
+                              _reschedule(item, p, cfg, fontFamily),
+                          onEdit: () =>
+                              _editScheduled(item, p, cfg, fontFamily),
                           onDelete: () =>
                               _confirmDelete(item, p, cfg, fontFamily),
                         );
@@ -226,6 +337,8 @@ class _ScheduledMessageRow extends StatefulWidget {
     required this.item,
     required this.palette,
     required this.onSendNow,
+    required this.onReschedule,
+    required this.onEdit,
     required this.onDelete,
     this.fontFamily,
   });
@@ -233,6 +346,8 @@ class _ScheduledMessageRow extends StatefulWidget {
   final ScheduledMessageItem item;
   final ExteraPalette palette;
   final VoidCallback onSendNow;
+  final VoidCallback onReschedule;
+  final VoidCallback onEdit;
   final VoidCallback onDelete;
   final String? fontFamily;
 
@@ -318,25 +433,50 @@ class _ScheduledMessageRowState extends State<_ScheduledMessageRow> {
               ),
             ),
             const SizedBox(height: 10),
-            Row(
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
               children: <Widget>[
                 ExteraTonalButton(
                   palette: p,
                   fontFamily: widget.fontFamily,
                   label: 'Send Now',
                   icon: 'send',
-                  height: 32,
+                  height: 30,
                   radius: 10,
                   expanded: false,
                   onTap: item.remoteMsgId > 0 ? widget.onSendNow : null,
                 ),
-                const SizedBox(width: 8),
+                ExteraTonalButton(
+                  palette: p,
+                  fontFamily: widget.fontFamily,
+                  label: 'Reschedule',
+                  icon: 'history',
+                  height: 30,
+                  radius: 10,
+                  expanded: false,
+                  onTap: (item.remoteMsgId > 0 && !item.hasMedia)
+                      ? widget.onReschedule
+                      : null,
+                ),
+                ExteraTonalButton(
+                  palette: p,
+                  fontFamily: widget.fontFamily,
+                  label: 'Edit',
+                  icon: 'edit',
+                  height: 30,
+                  radius: 10,
+                  expanded: false,
+                  onTap: (item.remoteMsgId > 0 && !item.hasMedia)
+                      ? widget.onEdit
+                      : null,
+                ),
                 ExteraDangerButton(
                   palette: p,
                   fontFamily: widget.fontFamily,
                   label: 'Delete',
                   icon: 'delete',
-                  height: 32,
+                  height: 30,
                   radius: 10,
                   expanded: false,
                   onTap: item.remoteMsgId > 0 ? widget.onDelete : null,
@@ -388,30 +528,29 @@ class _ScheduleDatePickerDialog extends StatefulWidget {
 }
 
 class _ScheduleDatePickerDialogState extends State<_ScheduleDatePickerDialog> {
-  late final TextEditingController _dateCtrl;
-  late final TextEditingController _timeCtrl;
+  static const List<String> _kWeekdays = <String>[
+    'Mo',
+    'Tu',
+    'We',
+    'Th',
+    'Fr',
+    'Sa',
+    'Su',
+  ];
 
-  DateTime? _parsedDateTime;
-  String? _validationError;
+  late DateTime _visibleMonth;
+  late DateTime _selectedDate;
+  late int _hour;
+  late int _minute;
 
   @override
   void initState() {
     super.initState();
     final initial = DateTime.now().add(const Duration(hours: 1));
-    _dateCtrl = TextEditingController(
-      text: '${initial.year}-${_twoDigits(initial.month)}-${_twoDigits(initial.day)}',
-    )..addListener(_validate);
-    _timeCtrl = TextEditingController(
-      text: '${_twoDigits(initial.hour)}:${_twoDigits(initial.minute)}',
-    )..addListener(_validate);
-    _validate(notify: false);
-  }
-
-  @override
-  void dispose() {
-    _dateCtrl.dispose();
-    _timeCtrl.dispose();
-    super.dispose();
+    _selectedDate = DateTime(initial.year, initial.month, initial.day);
+    _visibleMonth = DateTime(initial.year, initial.month, 1);
+    _hour = initial.hour;
+    _minute = initial.minute;
   }
 
   DateTime _inOneHour() => DateTime.now().add(const Duration(hours: 1));
@@ -430,57 +569,42 @@ class _ScheduleDatePickerDialogState extends State<_ScheduleDatePickerDialog> {
     return DateTime(tomorrow.year, tomorrow.month, tomorrow.day, 9, 0);
   }
 
-  void _validate({bool notify = true}) {
-    final dateStr = _dateCtrl.text.trim();
-    final timeStr = _timeCtrl.text.trim();
+  DateTime get _candidateDateTime => DateTime(
+        _selectedDate.year,
+        _selectedDate.month,
+        _selectedDate.day,
+        _hour,
+        _minute,
+      );
 
-    final dateMatch = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$').firstMatch(dateStr);
-    final timeMatch = RegExp(r'^(\d{2}):(\d{2})$').firstMatch(timeStr);
-
-    DateTime? parsed;
-    String? error;
-
-    if (dateMatch == null || timeMatch == null) {
-      error = 'Use YYYY-MM-DD and HH:MM format.';
-    } else {
-      final year = int.parse(dateMatch.group(1)!);
-      final month = int.parse(dateMatch.group(2)!);
-      final day = int.parse(dateMatch.group(3)!);
-      final hour = int.parse(timeMatch.group(1)!);
-      final minute = int.parse(timeMatch.group(2)!);
-
-      if (month < 1 || month > 12 || day < 1 || day > 31) {
-        error = 'Invalid calendar date.';
-      } else if (hour < 0 || hour > 23 || minute < 0 || minute > 59) {
-        error = 'Invalid time (00:00 - 23:59).';
-      } else {
-        final candidate = DateTime(year, month, day, hour, minute);
-        if (candidate.year != year ||
-            candidate.month != month ||
-            candidate.day != day) {
-          error = 'Invalid calendar date.';
-        } else {
-          final now = DateTime.now();
-          if (!candidate.isAfter(now.add(const Duration(seconds: 10)))) {
-            error = 'Choose a future date and time.';
-          } else if (candidate.isAfter(now.add(const Duration(days: 365)))) {
-            error = 'Schedule date must be within 1 year.';
-          } else {
-            parsed = candidate;
-          }
-        }
-      }
+  String? get _validationError {
+    final now = DateTime.now();
+    final candidate = _candidateDateTime;
+    if (!candidate.isAfter(now.add(const Duration(seconds: 10)))) {
+      return 'Choose a future date and time.';
     }
-
-    if (notify && mounted) {
-      setState(() {
-        _parsedDateTime = parsed;
-        _validationError = error;
-      });
-    } else {
-      _parsedDateTime = parsed;
-      _validationError = error;
+    if (candidate.isAfter(now.add(const Duration(days: 365)))) {
+      return 'Schedule date must be within 1 year.';
     }
+    return null;
+  }
+
+  void _stepMonth(int delta) {
+    setState(() {
+      _visibleMonth = DateTime(_visibleMonth.year, _visibleMonth.month + delta, 1);
+    });
+  }
+
+  void _stepHour(int delta) {
+    setState(() {
+      _hour = (_hour + delta + 24) % 24;
+    });
+  }
+
+  void _stepMinute(int delta) {
+    setState(() {
+      _minute = (_minute + delta + 60) % 60;
+    });
   }
 
   void _selectDateTime(DateTime dt) {
@@ -488,10 +612,226 @@ class _ScheduleDatePickerDialogState extends State<_ScheduleDatePickerDialog> {
   }
 
   void _submitCustom() {
-    _validate();
-    final dt = _parsedDateTime;
-    if (dt == null) return;
-    _selectDateTime(dt);
+    if (_validationError != null) return;
+    _selectDateTime(_candidateDateTime);
+  }
+
+  Widget _buildCalendarGrid(ExteraPalette p, String? fontFamily) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final maxDay = today.add(const Duration(days: 365));
+    final firstOfMonth = DateTime(_visibleMonth.year, _visibleMonth.month, 1);
+    final leadingEmpty = firstOfMonth.weekday - 1; // Mon=1 -> 0
+    final daysInMonth =
+        DateTime(_visibleMonth.year, _visibleMonth.month + 1, 0).day;
+    final totalCells = ((leadingEmpty + daysInMonth + 6) ~/ 7) * 7;
+
+    final canPrev = _visibleMonth.year > today.year ||
+        (_visibleMonth.year == today.year && _visibleMonth.month > today.month);
+    final canNext = _visibleMonth.year < maxDay.year ||
+        (_visibleMonth.year == maxDay.year &&
+            _visibleMonth.month < maxDay.month);
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      decoration: BoxDecoration(
+        color: p.settingsCard,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              _SmallIconTap(
+                icon: 'back',
+                enabled: canPrev,
+                palette: p,
+                onTap: () => _stepMonth(-1),
+              ),
+              Expanded(
+                child: Text(
+                  '${_kMonths[_visibleMonth.month - 1]} ${_visibleMonth.year}',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: p.textPrimary,
+                    fontSize: 13.8,
+                    fontWeight: FontWeight.w600,
+                    fontFamily: fontFamily,
+                  ),
+                ),
+              ),
+              _SmallIconTap(
+                icon: 'chevron_right',
+                enabled: canNext,
+                palette: p,
+                onTap: () => _stepMonth(1),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: <Widget>[
+              for (final w in _kWeekdays)
+                Expanded(
+                  child: Text(
+                    w,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: p.textMuted,
+                      fontSize: 11.0,
+                      fontWeight: FontWeight.w600,
+                      fontFamily: fontFamily,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 7,
+              mainAxisSpacing: 2,
+              crossAxisSpacing: 2,
+              childAspectRatio: 1.18,
+            ),
+            itemCount: totalCells,
+            itemBuilder: (context, idx) {
+              final dayNum = idx - leadingEmpty + 1;
+              if (dayNum < 1 || dayNum > daysInMonth) {
+                return const SizedBox.shrink();
+              }
+              final date = DateTime(
+                _visibleMonth.year,
+                _visibleMonth.month,
+                dayNum,
+              );
+              final disabled = date.isBefore(today) || date.isAfter(maxDay);
+              final isSelected = date.year == _selectedDate.year &&
+                  date.month == _selectedDate.month &&
+                  date.day == _selectedDate.day;
+              final isToday = date.year == today.year &&
+                  date.month == today.month &&
+                  date.day == today.day;
+
+              return MouseRegion(
+                cursor: disabled
+                    ? MouseCursor.defer
+                    : SystemMouseCursors.click,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: disabled
+                      ? null
+                      : () => setState(() => _selectedDate = date),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 110),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: isSelected ? p.accent : Colors.transparent,
+                      shape: BoxShape.circle,
+                      border: (!isSelected && isToday)
+                          ? Border.all(
+                              color: p.accent.withValues(alpha: 0.7),
+                              width: 1.2,
+                            )
+                          : null,
+                    ),
+                    child: Text(
+                      '$dayNum',
+                      style: TextStyle(
+                        color: isSelected
+                            ? p.onAccent
+                            : (disabled ? p.textMuted.withValues(alpha: 0.45) : p.textPrimary),
+                        fontSize: 12.2,
+                        fontWeight: isSelected || isToday
+                            ? FontWeight.w600
+                            : FontWeight.w400,
+                        fontFamily: fontFamily,
+                        fontFeatures: const <FontFeature>[
+                          FontFeature.tabularFigures(),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 10),
+          Container(
+            height: 0.75,
+            color: p.divider.withValues(alpha: p.isDark ? 0.4 : 0.75),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: <Widget>[
+              _TimeStepperBox(
+                label: _twoDigits(_hour),
+                palette: p,
+                fontFamily: fontFamily,
+                onInc: () => _stepHour(1),
+                onDec: () => _stepHour(-1),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Text(
+                  ':',
+                  style: TextStyle(
+                    color: p.textPrimary,
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                    fontFamily: fontFamily,
+                  ),
+                ),
+              ),
+              _TimeStepperBox(
+                label: _twoDigits(_minute),
+                palette: p,
+                fontFamily: fontFamily,
+                onInc: () => _stepMinute(5),
+                onDec: () => _stepMinute(-5),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            children: <Widget>[
+              for (final m in const <int>[0, 15, 30, 45])
+                MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => setState(() => _minute = m),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: _minute == m ? p.accentSoft : p.hoverRow,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        ':${_twoDigits(m)}',
+                        style: TextStyle(
+                          color: _minute == m ? p.accent : p.textSecondary,
+                          fontSize: 11.4,
+                          fontWeight: FontWeight.w600,
+                          fontFamily: fontFamily,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -500,6 +840,7 @@ class _ScheduleDatePickerDialogState extends State<_ScheduleDatePickerDialog> {
     final cfg = widget.config;
     final fontFamily = widget.fontFamily;
     final cardRadius = cfg.sectionRadius.clamp(14.0, 22.0);
+    final validationError = _validationError;
 
     final in1h = _inOneHour();
     final tonight = _tonight21();
@@ -510,8 +851,8 @@ class _ScheduleDatePickerDialogState extends State<_ScheduleDatePickerDialog> {
       config: cfg,
       title: 'Schedule Message',
       fontFamily: fontFamily,
-      width: 410,
-      maxHeight: 580,
+      width: 420,
+      maxHeight: 680,
       child: SingleChildScrollView(
         padding: const EdgeInsets.only(bottom: 16),
         child: Column(
@@ -596,49 +937,20 @@ class _ScheduleDatePickerDialogState extends State<_ScheduleDatePickerDialog> {
               ],
             ),
             ExteraSectionHeader(
-              title: 'Custom Date & Time',
+              title: 'Pick Date & Time',
               palette: p,
               fontFamily: fontFamily,
-              padding: const EdgeInsets.fromLTRB(22, 16, 22, 6),
+              padding: const EdgeInsets.fromLTRB(22, 14, 22, 6),
             ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 14),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Expanded(
-                    flex: 6,
-                    child: ExteraTextField(
-                      controller: _dateCtrl,
-                      palette: p,
-                      fontFamily: fontFamily,
-                      labelText: 'Date',
-                      hintText: 'YYYY-MM-DD',
-                      keyboardType: TextInputType.datetime,
-                      onSubmitted: (_) => _submitCustom(),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    flex: 4,
-                    child: ExteraTextField(
-                      controller: _timeCtrl,
-                      palette: p,
-                      fontFamily: fontFamily,
-                      labelText: 'Time',
-                      hintText: 'HH:MM',
-                      keyboardType: TextInputType.datetime,
-                      onSubmitted: (_) => _submitCustom(),
-                    ),
-                  ),
-                ],
-              ),
+              child: _buildCalendarGrid(p, fontFamily),
             ),
-            if (_validationError != null)
+            if (validationError != null)
               Padding(
                 padding: const EdgeInsets.fromLTRB(22, 7, 22, 0),
                 child: Text(
-                  _validationError!,
+                  validationError,
                   style: TextStyle(
                     color: p.danger,
                     fontSize: 12.2,
@@ -647,7 +959,7 @@ class _ScheduleDatePickerDialogState extends State<_ScheduleDatePickerDialog> {
                   ),
                 ),
               ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 14),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 14),
               child: Row(
@@ -666,7 +978,7 @@ class _ScheduleDatePickerDialogState extends State<_ScheduleDatePickerDialog> {
                       palette: p,
                       fontFamily: fontFamily,
                       label: 'Schedule',
-                      onTap: _parsedDateTime != null ? _submitCustom : null,
+                      onTap: validationError == null ? _submitCustom : null,
                     ),
                   ),
                 ],
@@ -674,6 +986,113 @@ class _ScheduleDatePickerDialogState extends State<_ScheduleDatePickerDialog> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _SmallIconTap extends StatelessWidget {
+  const _SmallIconTap({
+    required this.icon,
+    required this.enabled,
+    required this.palette,
+    required this.onTap,
+  });
+
+  final String icon;
+  final bool enabled;
+  final ExteraPalette palette;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      cursor: enabled ? SystemMouseCursors.click : MouseCursor.defer,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: enabled ? onTap : null,
+        child: Container(
+          width: 28,
+          height: 28,
+          decoration: BoxDecoration(
+            color: enabled ? palette.hoverRow : Colors.transparent,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          alignment: Alignment.center,
+          child: SolarIcon(
+            icon,
+            size: 15,
+            color: enabled
+                ? palette.textPrimary
+                : palette.textMuted.withValues(alpha: 0.35),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TimeStepperBox extends StatelessWidget {
+  const _TimeStepperBox({
+    required this.label,
+    required this.palette,
+    required this.onInc,
+    required this.onDec,
+    this.fontFamily,
+  });
+
+  final String label;
+  final ExteraPalette palette;
+  final VoidCallback onInc;
+  final VoidCallback onDec;
+  final String? fontFamily;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+      decoration: BoxDecoration(
+        color: p.hoverRow,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onDec,
+            child: Padding(
+              padding: const EdgeInsets.all(4),
+              child: SolarIcon('arrow_down', size: 13, color: p.textSecondary),
+            ),
+          ),
+          SizedBox(
+            width: 30,
+            child: Text(
+              label,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: p.textPrimary,
+                fontSize: 16.5,
+                fontWeight: FontWeight.w700,
+                fontFamily: fontFamily,
+                fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onInc,
+            child: Padding(
+              padding: const EdgeInsets.all(4),
+              child: Transform.rotate(
+                angle: 3.14159265,
+                child: SolarIcon('arrow_down', size: 13, color: p.textSecondary),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

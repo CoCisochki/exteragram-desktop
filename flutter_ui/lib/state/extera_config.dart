@@ -96,6 +96,10 @@ class ExteraConfig {
     required this.actionBarTitle,
     required this.tabStyle,
     required this.forceSnowflakes,
+    required this.singleCornerRadius,
+    required this.recentEmojis,
+    required this.recentCustomEmojis,
+    required this.emojiSkinTones,
   });
 
   factory ExteraConfig.defaults() {
@@ -186,6 +190,10 @@ class ExteraConfig {
       actionBarTitle: ActionBarTitleMode.appName,
       tabStyle: TabStyle.rounded,
       forceSnowflakes: false,
+      singleCornerRadius: false,
+      recentEmojis: const <String>[],
+      recentCustomEmojis: const <int>[],
+      emojiSkinTones: const <String, String>{},
     );
   }
 
@@ -286,6 +294,10 @@ class ExteraConfig {
   final ActionBarTitleMode actionBarTitle;
   final TabStyle tabStyle;
   final bool forceSnowflakes;
+  final bool singleCornerRadius;
+  final List<String> recentEmojis;
+  final List<int> recentCustomEmojis;
+  final Map<String, String> emojiSkinTones;
 
   ExteraConfig copyWith({
     ExteraThemeMode? themeMode,
@@ -374,6 +386,10 @@ class ExteraConfig {
     ActionBarTitleMode? actionBarTitle,
     TabStyle? tabStyle,
     bool? forceSnowflakes,
+    bool? singleCornerRadius,
+    List<String>? recentEmojis,
+    List<int>? recentCustomEmojis,
+    Map<String, String>? emojiSkinTones,
   }) {
     return ExteraConfig(
       themeMode: themeMode ?? this.themeMode,
@@ -477,7 +493,62 @@ class ExteraConfig {
       actionBarTitle: actionBarTitle ?? this.actionBarTitle,
       tabStyle: tabStyle ?? this.tabStyle,
       forceSnowflakes: forceSnowflakes ?? this.forceSnowflakes,
+      singleCornerRadius: singleCornerRadius ?? this.singleCornerRadius,
+      recentEmojis: recentEmojis != null
+          ? List<String>.unmodifiable(recentEmojis.take(maxRecentEmojis))
+          : this.recentEmojis,
+      recentCustomEmojis: recentCustomEmojis != null
+          ? List<int>.unmodifiable(recentCustomEmojis.take(maxRecentEmojis))
+          : this.recentCustomEmojis,
+      emojiSkinTones: emojiSkinTones != null
+          ? Map<String, String>.unmodifiable(emojiSkinTones)
+          : this.emojiSkinTones,
     );
+  }
+
+  static const int maxRecentEmojis = 48;
+
+  ExteraConfig withRecentEmoji(String emoji, {int maxEntries = maxRecentEmojis}) {
+    final trimmed = emoji.trim();
+    if (trimmed.isEmpty) {
+      return this;
+    }
+    final cap = maxEntries.clamp(1, maxRecentEmojis);
+    final next = <String>[
+      trimmed,
+      ...recentEmojis.where((e) => e != trimmed),
+    ].take(cap).toList(growable: false);
+    return copyWith(recentEmojis: next);
+  }
+
+  ExteraConfig withRecentCustomEmoji(
+    int docId, {
+    int maxEntries = maxRecentEmojis,
+  }) {
+    if (docId == 0) {
+      return this;
+    }
+    final cap = maxEntries.clamp(1, maxRecentEmojis);
+    final next = <int>[
+      docId,
+      ...recentCustomEmojis.where((id) => id != docId),
+    ].take(cap).toList(growable: false);
+    return copyWith(recentCustomEmojis: next);
+  }
+
+  ExteraConfig withEmojiSkinTone(String baseEmoji, String variant) {
+    final baseKey = baseEmoji.trim();
+    final value = variant.trim();
+    if (baseKey.isEmpty) {
+      return this;
+    }
+    final next = Map<String, String>.from(emojiSkinTones);
+    if (value.isEmpty || value == baseKey) {
+      next.remove(baseKey);
+    } else {
+      next[baseKey] = value;
+    }
+    return copyWith(emojiSkinTones: next);
   }
 
   Map<String, dynamic> toJson() {
@@ -573,6 +644,12 @@ class ExteraConfig {
       'actionBarTitle': actionBarTitle.name,
       'tabStyle': tabStyle.name,
       'forceSnowflakes': forceSnowflakes,
+      'singleCornerRadius': singleCornerRadius,
+      'recentEmojis': recentEmojis,
+      'recentCustomEmojis': recentCustomEmojis
+          .map((id) => '$id')
+          .toList(growable: false),
+      'emojiSkinTones': emojiSkinTones,
     };
   }
 
@@ -878,7 +955,67 @@ class ExteraConfig {
       ),
       forceSnowflakes:
           json['forceSnowflakes'] as bool? ?? base.forceSnowflakes,
+      singleCornerRadius:
+          json['singleCornerRadius'] as bool? ?? base.singleCornerRadius,
+      recentEmojis: _parseRecentEmojis(json['recentEmojis']),
+      recentCustomEmojis: _parseRecentCustomEmojis(json['recentCustomEmojis']),
+      emojiSkinTones: _parseEmojiSkinTones(json['emojiSkinTones']),
     );
+  }
+
+  static List<String> _parseRecentEmojis(Object? raw) {
+    if (raw is! List) {
+      return const <String>[];
+    }
+    final seen = <String>{};
+    final out = <String>[];
+    for (final item in raw) {
+      if (item is String) {
+        final s = item.trim();
+        if (s.isNotEmpty && seen.add(s)) {
+          out.add(s);
+          if (out.length >= maxRecentEmojis) {
+            break;
+          }
+        }
+      }
+    }
+    return List<String>.unmodifiable(out);
+  }
+
+  static List<int> _parseRecentCustomEmojis(Object? raw) {
+    if (raw is! List) {
+      return const <int>[];
+    }
+    final seen = <int>{};
+    final out = <int>[];
+    for (final item in raw) {
+      final id = parseUint64Id(item);
+      if (id != 0 && seen.add(id)) {
+        out.add(id);
+        if (out.length >= maxRecentEmojis) {
+          break;
+        }
+      }
+    }
+    return List<int>.unmodifiable(out);
+  }
+
+  static Map<String, String> _parseEmojiSkinTones(Object? raw) {
+    if (raw is! Map) {
+      return const <String, String>{};
+    }
+    final out = <String, String>{};
+    raw.forEach((k, v) {
+      final key = '$k'.trim();
+      if (key.isNotEmpty && v is String) {
+        final val = v.trim();
+        if (val.isNotEmpty) {
+          out[key] = val;
+        }
+      }
+    });
+    return Map<String, String>.unmodifiable(out);
   }
 
   static String _parseAllowedString(
