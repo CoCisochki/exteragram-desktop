@@ -1833,4 +1833,40 @@ void tg_bridge_save_media_batch(
 		std::string(dest_dir_utf8 ? dest_dir_utf8 : ""));
 }
 
+void tg_bridge_account_profile_action(const char *json_utf8) {
+	FlutterBridge::DispatchAccountProfileAction(
+		std::string(json_utf8 ? json_utf8 : ""));
+}
+
+void tg_bridge_peer_notify_action(const char *json_utf8) {
+	FlutterBridge::DispatchPeerNotifyAction(
+		std::string(json_utf8 ? json_utf8 : ""));
+}
+
+void tg_bridge_ringtones_action(const char *json_utf8) {
+	FlutterBridge::DispatchRingtonesAction(
+		std::string(json_utf8 ? json_utf8 : ""));
+}
+
+void tg_bridge_session_settings_action(const char *json_utf8) {
+	FlutterBridge::DispatchSessionSettingsAction(
+		std::string(json_utf8 ? json_utf8 : ""));
+}
+
+void tg_bridge_repost_story(
+		uint64_t from_peer_id_raw,
+		int32_t story_id,
+		const char *caption_utf8,
+		const char *privacy_json_utf8,
+		int32_t period_sec,
+		int32_t pinned) {
+	FlutterBridge::DispatchRepostStory(
+		from_peer_id_raw,
+		story_id,
+		std::string(caption_utf8 ? caption_utf8 : ""),
+		std::string(privacy_json_utf8 ? privacy_json_utf8 : ""),
+		period_sec,
+		pinned != 0);
+}
+
 } // extern "C"

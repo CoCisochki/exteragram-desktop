@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -64,6 +65,26 @@ struct AyuPeerOverride {
 	uint64_t peerId = 0;
 	bool hidden = false;
 	std::string customTitle;
+};
+
+struct AyuRegexFilter {
+	int64_t id = 0;
+	uint64_t accountUserId = 0;
+	uint64_t peerId = 0;
+	std::string pattern;
+	bool caseInsensitive = true;
+	bool isShadowBanUser = false;
+	uint64_t targetUserId = 0;
+	bool enabled = true;
+};
+
+struct AyuOnlineHistoryEntry {
+	int64_t id = 0;
+	uint64_t accountUserId = 0;
+	uint64_t peerId = 0;
+	std::string peerName;
+	bool online = false;
+	int64_t ts = 0;
 };
 
 void AyuInit(const std::string &workDirUtf8);
@@ -144,5 +165,29 @@ void AyuClearPeerOverride(uint64_t accountUserId, uint64_t peerId);
 std::vector<AyuPeerOverride> AyuListPeerOverrides(uint64_t accountUserId);
 bool AyuIsPeerHidden(uint64_t accountUserId, uint64_t peerId);
 std::string AyuGetPeerCustomTitle(uint64_t accountUserId, uint64_t peerId);
+
+std::string AyuGetKvSetting(const std::string &key);
+void AyuSetKvSetting(const std::string &key, const std::string &value);
+
+bool AyuIsSpyEnabled();
+void AyuSetSpyEnabled(bool enabled);
+void AyuRecordOnlineHistory(
+	uint64_t accountUserId,
+	uint64_t peerId,
+	const std::string &peerName,
+	bool online,
+	int64_t ts);
+std::vector<AyuOnlineHistoryEntry> AyuLoadSpyLog(
+	uint64_t accountUserId,
+	uint64_t peerId = 0,
+	int32_t limit = 200);
+void AyuClearSpyLog(uint64_t accountUserId, uint64_t peerId = 0);
+
+std::vector<AyuRegexFilter> AyuListRegexFilters(uint64_t accountUserId);
+int64_t AyuAddRegexFilter(const AyuRegexFilter &filter);
+bool AyuDeleteRegexFilter(int64_t id);
+bool AyuToggleRegexFilter(
+	int64_t id,
+	std::optional<bool> enabledOpt = std::nullopt);
 
 } // namespace FlutterBridge

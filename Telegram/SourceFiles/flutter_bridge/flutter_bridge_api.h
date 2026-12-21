@@ -688,6 +688,19 @@ TG_BRIDGE_EXPORT void tg_bridge_save_media_batch(
 	const char *msg_ids_csv,
 	const char *dest_dir_utf8);
 
+// Phase 3: Account profile, peer notify settings, ringtones, session settings, story repost.
+TG_BRIDGE_EXPORT void tg_bridge_account_profile_action(const char *json_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_peer_notify_action(const char *json_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_ringtones_action(const char *json_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_session_settings_action(const char *json_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_repost_story(
+	uint64_t from_peer_id_raw,
+	int32_t story_id,
+	const char *caption_utf8,
+	const char *privacy_json_utf8,
+	int32_t period_sec,
+	int32_t pinned);
+
 #ifdef __cplusplus
 } // extern "C"
 #endif

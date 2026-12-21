@@ -87,12 +87,30 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
   bool _wasPanelOpen = false;
   bool _revealSensitive = false;
   Timer? _copyFeedbackTimer;
+  Timer? _muteTickTimer;
   _SharedMediaTab _mediaTab = _SharedMediaTab.photos;
 
   @override
   void dispose() {
     _copyFeedbackTimer?.cancel();
+    _muteTickTimer?.cancel();
     super.dispose();
+  }
+
+  void _syncMuteTicker(int muteUntil) {
+    final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final remaining = muteUntil - nowSec;
+    final needsTicker = remaining > 0 && remaining <= 365 * 86400;
+    if (needsTicker) {
+      _muteTickTimer ??= Timer.periodic(const Duration(seconds: 30), (_) {
+        if (mounted) {
+          setState(() {});
+        }
+      });
+    } else {
+      _muteTickTimer?.cancel();
+      _muteTickTimer = null;
+    }
   }
 
   static String _tabKey(_SharedMediaTab tab) {
@@ -423,7 +441,16 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
         showScheduledMessagesModal(context, store, info.peerId);
         break;
       case _MoreMenuAction.toggleMute:
-        store.setPeerMuted(info.peerId, !isMuted);
+        await showPeerMuteDurationDialog(
+          context,
+          store,
+          peerId: info.peerId,
+          peerTitle: info.title,
+          isMuted: isMuted,
+          muteUntil: info.muteUntil,
+          silentPosts: info.silentPosts,
+          soundId: info.soundId,
+        );
         break;
       case _MoreMenuAction.markAsRead:
         store.markPeerReadExplicit(info.peerId);
@@ -464,9 +491,21 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
         ),
       _ProfileActionSpec(
         icon: isMuted ? 'unmute' : 'mute',
-        label: isMuted ? 'Unmute' : 'Mute',
+        label: formatPeerMutePillLabel(
+          isMuted: isMuted,
+          muteUntil: info.muteUntil,
+        ),
         active: isMuted,
-        onTap: () => store.setPeerMuted(info.peerId, !isMuted),
+        onTap: () => showPeerMuteDurationDialog(
+          context,
+          store,
+          peerId: info.peerId,
+          peerTitle: info.title,
+          isMuted: isMuted,
+          muteUntil: info.muteUntil,
+          silentPosts: info.silentPosts,
+          soundId: info.soundId,
+        ),
       ),
       if (info.peerKind == 'user' || info.peerKind == 'channel')
         _ProfileActionSpec(
@@ -652,6 +691,7 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
         ? rawDisplayId
         : (info?.bareId ?? '');
     final isMuted = info?.isMuted ?? false;
+    _syncMuteTicker(info?.muteUntil ?? 0);
     final isSelfPeer = info != null && info.peerId == store.session.selfId;
     final canBlockPeer = info != null &&
         info.peerKind == 'user' &&
@@ -830,18 +870,88 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
         );
       }
 
+      final birthdayLabel = formatPeerBirthday(info);
+      if (birthdayLabel.isNotEmpty) {
+        infoRows.add(
+          ExteraSettingsRow(
+            palette: p,
+            fontFamily: fontFamily,
+            icon: 'gift',
+            title: birthdayLabel,
+            subtitle: 'Birthday',
+          ),
+        );
+      }
+
+      if (info.personalChannelId != 0) {
+        final chTitle = info.personalChannelTitle.trim().isNotEmpty
+            ? info.personalChannelTitle.trim()
+            : 'Personal Channel';
+        infoRows.add(
+          ExteraSettingsRow(
+            palette: p,
+            fontFamily: fontFamily,
+            leading: PeerAvatar(
+              size: 30,
+              colorIndex: info.colorIndex,
+              initials: chTitle.characters.first.toUpperCase(),
+              store: store,
+              peerId: info.personalChannelId,
+              avatarCorners: config.avatarCorners,
+            ),
+            title: chTitle,
+            subtitle: 'Personal Channel',
+            showChevron: true,
+            onTap: () => store.openChat(info.personalChannelId),
+          ),
+        );
+      }
+
       infoRows.add(
         ExteraSettingsRow(
           palette: p,
           fontFamily: fontFamily,
           icon: 'notifications',
           title: 'Notifications',
-          subtitle: isMuted ? 'Muted' : 'Enabled',
+          subtitle: formatPeerMuteStatus(
+            isMuted: isMuted,
+            muteUntil: info.muteUntil,
+            silentPosts: info.silentPosts,
+          ),
           switchValue: !isMuted,
+          splitSwitch: true,
           md3Controls: config.md3Controls,
           transitionMode: config.transitionMode,
-          onSwitchChanged: (enabled) =>
-              store.setPeerMuted(info.peerId, !enabled),
+          onTap: () => showPeerMuteDurationDialog(
+            context,
+            store,
+            peerId: info.peerId,
+            peerTitle: info.title,
+            isMuted: isMuted,
+            muteUntil: info.muteUntil,
+            silentPosts: info.silentPosts,
+            soundId: info.soundId,
+          ),
+          onSwitchChanged: (enabled) {
+            if (enabled) {
+              store.bridge.peerNotifyAction(<String, dynamic>{
+                'action': 'set_mute',
+                'peerId': formatUint64Id(info.peerId),
+                'mode': 'unmute',
+              });
+            } else {
+              showPeerMuteDurationDialog(
+                context,
+                store,
+                peerId: info.peerId,
+                peerTitle: info.title,
+                isMuted: isMuted,
+                muteUntil: info.muteUntil,
+                silentPosts: info.silentPosts,
+                soundId: info.soundId,
+              );
+            }
+          },
         ),
       );
       if (isGroupOrChannel) {
@@ -1237,7 +1347,7 @@ class _ProfileHeroHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = palette;
-    final peerTint = ExteraTokens.peerColor(info.colorIndex);
+    final peerTint = resolvePeerBackdropTint(store, info, info.colorIndex, p);
 
     return ClipRect(
       child: Stack(
@@ -1651,7 +1761,7 @@ class _ProfileActionsSection extends StatelessWidget {
       );
     }
 
-    final gap = actions.length >= 5 ? 6.0 : 8.0;
+    final gap = actions.length >= 5 ? 4.0 : 8.0;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
@@ -1787,7 +1897,7 @@ class _ExpressiveActionPillState extends State<_ExpressiveActionPill>
               return Container(
                 height: 54.0,
                 width: double.infinity,
-                padding: const EdgeInsets.symmetric(horizontal: 3),
+                padding: const EdgeInsets.symmetric(horizontal: 1.5),
                 decoration: BoxDecoration(
                   color: bgColor,
                   borderRadius: BorderRadius.circular(r),
@@ -1806,18 +1916,21 @@ class _ExpressiveActionPillState extends State<_ExpressiveActionPill>
                   color: fgColor,
                 ),
                 const SizedBox(height: 4),
-                Text(
-                  widget.spec.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: labelColor,
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w500,
-                    height: 1.1,
-                    fontFamily: widget.fontFamily,
-                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    widget.spec.label,
+                    maxLines: 1,
+                    softWrap: false,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: labelColor,
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w500,
+                      height: 1.1,
+                      fontFamily: widget.fontFamily,
+                      fontFamilyFallback: ExteraTypography.fallbackChain,
+                    ),
                   ),
                 ),
               ],
@@ -1868,7 +1981,7 @@ class _ClassicActionTileState extends State<_ClassicActionTile> {
           duration: const Duration(milliseconds: 120),
           curve: Curves.easeOutCubic,
           height: 56.0,
-          padding: const EdgeInsets.symmetric(horizontal: 2),
+          padding: const EdgeInsets.symmetric(horizontal: 1),
           decoration: BoxDecoration(
             color: bgColor,
             borderRadius: BorderRadius.circular(13.0),
@@ -1882,16 +1995,19 @@ class _ClassicActionTileState extends State<_ClassicActionTile> {
                 color: active ? p.accent : p.textSecondary,
               ),
               const SizedBox(height: 4),
-              Text(
-                widget.spec.label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: fgColor,
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w500,
-                  fontFamily: widget.fontFamily,
-                  fontFamilyFallback: ExteraTypography.fallbackChain,
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  widget.spec.label,
+                  maxLines: 1,
+                  softWrap: false,
+                  style: TextStyle(
+                    color: fgColor,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w500,
+                    fontFamily: widget.fontFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
                 ),
               ),
             ],

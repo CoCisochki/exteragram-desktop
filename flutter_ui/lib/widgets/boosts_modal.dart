@@ -177,38 +177,46 @@ class _BoostsDialogState extends State<_BoostsDialog> {
                 children: <Widget>[
                   Row(
                     children: <Widget>[
-                      Text(
-                        'Level ${bs.level}',
-                        style: TextStyle(
-                          color: p.textPrimary,
-                          fontSize: 16.0,
-                          fontWeight: FontWeight.w600,
-                          fontFamily: fontFamily,
-                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                      Flexible(
+                        child: Text(
+                          'Level ${bs.level}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: p.textPrimary,
+                            fontSize: 16.0,
+                            fontWeight: FontWeight.w600,
+                            fontFamily: fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
                         ),
                       ),
                       if (bs.myBoostsHere > 0) ...<Widget>[
                         const SizedBox(width: 8),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 7,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: p.accent.withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Text(
-                            bs.myBoostsHere == 1
-                                ? '1 boost from you'
-                                : '${bs.myBoostsHere} boosts from you',
-                            style: TextStyle(
-                              color: p.accent,
-                              fontSize: 11.2,
-                              fontWeight: FontWeight.w500,
-                              fontFamily: fontFamily,
-                              fontFamilyFallback:
-                                  ExteraTypography.fallbackChain,
+                        Flexible(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: p.accent.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              bs.myBoostsHere == 1
+                                  ? '1 boost from you'
+                                  : '${bs.myBoostsHere} boosts from you',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: p.accent,
+                                fontSize: 11.2,
+                                fontWeight: FontWeight.w500,
+                                fontFamily: fontFamily,
+                                fontFamilyFallback:
+                                    ExteraTypography.fallbackChain,
+                              ),
                             ),
                           ),
                         ),

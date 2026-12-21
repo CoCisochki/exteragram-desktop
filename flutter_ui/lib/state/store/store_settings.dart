@@ -27,6 +27,9 @@ extension ChatStoreSettings on ChatStore {
     if (prev.dialogsWidth != next.dialogsWidth) {
       dialogsWidthNotifier.value = next.dialogsWidth;
     }
+    if (prev.downloadBoostLevel != next.downloadBoostLevel) {
+      bridge.setDownloadBoost(next.downloadBoostLevel);
+    }
     if (prev.ayuSaveDeletedMessages != next.ayuSaveDeletedMessages ||
         prev.ayuSaveDeletedMedia != next.ayuSaveDeletedMedia ||
         prev.ayuMediaCacheAuto != next.ayuMediaCacheAuto ||
@@ -73,6 +76,7 @@ extension ChatStoreSettings on ChatStore {
     dialogsWidthNotifier.value = _config.dialogsWidth;
     _rebuildRegexCache();
     _syncAyuSettingsToBridge();
+    bridge.setDownloadBoost(_config.downloadBoostLevel);
     _saveTimer?.cancel();
     _config.saveSync();
     _notifyShell();
@@ -338,5 +342,202 @@ extension ChatStoreSettings on ChatStore {
       'order': ids,
       'isEmoji': isEmoji,
     });
+  }
+
+  void sendChangePhoneCode(String phone) {
+    final cleaned = phone.trim();
+    if (cleaned.isEmpty) {
+      return;
+    }
+    bridge.accountProfileAction(<String, dynamic>{
+      'action': 'send_change_phone_code',
+      'phone': cleaned,
+    });
+  }
+
+  void confirmChangePhone(
+    String code, {
+    String phoneCodeHash = '',
+    String phone = '',
+  }) {
+    final cleaned = code.trim();
+    if (cleaned.isEmpty) {
+      return;
+    }
+    bridge.accountProfileAction(<String, dynamic>{
+      'action': 'confirm_change_phone',
+      'code': cleaned,
+      'phoneCodeHash': phoneCodeHash.isNotEmpty
+          ? phoneCodeHash
+          : _changePhoneState.phoneCodeHash,
+      'phone': phone.isNotEmpty ? phone : _changePhoneState.phone,
+    });
+  }
+
+  void loadUsernames({int peerId = 0}) {
+    bridge.accountProfileAction(<String, dynamic>{
+      'action': 'load_usernames',
+      'peerId': peerId != 0 ? formatUint64Id(peerId) : '0',
+    });
+  }
+
+  void toggleUsername(String username, bool active, {int peerId = 0}) {
+    final cleaned = username.trim();
+    if (cleaned.isEmpty) {
+      return;
+    }
+    bridge.accountProfileAction(<String, dynamic>{
+      'action': 'toggle_username',
+      'username': cleaned,
+      'active': active,
+      'peerId': peerId != 0 ? formatUint64Id(peerId) : '0',
+    });
+  }
+
+  void reorderUsernames(List<String> order, {int peerId = 0}) {
+    if (order.isEmpty) {
+      return;
+    }
+    bridge.accountProfileAction(<String, dynamic>{
+      'action': 'reorder_usernames',
+      'order': order,
+      'peerId': peerId != 0 ? formatUint64Id(peerId) : '0',
+    });
+  }
+
+  void updatePersonalChannel(int channelId) {
+    bridge.accountProfileAction(<String, dynamic>{
+      'action': 'update_personal_channel',
+      'channelId': channelId != 0 ? formatUint64Id(channelId) : '0',
+    });
+  }
+
+  void updateBirthday({
+    required int day,
+    required int month,
+    int year = 0,
+    bool clear = false,
+  }) {
+    bridge.accountProfileAction(<String, dynamic>{
+      'action': 'update_birthday',
+      'day': day,
+      'month': month,
+      'year': year,
+      'clear': clear,
+    });
+  }
+
+  void setEmojiStatus(int docId, {int until = 0}) {
+    bridge.accountProfileAction(<String, dynamic>{
+      'action': 'set_emoji_status',
+      'docId': docId != 0 ? formatUint64Id(docId) : '0',
+      'until': until,
+    });
+  }
+
+  void loadPeerColors() {
+    bridge.accountProfileAction(<String, dynamic>{
+      'action': 'load_peer_colors',
+    });
+  }
+
+  void updatePeerColor(
+    int colorIndex, {
+    int backgroundEmojiId = 0,
+    bool isProfile = false,
+  }) {
+    bridge.accountProfileAction(<String, dynamic>{
+      'action': 'update_peer_color',
+      'colorIndex': colorIndex,
+      'backgroundEmojiId':
+          backgroundEmojiId != 0 ? formatUint64Id(backgroundEmojiId) : '0',
+      'forProfile': isProfile,
+    });
+  }
+
+  void loadSavedRingtones() {
+    bridge.ringtonesAction(<String, dynamic>{'action': 'load'});
+  }
+
+  void uploadRingtone(String filePath) {
+    final cleaned = filePath.trim();
+    if (cleaned.isEmpty) {
+      return;
+    }
+    bridge.ringtonesAction(<String, dynamic>{
+      'action': 'upload',
+      'path': cleaned,
+    });
+  }
+
+  void removeSavedRingtone(int docId) {
+    if (docId == 0) {
+      return;
+    }
+    bridge.ringtonesAction(<String, dynamic>{
+      'action': 'remove',
+      'docId': formatUint64Id(docId),
+    });
+  }
+
+  void changeSessionSettings(
+    String hash, {
+    bool? callsDisabled,
+    bool? encryptedDisabled,
+  }) {
+    final cleaned = hash.trim();
+    if (cleaned.isEmpty) {
+      return;
+    }
+    bridge.sessionSettingsAction(<String, dynamic>{
+      'action': 'change',
+      'hash': cleaned,
+      if (callsDisabled != null) 'callsDisabled': callsDisabled,
+      if (encryptedDisabled != null) 'encryptedDisabled': encryptedDisabled,
+    });
+  }
+
+  void sendLoginEmailCode(String email) {
+    final cleaned = email.trim();
+    if (cleaned.isEmpty) {
+      return;
+    }
+    bridge.cloudPasswordExtra(jsonEncode(<String, dynamic>{
+      'action': 'send_login_email_code',
+      'email': cleaned,
+    }));
+  }
+
+  void verifyLoginEmail(String code) {
+    final cleaned = code.trim();
+    if (cleaned.isEmpty) {
+      return;
+    }
+    bridge.cloudPasswordExtra(jsonEncode(<String, dynamic>{
+      'action': 'verify_login_email',
+      'code': cleaned,
+    }));
+  }
+
+  void loadAyuSpyLog({int limit = 100}) {
+    bridge.ayuDbAction(jsonEncode(<String, dynamic>{
+      'action': 'load_spy_log',
+      'limit': limit,
+    }));
+  }
+
+  void clearAyuSpyLog() {
+    bridge.ayuDbAction(jsonEncode(<String, dynamic>{
+      'action': 'clear_spy_log',
+    }));
+  }
+
+  void setAyuSpyEnabled(bool enabled) {
+    _ayuSpyEnabled = enabled;
+    notifyListeners();
+    bridge.ayuDbAction(jsonEncode(<String, dynamic>{
+      'action': 'set_spy_enabled',
+      'enabled': enabled,
+    }));
   }
 }

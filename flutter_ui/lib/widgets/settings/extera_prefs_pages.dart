@@ -406,9 +406,9 @@ class ExteraGeneralPage extends StatelessWidget {
               subtitle: 'Increase parallel MTProto download connections',
               value: config.downloadBoostLevel.clamp(0, 2),
               options: const <ExteraPickerOption<int>>[
-                ExteraPickerOption(value: 0, label: 'Default'),
+                ExteraPickerOption(value: 0, label: 'Off'),
                 ExteraPickerOption(value: 1, label: 'Fast'),
-                ExteraPickerOption(value: 2, label: 'Ultra'),
+                ExteraPickerOption(value: 2, label: 'Extreme'),
               ],
               onChanged: (level) {
                 store.updateConfig((c) => c.copyWith(downloadBoostLevel: level));
@@ -706,6 +706,34 @@ class _ExteraAppearancePageState extends State<ExteraAppearancePage> {
                 (c) => c.copyWith(centerTitle: v),
               ),
             ),
+            ExteraSettingsPickerRow<ActionBarTitleMode>(
+              palette: p,
+              config: cfg,
+              fontFamily: ff,
+              title: 'Action Bar Title',
+              value: cfg.actionBarTitle,
+              options: const <ExteraPickerOption<ActionBarTitleMode>>[
+                ExteraPickerOption(
+                  value: ActionBarTitleMode.appName,
+                  label: 'App Name',
+                ),
+                ExteraPickerOption(
+                  value: ActionBarTitleMode.firstName,
+                  label: 'First Name',
+                ),
+                ExteraPickerOption(
+                  value: ActionBarTitleMode.username,
+                  label: 'Username',
+                ),
+                ExteraPickerOption(
+                  value: ActionBarTitleMode.chats,
+                  label: 'Chats',
+                ),
+              ],
+              onChanged: (v) => widget.store.updateConfig(
+                (c) => c.copyWith(actionBarTitle: v),
+              ),
+            ),
             _switchRow(
               palette: p,
               config: cfg,
@@ -825,6 +853,29 @@ class _ExteraAppearancePageState extends State<ExteraAppearancePage> {
               ],
               onChanged: (v) => widget.store.updateConfig(
                 (c) => c.copyWith(tabIcons: v),
+              ),
+            ),
+            ExteraSettingsPickerRow<TabStyle>(
+              palette: p,
+              config: cfg,
+              fontFamily: ff,
+              title: 'Tab Style',
+              value: cfg.tabStyle,
+              options: const <ExteraPickerOption<TabStyle>>[
+                ExteraPickerOption(value: TabStyle.rounded, label: 'Rounded'),
+                ExteraPickerOption(value: TabStyle.chips, label: 'Chips'),
+                ExteraPickerOption(value: TabStyle.pills, label: 'Pills'),
+                ExteraPickerOption(
+                  value: TabStyle.textOnly,
+                  label: 'Text Only',
+                ),
+                ExteraPickerOption(
+                  value: TabStyle.defaultStyle,
+                  label: 'Default',
+                ),
+              ],
+              onChanged: (v) => widget.store.updateConfig(
+                (c) => c.copyWith(tabStyle: v),
               ),
             ),
             ExteraSettingsPickerRow<TabCounterMode>(
@@ -1211,6 +1262,17 @@ class _ExteraAppearancePageState extends State<ExteraAppearancePage> {
                 (c) => c.copyWith(newLoadingStyle: v),
               ),
             ),
+            _switchRow(
+              palette: p,
+              config: cfg,
+              fontFamily: ff,
+              title: 'Force Snowflakes',
+              subtitle: 'Render subtle falling snow across the app window',
+              value: cfg.forceSnowflakes,
+              onChanged: (v) => widget.store.updateConfig(
+                (c) => c.copyWith(forceSnowflakes: v),
+              ),
+            ),
           ],
         ),
       ],
@@ -1372,11 +1434,17 @@ class _ChatListHeaderPreview extends StatelessWidget {
         ? Colors.white.withValues(alpha: 0.045)
         : Colors.black.withValues(alpha: 0.035);
 
+    final previewTitle = switch (config.actionBarTitle) {
+      ActionBarTitleMode.appName => 'exteraGram',
+      ActionBarTitleMode.firstName => 'First Name',
+      ActionBarTitleMode.username => '@username',
+      ActionBarTitleMode.chats => 'Chats',
+    };
     final titleRow = Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
         Text(
-          'exteraGram',
+          previewTitle,
           style: TextStyle(
             color: p.textPrimary,
             fontSize: 17.5,
@@ -1492,6 +1560,20 @@ class _ChatFoldersBarPreviewState extends State<_ChatFoldersBarPreview> {
                       TabCounterMode.hidden => null,
                     };
                     final fg = selected ? p.accent : p.textSecondary;
+                    final tabRadius = switch (cfg.tabStyle) {
+                      TabStyle.rounded => 14.0,
+                      TabStyle.chips => 10.0,
+                      TabStyle.pills => 18.0,
+                      TabStyle.textOnly => 8.0,
+                      TabStyle.defaultStyle => 6.0,
+                    };
+                    final tabBg = !selected
+                        ? Colors.transparent
+                        : (cfg.tabStyle == TabStyle.textOnly
+                            ? Colors.transparent
+                            : (cfg.tabStyle == TabStyle.pills
+                                ? p.accent.withValues(alpha: 0.22)
+                                : p.accentSoft));
                     return MouseRegion(
                       cursor: SystemMouseCursors.click,
                       child: GestureDetector(
@@ -1504,10 +1586,13 @@ class _ChatFoldersBarPreviewState extends State<_ChatFoldersBarPreview> {
                             vertical: 6.5,
                           ),
                           decoration: BoxDecoration(
-                            color: selected
-                                ? p.accentSoft
-                                : Colors.transparent,
-                            borderRadius: BorderRadius.circular(18),
+                            color: tabBg,
+                            borderRadius: BorderRadius.circular(tabRadius),
+                            border: cfg.tabStyle == TabStyle.chips && selected
+                                ? Border.all(
+                                    color: p.accent.withValues(alpha: 0.45),
+                                  )
+                                : null,
                           ),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
@@ -2146,9 +2231,9 @@ class ExteraChatsPage extends StatelessWidget {
               subtitle: 'Increase parallel MTProto download connections',
               value: config.downloadBoostLevel.clamp(0, 2),
               options: const <ExteraPickerOption<int>>[
-                ExteraPickerOption(value: 0, label: 'Default'),
+                ExteraPickerOption(value: 0, label: 'Off'),
                 ExteraPickerOption(value: 1, label: 'Fast'),
-                ExteraPickerOption(value: 2, label: 'Ultra'),
+                ExteraPickerOption(value: 2, label: 'Extreme'),
               ],
               onChanged: (level) {
                 store.updateConfig(

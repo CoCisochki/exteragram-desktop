@@ -12,6 +12,16 @@ import 'extera_settings_modal.dart';
 import 'settings/settings_routes.dart';
 import 'solar_icon.dart';
 
+double _tabRadiusForStyle(TabStyle style) {
+  return switch (style) {
+    TabStyle.rounded => 14.0,
+    TabStyle.chips => 10.0,
+    TabStyle.pills => 28.0,
+    TabStyle.textOnly => 10.0,
+    TabStyle.defaultStyle => 8.0,
+  };
+}
+
 class FoldersRail extends StatelessWidget {
   const FoldersRail({
     super.key,
@@ -76,18 +86,22 @@ class FoldersRail extends StatelessWidget {
       }
     }
     Color? activePillColor;
-    if (activeIndex >= 0) {
+    if (activeIndex >= 0 && config.tabStyle != TabStyle.textOnly) {
       final activeFolder = visibleFolders[activeIndex];
       final tagColor = activeFolder.colorIndex >= 0
           ? ExteraTokens.peerColor(activeFolder.colorIndex)
           : null;
+      final baseActiveColor = config.tabStyle == TabStyle.pills
+          ? p.accent.withValues(alpha: p.isDark ? 0.22 : 0.16)
+          : p.railActiveBg;
       activePillColor = tagColor != null
           ? Color.alphaBlend(
               tagColor.withValues(alpha: p.isDark ? 0.18 : 0.14),
-              p.railActiveBg,
+              baseActiveColor,
             )
-          : p.railActiveBg;
+          : baseActiveColor;
     }
+    final tabRadius = _tabRadiusForStyle(config.tabStyle);
 
     return SelectionContainer.disabled(
       child: Container(
@@ -138,7 +152,13 @@ class FoldersRail extends StatelessWidget {
                           curve: ExteraSprings.snappy,
                           decoration: BoxDecoration(
                             color: activePillColor,
-                            borderRadius: BorderRadius.circular(14),
+                            borderRadius: BorderRadius.circular(tabRadius),
+                            border: config.tabStyle == TabStyle.chips
+                                ? Border.all(
+                                    color: p.accent.withValues(alpha: 0.42),
+                                    width: 1.0,
+                                  )
+                                : null,
                           ),
                         ),
                       ),
@@ -176,6 +196,14 @@ class FoldersRail extends StatelessWidget {
                 ),
               ),
             ),
+            if (store.passcodeState.hasPasscode)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(6, 4, 6, 8),
+                child: _RailLockButton(
+                  palette: p,
+                  onTap: store.lockPasscode,
+                ),
+              ),
           ],
         ),
       ),
@@ -672,11 +700,27 @@ class _FolderItemButtonState extends State<_FolderItemButton> {
             height: _itemHeight(tabMode),
             decoration: BoxDecoration(
               color: bg,
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(_tabRadiusForStyle(config.tabStyle)),
+              border: (config.tabStyle == TabStyle.chips && _hovered && !active)
+                  ? Border.all(color: p.divider, width: 0.8)
+                  : null,
             ),
             child: Stack(
               clipBehavior: Clip.none,
               children: <Widget>[
+                if (config.tabStyle == TabStyle.textOnly && active)
+                  Positioned(
+                    left: 2,
+                    top: 10,
+                    bottom: 10,
+                    child: Container(
+                      width: 3,
+                      decoration: BoxDecoration(
+                        color: tagColor ?? p.accent,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
                 Center(child: content),
                 if (tagColor != null)
                   Positioned(
@@ -825,5 +869,55 @@ class _EditFoldersButtonState extends State<_EditFoldersButton> {
     }
 
     return body;
+  }
+}
+
+class _RailLockButton extends StatefulWidget {
+  const _RailLockButton({
+    required this.palette,
+    required this.onTap,
+  });
+
+  final ExteraPalette palette;
+  final VoidCallback onTap;
+
+  @override
+  State<_RailLockButton> createState() => _RailLockButtonState();
+}
+
+class _RailLockButtonState extends State<_RailLockButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    return Tooltip(
+      message: 'Lock with passcode',
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: ExteraSpringTap(
+          pressScale: 0.92,
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 140),
+            height: 40,
+            width: double.infinity,
+            decoration: BoxDecoration(
+              color: _hovered ? p.hoverRow : Colors.transparent,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Center(
+              child: SolarIcon(
+                'privacy',
+                size: 20,
+                color: _hovered ? p.accent : p.iconSecondary,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }

@@ -235,14 +235,18 @@ class _ChannelStatsDialogState extends State<_ChannelStatsDialog> {
                 children: <Widget>[
                   SolarIcon('history', size: 14, color: p.textSecondary),
                   const SizedBox(width: 6),
-                  Text(
-                    rangeText,
-                    style: TextStyle(
-                      color: p.textSecondary,
-                      fontSize: 12.4,
-                      fontWeight: FontWeight.w500,
-                      fontFamily: fontFamily,
-                      fontFamilyFallback: ExteraTypography.fallbackChain,
+                  Expanded(
+                    child: Text(
+                      rangeText,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: p.textSecondary,
+                        fontSize: 12.4,
+                        fontWeight: FontWeight.w500,
+                        fontFamily: fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
                     ),
                   ),
                 ],

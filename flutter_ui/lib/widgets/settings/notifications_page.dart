@@ -1,4 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+
+import '../../bridge/native_bridge.dart';
 
 import '../../kit/extera_kit.dart';
 import '../../models/chat_models.dart';
@@ -28,10 +32,58 @@ class NotificationsPage extends StatefulWidget {
 }
 
 class _NotificationsPageState extends State<NotificationsPage> {
+  static int _ringtonePickSeq = 920000;
+  StreamSubscription<BridgeJsonEvent>? _ringtonePickSub;
+
   @override
   void initState() {
     super.initState();
     widget.store.loadNotifications();
+    widget.store.loadSavedRingtones();
+  }
+
+  @override
+  void dispose() {
+    _ringtonePickSub?.cancel();
+    super.dispose();
+  }
+
+  void _pickAndUploadRingtone() {
+    _ringtonePickSub?.cancel();
+    final reqId = ++_ringtonePickSeq;
+    _ringtonePickSub = widget.store.bridge.jsonStream.listen((event) {
+      if (event.kind != 'file_picked') {
+        return;
+      }
+      final payloadReqId = (event.payload['requestId'] as num?)?.toInt() ?? 0;
+      if (payloadReqId != reqId) {
+        return;
+      }
+      _ringtonePickSub?.cancel();
+      _ringtonePickSub = null;
+      final rawPaths = event.payload['paths'] as List<dynamic>? ?? const [];
+      final paths = rawPaths.whereType<String>().toList(growable: false);
+      if (paths.isNotEmpty) {
+        widget.store.uploadRingtone(paths.first);
+      }
+    });
+    widget.store.bridge.pickFile(reqId, mediaOnly: false);
+  }
+
+  String _formatRingtoneMeta(SavedRingtoneItem item) {
+    final parts = <String>[];
+    if (item.durationMs > 0) {
+      final secs = (item.durationMs / 1000.0).toStringAsFixed(1);
+      parts.add('${secs}s');
+    }
+    if (item.size > 0) {
+      final kb = (item.size / 1024).round();
+      parts.add(kb >= 1024 ? '${(kb / 1024).toStringAsFixed(1)} MB' : '$kb KB');
+    }
+    if (item.mimeType.isNotEmpty) {
+      parts.add(item.mimeType);
+    }
+    return parts.isNotEmpty ? parts.join(' • ') : 'Audio ringtone';
   }
 
   String _scopeSubtitle(NotifyScopeState s) {
@@ -337,6 +389,11 @@ class _NotificationsPageState extends State<NotificationsPage> {
               value: core.desktopNotify,
             ),
             _coreSwitchRow(
+              title: 'Notify from all accounts',
+              settingKey: 'notifyFromAll',
+              value: core.notifyFromAll,
+            ),
+            _coreSwitchRow(
               title: 'Play Sound',
               settingKey: 'soundNotify',
               value: core.soundNotify,
@@ -381,6 +438,63 @@ class _NotificationsPageState extends State<NotificationsPage> {
                 ExteraPickerOption<int>(value: 2, label: 'Hidden'),
               ],
               onChanged: (v) => widget.store.setCoreInt('notifyView', v),
+            ),
+          ],
+        ),
+        ExteraSectionHeader(
+          title: 'Saved Ringtones',
+          palette: p,
+          fontFamily: ff,
+        ),
+        ExteraSectionCard(
+          palette: p,
+          radius: radius,
+          dividerIndent: 58.0,
+          children: <Widget>[
+            if (widget.store.savedRingtones.isEmpty)
+              ExteraSettingsRow(
+                palette: p,
+                fontFamily: ff,
+                icon: 'settings_sounds',
+                title: 'No saved ringtones',
+                subtitle: 'Upload an audio file to use across notifications',
+              )
+            else
+              for (final item in widget.store.savedRingtones)
+                ExteraSettingsRow(
+                  palette: p,
+                  fontFamily: ff,
+                  icon: 'settings_sounds',
+                  iconColor: p.accent,
+                  title: item.title.isNotEmpty
+                      ? item.title
+                      : 'Ringtone #${item.docId}',
+                  subtitle: _formatRingtoneMeta(item),
+                  trailing: MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => widget.store.removeSavedRingtone(item.docId),
+                      child: Padding(
+                        padding: const EdgeInsets.all(6),
+                        child: SolarIcon(
+                          'delete',
+                          size: 18,
+                          color: p.danger,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: ff,
+              icon: 'add',
+              iconColor: p.accent,
+              title: 'Upload Ringtone',
+              titleColor: p.accent,
+              subtitle: 'Choose an audio file (MP3, OGG, M4A)',
+              onTap: _pickAndUploadRingtone,
             ),
           ],
         ),

@@ -1,5 +1,7 @@
 #include "flutter_bridge/bridge_controller.h"
 
+#include <QtCore/QRegularExpression>
+
 namespace FlutterBridge::detail {
 
 void CoreBridgeController::SetAyuSettings(const std::string &jsonUtf8) {
@@ -87,6 +89,14 @@ void CoreBridgeController::AyuDbAction(const std::string &jsonUtf8) {
 		const auto n = v.toInteger(0);
 		return n > 0 ? static_cast<uint64_t>(n) : 0ULL;
 	};
+	const auto parseFilterId = [](const QJsonValue &v) -> int64_t {
+		if (v.isString()) {
+			bool ok = false;
+			const auto val = v.toString().trimmed().toLongLong(&ok);
+			return ok ? val : 0LL;
+		}
+		return static_cast<int64_t>(v.toInteger(0));
+	};
 	const auto emitPeerOverrides = [&] {
 		QJsonArray arr;
 		for (const auto &ov : FlutterBridge::AyuListPeerOverrides(acctId)) {
@@ -105,6 +115,42 @@ void CoreBridgeController::AyuDbAction(const std::string &jsonUtf8) {
 		QJsonObject out;
 		out[u"overrides"_q] = arr;
 		PostJsonEvent("ayu_peer_overrides", ToUtf8Json(out));
+	};
+
+	const auto emitRegexFilters = [&] {
+		QJsonArray arr;
+		for (const auto &entry : FlutterBridge::AyuListRegexFilters(acctId)) {
+			QJsonObject item;
+			item[u"id"_q] = static_cast<qint64>(entry.id);
+			item[u"peerId"_q] = QString::number(
+				static_cast<qulonglong>(entry.peerId));
+			item[u"pattern"_q] = QString::fromStdString(entry.pattern);
+			item[u"caseInsensitive"_q] = entry.caseInsensitive;
+			item[u"isShadowBanUser"_q] = entry.isShadowBanUser;
+			item[u"targetUserId"_q] = QString::number(
+				static_cast<qulonglong>(entry.targetUserId));
+			item[u"enabled"_q] = entry.enabled;
+			arr.append(item);
+		}
+		QJsonObject out;
+		out[u"filters"_q] = arr;
+		PostJsonEvent("ayu_regex_filters", ToUtf8Json(out));
+	};
+	const auto emitSpyLog = [&](uint64_t peerId, int32_t limit) {
+		QJsonArray arr;
+		for (const auto &e : FlutterBridge::AyuLoadSpyLog(acctId, peerId, limit)) {
+			QJsonObject item;
+			item[u"id"_q] = static_cast<qint64>(e.id);
+			item[u"peerId"_q] = QString::number(static_cast<qulonglong>(e.peerId));
+			item[u"peerName"_q] = QString::fromStdString(e.peerName);
+			item[u"online"_q] = e.online;
+			item[u"ts"_q] = static_cast<qint64>(e.ts);
+			arr.append(item);
+		}
+		QJsonObject out;
+		out[u"enabled"_q] = FlutterBridge::AyuIsSpyEnabled();
+		out[u"entries"_q] = arr;
+		PostJsonEvent("ayu_spy_log", ToUtf8Json(out));
 	};
 
 	if (action == u"load_settings"_q) {
@@ -126,6 +172,7 @@ void CoreBridgeController::AyuDbAction(const std::string &jsonUtf8) {
 		out[u"dontIncrementViews"_q] = s.dontIncrementViews;
 		out[u"streamerMode"_q] = s.streamerMode;
 		out[u"downloadBoostLevel"_q] = FlutterBridge::AyuDownloadBoostLevel();
+		out[u"spyEnabled"_q] = FlutterBridge::AyuIsSpyEnabled();
 		PostJsonEvent("ayu_settings", ToUtf8Json(out));
 	} else if (action == u"vacuum"_q) {
 		const bool ok = FlutterBridge::AyuVacuum();
@@ -195,6 +242,102 @@ void CoreBridgeController::AyuDbAction(const std::string &jsonUtf8) {
 		res[u"ok"_q] = true;
 		res[u"streamerMode"_q] = FlutterBridge::AyuIsStreamerMode();
 		PostJsonEvent("ayu_db_result", ToUtf8Json(res));
+	} else if (action == u"load_regex_filters"_q) {
+		emitRegexFilters();
+	} else if (action == u"add_regex_filter"_q) {
+		FlutterBridge::AyuRegexFilter f;
+		f.accountUserId = acctId;
+		f.peerId = parsePeerId(o.value(u"peerId"_q));
+		const auto patternQ = o.value(u"pattern"_q).toString();
+		f.pattern = patternQ.toStdString();
+		f.caseInsensitive = o.value(u"caseInsensitive"_q).toBool(true);
+		f.isShadowBanUser = o.value(u"isShadowBanUser"_q).toBool(false);
+		f.targetUserId = parsePeerId(o.value(u"targetUserId"_q));
+		f.enabled = o.value(u"enabled"_q).toBool(true);
+		if (f.isShadowBanUser) {
+			if (f.targetUserId == 0) {
+				QJsonObject res;
+				res[u"action"_q] = action;
+				res[u"ok"_q] = false;
+				res[u"error"_q] = u"Invalid targetUserId"_q;
+				PostJsonEvent("ayu_db_result", ToUtf8Json(res));
+				return;
+			}
+		} else {
+			if (patternQ.isEmpty()) {
+				QJsonObject res;
+				res[u"action"_q] = action;
+				res[u"ok"_q] = false;
+				res[u"error"_q] = u"Pattern cannot be empty"_q;
+				PostJsonEvent("ayu_db_result", ToUtf8Json(res));
+				return;
+			}
+			const QRegularExpression re(
+				patternQ,
+				f.caseInsensitive
+					? QRegularExpression::CaseInsensitiveOption
+					: QRegularExpression::NoPatternOption);
+			if (!re.isValid()) {
+				QJsonObject res;
+				res[u"action"_q] = action;
+				res[u"ok"_q] = false;
+				res[u"error"_q] = re.errorString();
+				PostJsonEvent("ayu_db_result", ToUtf8Json(res));
+				return;
+			}
+		}
+		const int64_t newId = FlutterBridge::AyuAddRegexFilter(f);
+		QJsonObject res;
+		res[u"action"_q] = action;
+		res[u"ok"_q] = (newId > 0);
+		res[u"id"_q] = static_cast<qint64>(newId);
+		PostJsonEvent("ayu_db_result", ToUtf8Json(res));
+		emitRegexFilters();
+		ScheduleHistoryEmit();
+	} else if (action == u"delete_regex_filter"_q) {
+		const int64_t id = parseFilterId(o.value(u"id"_q));
+		const bool ok = FlutterBridge::AyuDeleteRegexFilter(id);
+		QJsonObject res;
+		res[u"action"_q] = action;
+		res[u"ok"_q] = ok;
+		res[u"id"_q] = static_cast<qint64>(id);
+		PostJsonEvent("ayu_db_result", ToUtf8Json(res));
+		emitRegexFilters();
+		ScheduleHistoryEmit();
+	} else if (action == u"toggle_regex_filter"_q) {
+		const int64_t id = parseFilterId(o.value(u"id"_q));
+		const std::optional<bool> enabledOpt = o.contains(u"enabled"_q)
+			? std::make_optional(o.value(u"enabled"_q).toBool())
+			: std::nullopt;
+		const bool ok = FlutterBridge::AyuToggleRegexFilter(id, enabledOpt);
+		QJsonObject res;
+		res[u"action"_q] = action;
+		res[u"ok"_q] = ok;
+		res[u"id"_q] = static_cast<qint64>(id);
+		PostJsonEvent("ayu_db_result", ToUtf8Json(res));
+		emitRegexFilters();
+		ScheduleHistoryEmit();
+	} else if (action == u"load_spy_log"_q) {
+		const uint64_t peerId = parsePeerId(o.value(u"peerId"_q));
+		const int32_t limit = o.value(u"limit"_q).toInt(200);
+		emitSpyLog(peerId, limit);
+	} else if (action == u"clear_spy_log"_q) {
+		const uint64_t peerId = parsePeerId(o.value(u"peerId"_q));
+		FlutterBridge::AyuClearSpyLog(acctId, peerId);
+		QJsonObject res;
+		res[u"action"_q] = action;
+		res[u"ok"_q] = true;
+		PostJsonEvent("ayu_db_result", ToUtf8Json(res));
+		emitSpyLog(0, 200);
+	} else if (action == u"set_spy_enabled"_q) {
+		const bool enabled = o.value(u"enabled"_q).toBool(false);
+		FlutterBridge::AyuSetSpyEnabled(enabled);
+		QJsonObject res;
+		res[u"action"_q] = action;
+		res[u"ok"_q] = true;
+		res[u"spyEnabled"_q] = enabled;
+		PostJsonEvent("ayu_db_result", ToUtf8Json(res));
+		emitSpyLog(0, 200);
 	}
 }
 

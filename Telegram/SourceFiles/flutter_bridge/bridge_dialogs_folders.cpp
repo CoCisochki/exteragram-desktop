@@ -940,7 +940,34 @@ QJsonObject CoreBridgeController::BuildPeerInfoObject(
 	obj[u"birthday"_q] = (user && user->birthday().valid())
 		? Data::BirthdayText(user->birthday(), true)
 		: QString();
+	obj[u"birthdayDay"_q] = (user && user->birthday().valid())
+		? user->birthday().day()
+		: 0;
+	obj[u"birthdayMonth"_q] = (user && user->birthday().valid())
+		? user->birthday().month()
+		: 0;
+	obj[u"birthdayYear"_q] = (user && user->birthday().valid())
+		? user->birthday().year()
+		: 0;
+	const auto personalChannelIdVal = (user && user->personalChannelId())
+		? peerFromChannel(user->personalChannelId()).value
+		: uint64(0);
+	QString personalChannelTitle;
+	if (user && user->personalChannelId()) {
+		if (auto *ch = _session->data().peerLoaded(
+				peerFromChannel(user->personalChannelId()))) {
+			personalChannelTitle = ch->name();
+		}
+	}
+	obj[u"personalChannelId"_q] = QString::number(
+		static_cast<qulonglong>(personalChannelIdVal));
+	obj[u"personalChannelTitle"_q] = personalChannelTitle;
 	obj[u"isMuted"_q] = _session->data().notifySettings().isMuted(peer);
+	obj[u"muteUntil"_q] = static_cast<qint64>(
+		peer->notify().muteUntil().value_or(0));
+	obj[u"silentPosts"_q] = peer->notify().silentPosts().value_or(false);
+	obj[u"soundId"_q] = QString::number(static_cast<qulonglong>(
+		peer->notify().sound() ? peer->notify().sound()->id : 0));
 	obj[u"isVerified"_q] = peer->isVerified();
 	obj[u"isForum"_q] = peer->isForum();
 	const auto *peerHistory = _session->data().historyLoaded(peer->id);
@@ -1002,6 +1029,14 @@ QJsonObject CoreBridgeController::BuildPeerInfoObject(
 		obj[u"botCommands"_q] = cmdsArr;
 	}
 	obj[u"colorIndex"_q] = static_cast<int>(peer->colorIndex());
+	obj[u"accentColorIndex"_q] = static_cast<int>(peer->colorIndex());
+	obj[u"profileColorIndex"_q] = peer->colorProfileIndex().has_value()
+		? static_cast<int>(*peer->colorProfileIndex())
+		: -1;
+	obj[u"backgroundEmojiId"_q] = QString::number(
+		static_cast<qulonglong>(peer->backgroundEmojiId()));
+	obj[u"profileBackgroundEmojiId"_q] = QString::number(
+		static_cast<qulonglong>(peer->profileBackgroundEmojiId()));
 	obj[u"initials"_q] = PeerInitials(peer->name());
 	obj[u"hasAvatar"_q] = peer->hasUserpic();
 	return obj;
@@ -1045,6 +1080,13 @@ void CoreBridgeController::LoadPeerInfo(uint64_t peerIdRaw) {
 		Data::PeerUpdate::Flag::FullInfo
 			| Data::PeerUpdate::Flag::Photo
 			| Data::PeerUpdate::Flag::OnlineStatus
+			| Data::PeerUpdate::Flag::Notifications
+			| Data::PeerUpdate::Flag::Color
+			| Data::PeerUpdate::Flag::ColorProfile
+			| Data::PeerUpdate::Flag::BackgroundEmoji
+			| Data::PeerUpdate::Flag::EmojiStatus
+			| Data::PeerUpdate::Flag::Birthday
+			| Data::PeerUpdate::Flag::PersonalChannel
 	) | rpl::on_next([this, alive, capturedSession, targetPeerId](
 			const Data::PeerUpdate &update) {
 		if (!*alive || _session != capturedSession || !_session) {

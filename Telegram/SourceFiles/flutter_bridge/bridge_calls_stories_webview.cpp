@@ -1103,6 +1103,107 @@ void CoreBridgeController::StoryAction(
 	}
 }
 
+void CoreBridgeController::RepostStory(
+		uint64_t fromPeerIdRaw,
+		int32_t storyId,
+		const std::string &captionUtf8,
+		const std::string &privacyJsonUtf8,
+		int32_t periodSec,
+		bool pinned) {
+	const auto emitResult = [](
+			bool ok,
+			const QString &error,
+			StoryId newId = 0,
+			TimeId expiresAt = 0) {
+		QJsonObject out;
+		out[u"ok"_q] = ok;
+		out[u"error"_q] = error;
+		if (newId > 0) {
+			out[u"storyId"_q] = static_cast<int>(newId);
+			out[u"expiresAt"_q] = static_cast<qint64>(expiresAt);
+		}
+		PostJsonEvent("story_post_result", ToUtf8Json(out));
+	};
+	if (!_session || fromPeerIdRaw == 0 || storyId <= 0) {
+		emitResult(false, u"Invalid session or story id"_q);
+		return;
+	}
+	const FullStoryId fullId{ PeerId(fromPeerIdRaw), StoryId(storyId) };
+	const auto looked = _session->data().stories().lookup(fullId);
+	if (!looked) {
+		emitResult(false, u"Story not found"_q);
+		return;
+	}
+	const auto story = *looked;
+	if (!story->photo() && !story->document()) {
+		emitResult(false, u"Story has no repostable media"_q);
+		return;
+	}
+
+	Api::UserPrivacy::Rule privacy;
+	const auto privRaw = QString::fromStdString(privacyJsonUtf8).trimmed();
+	if (privRaw.startsWith(u'{')) {
+		const auto pDoc = QJsonDocument::fromJson(privRaw.toUtf8());
+		if (pDoc.isObject()) {
+			const auto po = pDoc.object();
+			const auto optStr = po.contains(u"option"_q)
+				? po.value(u"option"_q).toString(u"everyone"_q)
+				: po.value(u"privacy"_q).toString(u"everyone"_q);
+			privacy = ParseStoryPrivacy(optStr);
+			const auto appendPeers = [&](const QJsonArray &arr, auto &dst) {
+				for (const auto &v : arr) {
+					const auto pid = v.isString()
+						? v.toString().toULongLong()
+						: static_cast<uint64_t>(v.toInteger(0));
+					if (pid != 0) {
+						if (auto *p = _session->data().peerLoaded(PeerId(pid))) {
+							dst.peers.push_back(p);
+						}
+					}
+				}
+			};
+			appendPeers(po.value(u"always"_q).toArray(), privacy.always);
+			appendPeers(po.value(u"never"_q).toArray(), privacy.never);
+		} else {
+			privacy = ParseStoryPrivacy(u"everyone"_q);
+		}
+	} else {
+		privacy = ParseStoryPrivacy(privRaw.isEmpty() ? u"everyone"_q : privRaw);
+	}
+
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+	_session->api().stories().send({
+		.peer = _session->user(),
+		.media = Api::SendStoryRepost{
+			.peer = story->peer(),
+			.id = story->id(),
+			.photo = story->photo(),
+			.document = story->document(),
+		},
+		.caption = { QString::fromStdString(captionUtf8), {} },
+		.privacy = std::move(privacy),
+		.period = (periodSec > 0) ? periodSec : Api::kStoryDefaultPeriod,
+		.pinned = pinned,
+		.sent = [this, alive, capturedSession, emitResult](
+				StoryId id,
+				TimeId expiresAt) {
+			if (!*alive || _session != capturedSession || !_session) {
+				return;
+			}
+			emitResult(true, QString(), id, expiresAt);
+			EmitStoriesSources(_storiesHiddenMode);
+		},
+		.failed = [this, alive, capturedSession, emitResult](
+				const QString &error) {
+			if (!*alive || _session != capturedSession) {
+				return;
+			}
+			emitResult(false, error);
+		},
+	});
+}
+
 } // namespace FlutterBridge::detail
 
 
@@ -1223,6 +1324,32 @@ void DispatchStoryAction(
 	DispatchOnQtMain([peerIdRaw, storyId, actionUtf8 = std::move(actionUtf8)] {
 		if (auto *c = TryController()) {
 			c->StoryAction(peerIdRaw, storyId, actionUtf8);
+		}
+	});
+}
+
+void DispatchRepostStory(
+		uint64_t fromPeerIdRaw,
+		int32_t storyId,
+		std::string captionUtf8,
+		std::string privacyJsonUtf8,
+		int32_t periodSec,
+		bool pinned) {
+	DispatchOnQtMain([
+			fromPeerIdRaw,
+			storyId,
+			captionUtf8 = std::move(captionUtf8),
+			privacyJsonUtf8 = std::move(privacyJsonUtf8),
+			periodSec,
+			pinned] {
+		if (auto *c = TryController()) {
+			c->RepostStory(
+				fromPeerIdRaw,
+				storyId,
+				captionUtf8,
+				privacyJsonUtf8,
+				periodSec,
+				pinned);
 		}
 	});
 }

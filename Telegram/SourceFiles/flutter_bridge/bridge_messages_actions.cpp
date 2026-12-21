@@ -9,7 +9,42 @@
 #include "data/data_statistics_chart.h"
 #include "data/data_todo_list.h"
 
+#include <QtCore/QRegularExpression>
+
 namespace FlutterBridge::detail {
+
+namespace {
+
+QString ButtonColorString(HistoryMessageMarkupButton::Color color) {
+	using C = HistoryMessageMarkupButton::Color;
+	switch (color) {
+	case C::Primary: return u"primary"_q;
+	case C::Danger: return u"danger"_q;
+	case C::Success: return u"success"_q;
+	case C::Normal:
+	default: return u"normal"_q;
+	}
+}
+
+void AppendButtonVisual(
+		QJsonObject &bObj,
+		const HistoryMessageMarkupButton &btn,
+		Main::Session *session,
+		CoreBridgeController *ctrl) {
+	bObj[u"color"_q] = ButtonColorString(btn.visual.color);
+	if (btn.visual.iconId != 0) {
+		bObj[u"iconId"_q] = QString::number(
+			static_cast<qulonglong>(btn.visual.iconId));
+		if (session && ctrl) {
+			if (const auto doc = session->data().document(btn.visual.iconId);
+					doc && doc->id != 0) {
+				ctrl->RegisterDoc(doc);
+			}
+		}
+	}
+}
+
+} // namespace
 
 void CoreBridgeController::OpenChat(int64_t peerIdRaw) {
 	if (!_session) {
@@ -1831,6 +1866,40 @@ QJsonObject CoreBridgeController::SerializeMessage(
 			item->id.bare);
 	mObj[u"isDeletedLocally"_q] = false;
 	mObj[u"deletedAt"_q] = 0;
+	{
+		bool ayuFiltered = false;
+		const uint64_t acctId = _session ? _session->userId().bare : 0ULL;
+		const uint64_t senderIdVal = static_cast<uint64_t>(sender->id.value);
+		const uint64_t ctxPeerVal = static_cast<uint64_t>(contextPeerId.value);
+		const QString textForFilter = item->isService()
+			? item->notificationText().text
+			: item->originalText().text;
+		for (const auto &f : FlutterBridge::AyuListRegexFilters(acctId)) {
+			if (!f.enabled) {
+				continue;
+			}
+			if (f.peerId != 0 && f.peerId != ctxPeerVal) {
+				continue;
+			}
+			if (f.isShadowBanUser) {
+				if (f.targetUserId != 0 && f.targetUserId == senderIdVal) {
+					ayuFiltered = true;
+					break;
+				}
+			} else if (!f.pattern.empty() && !textForFilter.isEmpty()) {
+				const QRegularExpression re(
+					QString::fromStdString(f.pattern),
+					f.caseInsensitive
+						? QRegularExpression::CaseInsensitiveOption
+						: QRegularExpression::NoPatternOption);
+				if (re.isValid() && re.match(textForFilter).hasMatch()) {
+					ayuFiltered = true;
+					break;
+				}
+			}
+		}
+		mObj[u"ayuFiltered"_q] = ayuFiltered;
+	}
 	if (const auto *markup = item->inlineReplyMarkup()) {
 		QJsonArray rowsArr;
 		for (const auto &row : markup->data.rows) {
@@ -1866,6 +1935,7 @@ QJsonObject CoreBridgeController::SerializeMessage(
 						|| btn.type == BT::SwitchInlineSame) {
 					bObj[u"switchInline"_q] = QString::fromUtf8(btn.data);
 				}
+				AppendButtonVisual(bObj, btn, _session, this);
 				btnArr.append(bObj);
 			}
 			if (!btnArr.isEmpty()) {
@@ -1980,6 +2050,7 @@ void CoreBridgeController::EmitHistorySlice() {
 								bObj[u"text"_q] = btn.text;
 								bObj[u"type"_q] = bType;
 								bObj[u"data"_q] = bData;
+								AppendButtonVisual(bObj, btn, _session, this);
 								richRow.append(bObj);
 							}
 						}

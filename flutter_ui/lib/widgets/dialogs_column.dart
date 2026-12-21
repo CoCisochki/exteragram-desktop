@@ -216,6 +216,24 @@ class _DialogsColumnState extends State<DialogsColumn> {
     }
   }
 
+  String _resolveActionBarTitle(ChatStore store, ExteraConfig config) {
+    final s = store.session;
+    return switch (config.actionBarTitle) {
+      ActionBarTitleMode.appName => 'exteraGram',
+      ActionBarTitleMode.firstName => s.selfFirstName.trim().isNotEmpty
+          ? s.selfFirstName.trim()
+          : (s.selfName.trim().isNotEmpty
+              ? s.selfName.trim().split(RegExp(r'\s+')).first
+              : 'exteraGram'),
+      ActionBarTitleMode.username => s.selfUsername.trim().isNotEmpty
+          ? '@${s.selfUsername.trim().replaceFirst(RegExp(r'^@+'), '')}'
+          : (s.selfFirstName.trim().isNotEmpty
+              ? s.selfFirstName.trim()
+              : 'exteraGram'),
+      ActionBarTitleMode.chats => 'Chats',
+    };
+  }
+
   String _activeFilterTitle(ChatStore store) {
     for (final f in store.folders) {
       if (f.kind == store.activeFolderKind &&
@@ -311,7 +329,81 @@ class _DialogsColumnState extends State<DialogsColumn> {
               : Column(
                   key: const ValueKey<String>('dialogs_root'),
                   children: <Widget>[
-            if (!config.hideDialogsSearchBar || widget.showMenuButton)
+            if (config.hideDialogsSearchBar && !inSearchMode)
+              WindowDragArea(
+                bridge: store.bridge,
+                child: SizedBox(
+                  height: ExteraTokens.topBarHeight,
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      widget.showMenuButton ? 6 : 14,
+                      0,
+                      10,
+                      0,
+                    ),
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: <Widget>[
+                        Align(
+                          alignment: config.centerTitle
+                              ? Alignment.center
+                              : Alignment.centerLeft,
+                          child: Padding(
+                            padding: EdgeInsets.only(
+                              left: (!config.centerTitle && widget.showMenuButton)
+                                  ? 42
+                                  : 0,
+                              right: 44,
+                            ),
+                            child: Text(
+                              _resolveActionBarTitle(store, config),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: p.textPrimary,
+                                fontSize: 17.5,
+                                fontWeight: FontWeight.w600,
+                                letterSpacing: -0.2,
+                                fontFamily: fontFamily,
+                                fontFamilyFallback:
+                                    ExteraTypography.fallbackChain,
+                              ),
+                            ),
+                          ),
+                        ),
+                        Row(
+                          children: <Widget>[
+                            if (widget.showMenuButton)
+                              _HeaderIconButton(
+                                tooltip: 'Menu',
+                                icon: 'menu',
+                                palette: p,
+                                onTap: store.toggleDrawer,
+                              ),
+                            const Spacer(),
+                            if (connState != 'connected') ...<Widget>[
+                              _ConnectionStatusPill(
+                                connectionState: connState,
+                                palette: p,
+                                fontFamily: fontFamily,
+                              ),
+                              const SizedBox(width: 6),
+                            ],
+                            _HeaderIconButton(
+                              tooltip: 'Search',
+                              icon: 'search',
+                              palette: p,
+                              compact: true,
+                              onTap: _onFocusDialogsSearchTick,
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              )
+            else
               WindowDragArea(
                 bridge: store.bridge,
                 child: SizedBox(
@@ -332,36 +424,36 @@ class _DialogsColumnState extends State<DialogsColumn> {
                             palette: p,
                             onTap: store.toggleDrawer,
                           ),
-                          if (!config.hideDialogsSearchBar)
-                            const SizedBox(width: 4),
+                          const SizedBox(width: 4),
                         ],
-                        if (!config.hideDialogsSearchBar)
-                          Expanded(
-                            child: Focus(
-                              onKeyEvent: (_, event) {
-                                if (event is KeyDownEvent &&
-                                    event.physicalKey ==
-                                        PhysicalKeyboardKey.escape) {
-                                  _exitSearch();
-                                  return KeyEventResult.handled;
-                                }
-                                return KeyEventResult.ignored;
-                              },
-                              child: ExteraSearchBar(
-                                controller: _searchController,
-                                focusNode: _searchFocus,
-                                palette: p,
-                                hintText: 'Search',
-                                fontFamily: fontFamily,
-                                onChanged: _onSearchTextChanged,
-                                onClear: _exitSearch,
-                              ),
+                        Expanded(
+                          child: Focus(
+                            onKeyEvent: (_, event) {
+                              if (event is KeyDownEvent &&
+                                  event.physicalKey ==
+                                      PhysicalKeyboardKey.escape) {
+                                _exitSearch();
+                                return KeyEventResult.handled;
+                              }
+                              return KeyEventResult.ignored;
+                            },
+                            child: ExteraSearchBar(
+                              controller: _searchController,
+                              focusNode: _searchFocus,
+                              palette: p,
+                              hintText: (!inSearchMode &&
+                                      config.actionBarTitle !=
+                                          ActionBarTitleMode.appName)
+                                  ? 'Search · ${_resolveActionBarTitle(store, config)}'
+                                  : 'Search',
+                              fontFamily: fontFamily,
+                              onChanged: _onSearchTextChanged,
+                              onClear: _exitSearch,
                             ),
                           ),
-                        if (config.hideDialogsSearchBar) const Spacer(),
+                        ),
                         if (inSearchMode &&
-                            _searchController.text.isEmpty &&
-                            !config.hideDialogsSearchBar) ...<Widget>[
+                            _searchController.text.isEmpty) ...<Widget>[
                           const SizedBox(width: 4),
                           _HeaderIconButton(
                             tooltip: 'Close search (Esc)',

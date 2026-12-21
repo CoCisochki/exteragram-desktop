@@ -27,8 +27,10 @@ AyuSettings gSettings{};
 std::unordered_set<uint64_t> gOneShotReadPeers;
 std::atomic<uint64_t> gCurrentAccountUserId{0};
 std::atomic<int> gDownloadBoostLevel{0};
+std::atomic<bool> gSpyEnabled{false};
 std::unordered_map<uint64_t, std::unordered_map<uint64_t, AyuPeerOverride>>
 	gPeerOverrides;
+std::vector<AyuRegexFilter> gRegexFilters;
 
 int64_t NowUnixSeconds() {
 	using namespace std::chrono;
@@ -390,6 +392,98 @@ void AyuInit(const std::string &workDirUtf8) {
 			}
 		}
 	}
+	ExecSql(gDb,
+		"CREATE TABLE IF NOT EXISTS kv_settings ("
+		"  key TEXT PRIMARY KEY,"
+		"  value TEXT NOT NULL DEFAULT ''"
+		");");
+	ExecSql(gDb,
+		"CREATE TABLE IF NOT EXISTS regex_filters ("
+		"  id INTEGER PRIMARY KEY AUTOINCREMENT,"
+		"  account_user_id INTEGER NOT NULL DEFAULT 0,"
+		"  peer_id INTEGER NOT NULL DEFAULT 0,"
+		"  pattern TEXT NOT NULL DEFAULT '',"
+		"  case_insensitive INTEGER NOT NULL DEFAULT 1,"
+		"  is_shadow_ban_user INTEGER NOT NULL DEFAULT 0,"
+		"  target_user_id INTEGER NOT NULL DEFAULT 0,"
+		"  enabled INTEGER NOT NULL DEFAULT 1"
+		");");
+	ExecSql(gDb,
+		"CREATE INDEX IF NOT EXISTS idx_regex_filters_acct "
+		"ON regex_filters(account_user_id, peer_id);");
+	ExecSql(gDb,
+		"CREATE TABLE IF NOT EXISTS online_history ("
+		"  id INTEGER PRIMARY KEY AUTOINCREMENT,"
+		"  account_user_id INTEGER NOT NULL DEFAULT 0,"
+		"  peer_id INTEGER NOT NULL DEFAULT 0,"
+		"  peer_name TEXT NOT NULL DEFAULT '',"
+		"  online INTEGER NOT NULL DEFAULT 0,"
+		"  ts INTEGER NOT NULL DEFAULT 0"
+		");");
+	ExecSql(gDb,
+		"CREATE INDEX IF NOT EXISTS idx_online_history_acct_ts "
+		"ON online_history(account_user_id, ts DESC);");
+	{
+		StmtGuard kvStmt;
+		if (sqlite3_prepare_v2(
+				gDb,
+				"SELECT key, value FROM kv_settings;",
+				-1,
+				&kvStmt.stmt,
+				nullptr) == SQLITE_OK) {
+			while (sqlite3_step(kvStmt.stmt) == SQLITE_ROW) {
+				const auto *k = sqlite3_column_text(kvStmt.stmt, 0);
+				const auto *v = sqlite3_column_text(kvStmt.stmt, 1);
+				if (!k || !v) {
+					continue;
+				}
+				const std::string key(reinterpret_cast<const char*>(k));
+				const std::string val(reinterpret_cast<const char*>(v));
+				if (key == "download_boost_level") {
+					try {
+						gDownloadBoostLevel.store(
+							std::clamp(std::stoi(val), 0, 2),
+							std::memory_order_release);
+					} catch (...) {
+					}
+				} else if (key == "spy_enabled") {
+					gSpyEnabled.store(
+						(val == "1" || val == "true"),
+						std::memory_order_release);
+				}
+			}
+		}
+	}
+	gRegexFilters.clear();
+	{
+		StmtGuard rfStmt;
+		if (sqlite3_prepare_v2(
+				gDb,
+				"SELECT id, account_user_id, peer_id, pattern, case_insensitive, "
+				"is_shadow_ban_user, target_user_id, enabled "
+				"FROM regex_filters ORDER BY id ASC;",
+				-1,
+				&rfStmt.stmt,
+				nullptr) == SQLITE_OK) {
+			while (sqlite3_step(rfStmt.stmt) == SQLITE_ROW) {
+				AyuRegexFilter f;
+				f.id = sqlite3_column_int64(rfStmt.stmt, 0);
+				f.accountUserId = static_cast<uint64_t>(
+					sqlite3_column_int64(rfStmt.stmt, 1));
+				f.peerId = static_cast<uint64_t>(
+					sqlite3_column_int64(rfStmt.stmt, 2));
+				if (const auto *s = sqlite3_column_text(rfStmt.stmt, 3)) {
+					f.pattern = reinterpret_cast<const char*>(s);
+				}
+				f.caseInsensitive = sqlite3_column_int(rfStmt.stmt, 4) != 0;
+				f.isShadowBanUser = sqlite3_column_int(rfStmt.stmt, 5) != 0;
+				f.targetUserId = static_cast<uint64_t>(
+					sqlite3_column_int64(rfStmt.stmt, 6));
+				f.enabled = sqlite3_column_int(rfStmt.stmt, 7) != 0;
+				gRegexFilters.push_back(std::move(f));
+			}
+		}
+	}
 }
 
 void AyuUpdateCurrentUserId(uint64_t userId) {
@@ -400,6 +494,7 @@ void AyuShutdown() {
 	std::lock_guard<std::mutex> lock(gStoreMutex);
 	gOneShotReadPeers.clear();
 	gPeerOverrides.clear();
+	gRegexFilters.clear();
 	if (gDb) {
 		sqlite3_close(gDb);
 		gDb = nullptr;
@@ -502,9 +597,9 @@ int AyuDownloadBoostLevel() {
 }
 
 void AyuSetDownloadBoostLevel(int level) {
-	gDownloadBoostLevel.store(
-		std::clamp(level, 0, 2),
-		std::memory_order_release);
+	const int clamped = std::clamp(level, 0, 2);
+	gDownloadBoostLevel.store(clamped, std::memory_order_release);
+	AyuSetKvSetting("download_boost_level", std::to_string(clamped));
 }
 
 void AyuGrantOneShotRead(uint64_t peerIdRaw) {
@@ -1129,6 +1224,308 @@ std::string AyuGetPeerCustomTitle(uint64_t accountUserId, uint64_t peerId) {
 		}
 	}
 	return {};
+}
+
+std::string AyuGetKvSetting(const std::string &key) {
+	if (key.empty()) {
+		return {};
+	}
+	std::lock_guard<std::mutex> lock(gStoreMutex);
+	if (!gDb) {
+		return {};
+	}
+	StmtGuard stmt;
+	if (sqlite3_prepare_v2(
+			gDb,
+			"SELECT value FROM kv_settings WHERE key = ?1 LIMIT 1;",
+			-1,
+			&stmt.stmt,
+			nullptr) != SQLITE_OK) {
+		return {};
+	}
+	sqlite3_bind_text(
+		stmt.stmt,
+		1,
+		key.c_str(),
+		static_cast<int>(key.size()),
+		SQLITE_TRANSIENT);
+	if (sqlite3_step(stmt.stmt) == SQLITE_ROW) {
+		if (const auto *s = sqlite3_column_text(stmt.stmt, 0)) {
+			return reinterpret_cast<const char*>(s);
+		}
+	}
+	return {};
+}
+
+void AyuSetKvSetting(const std::string &key, const std::string &value) {
+	if (key.empty()) {
+		return;
+	}
+	std::lock_guard<std::mutex> lock(gStoreMutex);
+	if (!gDb) {
+		return;
+	}
+	StmtGuard stmt;
+	if (sqlite3_prepare_v2(
+			gDb,
+			"INSERT INTO kv_settings(key, value) VALUES(?1, ?2) "
+			"ON CONFLICT(key) DO UPDATE SET value = excluded.value;",
+			-1,
+			&stmt.stmt,
+			nullptr) == SQLITE_OK) {
+		sqlite3_bind_text(
+			stmt.stmt,
+			1,
+			key.c_str(),
+			static_cast<int>(key.size()),
+			SQLITE_TRANSIENT);
+		sqlite3_bind_text(
+			stmt.stmt,
+			2,
+			value.c_str(),
+			static_cast<int>(value.size()),
+			SQLITE_TRANSIENT);
+		sqlite3_step(stmt.stmt);
+	}
+}
+
+bool AyuIsSpyEnabled() {
+	return gSpyEnabled.load(std::memory_order_acquire);
+}
+
+void AyuSetSpyEnabled(bool enabled) {
+	gSpyEnabled.store(enabled, std::memory_order_release);
+	AyuSetKvSetting("spy_enabled", enabled ? "1" : "0");
+}
+
+void AyuRecordOnlineHistory(
+		uint64_t accountUserId,
+		uint64_t peerId,
+		const std::string &peerName,
+		bool online,
+		int64_t ts) {
+	if (peerId == 0) {
+		return;
+	}
+	std::lock_guard<std::mutex> lock(gStoreMutex);
+	if (!gDb) {
+		return;
+	}
+	const uint64_t acctId = (accountUserId != 0)
+		? accountUserId
+		: gCurrentAccountUserId.load(std::memory_order_acquire);
+	StmtGuard stmt;
+	if (sqlite3_prepare_v2(
+			gDb,
+			"INSERT INTO online_history(account_user_id, peer_id, peer_name, online, ts) "
+			"VALUES(?1, ?2, ?3, ?4, ?5);",
+			-1,
+			&stmt.stmt,
+			nullptr) == SQLITE_OK) {
+		sqlite3_bind_int64(stmt.stmt, 1, static_cast<int64_t>(acctId));
+		sqlite3_bind_int64(stmt.stmt, 2, static_cast<int64_t>(peerId));
+		sqlite3_bind_text(
+			stmt.stmt,
+			3,
+			peerName.c_str(),
+			static_cast<int>(peerName.size()),
+			SQLITE_TRANSIENT);
+		sqlite3_bind_int(stmt.stmt, 4, online ? 1 : 0);
+		sqlite3_bind_int64(stmt.stmt, 5, ts > 0 ? ts : NowUnixSeconds());
+		sqlite3_step(stmt.stmt);
+	}
+}
+
+std::vector<AyuOnlineHistoryEntry> AyuLoadSpyLog(
+		uint64_t accountUserId,
+		uint64_t peerId,
+		int32_t limit) {
+	std::vector<AyuOnlineHistoryEntry> out;
+	std::lock_guard<std::mutex> lock(gStoreMutex);
+	if (!gDb) {
+		return out;
+	}
+	const uint64_t acctId = (accountUserId != 0)
+		? accountUserId
+		: gCurrentAccountUserId.load(std::memory_order_acquire);
+	const int32_t safeLimit = std::clamp<int32_t>(limit, 1, 1000);
+	StmtGuard stmt;
+	if (sqlite3_prepare_v2(
+			gDb,
+			"SELECT id, account_user_id, peer_id, peer_name, online, ts "
+			"FROM online_history "
+			"WHERE (?1 = 0 OR account_user_id = ?1 OR account_user_id = 0) "
+			"AND (?2 = 0 OR peer_id = ?2) "
+			"ORDER BY ts DESC, id DESC LIMIT ?3;",
+			-1,
+			&stmt.stmt,
+			nullptr) != SQLITE_OK) {
+		return out;
+	}
+	sqlite3_bind_int64(stmt.stmt, 1, static_cast<int64_t>(acctId));
+	sqlite3_bind_int64(stmt.stmt, 2, static_cast<int64_t>(peerId));
+	sqlite3_bind_int(stmt.stmt, 3, safeLimit);
+	while (sqlite3_step(stmt.stmt) == SQLITE_ROW) {
+		AyuOnlineHistoryEntry e;
+		e.id = sqlite3_column_int64(stmt.stmt, 0);
+		e.accountUserId = static_cast<uint64_t>(
+			sqlite3_column_int64(stmt.stmt, 1));
+		e.peerId = static_cast<uint64_t>(sqlite3_column_int64(stmt.stmt, 2));
+		if (const auto *s = sqlite3_column_text(stmt.stmt, 3)) {
+			e.peerName = reinterpret_cast<const char*>(s);
+		}
+		e.online = sqlite3_column_int(stmt.stmt, 4) != 0;
+		e.ts = sqlite3_column_int64(stmt.stmt, 5);
+		out.push_back(std::move(e));
+	}
+	return out;
+}
+
+void AyuClearSpyLog(uint64_t accountUserId, uint64_t peerId) {
+	std::lock_guard<std::mutex> lock(gStoreMutex);
+	if (!gDb) {
+		return;
+	}
+	const uint64_t acctId = (accountUserId != 0)
+		? accountUserId
+		: gCurrentAccountUserId.load(std::memory_order_acquire);
+	StmtGuard stmt;
+	if (sqlite3_prepare_v2(
+			gDb,
+			"DELETE FROM online_history "
+			"WHERE (?1 = 0 OR account_user_id = ?1 OR account_user_id = 0) "
+			"AND (?2 = 0 OR peer_id = ?2);",
+			-1,
+			&stmt.stmt,
+			nullptr) == SQLITE_OK) {
+		sqlite3_bind_int64(stmt.stmt, 1, static_cast<int64_t>(acctId));
+		sqlite3_bind_int64(stmt.stmt, 2, static_cast<int64_t>(peerId));
+		sqlite3_step(stmt.stmt);
+	}
+}
+
+std::vector<AyuRegexFilter> AyuListRegexFilters(uint64_t accountUserId) {
+	std::vector<AyuRegexFilter> out;
+	std::lock_guard<std::mutex> lock(gStoreMutex);
+	const uint64_t acctId = (accountUserId != 0)
+		? accountUserId
+		: gCurrentAccountUserId.load(std::memory_order_acquire);
+	for (const auto &f : gRegexFilters) {
+		if (acctId == 0 || f.accountUserId == 0 || f.accountUserId == acctId) {
+			out.push_back(f);
+		}
+	}
+	return out;
+}
+
+int64_t AyuAddRegexFilter(const AyuRegexFilter &filter) {
+	std::lock_guard<std::mutex> lock(gStoreMutex);
+	if (!gDb) {
+		return 0;
+	}
+	const uint64_t acctId = (filter.accountUserId != 0)
+		? filter.accountUserId
+		: gCurrentAccountUserId.load(std::memory_order_acquire);
+	StmtGuard stmt;
+	if (sqlite3_prepare_v2(
+			gDb,
+			"INSERT INTO regex_filters(account_user_id, peer_id, pattern, "
+			"case_insensitive, is_shadow_ban_user, target_user_id, enabled) "
+			"VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7);",
+			-1,
+			&stmt.stmt,
+			nullptr) != SQLITE_OK) {
+		return 0;
+	}
+	sqlite3_bind_int64(stmt.stmt, 1, static_cast<int64_t>(acctId));
+	sqlite3_bind_int64(stmt.stmt, 2, static_cast<int64_t>(filter.peerId));
+	sqlite3_bind_text(
+		stmt.stmt,
+		3,
+		filter.pattern.c_str(),
+		static_cast<int>(filter.pattern.size()),
+		SQLITE_TRANSIENT);
+	sqlite3_bind_int(stmt.stmt, 4, filter.caseInsensitive ? 1 : 0);
+	sqlite3_bind_int(stmt.stmt, 5, filter.isShadowBanUser ? 1 : 0);
+	sqlite3_bind_int64(
+		stmt.stmt,
+		6,
+		static_cast<int64_t>(filter.targetUserId));
+	sqlite3_bind_int(stmt.stmt, 7, filter.enabled ? 1 : 0);
+	if (sqlite3_step(stmt.stmt) != SQLITE_DONE) {
+		return 0;
+	}
+	AyuRegexFilter stored = filter;
+	stored.id = sqlite3_last_insert_rowid(gDb);
+	stored.accountUserId = acctId;
+	gRegexFilters.push_back(stored);
+	return stored.id;
+}
+
+bool AyuDeleteRegexFilter(int64_t id) {
+	if (id <= 0) {
+		return false;
+	}
+	std::lock_guard<std::mutex> lock(gStoreMutex);
+	if (!gDb) {
+		return false;
+	}
+	StmtGuard stmt;
+	if (sqlite3_prepare_v2(
+			gDb,
+			"DELETE FROM regex_filters WHERE id = ?1;",
+			-1,
+			&stmt.stmt,
+			nullptr) != SQLITE_OK) {
+		return false;
+	}
+	sqlite3_bind_int64(stmt.stmt, 1, id);
+	if (sqlite3_step(stmt.stmt) != SQLITE_DONE) {
+		return false;
+	}
+	const auto oldSize = gRegexFilters.size();
+	gRegexFilters.erase(
+		std::remove_if(
+			gRegexFilters.begin(),
+			gRegexFilters.end(),
+			[id](const AyuRegexFilter &f) { return f.id == id; }),
+		gRegexFilters.end());
+	return gRegexFilters.size() != oldSize || sqlite3_changes(gDb) > 0;
+}
+
+bool AyuToggleRegexFilter(int64_t id, std::optional<bool> enabledOpt) {
+	if (id <= 0) {
+		return false;
+	}
+	std::lock_guard<std::mutex> lock(gStoreMutex);
+	if (!gDb) {
+		return false;
+	}
+	bool newEnabled = true;
+	bool found = false;
+	for (auto &f : gRegexFilters) {
+		if (f.id == id) {
+			newEnabled = enabledOpt.value_or(!f.enabled);
+			f.enabled = newEnabled;
+			found = true;
+			break;
+		}
+	}
+	if (!found) {
+		return false;
+	}
+	StmtGuard stmt;
+	if (sqlite3_prepare_v2(
+			gDb,
+			"UPDATE regex_filters SET enabled = ?1 WHERE id = ?2;",
+			-1,
+			&stmt.stmt,
+			nullptr) != SQLITE_OK) {
+		return false;
+	}
+	sqlite3_bind_int(stmt.stmt, 1, newEnabled ? 1 : 0);
+	sqlite3_bind_int64(stmt.stmt, 2, id);
+	return sqlite3_step(stmt.stmt) == SQLITE_DONE;
 }
 
 } // namespace FlutterBridge

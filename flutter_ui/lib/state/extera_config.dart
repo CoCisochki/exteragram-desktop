@@ -4,6 +4,10 @@ import 'dart:io';
 import '../models/chat_models.dart';
 import '../theme/extera_theme.dart';
 
+enum ActionBarTitleMode { appName, firstName, username, chats }
+
+enum TabStyle { rounded, chips, pills, textOnly, defaultStyle }
+
 class ExteraConfig {
   const ExteraConfig({
     required this.themeMode,
@@ -89,6 +93,9 @@ class ExteraConfig {
     required this.downloadBoostLevel,
     required this.swipeRightAction,
     required this.swipeChatAction,
+    required this.actionBarTitle,
+    required this.tabStyle,
+    required this.forceSnowflakes,
   });
 
   factory ExteraConfig.defaults() {
@@ -176,6 +183,9 @@ class ExteraConfig {
       downloadBoostLevel: 0,
       swipeRightAction: 'reply',
       swipeChatAction: 'archive',
+      actionBarTitle: ActionBarTitleMode.appName,
+      tabStyle: TabStyle.rounded,
+      forceSnowflakes: false,
     );
   }
 
@@ -273,6 +283,9 @@ class ExteraConfig {
   final int downloadBoostLevel;
   final String swipeRightAction;
   final String swipeChatAction;
+  final ActionBarTitleMode actionBarTitle;
+  final TabStyle tabStyle;
+  final bool forceSnowflakes;
 
   ExteraConfig copyWith({
     ExteraThemeMode? themeMode,
@@ -358,6 +371,9 @@ class ExteraConfig {
     int? downloadBoostLevel,
     String? swipeRightAction,
     String? swipeChatAction,
+    ActionBarTitleMode? actionBarTitle,
+    TabStyle? tabStyle,
+    bool? forceSnowflakes,
   }) {
     return ExteraConfig(
       themeMode: themeMode ?? this.themeMode,
@@ -458,6 +474,9 @@ class ExteraConfig {
           (downloadBoostLevel ?? this.downloadBoostLevel).clamp(0, 2),
       swipeRightAction: swipeRightAction ?? this.swipeRightAction,
       swipeChatAction: swipeChatAction ?? this.swipeChatAction,
+      actionBarTitle: actionBarTitle ?? this.actionBarTitle,
+      tabStyle: tabStyle ?? this.tabStyle,
+      forceSnowflakes: forceSnowflakes ?? this.forceSnowflakes,
     );
   }
 
@@ -551,6 +570,9 @@ class ExteraConfig {
       'downloadBoostLevel': downloadBoostLevel,
       'swipeRightAction': swipeRightAction,
       'swipeChatAction': swipeChatAction,
+      'actionBarTitle': actionBarTitle.name,
+      'tabStyle': tabStyle.name,
+      'forceSnowflakes': forceSnowflakes,
     };
   }
 
@@ -844,6 +866,18 @@ class ExteraConfig {
         const <String>{'archive', 'mute', 'pin', 'read', 'none'},
         base.swipeChatAction,
       ),
+      actionBarTitle: _parseEnum(
+        ActionBarTitleMode.values,
+        json['actionBarTitle'],
+        base.actionBarTitle,
+      ),
+      tabStyle: _parseEnum(
+        TabStyle.values,
+        json['tabStyle'],
+        base.tabStyle,
+      ),
+      forceSnowflakes:
+          json['forceSnowflakes'] as bool? ?? base.forceSnowflakes,
     );
   }
 

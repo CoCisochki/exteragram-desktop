@@ -566,6 +566,19 @@ void DispatchSaveMediaBatch(
 	std::string msgIdsCsvUtf8,
 	std::string destDirUtf8);
 
+// Phase 3 dispatches.
+void DispatchAccountProfileAction(std::string jsonUtf8);
+void DispatchPeerNotifyAction(std::string jsonUtf8);
+void DispatchRingtonesAction(std::string jsonUtf8);
+void DispatchSessionSettingsAction(std::string jsonUtf8);
+void DispatchRepostStory(
+	uint64_t fromPeerIdRaw,
+	int32_t storyId,
+	std::string captionUtf8,
+	std::string privacyJsonUtf8,
+	int32_t periodSec,
+	bool pinned);
+
 // Host window activity tracking (for online/idle handling under -new-ui).
 void SetHostWindowActive(bool active);
 bool IsHostWindowActive();

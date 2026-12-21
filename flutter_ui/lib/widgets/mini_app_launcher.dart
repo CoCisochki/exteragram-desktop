@@ -8,6 +8,7 @@ import '../models/chat_models.dart';
 import '../state/chat_store.dart';
 import '../theme/extera_theme.dart';
 import '../utils/url_launcher.dart';
+import 'animated_custom_emoji.dart';
 import 'apple_emoji_atlas.dart';
 import 'solar_icon.dart';
 
@@ -259,6 +260,7 @@ class InlineButtonsStrip extends StatelessWidget {
                 Expanded(
                   child: _InlineButtonTile(
                     button: visibleRows[r][c],
+                    store: store,
                     palette: palette,
                     fontFamily: fontFamily,
                     onTap: () => _handleTap(visibleRows[r][c]),
@@ -276,12 +278,14 @@ class InlineButtonsStrip extends StatelessWidget {
 class _InlineButtonTile extends StatefulWidget {
   const _InlineButtonTile({
     required this.button,
+    required this.store,
     required this.palette,
     required this.onTap,
     this.fontFamily,
   });
 
   final InlineMessageButton button;
+  final ChatStore store;
   final ExteraPalette palette;
   final VoidCallback onTap;
   final String? fontFamily;
@@ -308,28 +312,56 @@ class _InlineButtonTileState extends State<_InlineButtonTile> {
       trailingIcon = null;
     }
 
-    final Color bgColor;
-    if (_pressed) {
-      bgColor = p.isDark
-          ? p.searchBg.withValues(alpha: 0.94)
-          : p.elevatedBg.withValues(alpha: 0.96);
-    } else if (_hovered) {
-      bgColor = p.isDark
-          ? p.elevatedBg.withValues(alpha: 0.92)
-          : p.cardBg.withValues(alpha: 0.96);
-    } else {
-      bgColor = p.isDark
-          ? p.elevatedBg.withValues(alpha: 0.78)
-          : p.cardBg.withValues(alpha: 0.86);
+    final hasIcon = btn.iconId != 0;
+    final trimmedText = btn.text.trim();
+    final hasText = trimmedText.isNotEmpty;
+
+    final Color? semanticBase;
+    switch (btn.color) {
+      case 'primary':
+        semanticBase = p.accent;
+      case 'danger':
+        semanticBase = p.danger;
+      case 'success':
+        semanticBase = const Color(0xFF2EA44F);
+      default:
+        semanticBase = null;
     }
 
-    final borderColor = p.isDark
-        ? Colors.white.withValues(alpha: _hovered ? 0.14 : 0.08)
-        : Colors.black.withValues(alpha: _hovered ? 0.12 : 0.07);
+    final Color bgColor;
+    final Color borderColor;
+    final Color labelColor;
+    if (semanticBase != null) {
+      bgColor = semanticBase.withValues(
+        alpha: _pressed ? 0.30 : (_hovered ? 0.25 : 0.20),
+      );
+      borderColor = semanticBase.withValues(alpha: _hovered ? 0.44 : 0.28);
+      labelColor = p.isDark
+          ? (Color.lerp(semanticBase, Colors.white, 0.28) ?? p.textPrimary)
+          : semanticBase;
+    } else {
+      if (_pressed) {
+        bgColor = p.isDark
+            ? p.searchBg.withValues(alpha: 0.94)
+            : p.elevatedBg.withValues(alpha: 0.96);
+      } else if (_hovered) {
+        bgColor = p.isDark
+            ? p.elevatedBg.withValues(alpha: 0.92)
+            : p.cardBg.withValues(alpha: 0.96);
+      } else {
+        bgColor = p.isDark
+            ? p.elevatedBg.withValues(alpha: 0.78)
+            : p.cardBg.withValues(alpha: 0.86);
+      }
+      borderColor = p.isDark
+          ? Colors.white.withValues(alpha: _hovered ? 0.14 : 0.08)
+          : Colors.black.withValues(alpha: _hovered ? 0.12 : 0.07);
+      labelColor = p.textPrimary;
+    }
 
     return Semantics(
       button: true,
-      label: btn.text,
+      label: hasText ? btn.text : 'Button',
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
         onEnter: (_) => setState(() => _hovered = true),
@@ -361,32 +393,45 @@ class _InlineButtonTileState extends State<_InlineButtonTile> {
                 mainAxisAlignment: MainAxisAlignment.center,
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
-                  Flexible(
-                    child: Text.rich(
-                      TextSpan(
-                        children: buildAppleEmojiSpans(
-                          btn.text,
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w500,
-                            height: 1.1,
-                            color: p.textPrimary,
-                            fontFamily: widget.fontFamily,
-                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                  if (hasIcon) ...<Widget>[
+                    AnimatedCustomEmoji(
+                      store: widget.store,
+                      docId: btn.iconId,
+                      size: 15,
+                    ),
+                    if (hasText) const SizedBox(width: 5),
+                  ],
+                  if (hasText)
+                    Flexible(
+                      child: Text.rich(
+                        TextSpan(
+                          children: buildAppleEmojiSpans(
+                            btn.text,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w500,
+                              height: 1.1,
+                              color: labelColor,
+                              fontFamily: widget.fontFamily,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
                           ),
                         ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
                       ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.center,
                     ),
-                  ),
                   if (trailingIcon != null) ...<Widget>[
-                    const SizedBox(width: 5),
+                    if (hasText || hasIcon) const SizedBox(width: 5),
                     SolarIcon(
                       trailingIcon,
                       size: 12,
-                      color: p.textSecondary.withValues(alpha: 0.85),
+                      color: (semanticBase != null
+                              ? labelColor
+                              : p.textSecondary)
+                          .withValues(alpha: 0.85),
                     ),
                   ],
                 ],

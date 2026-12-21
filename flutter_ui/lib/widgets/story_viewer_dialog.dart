@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import '../kit/extera_kit.dart';
 import '../models/chat_models.dart';
 import '../state/chat_store.dart';
+import '../state/extera_config.dart';
 import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import '../utils/url_launcher.dart';
@@ -459,6 +460,22 @@ class _StoryViewerDialogState extends State<_StoryViewerDialog>
     }
   }
 
+  Future<void> _openRepostDialog(StoryItem story, String peerName) async {
+    setState(() => _modalOverlayPaused = true);
+    _applyPauseState();
+    await _StoryRepostDialog.show(
+      context,
+      widget.store,
+      fromPeerId: _currentPeerId,
+      storyId: story.id,
+      peerName: peerName,
+    );
+    if (mounted) {
+      setState(() => _modalOverlayPaused = false);
+      _applyPauseState();
+    }
+  }
+
   Future<void> _deleteCurrentStory(StoryItem story) async {
     final p = widget.store.palette;
     final cfg = widget.store.config;
@@ -791,6 +808,12 @@ class _StoryViewerDialogState extends State<_StoryViewerDialog>
                                 _openViewsSheet(currentStory);
                               }
                             },
+                            onRepost: currentStory != null
+                                ? () => _openRepostDialog(
+                                      currentStory,
+                                      peer.name,
+                                    )
+                                : null,
                             onOwnerAction: (action) {
                               if (currentStory == null) {
                                 return;
@@ -896,6 +919,7 @@ class _StoryStageCard extends StatelessWidget {
     required this.onReact,
     required this.onSendReply,
     required this.onOpenViews,
+    this.onRepost,
     required this.onOwnerAction,
     required this.formatCount,
   });
@@ -939,6 +963,7 @@ class _StoryStageCard extends StatelessWidget {
   final ValueChanged<String> onReact;
   final VoidCallback onSendReply;
   final VoidCallback onOpenViews;
+  final VoidCallback? onRepost;
   final ValueChanged<String> onOwnerAction;
   final String Function(int) formatCount;
 
@@ -1310,28 +1335,50 @@ class _StoryStageCard extends StatelessWidget {
                                     ),
                                   ),
                                 ),
-                                const Spacer(),
-                                GlassSurface(
-                                  palette: glassPalette,
-                                  baseColor: glassBaseColor,
-                                  surfaceStyle: surfaceStyle,
-                                  outlineStyle: outlineStyle,
-                                  borderRadius: BorderRadius.circular(20),
-                                  height: 36,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 5,
+                                if (onRepost != null) ...<Widget>[
+                                  const SizedBox(width: 6),
+                                  _StoryGlassIconButton(
+                                    palette: glassPalette,
+                                    baseColor: glassBaseColor,
+                                    surfaceStyle: surfaceStyle,
+                                    outlineStyle: outlineStyle,
+                                    icon: 'forward',
+                                    tooltip: 'Repost Story',
+                                    onTap: onRepost!,
                                   ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: <Widget>[
-                                      for (final emoji in quickReactions)
-                                        _ReactionPillButton(
-                                          emoji: emoji,
-                                          selected: chosenReaction == emoji,
-                                          accentColor: palette.accent,
-                                          onTap: () => onReact(emoji),
+                                ],
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Align(
+                                    alignment: Alignment.centerRight,
+                                    child: SingleChildScrollView(
+                                      scrollDirection: Axis.horizontal,
+                                      child: GlassSurface(
+                                        palette: glassPalette,
+                                        baseColor: glassBaseColor,
+                                        surfaceStyle: surfaceStyle,
+                                        outlineStyle: outlineStyle,
+                                        borderRadius:
+                                            BorderRadius.circular(20),
+                                        height: 36,
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 5,
                                         ),
-                                    ],
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: <Widget>[
+                                            for (final emoji in quickReactions)
+                                              _ReactionPillButton(
+                                                emoji: emoji,
+                                                selected:
+                                                    chosenReaction == emoji,
+                                                accentColor: palette.accent,
+                                                onTap: () => onReact(emoji),
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ],
@@ -1724,6 +1771,269 @@ class _StoryOwnerMenuButton extends StatelessWidget {
         height: 34,
         child: const Center(
           child: SolarIcon('more', size: 17, color: Colors.white),
+        ),
+      ),
+    );
+  }
+}
+
+class _StoryRepostDialog extends StatefulWidget {
+  const _StoryRepostDialog({
+    required this.store,
+    required this.fromPeerId,
+    required this.storyId,
+    required this.peerName,
+  });
+
+  final ChatStore store;
+  final int fromPeerId;
+  final int storyId;
+  final String peerName;
+
+  static Future<void> show(
+    BuildContext context,
+    ChatStore store, {
+    required int fromPeerId,
+    required int storyId,
+    required String peerName,
+  }) {
+    return showExteraDialog<void>(
+      context: context,
+      barrierColor: Colors.black54,
+      builder: (_) => _StoryRepostDialog(
+        store: store,
+        fromPeerId: fromPeerId,
+        storyId: storyId,
+        peerName: peerName,
+      ),
+    );
+  }
+
+  @override
+  State<_StoryRepostDialog> createState() => _StoryRepostDialogState();
+}
+
+class _StoryRepostDialogState extends State<_StoryRepostDialog> {
+  final TextEditingController _captionCtrl = TextEditingController();
+  String _privacy = 'everyone';
+  int _period = 86400;
+  bool _pinned = false;
+  bool _submitting = false;
+  String? _errorText;
+  Map<String, dynamic>? _lastHandledResult;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastHandledResult = widget.store.storySendResultNotifier.value;
+    widget.store.storySendResultNotifier.addListener(_onResult);
+  }
+
+  @override
+  void dispose() {
+    widget.store.storySendResultNotifier.removeListener(_onResult);
+    _captionCtrl.dispose();
+    super.dispose();
+  }
+
+  void _onResult() {
+    if (!mounted || !_submitting) {
+      return;
+    }
+    final res = widget.store.storySendResultNotifier.value;
+    if (res == null || identical(res, _lastHandledResult)) {
+      return;
+    }
+    _lastHandledResult = res;
+    final ok =
+        (res['ok'] as bool? ?? false) || (res['success'] as bool? ?? false);
+    if (ok) {
+      widget.store.loadStories();
+      widget.store.showToast('Story reposted');
+      Navigator.of(context).pop();
+      return;
+    }
+    final err = (res['error'] as String?) ??
+        (res['message'] as String?) ??
+        'Failed to repost story.';
+    setState(() {
+      _submitting = false;
+      _errorText = err.isNotEmpty ? err : 'Failed to repost story.';
+    });
+  }
+
+  void _submit() {
+    if (_submitting) {
+      return;
+    }
+    setState(() {
+      _submitting = true;
+      _errorText = null;
+    });
+    widget.store.repostStory(
+      widget.fromPeerId,
+      widget.storyId,
+      caption: _captionCtrl.text.trim(),
+      privacyJson: '{"option":"$_privacy"}',
+      periodSec: _period,
+      pinned: _pinned,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.store.palette;
+    final cfg = widget.store.config;
+    final fontFamily = ExteraTypography.fontFamily(cfg.fontMode);
+    final sourceLabel = widget.peerName.trim().isNotEmpty
+        ? 'Repost story from ${widget.peerName.trim()}'
+        : 'Repost story to your profile';
+
+    return ExteraDialogShell(
+      palette: p,
+      config: cfg,
+      title: 'Repost Story',
+      width: 420,
+      fontFamily: fontFamily,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Text(
+              sourceLabel,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: p.textSecondary,
+                fontSize: 12.6,
+                fontFamily: fontFamily,
+                fontFamilyFallback: ExteraTypography.fallbackChain,
+              ),
+            ),
+            const SizedBox(height: 10),
+            ExteraTextField(
+              controller: _captionCtrl,
+              palette: p,
+              fontFamily: fontFamily,
+              hintText: 'Add a caption (optional)',
+              maxLines: 3,
+              autofocus: true,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              'Who can view this story',
+              style: TextStyle(
+                color: p.accent,
+                fontSize: 12.2,
+                fontWeight: FontWeight.w500,
+                fontFamily: fontFamily,
+              ),
+            ),
+            const SizedBox(height: 6),
+            ExteraPillSelector<String>(
+              palette: p,
+              fontFamily: fontFamily,
+              value: _privacy,
+              onChanged: (v) => setState(() => _privacy = v),
+              options: const <({String value, String label})>[
+                (value: 'everyone', label: 'Everyone'),
+                (value: 'contacts', label: 'Contacts'),
+                (value: 'close_friends', label: 'Close'),
+                (value: 'nobody', label: 'Nobody'),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text(
+              'Duration',
+              style: TextStyle(
+                color: p.accent,
+                fontSize: 12.2,
+                fontWeight: FontWeight.w500,
+                fontFamily: fontFamily,
+              ),
+            ),
+            const SizedBox(height: 6),
+            ExteraPillSelector<int>(
+              palette: p,
+              fontFamily: fontFamily,
+              value: _period,
+              onChanged: (v) => setState(() => _period = v),
+              options: const <({int value, String label})>[
+                (value: 21600, label: '6h'),
+                (value: 43200, label: '12h'),
+                (value: 86400, label: '24h'),
+                (value: 172800, label: '48h'),
+              ],
+            ),
+            const SizedBox(height: 10),
+            ExteraSectionCard(
+              palette: p,
+              margin: EdgeInsets.zero,
+              radius: cfg.sectionRadius,
+              children: <Widget>[
+                ExteraSettingsRow(
+                  palette: p,
+                  fontFamily: fontFamily,
+                  icon: 'pin',
+                  title: 'Pin to Profile',
+                  subtitle: 'Keep visible on your profile after expiry',
+                  switchValue: _pinned,
+                  md3Controls: cfg.md3Controls,
+                  transitionMode: cfg.transitionMode,
+                  onSwitchChanged: (v) => setState(() => _pinned = v),
+                ),
+              ],
+            ),
+            if (_errorText != null) ...<Widget>[
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: p.danger.withValues(alpha: 0.13),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  _errorText!,
+                  style: TextStyle(
+                    color: p.danger,
+                    fontSize: 12.5,
+                    fontFamily: fontFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(height: 14),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: ExteraTonalButton(
+                    palette: p,
+                    fontFamily: fontFamily,
+                    label: 'Cancel',
+                    height: 38,
+                    onTap: _submitting ? null : () => Navigator.of(context).pop(),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: ExteraPrimaryButton(
+                    palette: p,
+                    fontFamily: fontFamily,
+                    icon: 'forward',
+                    label: _submitting ? 'Reposting...' : 'Repost',
+                    height: 38,
+                    onTap: _submitting ? null : _submit,
+                  ),
+                ),
+              ],
+            ),
+          ],
         ),
       ),
     );

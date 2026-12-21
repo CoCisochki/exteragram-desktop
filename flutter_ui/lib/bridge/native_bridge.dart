@@ -434,6 +434,11 @@ typedef _SaveMediaBatchNative = Void Function(
 typedef _SaveMediaBatchDart = void Function(
     int, Pointer<Utf8>, Pointer<Utf8>);
 
+typedef _RepostStoryNative = Void Function(
+    Uint64, Int32, Pointer<Utf8>, Pointer<Utf8>, Int32, Int32);
+typedef _RepostStoryDart = void Function(
+    int, int, Pointer<Utf8>, Pointer<Utf8>, int, int);
+
 class NativeBridge {
   NativeBridge() {
     _bind();
@@ -727,6 +732,13 @@ class NativeBridge {
   _SearchSavedByTagDart? _searchSavedByTag;
   _Uint64Int32Dart? _toggleFavedSticker;
   _SaveMediaBatchDart? _saveMediaBatch;
+
+  // Phase 3 exports
+  _SetSearchDart? _accountProfileAction;
+  _SetSearchDart? _peerNotifyAction;
+  _SetSearchDart? _ringtonesAction;
+  _SetSearchDart? _sessionSettingsAction;
+  _RepostStoryDart? _repostStory;
 
   void _bind() {
     try {
@@ -2835,6 +2847,28 @@ class NativeBridge {
       (n) => lib.lookupFunction<_SaveMediaBatchNative, _SaveMediaBatchDart>(n),
       'tg_bridge_save_media_batch',
     );
+
+    // Phase 3 bindings
+    _accountProfileAction = tryLookup(
+      (n) => lib.lookupFunction<_SetSearchNative, _SetSearchDart>(n),
+      'tg_bridge_account_profile_action',
+    );
+    _peerNotifyAction = tryLookup(
+      (n) => lib.lookupFunction<_SetSearchNative, _SetSearchDart>(n),
+      'tg_bridge_peer_notify_action',
+    );
+    _ringtonesAction = tryLookup(
+      (n) => lib.lookupFunction<_SetSearchNative, _SetSearchDart>(n),
+      'tg_bridge_ringtones_action',
+    );
+    _sessionSettingsAction = tryLookup(
+      (n) => lib.lookupFunction<_SetSearchNative, _SetSearchDart>(n),
+      'tg_bridge_session_settings_action',
+    );
+    _repostStory = tryLookup(
+      (n) => lib.lookupFunction<_RepostStoryNative, _RepostStoryDart>(n),
+      'tg_bridge_repost_story',
+    );
   }
 
   void loadAvailableReactions(int peerId) {
@@ -3936,6 +3970,47 @@ class NativeBridge {
     } finally {
       calloc.free(csvPtr);
       calloc.free(dirPtr);
+    }
+  }
+
+  void accountProfileAction(Map<String, dynamic> payload) =>
+      _callJsonFn(_accountProfileAction, payload);
+
+  void peerNotifyAction(Map<String, dynamic> payload) =>
+      _callJsonFn(_peerNotifyAction, payload);
+
+  void ringtonesAction(Map<String, dynamic> payload) =>
+      _callJsonFn(_ringtonesAction, payload);
+
+  void sessionSettingsAction(Map<String, dynamic> payload) =>
+      _callJsonFn(_sessionSettingsAction, payload);
+
+  void repostStory(
+    int fromPeerId,
+    int storyId, {
+    String caption = '',
+    String privacyJson = '{}',
+    int periodSec = 86400,
+    bool pinned = false,
+  }) {
+    final fn = _repostStory;
+    if (!_connected || fn == null || fromPeerId == 0 || storyId == 0) {
+      return;
+    }
+    final captionPtr = caption.toNativeUtf8();
+    final privacyPtr = privacyJson.toNativeUtf8();
+    try {
+      fn(
+        fromPeerId,
+        storyId,
+        captionPtr,
+        privacyPtr,
+        periodSec,
+        pinned ? 1 : 0,
+      );
+    } finally {
+      calloc.free(captionPtr);
+      calloc.free(privacyPtr);
     }
   }
 

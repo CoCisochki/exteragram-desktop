@@ -467,4 +467,85 @@ extension ChatStoreDialogs on ChatStore {
   void loadSavedSublists() {
     bridge.loadSavedSublists();
   }
+
+  void setPeerMuteDuration(
+    int peerId, {
+    String mode = 'unmute',
+    int seconds = 0,
+    bool? silent,
+  }) {
+    if (peerId == 0) {
+      return;
+    }
+    bridge.peerNotifyAction(<String, dynamic>{
+      'action': 'set_mute',
+      'peerId': formatUint64Id(peerId),
+      'mode': mode,
+      if (seconds > 0) 'seconds': seconds,
+      if (silent != null) 'silent': silent,
+    });
+  }
+
+  void setPeerCustomSound(
+    int peerId, {
+    String soundType = 'default',
+    int ringtoneId = 0,
+  }) {
+    if (peerId == 0) {
+      return;
+    }
+    bridge.peerNotifyAction(<String, dynamic>{
+      'action': 'set_sound',
+      'peerId': formatUint64Id(peerId),
+      'soundType': soundType,
+      if (soundType == 'ringtone' && ringtoneId != 0)
+        'ringtoneId': formatUint64Id(ringtoneId),
+    });
+  }
+
+  void dismissInAppNotification(
+    int peerId, {
+    int msgId = 0,
+    int receivedAtMs = 0,
+  }) {
+    if (peerId == 0 && msgId == 0) {
+      if (_inAppNotifications.isEmpty) {
+        return;
+      }
+      _clearInAppNotifications();
+      _notifyShell();
+      return;
+    }
+    var removed = false;
+    _inAppNotifications.removeWhere((n) {
+      final match = n.peerId == peerId &&
+          (msgId == 0 || n.msgId == msgId) &&
+          (receivedAtMs == 0 || n.receivedAtMs == receivedAtMs);
+      if (match) {
+        _inAppNotificationTimers.remove(_inAppNotifKey(n))?.cancel();
+        removed = true;
+      }
+      return match;
+    });
+    if (removed) {
+      _notifyShell();
+    }
+  }
+
+  void openInAppNotification(InAppNotificationItem item) {
+    dismissInAppNotification(
+      item.peerId,
+      msgId: item.msgId,
+      receivedAtMs: item.receivedAtMs,
+    );
+    if (item.peerId == 0) {
+      return;
+    }
+    if (_activePeerId != item.peerId) {
+      openChat(item.peerId);
+    }
+    if (item.msgId != 0) {
+      jumpToMessage(item.peerId, item.msgId);
+    }
+  }
 }

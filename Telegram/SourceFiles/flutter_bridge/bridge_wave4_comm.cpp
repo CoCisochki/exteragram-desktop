@@ -2087,6 +2087,7 @@ void CoreBridgeController::BindActiveGroupCall(Calls::GroupCall *call) {
 	_groupCallLifetime.destroy();
 	_groupCallRealLifetime.destroy();
 	_groupCallVideoLifetime.destroy();
+	_groupCallInviteLink.clear();
 	gGroupCallEmojiHash.clear();
 	if (!call) {
 		QJsonObject off;
@@ -2238,6 +2239,9 @@ void CoreBridgeController::BindActiveGroupCall(Calls::GroupCall *call) {
 		real->titleValue() | rpl::on_next([this](const QString &) {
 			EmitGroupCallState();
 		}, _groupCallRealLifetime);
+		real->recordStartDateChanges() | rpl::on_next([this](TimeId) {
+			EmitGroupCallState();
+		}, _groupCallRealLifetime);
 		real->participantsReloaded() | rpl::on_next([this] {
 			EmitGroupCallState();
 		}, _groupCallRealLifetime);
@@ -2274,6 +2278,12 @@ void CoreBridgeController::EmitGroupCallState() {
 		Core::App().settings().groupCallNoiseSuppression();
 	out[u"canManage"_q] = call->canManage();
 	out[u"participantsCount"_q] = real ? real->fullCount() : 0;
+	out[u"isRecording"_q] = real ? (real->recordStartDate() != 0) : false;
+	out[u"recordStartDate"_q] = real
+		? static_cast<qint64>(real->recordStartDate())
+		: 0;
+	out[u"recordVideo"_q] = real ? real->recordVideo() : false;
+	out[u"inviteLink"_q] = _groupCallInviteLink;
 
 	QJsonArray fpArr;
 	if (gGroupCallEmojiHash.size() >= 32) {
@@ -2452,6 +2462,98 @@ void CoreBridgeController::GroupCallAction(const std::string &jsonUtf8) {
 				.locallyOnly = true,
 			});
 		}
+	} else if (action == u"toggle_recording"_q) {
+		auto *real = call->lookupReal();
+		const bool currentlyRecording = real && (real->recordStartDate() != 0);
+		const bool enabled = o.contains(u"enabled"_q)
+			? o.value(u"enabled"_q).toBool(!currentlyRecording)
+			: !currentlyRecording;
+		const QString title = o.value(u"title"_q).toString().trimmed();
+		const bool video = o.value(u"video"_q).toBool(false);
+		const bool videoPortrait = o.value(u"videoPortrait"_q).toBool(false);
+		call->toggleRecording(enabled, title, video, videoPortrait);
+	} else if (action == u"export_invite"_q && _session) {
+		auto *real = call->lookupReal();
+		const auto fallbackPeerInvite = [call]() -> QString {
+			if (auto *ch = call->peer()->asChannel()) {
+				if (!ch->username().isEmpty()) {
+					return u"https://t.me/"_q + ch->username();
+				}
+				if (!ch->inviteLink().isEmpty()) {
+					return ch->inviteLink();
+				}
+			} else if (auto *chat = call->peer()->asChat()) {
+				if (!chat->inviteLink().isEmpty()) {
+					return chat->inviteLink();
+				}
+			}
+			return QString();
+		};
+		const auto emitInvite = [this](const QString &link, const QString &err) {
+			if (!link.isEmpty()) {
+				_groupCallInviteLink = link;
+			}
+			QJsonObject res;
+			res[u"link"_q] = link;
+			res[u"error"_q] = err;
+			PostJsonEvent("group_call_invite", ToUtf8Json(res));
+			EmitGroupCallState();
+		};
+		if (!real) {
+			const auto fb = fallbackPeerInvite();
+			emitInvite(fb, fb.isEmpty() ? u"NO_ACTIVE_GROUP_CALL"_q : QString());
+			return;
+		}
+		const auto alive = _aliveToken;
+		auto *capturedSession = _session;
+		using Flag = MTPphone_ExportGroupCallInvite::Flag;
+		const bool canSelfUnmute = o.value(u"canSelfUnmute"_q).toBool(false);
+		_session->api().request(MTPphone_ExportGroupCallInvite(
+			MTP_flags(canSelfUnmute ? Flag::f_can_self_unmute : Flag(0)),
+			real->input()
+		)).done([this, alive, capturedSession, emitInvite](
+				const MTPphone_ExportedGroupCallInvite &result) {
+			if (!*alive || _session != capturedSession || !_session) return;
+			result.match([&](const MTPDphone_exportedGroupCallInvite &data) {
+				emitInvite(qs(data.vlink()), QString());
+			});
+		}).fail([this, alive, capturedSession, call, fallbackPeerInvite, emitInvite](
+				const MTP::Error &error) {
+			if (!*alive || _session != capturedSession || !_session) return;
+			if (Core::App().calls().currentGroupCall() != call) {
+				emitInvite(QString(), error.type());
+				return;
+			}
+			const auto fb = fallbackPeerInvite();
+			if (!fb.isEmpty()) {
+				emitInvite(fb, QString());
+				return;
+			}
+			if (call->canManage()) {
+				_session->api().request(MTPmessages_ExportChatInvite(
+					MTP_flags(0),
+					call->peer()->input(),
+					MTPint(),
+					MTPint(),
+					MTPstring(),
+					MTPStarsSubscriptionPricing()
+				)).done([this, alive, capturedSession, emitInvite](
+						const MTPExportedChatInvite &res) {
+					if (!*alive || _session != capturedSession) return;
+					res.match([&](const MTPDchatInviteExported &d) {
+						emitInvite(qs(d.vlink()), QString());
+					}, [&](const MTPDchatInvitePublicJoinRequests &) {
+						emitInvite(QString(), u"JOIN_REQUESTS_ONLY"_q);
+					});
+				}).fail([this, alive, emitInvite, origErr = error.type()](
+						const MTP::Error &) {
+					if (!*alive) return;
+					emitInvite(QString(), origErr);
+				}).send();
+			} else {
+				emitInvite(QString(), error.type());
+			}
+		}).send();
 	}
 }
 

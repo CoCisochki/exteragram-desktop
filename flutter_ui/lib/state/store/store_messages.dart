@@ -6,6 +6,59 @@ extension ChatStoreMessages on ChatStore {
     _notify();
   }
 
+  void loadAyuRegexFilters({int peerId = 0}) {
+    bridge.ayuDbAction(jsonEncode(<String, dynamic>{
+      'action': 'load_regex_filters',
+      if (peerId != 0) 'peerId': formatUint64Id(peerId),
+    }));
+  }
+
+  void addAyuRegexFilter(
+    String pattern, {
+    int peerId = 0,
+    bool caseInsensitive = true,
+    bool isShadowBanUser = false,
+    int targetUserId = 0,
+  }) {
+    final cleaned = pattern.trim();
+    if (!isShadowBanUser && cleaned.isEmpty) {
+      return;
+    }
+    if (isShadowBanUser && targetUserId == 0) {
+      return;
+    }
+    bridge.ayuDbAction(jsonEncode(<String, dynamic>{
+      'action': 'add_regex_filter',
+      'pattern': cleaned,
+      'peerId': peerId != 0 ? formatUint64Id(peerId) : '0',
+      'caseInsensitive': caseInsensitive,
+      'isShadowBanUser': isShadowBanUser,
+      'targetUserId':
+          targetUserId != 0 ? formatUint64Id(targetUserId) : '0',
+    }));
+  }
+
+  void deleteAyuRegexFilter(int id) {
+    if (id == 0) {
+      return;
+    }
+    bridge.ayuDbAction(jsonEncode(<String, dynamic>{
+      'action': 'delete_regex_filter',
+      'id': id,
+    }));
+  }
+
+  void toggleAyuRegexFilter(int id, bool enabled) {
+    if (id == 0) {
+      return;
+    }
+    bridge.ayuDbAction(jsonEncode(<String, dynamic>{
+      'action': 'toggle_regex_filter',
+      'id': id,
+      'enabled': enabled,
+    }));
+  }
+
   void requestEditHistory(int peerId, int msgId) {
     bridge.getEditHistory(peerId, msgId);
   }

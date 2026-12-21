@@ -37,6 +37,7 @@ class ChatStore extends ChangeNotifier {
     _mediaSub = bridge.mediaStream.listen(_onMediaEvent);
     _rebuildRegexCache();
     _syncAyuSettingsToBridge();
+    bridge.setDownloadBoost(_config.downloadBoostLevel);
     bridge.requestInitialState();
     bridge.getAyuStats();
   }
@@ -121,6 +122,12 @@ class ChatStore extends ChangeNotifier {
       ValueNotifier<Map<String, dynamic>?>(null);
   final ValueNotifier<Map<String, dynamic>?> textFileSavedNotifier =
       ValueNotifier<Map<String, dynamic>?>(null);
+  final ValueNotifier<Map<String, dynamic>?> accountProfileResultNotifier =
+      ValueNotifier<Map<String, dynamic>?>(null);
+  final ValueNotifier<Map<String, dynamic>?> peerNotifyResultNotifier =
+      ValueNotifier<Map<String, dynamic>?>(null);
+  final ValueNotifier<String> groupCallInviteNotifier =
+      ValueNotifier<String>('');
 
   final Map<int, ValueNotifier<int>> _avatarNotifiers =
       <int, ValueNotifier<int>>{};
@@ -885,6 +892,50 @@ class ChatStore extends ChangeNotifier {
   SaveMediaBatchResult? _lastBatchSaveResult;
   SaveMediaBatchResult? get lastBatchSaveResult => _lastBatchSaveResult;
 
+  // Phase 3 state
+  ChangePhoneState _changePhoneState = const ChangePhoneState.initial();
+  ChangePhoneState get changePhoneState => _changePhoneState;
+
+  final Map<int, List<UsernameItem>> _usernamesByPeer =
+      <int, List<UsernameItem>>{};
+  List<UsernameItem> usernamesFor(int peerId) {
+    final target = peerId != 0 ? peerId : _session.selfId;
+    return _usernamesByPeer[target] ?? const <UsernameItem>[];
+  }
+
+  PeerColorsPaletteState _peerColorsPalette =
+      const PeerColorsPaletteState.empty();
+  PeerColorsPaletteState get peerColorsPalette => _peerColorsPalette;
+
+  PeerInfo? _selfProfile;
+  PeerInfo? get selfProfile => _selfProfile;
+
+  List<SavedRingtoneItem> _savedRingtones = const <SavedRingtoneItem>[];
+  List<SavedRingtoneItem> get savedRingtones => _savedRingtones;
+
+  LoginEmailState _loginEmailState = const LoginEmailState.initial();
+  LoginEmailState get loginEmailState => _loginEmailState;
+
+  String _groupCallInviteLink = '';
+  String get groupCallInviteLink => _groupCallInviteLink;
+
+  final List<InAppNotificationItem> _inAppNotifications =
+      <InAppNotificationItem>[];
+  final Map<String, Timer> _inAppNotificationTimers = <String, Timer>{};
+  List<InAppNotificationItem> get inAppNotifications =>
+      List<InAppNotificationItem>.unmodifiable(_inAppNotifications);
+
+  List<AyuRegexFilterItem> _ayuRegexFilters = const <AyuRegexFilterItem>[];
+  List<AyuRegexFilterItem> get ayuRegexFilters => _ayuRegexFilters;
+  List<({AyuRegexFilterItem item, RegExp? regex})> _compiledAyuFilters =
+      const <({AyuRegexFilterItem item, RegExp? regex})>[];
+
+  bool _ayuSpyEnabled = false;
+  bool get ayuSpyEnabled => _ayuSpyEnabled;
+
+  List<AyuSpyLogItem> _ayuSpyLog = const <AyuSpyLogItem>[];
+  List<AyuSpyLogItem> get ayuSpyLog => _ayuSpyLog;
+
   final Map<int, int> _pinnedTotalCountByPeer = <int, int>{};
   int pinnedTotalCountFor(int peerId) =>
       _pinnedTotalCountByPeer[peerId] ??
@@ -928,27 +979,57 @@ class ChatStore extends ChangeNotifier {
   bool get showFilteredMessages => _showFilteredMessages;
 
   List<ChatMessage> get visibleMessages {
-    if (_showFilteredMessages || _compiledFilters.isEmpty) {
+    if (_showFilteredMessages) {
       return _messages;
     }
-    return _messages.where((m) => !_matchesFilter(m)).toList(growable: false);
+    if (_compiledFilters.isEmpty &&
+        _compiledAyuFilters.isEmpty &&
+        !_messages.any((m) => m.ayuFiltered)) {
+      return _messages;
+    }
+    return _messages.where((m) => !_isMessageFiltered(m)).toList(growable: false);
   }
 
   int get hiddenFilteredCount {
-    if (_compiledFilters.isEmpty) {
-      return 0;
-    }
     var count = 0;
     for (final m in _messages) {
-      if (_matchesFilter(m)) {
+      if (_isMessageFiltered(m)) {
         count++;
       }
     }
     return count;
   }
 
+  bool _isMessageFiltered(ChatMessage m) {
+    if (m.ayuFiltered) {
+      return true;
+    }
+    return _matchesFilter(m);
+  }
+
   bool _matchesFilter(ChatMessage m) {
-    if (m.isService || m.isOut || m.text.isEmpty) {
+    if (m.isService || m.isOut) {
+      return false;
+    }
+    for (final entry in _compiledAyuFilters) {
+      final f = entry.item;
+      if (!f.enabled) {
+        continue;
+      }
+      if (f.peerId != 0 && f.peerId != m.peerId) {
+        continue;
+      }
+      if (f.isShadowBanUser &&
+          f.targetUserId != 0 &&
+          m.fromId == f.targetUserId) {
+        return true;
+      }
+      final re = entry.regex;
+      if (re != null && m.text.isNotEmpty && re.hasMatch(m.text)) {
+        return true;
+      }
+    }
+    if (m.text.isEmpty) {
       return false;
     }
     for (final re in _compiledFilters) {
@@ -1004,6 +1085,42 @@ class ChatStore extends ChangeNotifier {
       } catch (_) {}
     }
     _compiledFilters = List<RegExp>.unmodifiable(next);
+  }
+
+  void _rebuildAyuRegexFiltersCache() {
+    final next = <({AyuRegexFilterItem item, RegExp? regex})>[];
+    for (final item in _ayuRegexFilters) {
+      if (!item.enabled) {
+        continue;
+      }
+      RegExp? re;
+      final trimmed = item.pattern.trim();
+      if (!item.isShadowBanUser && trimmed.isNotEmpty) {
+        try {
+          re = RegExp(
+            trimmed,
+            caseSensitive: !item.caseInsensitive,
+            multiLine: true,
+          );
+        } catch (_) {}
+      }
+      if (item.isShadowBanUser || re != null) {
+        next.add((item: item, regex: re));
+      }
+    }
+    _compiledAyuFilters =
+        List<({AyuRegexFilterItem item, RegExp? regex})>.unmodifiable(next);
+  }
+
+  String _inAppNotifKey(InAppNotificationItem item) =>
+      '${item.peerId}:${item.msgId}:${item.receivedAtMs}';
+
+  void _clearInAppNotifications() {
+    for (final t in _inAppNotificationTimers.values) {
+      t.cancel();
+    }
+    _inAppNotificationTimers.clear();
+    _inAppNotifications.clear();
   }
 
   void _syncAyuSettingsToBridge() {
@@ -1198,12 +1315,121 @@ class ChatStore extends ChangeNotifier {
           _savedTagQueryEmoji = '';
           _savedTagQueryDocId = 0;
           _lastBatchSaveResult = null;
+          _changePhoneState = const ChangePhoneState.initial();
+          _usernamesByPeer.clear();
+          _peerColorsPalette = const PeerColorsPaletteState.empty();
+          _selfProfile = null;
+          _savedRingtones = const <SavedRingtoneItem>[];
+          _loginEmailState = const LoginEmailState.initial();
+          _groupCallInviteLink = '';
+          _clearInAppNotifications();
+          _ayuRegexFilters = const <AyuRegexFilterItem>[];
+          _compiledAyuFilters = const [];
+          _ayuSpyEnabled = false;
+          _ayuSpyLog = const <AyuSpyLogItem>[];
         }
         _session = next;
         if (next.authorized) {
+          if (next.selfId != 0) {
+            final p = event.payload;
+            final existing = _selfProfile ?? _profileCache[next.selfId];
+            final title = next.selfName.isNotEmpty
+                ? next.selfName
+                : (existing?.title ?? '');
+            final username = next.selfUsername.isNotEmpty
+                ? next.selfUsername
+                : (existing?.username ?? '');
+            final phone = next.selfPhone.isNotEmpty
+                ? next.selfPhone
+                : (existing?.phone ?? '');
+            final about = next.selfBio.isNotEmpty
+                ? next.selfBio
+                : (existing?.about ?? '');
+            final seeded = PeerInfo(
+              peerId: next.selfId,
+              bareId: existing?.bareId.isNotEmpty == true
+                  ? existing!.bareId
+                  : formatUint64Id(next.selfId),
+              botApiId: existing?.botApiId.isNotEmpty == true
+                  ? existing!.botApiId
+                  : formatUint64Id(next.selfId),
+              title: title,
+              username: username,
+              subtitle: existing?.subtitle ?? '',
+              about: about,
+              peerKind: existing?.peerKind ?? 'user',
+              isMuted: existing?.isMuted ?? false,
+              isVerified: existing?.isVerified ?? false,
+              colorIndex: next.selfColorIndex,
+              initials: existing?.initials.isNotEmpty == true
+                  ? existing!.initials
+                  : (title.runes.isNotEmpty
+                      ? String.fromCharCode(title.runes.first).toUpperCase()
+                      : '?'),
+              hasAvatar: existing?.hasAvatar ?? false,
+              isOnline: existing?.isOnline ?? true,
+              isForum: existing?.isForum ?? false,
+              hasMainApp: existing?.hasMainApp ?? false,
+              botMenuButtonText: existing?.botMenuButtonText ?? '',
+              botMenuButtonUrl: existing?.botMenuButtonUrl ?? '',
+              emojiStatusDocId: p.containsKey('selfEmojiStatusDocId')
+                  ? parseUint64Id(p['selfEmojiStatusDocId'])
+                  : (existing?.emojiStatusDocId ?? 0),
+              canJoin: existing?.canJoin ?? false,
+              isArchived: existing?.isArchived ?? false,
+              botCommands: existing?.botCommands ?? const <BotCommandItem>[],
+              isSelf: true,
+              membersCount: existing?.membersCount ?? 0,
+              phone: phone,
+              isPremium: next.selfIsPremium,
+              commonChatsCount: existing?.commonChatsCount ?? 0,
+              giftsCount: existing?.giftsCount ?? 0,
+              birthday: existing?.birthday ?? '',
+              slowmodeSeconds: existing?.slowmodeSeconds ?? 0,
+              slowmodeSecondsLeft: existing?.slowmodeSecondsLeft ?? 0,
+              muteUntil: existing?.muteUntil ?? 0,
+              silentPosts: existing?.silentPosts ?? false,
+              soundId: existing?.soundId ?? 0,
+              personalChannelId: p.containsKey('selfPersonalChannelId')
+                  ? parseUint64Id(p['selfPersonalChannelId'])
+                  : (existing?.personalChannelId ?? 0),
+              personalChannelTitle: p.containsKey('selfPersonalChannelTitle')
+                  ? (p['selfPersonalChannelTitle'] as String? ?? '')
+                  : (existing?.personalChannelTitle ?? ''),
+              birthdayDay: p.containsKey('selfBirthdayDay')
+                  ? (p['selfBirthdayDay'] as num?)?.toInt() ?? 0
+                  : (existing?.birthdayDay ?? 0),
+              birthdayMonth: p.containsKey('selfBirthdayMonth')
+                  ? (p['selfBirthdayMonth'] as num?)?.toInt() ?? 0
+                  : (existing?.birthdayMonth ?? 0),
+              birthdayYear: p.containsKey('selfBirthdayYear')
+                  ? (p['selfBirthdayYear'] as num?)?.toInt() ?? 0
+                  : (existing?.birthdayYear ?? 0),
+              accentColorIndex: p.containsKey('selfAccentColorIndex')
+                  ? (p['selfAccentColorIndex'] as num?)?.toInt() ??
+                      next.selfColorIndex
+                  : (existing?.accentColorIndex ?? next.selfColorIndex),
+              profileColorIndex: p.containsKey('selfProfileColorIndex')
+                  ? (p['selfProfileColorIndex'] as num?)?.toInt() ?? -1
+                  : (existing?.profileColorIndex ?? -1),
+              backgroundEmojiId: p.containsKey('selfBackgroundEmojiId')
+                  ? parseUint64Id(p['selfBackgroundEmojiId'])
+                  : (existing?.backgroundEmojiId ?? 0),
+              profileBackgroundEmojiId:
+                  p.containsKey('selfProfileBackgroundEmojiId')
+                      ? parseUint64Id(p['selfProfileBackgroundEmojiId'])
+                      : (existing?.profileBackgroundEmojiId ?? 0),
+            );
+            _selfProfile = seeded;
+            _profileCache[next.selfId] = seeded;
+            if (_activePeerId == next.selfId) {
+              _peerInfo = seeded;
+            }
+          }
           _addingAccount = false;
           _nativeAuth = const NativeAuthState(step: 'authorized');
           bridge.loadPasscodeState();
+          bridge.setDownloadBoost(_config.downloadBoostLevel);
         }
         _notifyShell();
         break;
@@ -1436,6 +1662,55 @@ class ChatStore extends ChangeNotifier {
                   birthday: parsed.birthday.isNotEmpty
                       ? parsed.birthday
                       : existing.birthday,
+                  slowmodeSeconds: event.payload.containsKey('slowmodeSeconds')
+                      ? parsed.slowmodeSeconds
+                      : existing.slowmodeSeconds,
+                  slowmodeSecondsLeft:
+                      event.payload.containsKey('slowmodeSecondsLeft')
+                          ? parsed.slowmodeSecondsLeft
+                          : existing.slowmodeSecondsLeft,
+                  muteUntil: event.payload.containsKey('muteUntil')
+                      ? parsed.muteUntil
+                      : existing.muteUntil,
+                  silentPosts: event.payload.containsKey('silentPosts')
+                      ? parsed.silentPosts
+                      : existing.silentPosts,
+                  soundId: event.payload.containsKey('soundId')
+                      ? parsed.soundId
+                      : existing.soundId,
+                  personalChannelId:
+                      event.payload.containsKey('personalChannelId')
+                          ? parsed.personalChannelId
+                          : existing.personalChannelId,
+                  personalChannelTitle:
+                      event.payload.containsKey('personalChannelTitle')
+                          ? parsed.personalChannelTitle
+                          : existing.personalChannelTitle,
+                  birthdayDay: event.payload.containsKey('birthdayDay')
+                      ? parsed.birthdayDay
+                      : existing.birthdayDay,
+                  birthdayMonth: event.payload.containsKey('birthdayMonth')
+                      ? parsed.birthdayMonth
+                      : existing.birthdayMonth,
+                  birthdayYear: event.payload.containsKey('birthdayYear')
+                      ? parsed.birthdayYear
+                      : existing.birthdayYear,
+                  accentColorIndex:
+                      event.payload.containsKey('accentColorIndex')
+                          ? parsed.accentColorIndex
+                          : existing.accentColorIndex,
+                  profileColorIndex:
+                      event.payload.containsKey('profileColorIndex')
+                          ? parsed.profileColorIndex
+                          : existing.profileColorIndex,
+                  backgroundEmojiId:
+                      event.payload.containsKey('backgroundEmojiId')
+                          ? parsed.backgroundEmojiId
+                          : existing.backgroundEmojiId,
+                  profileBackgroundEmojiId:
+                      event.payload.containsKey('profileBackgroundEmojiId')
+                          ? parsed.profileBackgroundEmojiId
+                          : existing.profileBackgroundEmojiId,
                 );
           _profileCache[peerId] = merged;
           _peerOnline[peerId] = parsed.isOnline;
@@ -1448,6 +1723,9 @@ class ChatStore extends ChangeNotifier {
           }
           if (peerId == _activePeerId) {
             _peerInfo = merged;
+          }
+          if (_session.selfId != 0 && peerId == _session.selfId) {
+            _selfProfile = merged;
           }
         }
         messagesTick.value++;
@@ -1478,6 +1756,9 @@ class ChatStore extends ChangeNotifier {
           );
           if (info.peerId == _activePeerId) {
             _peerInfo = info;
+          }
+          if (_session.selfId != 0 && info.peerId == _session.selfId) {
+            _selfProfile = info;
           }
           _notifyPeerInfo();
         }
@@ -2902,6 +3183,9 @@ class ChatStore extends ChangeNotifier {
       case 'ayu_db_result':
         ayuDbActionNotifier.value =
             Map<String, dynamic>.unmodifiable(event.payload);
+        if (event.payload.containsKey('spyEnabled')) {
+          _ayuSpyEnabled = event.payload['spyEnabled'] as bool? ?? _ayuSpyEnabled;
+        }
         if (!(event.payload['ok'] as bool? ?? true)) {
           final err = event.payload['error'] as String? ?? '';
           if (err.isNotEmpty) {
@@ -3111,6 +3395,184 @@ class ChatStore extends ChangeNotifier {
         }
         notifyListeners();
         break;
+      case 'self_profile':
+        final parsed = PeerInfo.fromJson(event.payload);
+        _selfProfile = parsed;
+        final selfId = parsed.peerId != 0 ? parsed.peerId : _session.selfId;
+        if (selfId != 0) {
+          _profileCache[selfId] = parsed;
+          if (_activePeerId == selfId) {
+            _peerInfo = parsed;
+          }
+        }
+        if (event.payload.containsKey('accentColorIndex') ||
+            event.payload.containsKey('backgroundEmojiId') ||
+            event.payload.containsKey('profileColorIndex') ||
+            event.payload.containsKey('profileBackgroundEmojiId')) {
+          _peerColorsPalette = _peerColorsPalette.copyWith(
+            selfAccentIndex: event.payload.containsKey('accentColorIndex')
+                ? parsed.accentColorIndex
+                : null,
+            selfBackgroundEmojiId:
+                event.payload.containsKey('backgroundEmojiId')
+                    ? parsed.backgroundEmojiId
+                    : null,
+            selfProfileColorIndex:
+                event.payload.containsKey('profileColorIndex')
+                    ? parsed.profileColorIndex
+                    : null,
+            selfProfileBackgroundEmojiId:
+                event.payload.containsKey('profileBackgroundEmojiId')
+                    ? parsed.profileBackgroundEmojiId
+                    : null,
+          );
+        }
+        _notifyPeerInfo();
+        _notifyShell();
+        break;
+      case 'change_phone_state':
+        _changePhoneState = ChangePhoneState.fromJson(event.payload);
+        if (_changePhoneState.error.isNotEmpty) {
+          showToast(_changePhoneState.error);
+        }
+        _notifyShell();
+        break;
+      case 'usernames_list':
+        final rawPid = parseUint64Id(event.payload['peerId']);
+        final pid = rawPid != 0 ? rawPid : _session.selfId;
+        final raw = event.payload['usernames'] as List<dynamic>? ??
+            event.payload['items'] as List<dynamic>? ??
+            const [];
+        _usernamesByPeer[pid] = raw
+            .whereType<Map<String, dynamic>>()
+            .map(UsernameItem.fromJson)
+            .toList(growable: false);
+        notifyListeners();
+        break;
+      case 'account_profile_result':
+        accountProfileResultNotifier.value =
+            Map<String, dynamic>.unmodifiable(event.payload);
+        if (!(event.payload['ok'] as bool? ?? true)) {
+          final err = event.payload['error'] as String? ?? '';
+          if (err.isNotEmpty) {
+            showToast(err);
+          }
+        }
+        notifyListeners();
+        break;
+      case 'peer_colors_palette':
+        _peerColorsPalette = PeerColorsPaletteState.fromJson(event.payload);
+        notifyListeners();
+        break;
+      case 'peer_notify_result':
+        peerNotifyResultNotifier.value =
+            Map<String, dynamic>.unmodifiable(event.payload);
+        final ok = event.payload['ok'] as bool? ?? true;
+        if (!ok) {
+          final err = event.payload['error'] as String? ?? '';
+          if (err.isNotEmpty) {
+            showToast(err);
+          }
+        }
+        _notifyPeerInfo();
+        break;
+      case 'saved_ringtones':
+        final raw = event.payload['ringtones'] as List<dynamic>? ??
+            event.payload['items'] as List<dynamic>? ??
+            const [];
+        _savedRingtones = raw
+            .whereType<Map<String, dynamic>>()
+            .map(SavedRingtoneItem.fromJson)
+            .toList(growable: false);
+        notifyListeners();
+        break;
+      case 'login_email_state':
+        _loginEmailState = LoginEmailState.fromJson(event.payload);
+        if (_loginEmailState.error.isNotEmpty) {
+          showToast(_loginEmailState.error);
+        }
+        notifyListeners();
+        break;
+      case 'group_call_invite':
+        final link = event.payload['link'] as String? ??
+            event.payload['inviteLink'] as String? ??
+            '';
+        final err = event.payload['error'] as String? ?? '';
+        final ok = event.payload['ok'] as bool? ?? link.isNotEmpty;
+        if (link.isNotEmpty) {
+          _groupCallInviteLink = link;
+          groupCallInviteNotifier.value = link;
+          final pid = parseUint64Id(event.payload['peerId']);
+          if (pid == 0 || pid == _groupCallState.peerId) {
+            _groupCallState = _groupCallState.copyWith(inviteLink: link);
+          }
+        }
+        if (!ok && err.isNotEmpty) {
+          showToast(err);
+        }
+        _notifyShell();
+        break;
+      case 'in_app_notification':
+        final item = InAppNotificationItem.fromJson(event.payload);
+        if (item.peerId != 0) {
+          if (item.msgId != 0) {
+            final idx = _inAppNotifications.indexWhere(
+              (n) => n.peerId == item.peerId && n.msgId == item.msgId,
+            );
+            if (idx >= 0) {
+              final existing = _inAppNotifications.removeAt(idx);
+              _inAppNotificationTimers
+                  .remove(_inAppNotifKey(existing))
+                  ?.cancel();
+            }
+          }
+          while (_inAppNotifications.length >= 5) {
+            final oldest = _inAppNotifications.removeAt(0);
+            _inAppNotificationTimers.remove(_inAppNotifKey(oldest))?.cancel();
+          }
+          _inAppNotifications.add(item);
+          final key = _inAppNotifKey(item);
+          _inAppNotificationTimers[key] = Timer(
+            const Duration(seconds: 5),
+            () {
+              if (!_disposed) {
+                dismissInAppNotification(
+                  item.peerId,
+                  msgId: item.msgId,
+                  receivedAtMs: item.receivedAtMs,
+                );
+              }
+            },
+          );
+          _notifyShell();
+        }
+        break;
+      case 'ayu_regex_filters':
+        final raw = event.payload['filters'] as List<dynamic>? ??
+            event.payload['items'] as List<dynamic>? ??
+            const [];
+        _ayuRegexFilters = raw
+            .whereType<Map<String, dynamic>>()
+            .map(AyuRegexFilterItem.fromJson)
+            .toList(growable: false);
+        _rebuildAyuRegexFiltersCache();
+        _notifyMessages();
+        break;
+      case 'ayu_spy_log':
+        final raw = event.payload['entries'] as List<dynamic>? ??
+            event.payload['logs'] as List<dynamic>? ??
+            event.payload['items'] as List<dynamic>? ??
+            const [];
+        _ayuSpyLog = raw
+            .whereType<Map<String, dynamic>>()
+            .map(AyuSpyLogItem.fromJson)
+            .toList(growable: false);
+        if (event.payload.containsKey('enabled')) {
+          _ayuSpyEnabled =
+              event.payload['enabled'] as bool? ?? _ayuSpyEnabled;
+        }
+        notifyListeners();
+        break;
     }
   }
 
@@ -3270,6 +3732,7 @@ class ChatStore extends ChangeNotifier {
     _toastTimer?.cancel();
     _globalSearchTimer?.cancel();
     _saveTimer?.cancel();
+    _clearInAppNotifications();
     for (final key in _streamRefCounts.keys.toList()) {
       bridge.stopMediaStream(key);
     }
@@ -3353,6 +3816,9 @@ class ChatStore extends ChangeNotifier {
     mediaSavedNotifier.dispose();
     textFileLoadedNotifier.dispose();
     textFileSavedNotifier.dispose();
+    accountProfileResultNotifier.dispose();
+    peerNotifyResultNotifier.dispose();
+    groupCallInviteNotifier.dispose();
     _config.saveSync();
     _jsonSub?.cancel();
     _mediaSub?.cancel();

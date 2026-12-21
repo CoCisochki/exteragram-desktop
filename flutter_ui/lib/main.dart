@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -688,6 +689,12 @@ class _ExteraGramAppState extends State<ExteraGramApp> {
                 fit: StackFit.expand,
                 children: <Widget>[
                   if (child != null) child,
+                  if (config.forceSnowflakes)
+                    const Positioned.fill(
+                      child: IgnorePointer(
+                        child: _SnowflakesOverlay(),
+                      ),
+                    ),
                   ValueListenableBuilder<({List<DialogItem> items, int index})?>(
                     valueListenable: _shortcuts.mruOverlay,
                     builder: (context, mru, _) {
@@ -1025,6 +1032,17 @@ class _ExteraGramAppState extends State<ExteraGramApp> {
                                 ),
                               MainMenuDrawer(store: _store),
                               ActiveCallOverlay(store: _store),
+                              if (_store.inAppNotifications.isNotEmpty)
+                                Positioned(
+                                  top: 16,
+                                  right: 16,
+                                  child: _InAppNotificationsStack(
+                                    store: _store,
+                                    palette: p,
+                                    config: config,
+                                    fontFamily: fontFamily,
+                                  ),
+                                ),
                             ],
                           ),
               ),
@@ -1271,4 +1289,332 @@ class _MruSwitcherOverlay extends StatelessWidget {
       ),
     );
   }
+}
+
+
+class _InAppNotificationsStack extends StatelessWidget {
+  const _InAppNotificationsStack({
+    required this.store,
+    required this.palette,
+    required this.config,
+    required this.fontFamily,
+  });
+
+  final ChatStore store;
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final String? fontFamily;
+
+  String _initials(String title) {
+    final trimmed = title.trim();
+    if (trimmed.isEmpty) {
+      return '?';
+    }
+    final parts = trimmed.split(RegExp(r'\s+'));
+    if (parts.length == 1) {
+      return parts.first.characters.first.toUpperCase();
+    }
+    return '${parts.first.characters.first}${parts.last.characters.first}'
+        .toUpperCase();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final items = store.inAppNotifications;
+    if (items.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    final visible = items.reversed.take(4).toList(growable: false);
+    final surfaceStyle = config.glassSurfaceStyle == GlassSurfaceStyle.solid
+        ? GlassSurfaceStyle.frosted
+        : config.glassSurfaceStyle;
+
+    return SizedBox(
+      width: 340,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: <Widget>[
+          for (final item in visible) ...<Widget>[
+            _InAppNotificationCard(
+              key: ValueKey<String>(
+                '${item.peerId}:${item.msgId}:${item.receivedAtMs}',
+              ),
+              item: item,
+              initials: _initials(
+                item.title.isNotEmpty ? item.title : item.senderName,
+              ),
+              store: store,
+              palette: palette,
+              config: config,
+              surfaceStyle: surfaceStyle,
+              fontFamily: fontFamily,
+            ),
+            const SizedBox(height: 8),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _InAppNotificationCard extends StatelessWidget {
+  const _InAppNotificationCard({
+    super.key,
+    required this.item,
+    required this.initials,
+    required this.store,
+    required this.palette,
+    required this.config,
+    required this.surfaceStyle,
+    required this.fontFamily,
+  });
+
+  final InAppNotificationItem item;
+  final String initials;
+  final ChatStore store;
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final GlassSurfaceStyle surfaceStyle;
+  final String? fontFamily;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    final titleText = item.title.isNotEmpty
+        ? item.title
+        : (item.senderName.isNotEmpty ? item.senderName : 'New Message');
+    final bodyText = (item.isGroup &&
+            item.senderName.isNotEmpty &&
+            item.senderName != item.title)
+        ? '${item.senderName}: ${item.preview}'
+        : item.preview;
+
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0.0, end: 1.0),
+      duration: ExteraMotion.duration(context, ExteraSprings.snappyDuration),
+      curve: ExteraSprings.snappy,
+      builder: (context, t, child) {
+        final clamped = t.clamp(0.0, 1.0);
+        return Opacity(
+          opacity: clamped,
+          child: Transform.translate(
+            offset: Offset((1.0 - t) * 24.0, 0),
+            child: child,
+          ),
+        );
+      },
+      child: ExteraSpringTap(
+        pressScale: 0.98,
+        onTap: () => store.openInAppNotification(item),
+        child: GlassSurface(
+          palette: p,
+          surfaceStyle: surfaceStyle,
+          outlineStyle: config.glassOutlineStyle,
+          baseColor: p.settingsCanvas,
+          borderRadius: BorderRadius.circular(18),
+          padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+          shadows: <BoxShadow>[
+            BoxShadow(
+              color: Colors.black.withValues(alpha: p.isDark ? 0.36 : 0.14),
+              blurRadius: 18,
+              offset: const Offset(0, 6),
+            ),
+          ],
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              PeerAvatar(
+                size: 38,
+                colorIndex: item.peerId.abs() % 7,
+                initials: initials,
+                store: store,
+                peerId: item.peerId,
+                hasAvatar: item.peerId != 0,
+                avatarCorners: config.avatarCorners,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Text(
+                            titleText,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: p.textPrimary,
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                              fontFamily: fontFamily,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                        ),
+                        if (item.isMuted)
+                          Padding(
+                            padding: const EdgeInsets.only(left: 4),
+                            child: SolarIcon(
+                              'mute',
+                              size: 13,
+                              color: p.textMuted,
+                            ),
+                          ),
+                      ],
+                    ),
+                    if (bodyText.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 2),
+                      Text(
+                        bodyText,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: p.textSecondary,
+                          fontSize: 12.4,
+                          height: 1.25,
+                          fontFamily: fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 6),
+              MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => store.dismissInAppNotification(
+                    item.peerId,
+                    msgId: item.msgId,
+                    receivedAtMs: item.receivedAtMs,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: SolarIcon(
+                      'close',
+                      size: 15,
+                      color: p.textSecondary,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SnowParticle {
+  const _SnowParticle({
+    required this.xFrac,
+    required this.yOffset,
+    required this.speedCycles,
+    required this.radius,
+    required this.alpha,
+    required this.swayAmp,
+    required this.swayFreq,
+    required this.phase,
+  });
+
+  final double xFrac;
+  final double yOffset;
+  final int speedCycles;
+  final double radius;
+  final double alpha;
+  final double swayAmp;
+  final int swayFreq;
+  final double phase;
+}
+
+class _SnowflakesOverlay extends StatefulWidget {
+  const _SnowflakesOverlay();
+
+  @override
+  State<_SnowflakesOverlay> createState() => _SnowflakesOverlayState();
+}
+
+class _SnowflakesOverlayState extends State<_SnowflakesOverlay>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  late final List<_SnowParticle> _particles;
+
+  @override
+  void initState() {
+    super.initState();
+    final rng = math.Random(42);
+    _particles = List<_SnowParticle>.generate(44, (_) {
+      return _SnowParticle(
+        xFrac: rng.nextDouble(),
+        yOffset: rng.nextDouble(),
+        speedCycles: 1 + rng.nextInt(3),
+        radius: 1.2 + rng.nextDouble() * 2.1,
+        alpha: 0.16 + rng.nextDouble() * 0.28,
+        swayAmp: 8.0 + rng.nextDouble() * 14.0,
+        swayFreq: 1 + rng.nextInt(2),
+        phase: rng.nextDouble() * math.pi * 2,
+      );
+    }, growable: false);
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 16),
+    )..repeat();
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return RepaintBoundary(
+      child: CustomPaint(
+        painter: _SnowflakesPainter(
+          progress: _ctrl,
+          particles: _particles,
+        ),
+      ),
+    );
+  }
+}
+
+class _SnowflakesPainter extends CustomPainter {
+  _SnowflakesPainter({
+    required this.progress,
+    required this.particles,
+  }) : super(repaint: progress);
+
+  final Animation<double> progress;
+  final List<_SnowParticle> particles;
+  final Paint _paint = Paint()..style = PaintingStyle.fill;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) {
+      return;
+    }
+    final t = progress.value;
+    for (final p in particles) {
+      final yFrac = (p.yOffset + t * p.speedCycles) % 1.0;
+      final sway = math.sin((t * math.pi * 2 * p.swayFreq) + p.phase) *
+          p.swayAmp;
+      final x = (p.xFrac * size.width) + sway;
+      final y = yFrac * (size.height + 16.0) - 8.0;
+      _paint.color = Colors.white.withValues(alpha: p.alpha);
+      canvas.drawCircle(Offset(x, y), p.radius, _paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _SnowflakesPainter oldDelegate) => false;
 }

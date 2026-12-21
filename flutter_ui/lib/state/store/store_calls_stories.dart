@@ -260,4 +260,51 @@ extension ChatStoreCallsStories on ChatStore {
   }
 
   void loadForumDefaultIcons() => bridge.loadForumDefaultIcons();
+
+  void toggleGroupCallRecording({
+    bool? enabled,
+    String title = '',
+    bool video = false,
+    bool videoPortrait = false,
+  }) {
+    final nextEnabled = enabled ?? !_groupCallState.isRecording;
+    groupCallAction(
+      'toggle_recording',
+      extra: <String, dynamic>{
+        'enabled': nextEnabled,
+        if (title.isNotEmpty) 'title': title,
+        'video': video,
+        'videoPortrait': videoPortrait,
+      },
+    );
+  }
+
+  void exportGroupCallInvite({bool canSelfUnmute = false}) {
+    groupCallAction(
+      'export_invite',
+      extra: <String, dynamic>{
+        'canSelfUnmute': canSelfUnmute,
+      },
+    );
+  }
+
+  void repostStory(
+    int fromPeerId,
+    int storyId, {
+    String caption = '',
+    String privacyJson = '{}',
+    int periodSec = 86400,
+    bool pinned = false,
+  }) {
+    if (fromPeerId != 0 && storyId != 0) {
+      bridge.repostStory(
+        fromPeerId,
+        storyId,
+        caption: caption,
+        privacyJson: privacyJson,
+        periodSec: periodSec,
+        pinned: pinned,
+      );
+    }
+  }
 }

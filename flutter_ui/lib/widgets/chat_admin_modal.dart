@@ -2104,25 +2104,170 @@ class _AdminTabStrip extends StatelessWidget {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final stripWidth = math.max(constraints.maxWidth, items.length * 88.0);
+        final duration = ExteraMotion.duration(
+          context,
+          ExteraSprings.snappyDuration,
+        );
+        final curve = ExteraMotion.curve(context);
+        final textScaler = MediaQuery.textScalerOf(context);
+        final tabWidths = <double>[];
+        var naturalInnerWidth = 0.0;
+
+        for (final item in items) {
+          final labelPainter = TextPainter(
+            text: TextSpan(
+              text: item.label,
+              style: TextStyle(
+                fontSize: 12.2,
+                fontWeight: FontWeight.w600,
+                fontFamily: fontFamily,
+                fontFamilyFallback: ExteraTypography.fallbackChain,
+              ),
+            ),
+            maxLines: 1,
+            textDirection: TextDirection.ltr,
+            textScaler: textScaler,
+          )..layout();
+
+          var width = labelPainter.width.ceilToDouble() + 18.0;
+          if (item.badgeCount > 0) {
+            final badgePainter = TextPainter(
+              text: TextSpan(
+                text: '${item.badgeCount}',
+                style: TextStyle(
+                  fontSize: 10.0,
+                  fontWeight: FontWeight.w700,
+                  fontFamily: fontFamily,
+                ),
+              ),
+              maxLines: 1,
+              textDirection: TextDirection.ltr,
+              textScaler: textScaler,
+            )..layout();
+            width += 5.0 + math.max(18.0, badgePainter.width.ceilToDouble() + 10.0);
+          }
+          tabWidths.add(width);
+          naturalInnerWidth += width;
+        }
+
+        const outerPad = 6.0;
+        final availableInner = math.max(0.0, constraints.maxWidth - outerPad);
+        if (naturalInnerWidth < availableInner && items.isNotEmpty) {
+          final extraPerTab = (availableInner - naturalInnerWidth) / items.length;
+          for (var i = 0; i < tabWidths.length; i++) {
+            tabWidths[i] += extraPerTab;
+          }
+        }
+
+        final totalInnerWidth = tabWidths.fold<double>(0.0, (a, b) => a + b);
+        final selectedIndex = math.max(
+          0,
+          items.indexWhere((item) => item.value == selectedTab),
+        );
+        var pillLeft = 0.0;
+        for (var i = 0; i < selectedIndex; i++) {
+          pillLeft += tabWidths[i];
+        }
+        final pillWidth = tabWidths[selectedIndex];
+
         return SingleChildScrollView(
           scrollDirection: Axis.horizontal,
-          child: SizedBox(
-            width: stripWidth,
-            child: ExteraSlidingPillBar<int>(
-              items: items,
-              selected: selectedTab,
-              onSelected: onSelect,
-              pillColor: p.accent,
-              backgroundColor: p.isDark
+          child: Container(
+            width: totalInnerWidth + outerPad,
+            height: 38,
+            padding: const EdgeInsets.all(3),
+            decoration: BoxDecoration(
+              color: p.isDark
                   ? Colors.white.withValues(alpha: 0.05)
                   : Colors.black.withValues(alpha: 0.05),
-              activeTextColor: p.onAccent,
-              inactiveTextColor: p.textSecondary,
-              height: 38,
-              padding: const EdgeInsets.all(3),
-              borderRadius: 14,
-              fontFamily: fontFamily,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Stack(
+              children: <Widget>[
+                AnimatedPositioned(
+                  duration: duration,
+                  curve: curve,
+                  left: pillLeft,
+                  top: 0,
+                  bottom: 0,
+                  width: pillWidth,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: p.accent,
+                      borderRadius: BorderRadius.circular(11),
+                    ),
+                  ),
+                ),
+                Row(
+                  children: <Widget>[
+                    for (var i = 0; i < items.length; i++)
+                      SizedBox(
+                        width: tabWidths[i],
+                        child: ExteraSpringTap(
+                          pressScale: 0.96,
+                          onTap: () => onSelect(items[i].value),
+                          child: Center(
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 6),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  AnimatedDefaultTextStyle(
+                                    duration: ExteraMotion.duration(
+                                      context,
+                                      const Duration(milliseconds: 160),
+                                    ),
+                                    style: TextStyle(
+                                      color: items[i].value == selectedTab
+                                          ? p.onAccent
+                                          : p.textSecondary,
+                                      fontSize: 12.2,
+                                      fontWeight: items[i].value == selectedTab
+                                          ? FontWeight.w600
+                                          : FontWeight.w500,
+                                      fontFamily: fontFamily,
+                                      fontFamilyFallback:
+                                          ExteraTypography.fallbackChain,
+                                    ),
+                                    child: Text(
+                                      items[i].label,
+                                      maxLines: 1,
+                                      softWrap: false,
+                                    ),
+                                  ),
+                                  if (items[i].badgeCount > 0) ...<Widget>[
+                                    const SizedBox(width: 5),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 5,
+                                        vertical: 1,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: items[i].value == selectedTab
+                                            ? p.onAccent.withValues(alpha: 0.22)
+                                            : p.accent,
+                                        borderRadius: BorderRadius.circular(999),
+                                      ),
+                                      child: Text(
+                                        '${items[i].badgeCount}',
+                                        style: TextStyle(
+                                          color: p.onAccent,
+                                          fontSize: 10.0,
+                                          fontWeight: FontWeight.w700,
+                                          fontFamily: fontFamily,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
             ),
           ),
         );

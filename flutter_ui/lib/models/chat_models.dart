@@ -449,6 +449,7 @@ class ChatMessage {
     this.stickerSetAccessHash = 0,
     this.stickerSetShortName = '',
     this.docId = 0,
+    this.ayuFiltered = false,
   });
 
   factory ChatMessage.fromJson(Map<String, dynamic> json) {
@@ -671,6 +672,7 @@ class ChatMessage {
       stickerSetAccessHash: parseUint64Id(json['stickerSetAccessHash']),
       stickerSetShortName: _parseString(json['stickerSetShortName']),
       docId: parseUint64Id(json['docId']),
+      ayuFiltered: _parseBool(json['ayuFiltered']),
     );
   }
 
@@ -794,6 +796,7 @@ class ChatMessage {
   final int stickerSetAccessHash;
   final String stickerSetShortName;
   final int docId;
+  final bool ayuFiltered;
 
   bool get hasSpoiler => mediaSpoiler;
 
@@ -820,6 +823,7 @@ class ChatMessage {
     int? stickerSetAccessHash,
     String? stickerSetShortName,
     int? docId,
+    bool? ayuFiltered,
   }) {
     return ChatMessage(
       msgId: msgId,
@@ -943,6 +947,7 @@ class ChatMessage {
       stickerSetAccessHash: stickerSetAccessHash ?? this.stickerSetAccessHash,
       stickerSetShortName: stickerSetShortName ?? this.stickerSetShortName,
       docId: docId ?? this.docId,
+      ayuFiltered: ayuFiltered ?? this.ayuFiltered,
     );
   }
 
@@ -986,6 +991,18 @@ class PeerInfo {
     this.birthday = '',
     this.slowmodeSeconds = 0,
     this.slowmodeSecondsLeft = 0,
+    this.muteUntil = 0,
+    this.silentPosts = false,
+    this.soundId = 0,
+    this.personalChannelId = 0,
+    this.personalChannelTitle = '',
+    this.birthdayDay = 0,
+    this.birthdayMonth = 0,
+    this.birthdayYear = 0,
+    this.accentColorIndex = -1,
+    this.profileColorIndex = -1,
+    this.backgroundEmojiId = 0,
+    this.profileBackgroundEmojiId = 0,
   });
 
   factory PeerInfo.fromJson(Map<String, dynamic> json) {
@@ -1029,6 +1046,19 @@ class PeerInfo {
       birthday: _parseString(json['birthday']),
       slowmodeSeconds: _parseInt(json['slowmodeSeconds']),
       slowmodeSecondsLeft: _parseInt(json['slowmodeSecondsLeft']),
+      muteUntil: _parseInt(json['muteUntil']),
+      silentPosts: _parseBool(json['silentPosts']),
+      soundId: parseUint64Id(json['soundId']),
+      personalChannelId: parseUint64Id(json['personalChannelId']),
+      personalChannelTitle: _parseString(json['personalChannelTitle']),
+      birthdayDay: _parseInt(json['birthdayDay']),
+      birthdayMonth: _parseInt(json['birthdayMonth']),
+      birthdayYear: _parseInt(json['birthdayYear']),
+      accentColorIndex: _parseInt(json['accentColorIndex'], -1),
+      profileColorIndex: _parseInt(json['profileColorIndex'], -1),
+      backgroundEmojiId: parseUint64Id(json['backgroundEmojiId']),
+      profileBackgroundEmojiId:
+          parseUint64Id(json['profileBackgroundEmojiId']),
     );
   }
 
@@ -1063,6 +1093,18 @@ class PeerInfo {
   final String birthday;
   final int slowmodeSeconds;
   final int slowmodeSecondsLeft;
+  final int muteUntil;
+  final bool silentPosts;
+  final int soundId;
+  final int personalChannelId;
+  final String personalChannelTitle;
+  final int birthdayDay;
+  final int birthdayMonth;
+  final int birthdayYear;
+  final int accentColorIndex;
+  final int profileColorIndex;
+  final int backgroundEmojiId;
+  final int profileBackgroundEmojiId;
 }
 
 class GlobalSearchPeer {
@@ -1217,6 +1259,7 @@ class CoreSettingsState {
     required this.translateButtonEnabled,
     required this.translateChatEnabled,
     required this.powerSavingFlags,
+    this.notifyFromAll = true,
   });
 
   const CoreSettingsState.defaults()
@@ -1242,7 +1285,8 @@ class CoreSettingsState {
         hardwareAcceleratedVideo = true,
         translateButtonEnabled = false,
         translateChatEnabled = true,
-        powerSavingFlags = 0;
+        powerSavingFlags = 0,
+        notifyFromAll = true;
 
   factory CoreSettingsState.fromJson(Map<String, dynamic> json) {
     return CoreSettingsState(
@@ -1271,6 +1315,7 @@ class CoreSettingsState {
       translateButtonEnabled: _parseBool(json['translateButtonEnabled']),
       translateChatEnabled: _parseBool(json['translateChatEnabled'], true),
       powerSavingFlags: _parseInt(json['powerSavingFlags']),
+      notifyFromAll: _parseBool(json['notifyFromAll'], true),
     );
   }
 
@@ -1297,6 +1342,7 @@ class CoreSettingsState {
   final bool translateButtonEnabled;
   final bool translateChatEnabled;
   final int powerSavingFlags;
+  final bool notifyFromAll;
 
   bool isAnimationEnabled(int bit) => (powerSavingFlags & bit) == 0;
 }
@@ -1685,6 +1731,8 @@ class SessionEntryItem {
     required this.location,
     required this.active,
     required this.activeTime,
+    this.callsDisabled = false,
+    this.encryptedDisabled = false,
   });
 
   factory SessionEntryItem.fromJson(Map<String, dynamic> json) {
@@ -1699,6 +1747,8 @@ class SessionEntryItem {
       location: json['location'] as String? ?? '',
       active: json['active'] as String? ?? '',
       activeTime: json['activeTime'] as int? ?? 0,
+      callsDisabled: _parseBool(json['callsDisabled']),
+      encryptedDisabled: _parseBool(json['encryptedDisabled']),
     );
   }
 
@@ -1712,6 +1762,8 @@ class SessionEntryItem {
   final String location;
   final String active;
   final int activeTime;
+  final bool callsDisabled;
+  final bool encryptedDisabled;
 }
 
 class BlockedPeerItem {
@@ -3100,6 +3152,10 @@ class GroupCallStateInfo {
     this.screenSharing = false,
     this.emojiFingerprint = const <String>[],
     this.activeVideoEndpoints = const <GroupCallVideoEndpoint>[],
+    this.isRecording = false,
+    this.recordStartDate = 0,
+    this.recordVideo = false,
+    this.inviteLink = '',
   });
 
   const GroupCallStateInfo.inactive() : this();
@@ -3141,6 +3197,52 @@ class GroupCallStateInfo {
       screenSharing: json['screenSharing'] as bool? ?? false,
       emojiFingerprint: _parseStringList(json['emojiFingerprint']),
       activeVideoEndpoints: List<GroupCallVideoEndpoint>.unmodifiable(endpoints),
+      isRecording: _parseBool(json['isRecording']),
+      recordStartDate: _parseInt(json['recordStartDate']),
+      recordVideo: _parseBool(json['recordVideo']),
+      inviteLink: _parseString(json['inviteLink']),
+    );
+  }
+
+  GroupCallStateInfo copyWith({
+    bool? active,
+    int? peerId,
+    String? peerName,
+    String? title,
+    String? state,
+    String? muteState,
+    bool? cameraSharing,
+    bool? canManage,
+    int? participantsCount,
+    List<GroupCallParticipantItem>? participants,
+    bool? noiseSuppression,
+    bool? screenSharing,
+    List<String>? emojiFingerprint,
+    List<GroupCallVideoEndpoint>? activeVideoEndpoints,
+    bool? isRecording,
+    int? recordStartDate,
+    bool? recordVideo,
+    String? inviteLink,
+  }) {
+    return GroupCallStateInfo(
+      active: active ?? this.active,
+      peerId: peerId ?? this.peerId,
+      peerName: peerName ?? this.peerName,
+      title: title ?? this.title,
+      state: state ?? this.state,
+      muteState: muteState ?? this.muteState,
+      cameraSharing: cameraSharing ?? this.cameraSharing,
+      canManage: canManage ?? this.canManage,
+      participantsCount: participantsCount ?? this.participantsCount,
+      participants: participants ?? this.participants,
+      noiseSuppression: noiseSuppression ?? this.noiseSuppression,
+      screenSharing: screenSharing ?? this.screenSharing,
+      emojiFingerprint: emojiFingerprint ?? this.emojiFingerprint,
+      activeVideoEndpoints: activeVideoEndpoints ?? this.activeVideoEndpoints,
+      isRecording: isRecording ?? this.isRecording,
+      recordStartDate: recordStartDate ?? this.recordStartDate,
+      recordVideo: recordVideo ?? this.recordVideo,
+      inviteLink: inviteLink ?? this.inviteLink,
     );
   }
 
@@ -3158,6 +3260,10 @@ class GroupCallStateInfo {
   final bool screenSharing;
   final List<String> emojiFingerprint;
   final List<GroupCallVideoEndpoint> activeVideoEndpoints;
+  final bool isRecording;
+  final int recordStartDate;
+  final bool recordVideo;
+  final String inviteLink;
 }
 
 class MediaDeviceItem {
@@ -3227,6 +3333,8 @@ class InlineMessageButton {
     this.callbackData = '',
     this.copyText = '',
     this.switchInline = '',
+    this.iconId = 0,
+    this.color = 'normal',
   });
 
   factory InlineMessageButton.fromJson(Map<String, dynamic> json) {
@@ -3237,6 +3345,8 @@ class InlineMessageButton {
       callbackData: json['callbackData'] as String? ?? '',
       copyText: json['copyText'] as String? ?? '',
       switchInline: json['switchInline'] as String? ?? '',
+      iconId: parseUint64Id(json['iconId']),
+      color: _parseString(json['color'], 'normal'),
     );
   }
 
@@ -3246,6 +3356,8 @@ class InlineMessageButton {
   final String callbackData;
   final String copyText;
   final String switchInline;
+  final int iconId;
+  final String color;
 
   bool get isWebApp => type == 'webview' || type == 'simple_webview';
 }
@@ -8136,6 +8248,8 @@ class ReplyKeyboardButtonModel {
     this.requestPeerType = '',
     this.buttonId = 0,
     this.isQuiz = false,
+    this.iconId = 0,
+    this.color = 'normal',
   });
 
   factory ReplyKeyboardButtonModel.fromDynamic(dynamic raw) {
@@ -8179,6 +8293,8 @@ class ReplyKeyboardButtonModel {
       buttonId: _parseInt(
           map['buttonId'], type == 'request_peer' ? _parseInt(data) : 0),
       isQuiz: _parseBool(map['isQuiz']),
+      iconId: parseUint64Id(map['iconId']),
+      color: _parseString(map['color'], 'normal'),
     );
   }
 
@@ -8192,6 +8308,8 @@ class ReplyKeyboardButtonModel {
   final String requestPeerType;
   final int buttonId;
   final bool isQuiz;
+  final int iconId;
+  final String color;
 }
 
 class ReplyKeyboardRich {
@@ -8283,4 +8401,314 @@ class SaveMediaBatchResult {
   final bool ok;
   final List<String> savedPaths;
   final String error;
+}
+
+List<int> _parseColorIntList(dynamic raw) {
+  if (raw is! List) return const <int>[];
+  final result = <int>[];
+  for (final item in raw) {
+    if (item is num) {
+      result.add(item.toInt());
+    } else if (item is String) {
+      var s = item.trim();
+      if (s.startsWith('#')) {
+        s = s.substring(1);
+        final parsed = int.tryParse(s, radix: 16);
+        if (parsed != null) {
+          result.add(s.length <= 6 ? (0xFF000000 | parsed) : parsed);
+        }
+      } else if (s.startsWith('0x') || s.startsWith('0X')) {
+        final parsed = int.tryParse(s.substring(2), radix: 16);
+        if (parsed != null) result.add(parsed);
+      } else {
+        final parsed = int.tryParse(s);
+        if (parsed != null) result.add(parsed);
+      }
+    }
+  }
+  return List<int>.unmodifiable(result);
+}
+
+class ChangePhoneState {
+  const ChangePhoneState({
+    this.step = 'idle',
+    this.phone = '',
+    this.phoneCodeHash = '',
+    this.timeout = 0,
+    this.error = '',
+  });
+
+  const ChangePhoneState.initial() : this();
+
+  factory ChangePhoneState.fromJson(Map<String, dynamic> json) {
+    return ChangePhoneState(
+      step: _parseString(json['step'], 'idle'),
+      phone: _parseString(json['phone']),
+      phoneCodeHash: _parseString(json['phoneCodeHash']),
+      timeout: _parseInt(json['timeout']),
+      error: _parseString(json['error']),
+    );
+  }
+
+  final String step;
+  final String phone;
+  final String phoneCodeHash;
+  final int timeout;
+  final String error;
+}
+
+class UsernameItem {
+  const UsernameItem({
+    required this.username,
+    this.active = false,
+    this.editable = false,
+  });
+
+  factory UsernameItem.fromJson(Map<String, dynamic> json) {
+    return UsernameItem(
+      username: _parseString(json['username']),
+      active: _parseBool(json['active']),
+      editable: _parseBool(json['editable']),
+    );
+  }
+
+  final String username;
+  final bool active;
+  final bool editable;
+}
+
+class PeerColorEntry {
+  const PeerColorEntry({
+    required this.index,
+    this.colors = const <int>[],
+    this.darkColors = const <int>[],
+    this.palette = const <int>[],
+    this.bgColors = const <int>[],
+  });
+
+  factory PeerColorEntry.fromJson(Map<String, dynamic> json) {
+    return PeerColorEntry(
+      index: _parseInt(json['index'] ?? json['colorIndex']),
+      colors: _parseColorIntList(json['colors'] ?? json['palette']),
+      darkColors: _parseColorIntList(json['darkColors'] ?? json['darkPalette']),
+      palette: _parseColorIntList(json['palette'] ?? json['colors']),
+      bgColors: _parseColorIntList(json['bgColors'] ?? json['bg']),
+    );
+  }
+
+  final int index;
+  final List<int> colors;
+  final List<int> darkColors;
+  final List<int> palette;
+  final List<int> bgColors;
+}
+
+class PeerColorsPaletteState {
+  const PeerColorsPaletteState({
+    this.colors = const <PeerColorEntry>[],
+    this.profileColors = const <PeerColorEntry>[],
+    this.selfAccentIndex = -1,
+    this.selfBackgroundEmojiId = 0,
+    this.selfProfileColorIndex = -1,
+    this.selfProfileBackgroundEmojiId = 0,
+  });
+
+  const PeerColorsPaletteState.empty() : this();
+
+  factory PeerColorsPaletteState.fromJson(Map<String, dynamic> json) {
+    return PeerColorsPaletteState(
+      colors: _parseList(json['colors'])
+          .map(_parseMap)
+          .whereType<Map<String, dynamic>>()
+          .map(PeerColorEntry.fromJson)
+          .toList(growable: false),
+      profileColors: _parseList(json['profileColors'])
+          .map(_parseMap)
+          .whereType<Map<String, dynamic>>()
+          .map(PeerColorEntry.fromJson)
+          .toList(growable: false),
+      selfAccentIndex: _parseInt(json['selfAccentIndex'], -1),
+      selfBackgroundEmojiId: parseUint64Id(json['selfBackgroundEmojiId']),
+      selfProfileColorIndex: _parseInt(json['selfProfileColorIndex'], -1),
+      selfProfileBackgroundEmojiId:
+          parseUint64Id(json['selfProfileBackgroundEmojiId']),
+    );
+  }
+
+  PeerColorsPaletteState copyWith({
+    List<PeerColorEntry>? colors,
+    List<PeerColorEntry>? profileColors,
+    int? selfAccentIndex,
+    int? selfBackgroundEmojiId,
+    int? selfProfileColorIndex,
+    int? selfProfileBackgroundEmojiId,
+  }) {
+    return PeerColorsPaletteState(
+      colors: colors ?? this.colors,
+      profileColors: profileColors ?? this.profileColors,
+      selfAccentIndex: selfAccentIndex ?? this.selfAccentIndex,
+      selfBackgroundEmojiId:
+          selfBackgroundEmojiId ?? this.selfBackgroundEmojiId,
+      selfProfileColorIndex:
+          selfProfileColorIndex ?? this.selfProfileColorIndex,
+      selfProfileBackgroundEmojiId:
+          selfProfileBackgroundEmojiId ?? this.selfProfileBackgroundEmojiId,
+    );
+  }
+
+  final List<PeerColorEntry> colors;
+  final List<PeerColorEntry> profileColors;
+  final int selfAccentIndex;
+  final int selfBackgroundEmojiId;
+  final int selfProfileColorIndex;
+  final int selfProfileBackgroundEmojiId;
+}
+
+class SavedRingtoneItem {
+  const SavedRingtoneItem({
+    required this.docId,
+    this.title = '',
+    this.size = 0,
+    this.durationMs = 0,
+    this.mimeType = '',
+  });
+
+  factory SavedRingtoneItem.fromJson(Map<String, dynamic> json) {
+    return SavedRingtoneItem(
+      docId: parseUint64Id(json['docId']),
+      title: _parseString(json['title'] ?? json['fileName']),
+      size: _parseInt(json['size']),
+      durationMs: _parseInt(json['durationMs']),
+      mimeType: _parseString(json['mimeType']),
+    );
+  }
+
+  final int docId;
+  final String title;
+  final int size;
+  final int durationMs;
+  final String mimeType;
+}
+
+class LoginEmailState {
+  const LoginEmailState({
+    this.step = 'idle',
+    this.pattern = '',
+    this.length = 0,
+    this.error = '',
+  });
+
+  const LoginEmailState.initial() : this();
+
+  factory LoginEmailState.fromJson(Map<String, dynamic> json) {
+    return LoginEmailState(
+      step: _parseString(json['step'], 'idle'),
+      pattern: _parseString(json['pattern']),
+      length: _parseInt(json['length']),
+      error: _parseString(json['error']),
+    );
+  }
+
+  final String step;
+  final String pattern;
+  final int length;
+  final String error;
+}
+
+class InAppNotificationItem {
+  const InAppNotificationItem({
+    required this.peerId,
+    required this.msgId,
+    this.title = '',
+    this.senderName = '',
+    this.preview = '',
+    this.isGroup = false,
+    this.isChannel = false,
+    this.isMuted = false,
+    this.receivedAtMs = 0,
+  });
+
+  factory InAppNotificationItem.fromJson(Map<String, dynamic> json) {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final parsedTs = _parseInt(json['receivedAtMs']);
+    return InAppNotificationItem(
+      peerId: parseUint64Id(json['peerId']),
+      msgId: parseUint64Id(json['msgId']),
+      title: _parseString(json['title']),
+      senderName: _parseString(json['senderName']),
+      preview: _parseString(json['preview']),
+      isGroup: _parseBool(json['isGroup']),
+      isChannel: _parseBool(json['isChannel']),
+      isMuted: _parseBool(json['isMuted']),
+      receivedAtMs: parsedTs != 0 ? parsedTs : nowMs,
+    );
+  }
+
+  final int peerId;
+  final int msgId;
+  final String title;
+  final String senderName;
+  final String preview;
+  final bool isGroup;
+  final bool isChannel;
+  final bool isMuted;
+  final int receivedAtMs;
+}
+
+class AyuRegexFilterItem {
+  const AyuRegexFilterItem({
+    required this.id,
+    this.peerId = 0,
+    required this.pattern,
+    this.caseInsensitive = true,
+    this.isShadowBanUser = false,
+    this.targetUserId = 0,
+    this.enabled = true,
+  });
+
+  factory AyuRegexFilterItem.fromJson(Map<String, dynamic> json) {
+    return AyuRegexFilterItem(
+      id: parseUint64Id(json['id']),
+      peerId: parseUint64Id(json['peerId']),
+      pattern: _parseString(json['pattern']),
+      caseInsensitive: _parseBool(json['caseInsensitive'], true),
+      isShadowBanUser: _parseBool(json['isShadowBanUser']),
+      targetUserId: parseUint64Id(json['targetUserId']),
+      enabled: _parseBool(json['enabled'], true),
+    );
+  }
+
+  final int id;
+  final int peerId;
+  final String pattern;
+  final bool caseInsensitive;
+  final bool isShadowBanUser;
+  final int targetUserId;
+  final bool enabled;
+}
+
+class AyuSpyLogItem {
+  const AyuSpyLogItem({
+    required this.id,
+    required this.peerId,
+    this.peerName = '',
+    this.online = false,
+    this.ts = 0,
+  });
+
+  factory AyuSpyLogItem.fromJson(Map<String, dynamic> json) {
+    return AyuSpyLogItem(
+      id: parseUint64Id(json['id']),
+      peerId: parseUint64Id(json['peerId']),
+      peerName: _parseString(json['peerName']),
+      online: _parseBool(json['online']),
+      ts: _parseInt(json['ts']),
+    );
+  }
+
+  final int id;
+  final int peerId;
+  final String peerName;
+  final bool online;
+  final int ts;
 }

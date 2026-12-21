@@ -1,6 +1,7 @@
 #include "flutter_bridge/bridge_controller.h"
 
 #include "chat_helpers/stickers_gift_box_pack.h"
+#include "data/data_birthday.h"
 #include "export/export_controller.h"
 #include "ui/widgets/fields/input_field.h"
 #include "window/window_controller.h"
@@ -360,6 +361,10 @@ void CoreBridgeController::SetCoreSetting(const std::string &key, const std::str
 		notifications.notifySettingsChanged(ChangeType::ViewParams);
 	} else if (key == "notifyAboutPinned") {
 		s.setNotifyAboutPinned(ParseBoolValue(value));
+	} else if (key == "notifyFromAll") {
+		const bool enabled = ParseBoolValue(value);
+		s.setNotifyFromAll(enabled);
+		notifications.selectAccounts(nullptr, enabled);
 	} else if (key == "includeMutedCounter") {
 		s.setIncludeMutedCounter(ParseBoolValue(value));
 		notifications.notifySettingsChanged(ChangeType::IncludeMuted);
@@ -425,6 +430,7 @@ void CoreBridgeController::EmitCoreSettings() {
 	obj[u"notificationsVolume"_q] = static_cast<int>(s.notificationsVolume());
 	obj[u"notifyView"_q] = static_cast<int>(s.notifyView());
 	obj[u"notifyAboutPinned"_q] = s.notifyAboutPinned();
+	obj[u"notifyFromAll"_q] = s.notifyFromAll();
 	obj[u"includeMutedCounter"_q] = s.includeMutedCounter();
 	obj[u"includeMutedCounterFolders"_q] = s.includeMutedCounterFolders();
 	obj[u"countUnreadMessages"_q] = s.countUnreadMessages();
@@ -555,6 +561,13 @@ void CoreBridgeController::Shutdown() {
 	_effectsSubscribed = false;
 	_tagsSubscribed = false;
 	_savedSublistTagsLifetime.destroy();
+	_usernamesLifetime.destroy();
+	_peerColorsLifetime.destroy();
+	_ringtonesLifetime.destroy();
+	_loginEmailApi.reset();
+	_groupCallInviteLink.clear();
+	_sessionRequestFlags.clear();
+	_lastSpyOnlineState.clear();
 	_scheduledLifetime.destroy();
 	_storiesLifetime.destroy();
 	_storiesSubscribed = false;
@@ -723,6 +736,13 @@ void CoreBridgeController::OnSessionChanged(Main::Session *session) {
 	_effectsSubscribed = false;
 	_tagsSubscribed = false;
 	_savedSublistTagsLifetime.destroy();
+	_usernamesLifetime.destroy();
+	_peerColorsLifetime.destroy();
+	_ringtonesLifetime.destroy();
+	_loginEmailApi.reset();
+	_groupCallInviteLink.clear();
+	_sessionRequestFlags.clear();
+	_lastSpyOnlineState.clear();
 	_scheduledLifetime.destroy();
 	_storiesLifetime.destroy();
 	_storiesSubscribed = false;
@@ -949,6 +969,35 @@ void CoreBridgeController::OnSessionChanged(Main::Session *session) {
 			if (_activeHistory && item->history() == _activeHistory) {
 				ScheduleHistoryEmit();
 			}
+			if (_session
+					&& !item->out()
+					&& item->isRegular()
+					&& !item->isLocal()
+					&& item->id > 0
+					&& item->unread(item->history())) {
+				const auto peer = item->history()->peer;
+				const bool isMuted =
+					_session->data().notifySettings().isMuted(peer);
+				const bool isHidden = FlutterBridge::AyuIsPeerHidden(
+					_session->userId().bare,
+					peer->id.value);
+				if (peer->id != _activePeerId
+						&& !isMuted
+						&& !item->isSilent()
+						&& !isHidden) {
+					QJsonObject notif;
+					notif[u"peerId"_q] = QString::number(peer->id.value);
+					notif[u"msgId"_q] = QString::number(item->id.bare);
+					notif[u"title"_q] = peer->name();
+					notif[u"senderName"_q] = item->from()->name();
+					notif[u"preview"_q] = item->notificationText().text;
+					notif[u"isGroup"_q] =
+						(peer->isChat() || peer->isMegagroup());
+					notif[u"isChannel"_q] = peer->isBroadcast();
+					notif[u"isMuted"_q] = isMuted;
+					PostJsonEvent("in_app_notification", ToUtf8Json(notif));
+				}
+			}
 		}, _sessionLifetime);
 
 		_session->data().itemDataChanges(
@@ -996,10 +1045,6 @@ void CoreBridgeController::OnSessionChanged(Main::Session *session) {
 			}
 			const auto peer = update.peer;
 			const auto rawId = peer->id.value;
-			if (peer->id != _activePeerId
-					&& !_emittedDialogPeers.contains(rawId)) {
-				return;
-			}
 			bool isOnline = false;
 			QString onlineText;
 			if (const auto user = peer->asUser()) {
@@ -1008,6 +1053,23 @@ void CoreBridgeController::OnSessionChanged(Main::Session *session) {
 				onlineText = user->isBot()
 					? u"Bot"_q
 					: Data::OnlineText(user, now);
+				if (FlutterBridge::AyuIsSpyEnabled() && !user->isBot()) {
+					const auto spyIt = _lastSpyOnlineState.find(rawId);
+					if (spyIt == _lastSpyOnlineState.end()
+							|| spyIt->second != isOnline) {
+						_lastSpyOnlineState[rawId] = isOnline;
+						FlutterBridge::AyuRecordOnlineHistory(
+							_session->userId().bare,
+							rawId,
+							peer->name().toStdString(),
+							isOnline,
+							now);
+					}
+				}
+			}
+			if (peer->id != _activePeerId
+					&& !_emittedDialogPeers.contains(rawId)) {
+				return;
 			}
 			const auto prev = _lastEmittedPeerStatus.find(rawId);
 			if (prev != _lastEmittedPeerStatus.end()
@@ -1176,6 +1238,37 @@ void CoreBridgeController::EmitSessionState() {
 		obj[u"selfColorIndex"_q] = static_cast<int>(self->colorIndex());
 		obj[u"selfIsPremium"_q] = self->isPremium();
 		obj[u"bioLimit"_q] = self->isPremium() ? 140 : 70;
+		const auto selfPersonalChannelId = self->personalChannelId()
+			? peerFromChannel(self->personalChannelId()).value
+			: uint64(0);
+		QString selfPersonalChannelTitle;
+		if (self->personalChannelId()) {
+			if (auto *ch = _session->data().peerLoaded(
+					peerFromChannel(self->personalChannelId()))) {
+				selfPersonalChannelTitle = ch->name();
+			}
+		}
+		obj[u"selfPersonalChannelId"_q] = QString::number(
+			static_cast<qulonglong>(selfPersonalChannelId));
+		obj[u"selfPersonalChannelTitle"_q] = selfPersonalChannelTitle;
+		const auto bday = self->birthday();
+		obj[u"selfBirthdayDay"_q] = bday.valid() ? bday.day() : 0;
+		obj[u"selfBirthdayMonth"_q] = bday.valid() ? bday.month() : 0;
+		obj[u"selfBirthdayYear"_q] = bday.valid() ? bday.year() : 0;
+		obj[u"selfAccentColorIndex"_q] = static_cast<int>(self->colorIndex());
+		obj[u"selfProfileColorIndex"_q] = self->colorProfileIndex().has_value()
+			? static_cast<int>(*self->colorProfileIndex())
+			: -1;
+		obj[u"selfBackgroundEmojiId"_q] = QString::number(
+			static_cast<qulonglong>(self->backgroundEmojiId()));
+		obj[u"selfProfileBackgroundEmojiId"_q] = QString::number(
+			static_cast<qulonglong>(self->profileBackgroundEmojiId()));
+		const auto selfEmojiStatus = self->emojiStatusId();
+		const auto selfEmojiStatusDocId = selfEmojiStatus.collectible
+			? selfEmojiStatus.collectible->documentId
+			: selfEmojiStatus.documentId;
+		obj[u"selfEmojiStatusDocId"_q] = QString::number(
+			static_cast<qulonglong>(selfEmojiStatusDocId));
 		const auto dcState = _session->account().mtp().dcstate(0);
 		if (dcState != MTP::ConnectedState) {
 			if (!_connectionTimer.isActive()) {

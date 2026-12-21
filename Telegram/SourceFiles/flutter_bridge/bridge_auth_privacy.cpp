@@ -529,6 +529,69 @@ void CoreBridgeController::CloudPasswordExtra(const std::string &jsonUtf8) {
 				res[u"action"_q] = u"recover"_q;
 				PostJsonEvent("cloud_password_result", ToUtf8Json(res));
 			}, _cloudPasswordActionLifetime);
+	} else if (action == u"send_login_email_code"_q) {
+		const auto email = o.value(u"email"_q).toString().trimmed();
+		if (email.isEmpty()) {
+			QJsonObject res;
+			res[u"step"_q] = u"error"_q;
+			res[u"error"_q] = u"EMAIL_EMPTY"_q;
+			PostJsonEvent("login_email_state", ToUtf8Json(res));
+			return;
+		}
+		if (!_loginEmailApi) {
+			_loginEmailApi = std::make_unique<MTP::Sender>(&_session->mtp());
+		}
+		Api::RequestLoginEmailCode(
+			*_loginEmailApi,
+			email,
+			[this, alive, capturedSession](int length, const QString &pattern) {
+				if (!*alive || _session != capturedSession) return;
+				QJsonObject res;
+				res[u"step"_q] = u"code_sent"_q;
+				res[u"length"_q] = length;
+				res[u"pattern"_q] = pattern;
+				res[u"error"_q] = QString();
+				PostJsonEvent("login_email_state", ToUtf8Json(res));
+			},
+			[this, alive, capturedSession](const QString &error) {
+				if (!*alive || _session != capturedSession) return;
+				QJsonObject res;
+				res[u"step"_q] = u"error"_q;
+				res[u"error"_q] = error;
+				PostJsonEvent("login_email_state", ToUtf8Json(res));
+			});
+	} else if (action == u"verify_login_email"_q) {
+		const auto code = o.value(u"code"_q).toString().trimmed();
+		if (code.isEmpty()) {
+			QJsonObject res;
+			res[u"step"_q] = u"error"_q;
+			res[u"error"_q] = u"CODE_EMPTY"_q;
+			PostJsonEvent("login_email_state", ToUtf8Json(res));
+			return;
+		}
+		if (!_loginEmailApi) {
+			_loginEmailApi = std::make_unique<MTP::Sender>(&_session->mtp());
+		}
+		Api::VerifyLoginEmail(
+			*_loginEmailApi,
+			code,
+			[this, alive, capturedSession] {
+				if (!*alive || _session != capturedSession) return;
+				QJsonObject res;
+				res[u"step"_q] = u"verified"_q;
+				res[u"error"_q] = QString();
+				PostJsonEvent("login_email_state", ToUtf8Json(res));
+				if (_session) {
+					_session->api().cloudPassword().reload();
+				}
+			},
+			[this, alive, capturedSession](const QString &error) {
+				if (!*alive || _session != capturedSession) return;
+				QJsonObject res;
+				res[u"step"_q] = u"error"_q;
+				res[u"error"_q] = error;
+				PostJsonEvent("login_email_state", ToUtf8Json(res));
+			});
 	}
 }
 

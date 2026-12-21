@@ -831,6 +831,19 @@ public:
 	void HotkeysAction(const std::string &jsonUtf8);
 	void AyuDbAction(const std::string &jsonUtf8);
 	void SetDownloadBoost(int32_t level);
+
+	// Phase 3 methods.
+	void AccountProfileAction(const std::string &jsonUtf8);
+	void PeerNotifyAction(const std::string &jsonUtf8);
+	void RingtonesAction(const std::string &jsonUtf8);
+	void SessionSettingsAction(const std::string &jsonUtf8);
+	void RepostStory(
+			uint64_t fromPeerIdRaw,
+			int32_t storyId,
+			const std::string &captionUtf8,
+			const std::string &privacyJsonUtf8,
+			int32_t periodSec,
+			bool pinned);
 	void PickSavePath(int64_t requestId, const std::string &suggestedNameUtf8);
 	void SaveMediaToPath(
 			int64_t peerIdRaw,
@@ -1043,6 +1056,13 @@ private:
 	bool _effectsSubscribed = false;
 	bool _tagsSubscribed = false;
 	rpl::lifetime _savedSublistTagsLifetime;
+	rpl::lifetime _usernamesLifetime;
+	rpl::lifetime _peerColorsLifetime;
+	rpl::lifetime _ringtonesLifetime;
+	std::unique_ptr<MTP::Sender> _loginEmailApi;
+	QString _groupCallInviteLink;
+	std::unordered_map<uint64_t, std::pair<bool, bool>> _sessionRequestFlags;
+	std::unordered_map<uint64_t, bool> _lastSpyOnlineState;
 };
 
 CoreBridgeController *TryController();

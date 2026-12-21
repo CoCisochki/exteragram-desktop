@@ -861,18 +861,20 @@ class _CallWindowModalState extends State<_CallWindowModal>
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: <Widget>[
-                    Text(
-                      _statusLabel(call),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: call.state == 'active'
-                            ? const Color(0xFF2EA44F)
-                            : p.accent,
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w500,
-                        fontFamily: fontFamily,
-                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                    Flexible(
+                      child: Text(
+                        _statusLabel(call),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: call.state == 'active'
+                              ? const Color(0xFF2EA44F)
+                              : p.accent,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w500,
+                          fontFamily: fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
                       ),
                     ),
                     if (call.screenSharing && !hasVideoStage) ...<Widget>[

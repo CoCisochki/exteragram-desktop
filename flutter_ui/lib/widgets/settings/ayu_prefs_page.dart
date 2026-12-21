@@ -4,7 +4,10 @@ import '../../kit/extera_kit.dart';
 import '../../models/chat_models.dart';
 import '../../state/chat_store.dart';
 import '../../state/extera_config.dart';
+import '../../theme/extera_motion.dart';
 import '../../theme/extera_theme.dart';
+import '../extera_m3_controls.dart';
+import '../peer_avatar.dart';
 import '../solar_icon.dart';
 import 'settings_routes.dart';
 
@@ -36,6 +39,8 @@ class _AyuPreferencesPageState extends State<AyuPreferencesPage> {
   void initState() {
     super.initState();
     widget.store.requestAyuStats();
+    widget.store.loadAyuRegexFilters();
+    widget.store.loadAyuSpyLog();
     widget.store.ayuDbAction(
       const <String, dynamic>{'action': 'list_peer_overrides'},
     );
@@ -121,41 +126,48 @@ class _AyuPreferencesPageState extends State<AyuPreferencesPage> {
     );
   }
 
-  Future<void> _addRegexFilter(BuildContext context) async {
-    final pattern = await showExteraTextInputDialog(
-      context,
-      palette: widget.palette,
-      config: widget.config,
-      fontFamily: widget.fontFamily,
-      title: 'Add Regex Filter',
-      message: 'Incoming messages matching this regular expression will be hidden.',
-      hintText: r'(?i)\badvertisement\b',
-      confirmLabel: 'Add',
-    );
-    if (pattern == null) {
-      return;
-    }
-    final trimmed = pattern.trim();
-    if (trimmed.isEmpty) {
-      return;
-    }
-    try {
-      RegExp(trimmed, caseSensitive: false, multiLine: true);
-    } catch (_) {
-      widget.store.showToast('Invalid regular expression');
-      return;
-    }
-    if (widget.config.ayuRegexFilters.contains(trimmed)) {
-      widget.store.showToast('Filter already exists');
-      return;
-    }
-    final next = List<String>.of(widget.config.ayuRegexFilters)..add(trimmed);
-    widget.store.updateConfig(
-      (c) => c.copyWith(ayuRegexFilters: List<String>.unmodifiable(next)),
+  Future<void> _openAddPersistentFilterDialog(BuildContext context) async {
+    await showExteraDialog<void>(
+      context: context,
+      builder: (_) => _AddAyuFilterDialog(
+        store: widget.store,
+        palette: widget.palette,
+        config: widget.config,
+        fontFamily: widget.fontFamily,
+      ),
     );
   }
 
-  void _removeRegexFilter(int index) {
+  Future<void> _openSpyLogDialog(BuildContext context) async {
+    widget.store.loadAyuSpyLog();
+    await showExteraDialog<void>(
+      context: context,
+      builder: (_) => _AyuSpyLogDialog(
+        store: widget.store,
+        palette: widget.palette,
+        config: widget.config,
+        fontFamily: widget.fontFamily,
+      ),
+    );
+  }
+
+  String _peerLabelForFilter(int peerId) {
+    if (peerId == 0) {
+      return 'Global (All Chats)';
+    }
+    for (final d in widget.store.dialogs) {
+      if (d.peerId == peerId && d.title.trim().isNotEmpty) {
+        return d.title.trim();
+      }
+    }
+    final prof = widget.store.profileFor(peerId);
+    if (prof != null && prof.title.trim().isNotEmpty) {
+      return prof.title.trim();
+    }
+    return 'Chat $peerId';
+  }
+
+  void _removeLegacyRegexFilter(int index) {
     final next = List<String>.of(widget.config.ayuRegexFilters)..removeAt(index);
     widget.store.updateConfig(
       (c) => c.copyWith(ayuRegexFilters: List<String>.unmodifiable(next)),
@@ -188,7 +200,9 @@ class _AyuPreferencesPageState extends State<AyuPreferencesPage> {
     final cfg = widget.config;
     final ff = widget.fontFamily;
     final stats = widget.store.ayuStats;
-    final filters = cfg.ayuRegexFilters;
+    final persistentFilters = widget.store.ayuRegexFilters;
+    final legacyFilters = cfg.ayuRegexFilters;
+    final spyLog = widget.store.ayuSpyLog;
     final radius = cfg.sectionRadius;
 
     return ListView(
@@ -482,7 +496,7 @@ class _AyuPreferencesPageState extends State<AyuPreferencesPage> {
           ],
         ),
         ExteraSectionHeader(
-          title: 'Regex Filters',
+          title: 'Regex Filters & Shadow-Ban',
           palette: p,
           fontFamily: ff,
         ),
@@ -497,20 +511,62 @@ class _AyuPreferencesPageState extends State<AyuPreferencesPage> {
               value: widget.store.showFilteredMessages,
               onChanged: (_) => widget.store.toggleShowFilteredMessages(),
             ),
-            for (var i = 0; i < filters.length; i++)
+            for (final item in persistentFilters)
+              _PersistentRegexFilterRow(
+                palette: p,
+                config: cfg,
+                fontFamily: ff,
+                item: item,
+                scopeLabel: _peerLabelForFilter(item.peerId),
+                onToggle: (v) => widget.store.toggleAyuRegexFilter(item.id, v),
+                onDelete: () => widget.store.deleteAyuRegexFilter(item.id),
+              ),
+            for (var i = 0; i < legacyFilters.length; i++)
               _RegexFilterRow(
                 palette: p,
-                pattern: filters[i],
-                onDelete: () => _removeRegexFilter(i),
+                pattern: legacyFilters[i],
+                onDelete: () => _removeLegacyRegexFilter(i),
               ),
             ExteraSettingsRow(
               palette: p,
               fontFamily: ff,
               icon: 'add',
               iconColor: p.accent,
-              title: 'Add Filter',
+              title: 'Add Filter or Shadow-Ban',
               titleColor: p.accent,
-              onTap: () => _addRegexFilter(context),
+              subtitle: 'Global or per-chat regex, or shadow-ban a user ID',
+              onTap: () => _openAddPersistentFilterDialog(context),
+            ),
+          ],
+        ),
+        ExteraSectionHeader(
+          title: 'Online Activity Log (Spy)',
+          palette: p,
+          fontFamily: ff,
+        ),
+        ExteraSectionCard(
+          palette: p,
+          radius: radius,
+          dividerIndent: 58.0,
+          children: <Widget>[
+            _switchRow(
+              title: 'Log Online / Offline Activity',
+              subtitle: 'Record observed user online and offline transitions locally',
+              value: widget.store.ayuSpyEnabled,
+              onChanged: widget.store.setAyuSpyEnabled,
+            ),
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: ff,
+              icon: 'history',
+              iconColor: p.accent,
+              title: 'Activity Log',
+              subtitle: spyLog.isEmpty
+                  ? 'No online/offline events logged yet'
+                  : 'Latest: ${spyLog.first.peerName.isNotEmpty ? spyLog.first.peerName : 'User ${spyLog.first.peerId}'} (${spyLog.first.online ? 'online' : 'offline'})',
+              trailingText: '${spyLog.length}',
+              showChevron: true,
+              onTap: () => _openSpyLogDialog(context),
             ),
           ],
         ),
@@ -837,6 +893,685 @@ class _RegexFilterRowState extends State<_RegexFilterRow> {
           ),
         ],
       ),
+    );
+  }
+}
+
+
+class _PersistentRegexFilterRow extends StatefulWidget {
+  const _PersistentRegexFilterRow({
+    required this.palette,
+    required this.config,
+    required this.fontFamily,
+    required this.item,
+    required this.scopeLabel,
+    required this.onToggle,
+    required this.onDelete,
+  });
+
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final String? fontFamily;
+  final AyuRegexFilterItem item;
+  final String scopeLabel;
+  final ValueChanged<bool> onToggle;
+  final VoidCallback onDelete;
+
+  @override
+  State<_PersistentRegexFilterRow> createState() =>
+      _PersistentRegexFilterRowState();
+}
+
+class _PersistentRegexFilterRowState extends State<_PersistentRegexFilterRow> {
+  bool _deleteHovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final ff = widget.fontFamily;
+    final item = widget.item;
+    final title = item.isShadowBanUser
+        ? 'Shadow-ban User ${item.targetUserId}'
+        : item.pattern;
+    final details = item.isShadowBanUser
+        ? widget.scopeLabel
+        : '${widget.scopeLabel} • ${item.caseInsensitive ? 'Case-insensitive' : 'Case-sensitive'}';
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      child: Row(
+        children: <Widget>[
+          SizedBox(
+            width: 30,
+            height: 28,
+            child: Center(
+              child: SolarIcon(
+                item.isShadowBanUser ? 'block' : 'filter',
+                size: 18,
+                color: item.isShadowBanUser ? p.danger : p.accent,
+              ),
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: item.enabled ? p.textPrimary : p.textMuted,
+                    fontSize: 13.5,
+                    fontFamily: item.isShadowBanUser
+                        ? ff
+                        : ExteraTypography.monoFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  details,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: p.textSecondary,
+                    fontSize: 12.0,
+                    fontFamily: ff,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          ExteraM3Switch(
+            palette: p,
+            value: item.enabled,
+            md3: widget.config.md3Controls,
+            transitionMode: widget.config.transitionMode,
+            onChanged: widget.onToggle,
+          ),
+          const SizedBox(width: 6),
+          Tooltip(
+            message: 'Remove',
+            child: MouseRegion(
+              cursor: SystemMouseCursors.click,
+              onEnter: (_) => setState(() => _deleteHovered = true),
+              onExit: (_) => setState(() => _deleteHovered = false),
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: widget.onDelete,
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 110),
+                  width: 30,
+                  height: 30,
+                  decoration: BoxDecoration(
+                    color: _deleteHovered
+                        ? p.danger.withValues(alpha: 0.14)
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Center(
+                    child: SolarIcon('delete', size: 17, color: p.danger),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AddAyuFilterDialog extends StatefulWidget {
+  const _AddAyuFilterDialog({
+    required this.store,
+    required this.palette,
+    required this.config,
+    required this.fontFamily,
+  });
+
+  final ChatStore store;
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final String? fontFamily;
+
+  @override
+  State<_AddAyuFilterDialog> createState() => _AddAyuFilterDialogState();
+}
+
+class _AddAyuFilterDialogState extends State<_AddAyuFilterDialog> {
+  final TextEditingController _patternCtrl = TextEditingController();
+  final TextEditingController _userIdCtrl = TextEditingController();
+  bool _isShadowBan = false;
+  bool _caseInsensitive = true;
+  bool _perChatScope = false;
+  int _selectedPeerId = 0;
+  String? _errorText;
+
+  @override
+  void dispose() {
+    _patternCtrl.dispose();
+    _userIdCtrl.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final scopePeerId = _perChatScope ? _selectedPeerId : 0;
+    if (_perChatScope && scopePeerId == 0) {
+      setState(() => _errorText = 'Select a target chat for per-chat scope.');
+      return;
+    }
+    if (_isShadowBan) {
+      final uid = int.tryParse(_userIdCtrl.text.trim()) ?? 0;
+      if (uid <= 0) {
+        setState(() => _errorText = 'Enter a valid numeric user ID.');
+        return;
+      }
+      widget.store.addAyuRegexFilter(
+        '',
+        peerId: scopePeerId,
+        isShadowBanUser: true,
+        targetUserId: uid,
+      );
+      Navigator.of(context).pop();
+      return;
+    }
+    final pattern = _patternCtrl.text.trim();
+    if (pattern.isEmpty) {
+      setState(() => _errorText = 'Enter a regular expression pattern.');
+      return;
+    }
+    try {
+      RegExp(pattern, caseSensitive: !_caseInsensitive, multiLine: true);
+    } catch (_) {
+      setState(() => _errorText = 'Invalid regular expression syntax.');
+      return;
+    }
+    widget.store.addAyuRegexFilter(
+      pattern,
+      peerId: scopePeerId,
+      caseInsensitive: _caseInsensitive,
+    );
+    Navigator.of(context).pop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final ff = widget.fontFamily;
+    final dialogs = widget.store.dialogs;
+    final userDialogs = dialogs
+        .where((d) => d.peerKind == 'user' && d.peerId > 0)
+        .take(20)
+        .toList(growable: false);
+
+    return ExteraDialogShell(
+      palette: p,
+      config: widget.config,
+      title: 'Add Filter or Shadow-Ban',
+      fontFamily: ff,
+      width: 440,
+      maxHeight: 590,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            ExteraPillSelector<bool>(
+              palette: p,
+              fontFamily: ff,
+              value: _isShadowBan,
+              options: const <({bool value, String label})>[
+                (value: false, label: 'Regex Filter'),
+                (value: true, label: 'Shadow-Ban User'),
+              ],
+              onChanged: (v) => setState(() {
+                _isShadowBan = v;
+                _errorText = null;
+              }),
+            ),
+            const SizedBox(height: 12),
+            if (!_isShadowBan) ...<Widget>[
+              ExteraTextField(
+                controller: _patternCtrl,
+                palette: p,
+                fontFamily: ExteraTypography.monoFamily,
+                prefixIcon: 'filter',
+                labelText: 'Regex Pattern',
+                hintText: r'\badvertisement\b',
+                autofocus: true,
+              ),
+              const SizedBox(height: 10),
+              ExteraSectionCard(
+                palette: p,
+                margin: EdgeInsets.zero,
+                radius: 14,
+                showDividers: false,
+                children: <Widget>[
+                  ExteraSettingsRow(
+                    palette: p,
+                    fontFamily: ff,
+                    title: 'Case Insensitive',
+                    switchValue: _caseInsensitive,
+                    md3Controls: widget.config.md3Controls,
+                    transitionMode: widget.config.transitionMode,
+                    onSwitchChanged: (v) => setState(() => _caseInsensitive = v),
+                  ),
+                ],
+              ),
+            ] else ...<Widget>[
+              ExteraTextField(
+                controller: _userIdCtrl,
+                palette: p,
+                fontFamily: ff,
+                prefixIcon: 'block',
+                labelText: 'Target User ID',
+                hintText: 'Numeric Telegram user ID',
+                keyboardType: TextInputType.number,
+                autofocus: true,
+              ),
+              if (userDialogs.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 10),
+                Text(
+                  'Quick Select User',
+                  style: TextStyle(
+                    color: p.textSecondary,
+                    fontSize: 12.2,
+                    fontWeight: FontWeight.w600,
+                    fontFamily: ff,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                SizedBox(
+                  height: 44,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: userDialogs.length,
+                    separatorBuilder: (_, __) => const SizedBox(width: 6),
+                    itemBuilder: (ctx, i) {
+                      final u = userDialogs[i];
+                      return ExteraSpringTap(
+                        onTap: () => setState(() {
+                          _userIdCtrl.text = '${u.peerId}';
+                          _errorText = null;
+                        }),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: p.accentSoft.withValues(alpha: 0.65),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              PeerAvatar(
+                                size: 22,
+                                colorIndex: u.colorIndex,
+                                initials: u.initials,
+                                store: widget.store,
+                                peerId: u.peerId,
+                                hasAvatar: u.hasAvatar,
+                                avatarCorners: widget.config.avatarCorners,
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                u.title,
+                                style: TextStyle(
+                                  color: p.textPrimary,
+                                  fontSize: 12.5,
+                                  fontFamily: ff,
+                                  fontFamilyFallback:
+                                      ExteraTypography.fallbackChain,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ],
+            const SizedBox(height: 12),
+            ExteraPillSelector<bool>(
+              palette: p,
+              fontFamily: ff,
+              value: _perChatScope,
+              options: const <({bool value, String label})>[
+                (value: false, label: 'Global (All Chats)'),
+                (value: true, label: 'Specific Chat'),
+              ],
+              onChanged: (v) => setState(() {
+                _perChatScope = v;
+                if (v && _selectedPeerId == 0 && dialogs.isNotEmpty) {
+                  _selectedPeerId = dialogs.first.peerId;
+                }
+                _errorText = null;
+              }),
+            ),
+            if (_perChatScope) ...<Widget>[
+              const SizedBox(height: 10),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 165),
+                child: ExteraSectionCard(
+                  palette: p,
+                  margin: EdgeInsets.zero,
+                  radius: 14,
+                  dividerIndent: 52,
+                  children: <Widget>[
+                    SizedBox(
+                      height: 160,
+                      child: ListView.builder(
+                        itemCount: dialogs.length,
+                        itemBuilder: (ctx, i) {
+                          final d = dialogs[i];
+                          final selected = d.peerId == _selectedPeerId;
+                          return ExteraSettingsRow(
+                            palette: p,
+                            fontFamily: ff,
+                            minHeight: 44,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 6,
+                            ),
+                            leading: PeerAvatar(
+                              size: 28,
+                              colorIndex: d.colorIndex,
+                              initials: d.initials,
+                              store: widget.store,
+                              peerId: d.peerId,
+                              hasAvatar: d.hasAvatar,
+                              avatarCorners: widget.config.avatarCorners,
+                            ),
+                            title: d.title,
+                            trailing: selected
+                                ? SolarIcon(
+                                    'check_circle',
+                                    size: 18,
+                                    color: p.accent,
+                                  )
+                                : null,
+                            onTap: () =>
+                                setState(() => _selectedPeerId = d.peerId),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            if (_errorText != null) ...<Widget>[
+              const SizedBox(height: 10),
+              Text(
+                _errorText!,
+                style: TextStyle(
+                  color: p.danger,
+                  fontSize: 12.5,
+                  fontFamily: ff,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+            ],
+            const SizedBox(height: 16),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: ExteraTonalButton(
+                    palette: p,
+                    fontFamily: ff,
+                    label: 'Cancel',
+                    onTap: () => Navigator.of(context).pop(),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: ExteraPrimaryButton(
+                    palette: p,
+                    fontFamily: ff,
+                    label: 'Add',
+                    icon: 'check',
+                    onTap: _submit,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AyuSpyLogDialog extends StatefulWidget {
+  const _AyuSpyLogDialog({
+    required this.store,
+    required this.palette,
+    required this.config,
+    required this.fontFamily,
+  });
+
+  final ChatStore store;
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final String? fontFamily;
+
+  @override
+  State<_AyuSpyLogDialog> createState() => _AyuSpyLogDialogState();
+}
+
+class _AyuSpyLogDialogState extends State<_AyuSpyLogDialog> {
+  final TextEditingController _searchCtrl = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  String _formatTs(int unixSec) {
+    if (unixSec <= 0) {
+      return '';
+    }
+    final dt = DateTime.fromMillisecondsSinceEpoch(unixSec * 1000).toLocal();
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${two(dt.hour)}:${two(dt.minute)}:${two(dt.second)} · '
+        '${two(dt.day)}/${two(dt.month)}';
+  }
+
+  Future<void> _confirmClear() async {
+    final ok = await showExteraConfirmDialog(
+      context,
+      palette: widget.palette,
+      config: widget.config,
+      fontFamily: widget.fontFamily,
+      title: 'Clear Activity Log',
+      message: 'Delete all recorded online and offline transitions?',
+      confirmLabel: 'Clear Log',
+      destructive: true,
+    );
+    if (!mounted || !ok) {
+      return;
+    }
+    widget.store.clearAyuSpyLog();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final ff = widget.fontFamily;
+    return ListenableBuilder(
+      listenable: widget.store,
+      builder: (context, _) {
+        final q = _query.trim().toLowerCase();
+        final entries = widget.store.ayuSpyLog.where((e) {
+          if (q.isEmpty) {
+            return true;
+          }
+          return e.peerName.toLowerCase().contains(q) ||
+              '${e.peerId}'.contains(q);
+        }).toList(growable: false);
+
+        return ExteraDialogShell(
+          palette: p,
+          config: widget.config,
+          title: 'Online Activity Log',
+          fontFamily: ff,
+          width: 470,
+          maxHeight: 600,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                child: ExteraSearchBar(
+                  controller: _searchCtrl,
+                  palette: p,
+                  fontFamily: ff,
+                  hintText: 'Filter by user name or ID',
+                  onChanged: (v) => setState(() => _query = v),
+                  onClear: () {
+                    _searchCtrl.clear();
+                    setState(() => _query = '');
+                  },
+                ),
+              ),
+              Flexible(
+                child: entries.isEmpty
+                    ? Padding(
+                        padding: const EdgeInsets.all(28),
+                        child: Text(
+                          widget.store.ayuSpyEnabled
+                              ? 'No matching activity events recorded yet.'
+                              : 'Online activity logging is currently off.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: p.textSecondary,
+                            fontSize: 13.5,
+                            fontFamily: ff,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                      )
+                    : ListView.separated(
+                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+                        itemCount: entries.length,
+                        separatorBuilder: (_, __) => Divider(
+                          height: 1,
+                          color: p.divider,
+                        ),
+                        itemBuilder: (ctx, i) {
+                          final item = entries[i];
+                          final name = item.peerName.trim().isNotEmpty
+                              ? item.peerName.trim()
+                              : 'User ${item.peerId}';
+                          final statusColor = item.online
+                              ? const Color(0xFF34C759)
+                              : p.textMuted;
+                          return Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 9),
+                            child: Row(
+                              children: <Widget>[
+                                Container(
+                                  width: 9,
+                                  height: 9,
+                                  decoration: BoxDecoration(
+                                    color: statusColor,
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: <Widget>[
+                                      Text(
+                                        name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: p.textPrimary,
+                                          fontSize: 13.8,
+                                          fontWeight: FontWeight.w500,
+                                          fontFamily: ff,
+                                          fontFamilyFallback:
+                                              ExteraTypography.fallbackChain,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 1),
+                                      Text(
+                                        item.online ? 'Online' : 'Offline',
+                                        style: TextStyle(
+                                          color: statusColor,
+                                          fontSize: 12.0,
+                                          fontWeight: FontWeight.w500,
+                                          fontFamily: ff,
+                                          fontFamilyFallback:
+                                              ExteraTypography.fallbackChain,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                Text(
+                                  _formatTs(item.ts),
+                                  style: TextStyle(
+                                    color: p.textSecondary,
+                                    fontSize: 12.0,
+                                    fontFamily: ff,
+                                    fontFamilyFallback:
+                                        ExteraTypography.fallbackChain,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
+                child: Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: ExteraTonalButton(
+                        palette: p,
+                        fontFamily: ff,
+                        label: 'Refresh',
+                        onTap: () => widget.store.loadAyuSpyLog(),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: ExteraDangerButton(
+                        palette: p,
+                        fontFamily: ff,
+                        icon: 'delete',
+                        label: 'Clear Log',
+                        onTap: entries.isEmpty ? null : _confirmClear,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

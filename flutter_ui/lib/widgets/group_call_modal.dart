@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../kit/extera_kit.dart';
 import '../models/chat_models.dart';
@@ -38,8 +40,10 @@ class _GroupCallModal extends StatefulWidget {
 class _GroupCallModalState extends State<_GroupCallModal>
     with SingleTickerProviderStateMixin {
   late final AnimationController _pulseCtrl;
+  Timer? _recordTicker;
   bool _closing = false;
   bool _showFingerprintInfo = false;
+  bool _awaitingInviteCopy = false;
   int _expandedPeerId = 0;
 
   @override
@@ -47,16 +51,54 @@ class _GroupCallModalState extends State<_GroupCallModal>
     super.initState();
     _pulseCtrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1600),
+      duration: const Duration(milliseconds: 1100),
     );
     widget.store.addListener(_onStoreChanged);
+    widget.store.groupCallInviteNotifier.addListener(_onInviteLinkReady);
+    _syncRecordingTicker(widget.store.groupCallState.isRecording);
   }
 
   @override
   void dispose() {
+    _recordTicker?.cancel();
+    _recordTicker = null;
+    widget.store.groupCallInviteNotifier.removeListener(_onInviteLinkReady);
     widget.store.removeListener(_onStoreChanged);
     _pulseCtrl.dispose();
     super.dispose();
+  }
+
+  void _syncRecordingTicker(bool recording) {
+    if (recording) {
+      if (!_pulseCtrl.isAnimating) {
+        _pulseCtrl.repeat(reverse: true);
+      }
+      _recordTicker ??= Timer.periodic(const Duration(seconds: 1), (_) {
+        if (mounted) {
+          setState(() {});
+        }
+      });
+    } else {
+      if (_pulseCtrl.isAnimating) {
+        _pulseCtrl.stop();
+        _pulseCtrl.value = 0.0;
+      }
+      _recordTicker?.cancel();
+      _recordTicker = null;
+    }
+  }
+
+  void _onInviteLinkReady() {
+    if (!mounted || !_awaitingInviteCopy) {
+      return;
+    }
+    final link = widget.store.groupCallInviteNotifier.value.trim();
+    if (link.isEmpty) {
+      return;
+    }
+    _awaitingInviteCopy = false;
+    Clipboard.setData(ClipboardData(text: link));
+    widget.store.showToast('Invite link copied');
   }
 
   void _onStoreChanged() {
@@ -67,6 +109,7 @@ class _GroupCallModalState extends State<_GroupCallModal>
       _closeIfNeeded();
       return;
     }
+    _syncRecordingTicker(widget.store.groupCallState.isRecording);
     setState(() {});
   }
 
@@ -128,6 +171,70 @@ class _GroupCallModalState extends State<_GroupCallModal>
     widget.store.groupCallAction(
       'set_title',
       extra: <String, dynamic>{'title': result.trim()},
+    );
+  }
+
+  Future<void> _copyInviteLink(GroupCallStateInfo gc) async {
+    final existing = gc.inviteLink.trim().isNotEmpty
+        ? gc.inviteLink.trim()
+        : widget.store.groupCallInviteLink.trim();
+    if (existing.isNotEmpty) {
+      await Clipboard.setData(ClipboardData(text: existing));
+      if (mounted) {
+        widget.store.showToast('Invite link copied');
+      }
+      widget.store.exportGroupCallInvite();
+      return;
+    }
+    _awaitingInviteCopy = true;
+    widget.store.exportGroupCallInvite();
+  }
+
+  Future<void> _handleRecordingPressed(GroupCallStateInfo gc) async {
+    final p = widget.store.palette;
+    final cfg = widget.store.config;
+    final fontFamily = ExteraTypography.fontFamily(cfg.fontMode);
+    if (gc.isRecording) {
+      final stop = await showExteraConfirmDialog(
+        context,
+        palette: p,
+        config: cfg,
+        title: 'Stop Recording',
+        message: 'Stop recording this voice chat and save it to Saved Messages?',
+        confirmLabel: 'Stop',
+        destructive: true,
+        fontFamily: fontFamily,
+      );
+      if (!stop || !mounted) {
+        return;
+      }
+      widget.store.groupCallAction(
+        'toggle_recording',
+        extra: const <String, dynamic>{'enabled': false},
+      );
+      return;
+    }
+
+    final result = await showExteraDialog<({String title, bool video})>(
+      context: context,
+      barrierColor: Colors.black54,
+      builder: (_) => _GroupCallRecordDialog(
+        palette: p,
+        config: cfg,
+        fontFamily: fontFamily,
+      ),
+    );
+    if (result == null || !mounted) {
+      return;
+    }
+    widget.store.groupCallAction(
+      'toggle_recording',
+      extra: <String, dynamic>{
+        'enabled': true,
+        if (result.title.isNotEmpty) 'title': result.title,
+        'video': result.video,
+        'videoPortrait': false,
+      },
     );
   }
 
@@ -412,6 +519,13 @@ class _GroupCallModalState extends State<_GroupCallModal>
             onTap: () =>
                 setState(() => _showFingerprintInfo = !_showFingerprintInfo),
           ),
+        _HeaderGlassPillBtn(
+          palette: p,
+          config: cfg,
+          icon: 'link',
+          tooltip: 'Copy Invite Link',
+          onTap: () => _copyInviteLink(gc),
+        ),
         if (gc.canManage)
           _HeaderGlassPillBtn(
             palette: p,
@@ -454,36 +568,55 @@ class _GroupCallModalState extends State<_GroupCallModal>
                     ),
                   ),
                 ),
-                if (gc.screenSharing) ...<Widget>[
-                  _StatusBadgePill(
-                    icon: 'devices',
-                    label: 'Sharing Screen',
-                    color: const Color(0xFF2EA44F),
+                if (gc.isRecording) ...<Widget>[
+                  _RecordingBadgePill(
+                    pulse: _pulseCtrl,
+                    startDateSec: gc.recordStartDate,
                     fontFamily: fontFamily,
                   ),
                   const SizedBox(width: 6),
                 ],
-                if (gc.cameraSharing) ...<Widget>[
-                  _StatusBadgePill(
-                    icon: 'video',
-                    label: 'Camera On',
-                    color: p.accent,
-                    fontFamily: fontFamily,
+                Flexible(
+                  fit: FlexFit.loose,
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        if (gc.screenSharing) ...<Widget>[
+                          _StatusBadgePill(
+                            icon: 'devices',
+                            label: 'Sharing Screen',
+                            color: const Color(0xFF2EA44F),
+                            fontFamily: fontFamily,
+                          ),
+                          const SizedBox(width: 6),
+                        ],
+                        if (gc.cameraSharing) ...<Widget>[
+                          _StatusBadgePill(
+                            icon: 'video',
+                            label: 'Camera On',
+                            color: p.accent,
+                            fontFamily: fontFamily,
+                          ),
+                          const SizedBox(width: 6),
+                        ],
+                        _NoiseSuppressionChip(
+                          enabled: gc.noiseSuppression,
+                          palette: p,
+                          fontFamily: fontFamily,
+                          onTap: () {
+                            widget.store.groupCallAction(
+                              'set_noise_suppression',
+                              extra: <String, dynamic>{
+                                'enabled': !gc.noiseSuppression,
+                              },
+                            );
+                          },
+                        ),
+                      ],
+                    ),
                   ),
-                  const SizedBox(width: 6),
-                ],
-                _NoiseSuppressionChip(
-                  enabled: gc.noiseSuppression,
-                  palette: p,
-                  fontFamily: fontFamily,
-                  onTap: () {
-                    widget.store.groupCallAction(
-                      'set_noise_suppression',
-                      extra: <String, dynamic>{
-                        'enabled': !gc.noiseSuppression,
-                      },
-                    );
-                  },
                 ),
               ],
             ),
@@ -607,19 +740,223 @@ class _GroupCallModalState extends State<_GroupCallModal>
                 ),
                 if (gc.canManage) ...<Widget>[
                   const SizedBox(height: 12),
-                  ExteraDangerButton(
-                    palette: p,
-                    fontFamily: fontFamily,
-                    label: 'End for All',
-                    icon: 'delete',
-                    height: 38,
-                    onTap: _confirmEndForAll,
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: gc.isRecording
+                            ? ExteraDangerButton(
+                                palette: p,
+                                fontFamily: fontFamily,
+                                label: 'Stop Recording',
+                                icon: 'stop_hand',
+                                height: 38,
+                                onTap: () => _handleRecordingPressed(gc),
+                              )
+                            : ExteraTonalButton(
+                                palette: p,
+                                fontFamily: fontFamily,
+                                label: 'Start Recording',
+                                icon: 'video',
+                                height: 38,
+                                onTap: () => _handleRecordingPressed(gc),
+                              ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: ExteraDangerButton(
+                          palette: p,
+                          fontFamily: fontFamily,
+                          label: 'End for All',
+                          icon: 'delete',
+                          height: 38,
+                          onTap: _confirmEndForAll,
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ],
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _RecordingBadgePill extends StatelessWidget {
+  const _RecordingBadgePill({
+    required this.pulse,
+    required this.startDateSec,
+    required this.fontFamily,
+  });
+
+  final Animation<double> pulse;
+  final int startDateSec;
+  final String? fontFamily;
+
+  String _formatElapsed() {
+    if (startDateSec <= 0) {
+      return '00:00';
+    }
+    final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final elapsed = math.max(0, nowSec - startDateSec);
+    final h = elapsed ~/ 3600;
+    final m = (elapsed % 3600) ~/ 60;
+    final s = elapsed % 60;
+    final mm = m.toString().padLeft(2, '0');
+    final ss = s.toString().padLeft(2, '0');
+    return h > 0 ? '$h:$mm:$ss' : '$mm:$ss';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const recColor = Color(0xFFE5484D);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: recColor.withValues(alpha: 0.16),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: recColor.withValues(alpha: 0.34),
+          width: 0.75,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          AnimatedBuilder(
+            animation: pulse,
+            builder: (_, __) {
+              final opacity = 0.40 + 0.60 * pulse.value;
+              return Container(
+                width: 7,
+                height: 7,
+                decoration: BoxDecoration(
+                  color: recColor.withValues(alpha: opacity),
+                  shape: BoxShape.circle,
+                ),
+              );
+            },
+          ),
+          const SizedBox(width: 5),
+          Text(
+            'REC ${_formatElapsed()}',
+            style: TextStyle(
+              color: recColor,
+              fontSize: 11.2,
+              fontWeight: FontWeight.w700,
+              fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+              fontFamily: fontFamily,
+              fontFamilyFallback: ExteraTypography.fallbackChain,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _GroupCallRecordDialog extends StatefulWidget {
+  const _GroupCallRecordDialog({
+    required this.palette,
+    required this.config,
+    required this.fontFamily,
+  });
+
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final String? fontFamily;
+
+  @override
+  State<_GroupCallRecordDialog> createState() => _GroupCallRecordDialogState();
+}
+
+class _GroupCallRecordDialogState extends State<_GroupCallRecordDialog> {
+  final TextEditingController _titleCtrl = TextEditingController();
+  bool _recordVideo = false;
+
+  @override
+  void dispose() {
+    _titleCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final cfg = widget.config;
+    final ff = widget.fontFamily;
+    return ExteraDialogShell(
+      palette: p,
+      config: cfg,
+      title: 'Start Recording',
+      width: 390,
+      fontFamily: ff,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            ExteraTextField(
+              controller: _titleCtrl,
+              palette: p,
+              fontFamily: ff,
+              hintText: 'Recording title (optional)',
+              autofocus: true,
+              onSubmitted: (_) => Navigator.of(context).pop(
+                (title: _titleCtrl.text.trim(), video: _recordVideo),
+              ),
+            ),
+            const SizedBox(height: 12),
+            ExteraSectionCard(
+              palette: p,
+              margin: EdgeInsets.zero,
+              radius: cfg.sectionRadius,
+              children: <Widget>[
+                ExteraSettingsRow(
+                  palette: p,
+                  fontFamily: ff,
+                  icon: 'video',
+                  title: 'Record Video',
+                  subtitle: 'Include shared video & screenshare streams',
+                  switchValue: _recordVideo,
+                  md3Controls: cfg.md3Controls,
+                  transitionMode: cfg.transitionMode,
+                  onSwitchChanged: (v) => setState(() => _recordVideo = v),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: ExteraTonalButton(
+                    palette: p,
+                    fontFamily: ff,
+                    label: 'Cancel',
+                    height: 38,
+                    onTap: () => Navigator.of(context).pop(),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: ExteraPrimaryButton(
+                    palette: p,
+                    fontFamily: ff,
+                    icon: 'video',
+                    label: 'Start',
+                    height: 38,
+                    onTap: () => Navigator.of(context).pop(
+                      (title: _titleCtrl.text.trim(), video: _recordVideo),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

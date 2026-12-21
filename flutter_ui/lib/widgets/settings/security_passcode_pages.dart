@@ -602,6 +602,18 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
     );
   }
 
+  Future<void> _openLoginEmailDialog() async {
+    await showExteraDialog<void>(
+      context: context,
+      builder: (_) => _LoginEmailDialog(
+        store: widget.store,
+        palette: widget.palette,
+        config: widget.config,
+        fontFamily: widget.fontFamily,
+      ),
+    );
+  }
+
   Future<void> _openChangeRecoveryEmailDialog() async {
     final email = await showExteraTextInputDialog(
       context,
@@ -696,6 +708,9 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
     final emailSubtitle = info.unconfirmedPattern.isNotEmpty
         ? 'Awaiting confirmation: ${info.unconfirmedPattern}'
         : null;
+    final loginEmail = widget.store.loginEmailState.pattern.trim().isNotEmpty
+        ? widget.store.loginEmailState.pattern.trim()
+        : info.loginEmailPattern.trim();
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(0, 66, 0, 24),
@@ -707,6 +722,31 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
             text: _inlineError!,
             onDismiss: () => setState(() => _inlineError = null),
           ),
+        ExteraSectionHeader(
+          title: 'Login Email',
+          palette: p,
+          fontFamily: widget.fontFamily,
+        ),
+        ExteraSectionCard(
+          palette: p,
+          radius: 20.0,
+          showDividers: false,
+          children: <Widget>[
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: widget.fontFamily,
+              icon: 'settings_account',
+              iconColor: p.accent,
+              title: 'Login Email',
+              subtitle: loginEmail.isNotEmpty
+                  ? 'Login verification codes sent to $loginEmail'
+                  : 'Set or verify an email for login codes',
+              trailingText: loginEmail.isNotEmpty ? loginEmail : 'Not set',
+              showChevron: true,
+              onTap: _openLoginEmailDialog,
+            ),
+          ],
+        ),
         if (info.unknownAlgorithm) ...<Widget>[
           ExteraSectionHeader(
             title: 'Unsupported Algorithm',
@@ -1590,6 +1630,238 @@ class _PasscodeLockPageState extends State<PasscodeLockPage> {
           ),
         ],
       ],
+    );
+  }
+}
+
+
+class _LoginEmailDialog extends StatefulWidget {
+  const _LoginEmailDialog({
+    required this.store,
+    required this.palette,
+    required this.config,
+    required this.fontFamily,
+  });
+
+  final ChatStore store;
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final String? fontFamily;
+
+  @override
+  State<_LoginEmailDialog> createState() => _LoginEmailDialogState();
+}
+
+class _LoginEmailDialogState extends State<_LoginEmailDialog> {
+  final TextEditingController _emailCtrl = TextEditingController();
+  final TextEditingController _codeCtrl = TextEditingController();
+  bool _codeRequested = false;
+  bool _verifySubmitted = false;
+  bool _forceStep1 = false;
+  String? _localError;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.store.addListener(_onStoreChanged);
+  }
+
+  @override
+  void dispose() {
+    widget.store.removeListener(_onStoreChanged);
+    _emailCtrl.dispose();
+    _codeCtrl.dispose();
+    super.dispose();
+  }
+
+  void _onStoreChanged() {
+    if (!mounted) {
+      return;
+    }
+    final state = widget.store.loginEmailState;
+    if (_verifySubmitted &&
+        state.error.isEmpty &&
+        (state.step == 'done' ||
+            state.step == 'verified' ||
+            state.step == 'idle')) {
+      widget.store.showToast('Login email verified');
+      widget.store.loadCloudPassword();
+      Navigator.of(context).pop();
+      return;
+    }
+    if (state.error.isNotEmpty) {
+      _verifySubmitted = false;
+    }
+    setState(() {});
+  }
+
+  void _sendCode() {
+    final email = _emailCtrl.text.trim();
+    if (email.isEmpty || !email.contains('@')) {
+      setState(() => _localError = 'Enter a valid email address.');
+      return;
+    }
+    setState(() {
+      _localError = null;
+      _forceStep1 = false;
+      _codeRequested = true;
+    });
+    widget.store.sendLoginEmailCode(email);
+  }
+
+  void _verifyCode() {
+    final code = _codeCtrl.text.trim();
+    if (code.isEmpty) {
+      setState(() => _localError = 'Enter the verification code.');
+      return;
+    }
+    setState(() {
+      _localError = null;
+      _verifySubmitted = true;
+    });
+    widget.store.verifyLoginEmail(code);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final ff = widget.fontFamily;
+    final state = widget.store.loginEmailState;
+    final currentPattern = state.pattern.trim().isNotEmpty
+        ? state.pattern.trim()
+        : widget.store.cloudPassword.loginEmailPattern.trim();
+    final inCodeStep = !_forceStep1 &&
+        (state.step == 'code_sent' ||
+            state.step == 'code' ||
+            (_codeRequested && state.error.isEmpty && state.step != 'idle'));
+    final loading = state.step == 'sending' || state.step == 'verifying';
+    final errorText =
+        _localError ?? (state.error.isNotEmpty ? state.error : null);
+
+    return ExteraDialogShell(
+      palette: p,
+      config: widget.config,
+      title: 'Login Email',
+      fontFamily: ff,
+      width: 410,
+      maxHeight: 450,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            if (currentPattern.isNotEmpty && !inCodeStep) ...<Widget>[
+              Text(
+                'Current login email: $currentPattern',
+                style: TextStyle(
+                  color: p.textSecondary,
+                  fontSize: 13.0,
+                  fontFamily: ff,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+              const SizedBox(height: 10),
+            ],
+            if (!inCodeStep) ...<Widget>[
+              Text(
+                'Enter an email address to receive login verification codes.',
+                style: TextStyle(
+                  color: p.textSecondary,
+                  fontSize: 13.0,
+                  height: 1.35,
+                  fontFamily: ff,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+              const SizedBox(height: 12),
+              ExteraTextField(
+                controller: _emailCtrl,
+                palette: p,
+                fontFamily: ff,
+                prefixIcon: 'settings_account',
+                labelText: 'Email Address',
+                hintText: 'name@example.com',
+                keyboardType: TextInputType.emailAddress,
+                autofocus: true,
+                onSubmitted: (_) => _sendCode(),
+              ),
+            ] else ...<Widget>[
+              Text(
+                state.length > 0
+                    ? 'Enter the ${state.length}-digit code sent to ${state.pattern.isNotEmpty ? state.pattern : _emailCtrl.text.trim()}.'
+                    : 'Enter the verification code sent to ${state.pattern.isNotEmpty ? state.pattern : _emailCtrl.text.trim()}.',
+                style: TextStyle(
+                  color: p.textSecondary,
+                  fontSize: 13.0,
+                  height: 1.35,
+                  fontFamily: ff,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+              const SizedBox(height: 12),
+              ExteraTextField(
+                controller: _codeCtrl,
+                palette: p,
+                fontFamily: ff,
+                prefixIcon: 'code',
+                labelText: 'Verification Code',
+                hintText: 'Enter code',
+                keyboardType: TextInputType.number,
+                autofocus: true,
+                onSubmitted: (_) => _verifyCode(),
+              ),
+            ],
+            if (errorText != null) ...<Widget>[
+              const SizedBox(height: 10),
+              Text(
+                errorText,
+                style: TextStyle(
+                  color: p.danger,
+                  fontSize: 12.5,
+                  fontFamily: ff,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+            ],
+            const SizedBox(height: 16),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: ExteraTonalButton(
+                    palette: p,
+                    fontFamily: ff,
+                    label: inCodeStep ? 'Back' : 'Cancel',
+                    onTap: loading
+                        ? null
+                        : (inCodeStep
+                            ? () => setState(() {
+                                  _codeRequested = false;
+                                  _verifySubmitted = false;
+                                  _forceStep1 = true;
+                                  _localError = null;
+                                })
+                            : () => Navigator.of(context).pop()),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: ExteraPrimaryButton(
+                    palette: p,
+                    fontFamily: ff,
+                    label: loading
+                        ? 'Please wait...'
+                        : (inCodeStep ? 'Verify Email' : 'Send Code'),
+                    onTap: loading
+                        ? null
+                        : (inCodeStep ? _verifyCode : _sendCode),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

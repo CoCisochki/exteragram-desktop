@@ -201,125 +201,168 @@ class _DevicesPageState extends State<DevicesPage> {
   Future<void> _showSessionDetails(SessionEntryItem session) async {
     final p = widget.palette;
     final cfg = widget.config;
-    final style = _platformStyle(session);
 
     await showExteraDialog<void>(
       context: context,
       barrierColor: Colors.black54,
       builder: (dialogCtx) {
-        return ExteraDialogShell(
-          palette: p,
-          config: cfg,
-          title: session.isCurrent ? 'This Device' : 'Session Details',
-          fontFamily: widget.fontFamily,
-          width: 410,
-          maxHeight: 500,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                Column(
+        return ListenableBuilder(
+          listenable: widget.store,
+          builder: (context, _) {
+            final live = widget.store.sessions.firstWhere(
+              (s) => s.hash == session.hash,
+              orElse: () => session,
+            );
+            final style = _platformStyle(live);
+            return ExteraDialogShell(
+              palette: p,
+              config: cfg,
+              title: live.isCurrent ? 'This Device' : 'Session Details',
+              fontFamily: widget.fontFamily,
+              width: 410,
+              maxHeight: 580,
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
-                    _buildBadge(style, 54),
-                    const SizedBox(height: 10),
-                    Text(
-                      session.name.isNotEmpty ? session.name : 'Unknown Device',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: p.textPrimary,
-                        fontSize: 16.5,
-                        fontWeight: FontWeight.w600,
-                        fontFamily: widget.fontFamily,
-                        fontFamilyFallback: ExteraTypography.fallbackChain,
-                      ),
-                    ),
-                    if (session.info.isNotEmpty ||
-                        session.platform.isNotEmpty) ...<Widget>[
-                      const SizedBox(height: 3),
-                      Text(
-                        session.info.isNotEmpty
-                            ? session.info
-                            : session.platform,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: p.textSecondary,
-                          fontSize: 13.0,
-                          fontFamily: widget.fontFamily,
-                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                    Column(
+                      children: <Widget>[
+                        _buildBadge(style, 54),
+                        const SizedBox(height: 10),
+                        Text(
+                          live.name.isNotEmpty ? live.name : 'Unknown Device',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: p.textPrimary,
+                            fontSize: 16.5,
+                            fontWeight: FontWeight.w600,
+                            fontFamily: widget.fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
                         ),
+                        if (live.info.isNotEmpty ||
+                            live.platform.isNotEmpty) ...<Widget>[
+                          const SizedBox(height: 3),
+                          Text(
+                            live.info.isNotEmpty ? live.info : live.platform,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: p.textSecondary,
+                              fontSize: 13.0,
+                              fontFamily: widget.fontFamily,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    ExteraSectionCard(
+                      palette: p,
+                      margin: EdgeInsets.zero,
+                      radius: 16,
+                      dividerIndent: 16,
+                      children: <Widget>[
+                        if (live.info.isNotEmpty)
+                          _DetailRow(
+                            palette: p,
+                            fontFamily: widget.fontFamily,
+                            label: 'App',
+                            value: live.info,
+                          ),
+                        if (live.platform.isNotEmpty ||
+                            live.system.isNotEmpty)
+                          _DetailRow(
+                            palette: p,
+                            fontFamily: widget.fontFamily,
+                            label: 'Platform',
+                            value: live.platform.isNotEmpty
+                                ? live.platform
+                                : live.system,
+                          ),
+                        if (live.ip.isNotEmpty)
+                          _DetailRow(
+                            palette: p,
+                            fontFamily: widget.fontFamily,
+                            label: 'IP Address',
+                            value: live.ip,
+                          ),
+                        if (live.location.isNotEmpty)
+                          _DetailRow(
+                            palette: p,
+                            fontFamily: widget.fontFamily,
+                            label: 'Location',
+                            value: live.location,
+                          ),
+                        _DetailRow(
+                          palette: p,
+                          fontFamily: widget.fontFamily,
+                          label: 'Last Active',
+                          value: live.isCurrent
+                              ? 'Online'
+                              : (live.active.isNotEmpty
+                                  ? live.active
+                                  : 'Unknown'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    ExteraSectionCard(
+                      palette: p,
+                      margin: EdgeInsets.zero,
+                      radius: 16,
+                      dividerIndent: 16,
+                      children: <Widget>[
+                        ExteraSettingsRow(
+                          palette: p,
+                          fontFamily: widget.fontFamily,
+                          title: 'Accept calls',
+                          switchValue: !live.callsDisabled,
+                          md3Controls: cfg.md3Controls,
+                          transitionMode: cfg.transitionMode,
+                          onSwitchChanged: (accept) =>
+                              widget.store.changeSessionSettings(
+                            live.hash,
+                            callsDisabled: !accept,
+                          ),
+                        ),
+                        ExteraSettingsRow(
+                          palette: p,
+                          fontFamily: widget.fontFamily,
+                          title: 'Accept secret chats',
+                          switchValue: !live.encryptedDisabled,
+                          md3Controls: cfg.md3Controls,
+                          transitionMode: cfg.transitionMode,
+                          onSwitchChanged: (accept) =>
+                              widget.store.changeSessionSettings(
+                            live.hash,
+                            encryptedDisabled: !accept,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (!live.isCurrent) ...<Widget>[
+                      const SizedBox(height: 16),
+                      ExteraDangerButton(
+                        palette: p,
+                        fontFamily: widget.fontFamily,
+                        icon: 'logout',
+                        label: 'Terminate Session',
+                        onTap: () {
+                          widget.store.terminateSession(live.hash);
+                          Navigator.of(dialogCtx).pop();
+                          widget.store.showToast('Session terminated');
+                        },
                       ),
                     ],
                   ],
                 ),
-                const SizedBox(height: 16),
-                ExteraSectionCard(
-                  palette: p,
-                  margin: EdgeInsets.zero,
-                  radius: 16,
-                  dividerIndent: 16,
-                  children: <Widget>[
-                    if (session.info.isNotEmpty)
-                      _DetailRow(
-                        palette: p,
-                        fontFamily: widget.fontFamily,
-                        label: 'App',
-                        value: session.info,
-                      ),
-                    if (session.platform.isNotEmpty ||
-                        session.system.isNotEmpty)
-                      _DetailRow(
-                        palette: p,
-                        fontFamily: widget.fontFamily,
-                        label: 'Platform',
-                        value: session.platform.isNotEmpty
-                            ? session.platform
-                            : session.system,
-                      ),
-                    if (session.ip.isNotEmpty)
-                      _DetailRow(
-                        palette: p,
-                        fontFamily: widget.fontFamily,
-                        label: 'IP Address',
-                        value: session.ip,
-                      ),
-                    if (session.location.isNotEmpty)
-                      _DetailRow(
-                        palette: p,
-                        fontFamily: widget.fontFamily,
-                        label: 'Location',
-                        value: session.location,
-                      ),
-                    _DetailRow(
-                      palette: p,
-                      fontFamily: widget.fontFamily,
-                      label: 'Last Active',
-                      value: session.isCurrent
-                          ? 'Online'
-                          : (session.active.isNotEmpty
-                              ? session.active
-                              : 'Unknown'),
-                    ),
-                  ],
-                ),
-                if (!session.isCurrent) ...<Widget>[
-                  const SizedBox(height: 16),
-                  ExteraDangerButton(
-                    palette: p,
-                    fontFamily: widget.fontFamily,
-                    icon: 'logout',
-                    label: 'Terminate Session',
-                    onTap: () {
-                      widget.store.terminateSession(session.hash);
-                      Navigator.of(dialogCtx).pop();
-                      widget.store.showToast('Session terminated');
-                    },
-                  ),
-                ],
-              ],
-            ),
-          ),
+              ),
+            );
+          },
         );
       },
     );
@@ -444,9 +487,12 @@ class _SessionRowState extends State<_SessionRow> {
         ? s.info.trim()
         : (s.platform.trim().isNotEmpty ? s.platform.trim() : s.system.trim());
     final statusText = s.isCurrent ? 'online' : s.active;
-    final metaLine = [s.location, statusText]
-        .where((e) => e.trim().isNotEmpty)
-        .join(' · ');
+    final metaLine = [
+      s.location,
+      statusText,
+      if (s.callsDisabled) 'Calls off',
+      if (s.encryptedDisabled) 'Secret chats off',
+    ].where((e) => e.trim().isNotEmpty).join(' · ');
 
     return MouseRegion(
       cursor: SystemMouseCursors.click,
