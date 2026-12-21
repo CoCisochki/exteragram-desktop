@@ -5,7 +5,59 @@ extension ChatStoreEcosystem on ChatStore {
 
   void loadStarGifts({int peerId = 0}) {
     final target = peerId != 0 ? peerId : _session.selfId;
+    if (target == 0) {
+      return;
+    }
+    _starGiftsAppendPending.remove(target);
+    _starGiftsLoadingMore.remove(target);
     bridge.loadStarGifts(target);
+  }
+
+  void loadStarGiftsPaged(
+    int peerId, {
+    String offset = '',
+    int collectionId = 0,
+    int sortFlags = 0,
+  }) {
+    final target = peerId != 0 ? peerId : _session.selfId;
+    if (target == 0) {
+      return;
+    }
+    if (offset.isNotEmpty) {
+      _starGiftsAppendPending.add(target);
+      _starGiftsLoadingMore.add(target);
+      notifyListeners();
+    } else {
+      _starGiftsAppendPending.remove(target);
+      _starGiftsLoadingMore.remove(target);
+    }
+    bridge.loadStarGiftsPaged(
+      target,
+      offset: offset,
+      collectionId: collectionId,
+      sortFlags: sortFlags,
+    );
+  }
+
+  void loadMoreStarGifts(
+    int peerId, {
+    int collectionId = 0,
+    int sortFlags = 0,
+  }) {
+    final target = peerId != 0 ? peerId : _session.selfId;
+    if (target == 0 || _starGiftsLoadingMore.contains(target)) {
+      return;
+    }
+    final nextOffset = starGiftsNextOffsetFor(target);
+    if (nextOffset.isEmpty) {
+      return;
+    }
+    loadStarGiftsPaged(
+      target,
+      offset: nextOffset,
+      collectionId: collectionId,
+      sortFlags: sortFlags,
+    );
   }
 
   void loadProfileInfo(int peerId) {

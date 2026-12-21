@@ -88,6 +88,7 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
 
   // Marketplace resale
   int _resaleModelGiftId = 0;
+  bool _resaleAutoLoadPending = false;
   _ResaleSort _resaleSort = _ResaleSort.price;
   _ResaleCurrency _resaleCurrency = _ResaleCurrency.all;
   StarGiftItem? _selectedResaleGift;
@@ -236,10 +237,17 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
   void _ensureResaleLoaded() {
     if (_resaleModelGiftId == 0) {
       final catalog = widget.store.starGiftCatalog;
-      final candidates = catalog
-          .where((g) => g.resellCount > 0 || g.resellMinStars > 0 || g.limited)
+      final withResell =
+          catalog.where((g) => g.resellCount > 0).toList(growable: false);
+      final withMinStars = catalog
+          .where((g) => g.resellMinStars > 0)
           .toList(growable: false);
-      final list = candidates.isNotEmpty ? candidates : catalog;
+      final limited = catalog.where((g) => g.limited).toList(growable: false);
+      final list = withResell.isNotEmpty
+          ? withResell
+          : (withMinStars.isNotEmpty
+              ? withMinStars
+              : (limited.isNotEmpty ? limited : catalog));
       if (list.isNotEmpty) {
         _resaleModelGiftId = list.first.id;
       }
@@ -509,6 +517,21 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
               final starsBalance = store.premiumStars.starsBalance;
               final tonBalanceNano = store.walletState.balanceNano;
               final catalog = store.starGiftCatalog;
+              if (_tab == _ShopTab.marketplace &&
+                  _resaleModelGiftId == 0 &&
+                  catalog.isNotEmpty &&
+                  !_resaleAutoLoadPending) {
+                _resaleAutoLoadPending = true;
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  _resaleAutoLoadPending = false;
+                  if (mounted &&
+                      _tab == _ShopTab.marketplace &&
+                      _resaleModelGiftId == 0 &&
+                      widget.store.starGiftCatalog.isNotEmpty) {
+                    setState(_ensureResaleLoaded);
+                  }
+                });
+              }
               final animateStickers = store.coreSettings
                   .isAnimationEnabled(PowerSavingBits.stickersPanel);
               final screen = MediaQuery.sizeOf(context);
@@ -1357,10 +1380,14 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
     required bool animateStickers,
   }) {
     final store = widget.store;
+    final withResell =
+        catalog.where((g) => g.resellCount > 0).toList(growable: false);
     final candidates = catalog
         .where((g) => g.resellCount > 0 || g.resellMinStars > 0 || g.limited)
         .toList(growable: false);
-    final models = candidates.isNotEmpty ? candidates : catalog;
+    final models = withResell.isNotEmpty
+        ? withResell
+        : (candidates.isNotEmpty ? candidates : catalog);
     final resale = store.resaleStarGifts;
 
     return Column(
@@ -1586,43 +1613,63 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
       padding: const EdgeInsets.fromLTRB(16, 62, 16, 20),
       children: <Widget>[
         Container(
-          padding: const EdgeInsets.all(16),
           decoration: _uniqueDecoration(gift, p, radius: 20),
-          child: Column(
+          clipBehavior: Clip.antiAlias,
+          child: Stack(
             children: <Widget>[
-              _CatalogStickerPreview(
-                store: store,
-                docId: gift.docId,
-                size: 96,
-                animate: animateStickers,
-              ),
-              const SizedBox(height: 8),
-              Text(
-                gift.num > 0 ? '${gift.title} #${gift.num}' : gift.title,
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 16.5,
-                  fontWeight: FontWeight.w700,
-                  fontFamily: fontFamily,
-                ),
-              ),
-              if (gift.modelName.isNotEmpty ||
-                  gift.backdropName.isNotEmpty) ...<Widget>[
-                const SizedBox(height: 4),
-                Text(
-                  [
-                    if (gift.modelName.isNotEmpty) gift.modelName,
-                    if (gift.patternName.isNotEmpty) gift.patternName,
-                    if (gift.backdropName.isNotEmpty) gift.backdropName,
-                  ].join(' · '),
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.85),
-                    fontSize: 11.8,
-                    fontFamily: fontFamily,
+              if (gift.patternDocId != 0)
+                Positioned.fill(
+                  child: GiftBackdropPatternOverlay(
+                    store: store,
+                    patternDocId: gift.patternDocId,
+                    color: gift.backdropPattern != 0
+                        ? _resolveBgColor(gift.backdropPattern)
+                        : Colors.white,
+                    opacity: 0.24,
+                    scatter: true,
+                    fallbackSparkles: false,
                   ),
                 ),
-              ],
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  children: <Widget>[
+                    _CatalogStickerPreview(
+                      store: store,
+                      docId: gift.docId,
+                      size: 96,
+                      animate: animateStickers,
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      gift.num > 0 ? '${gift.title} #${gift.num}' : gift.title,
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 16.5,
+                        fontWeight: FontWeight.w700,
+                        fontFamily: fontFamily,
+                      ),
+                    ),
+                    if (gift.modelName.isNotEmpty ||
+                        gift.backdropName.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 4),
+                      Text(
+                        [
+                          if (gift.modelName.isNotEmpty) gift.modelName,
+                          if (gift.patternName.isNotEmpty) gift.patternName,
+                          if (gift.backdropName.isNotEmpty) gift.backdropName,
+                        ].join(' · '),
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: Colors.white.withValues(alpha: 0.85),
+                          fontSize: 11.8,
+                          fontFamily: fontFamily,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
             ],
           ),
         ),
@@ -1688,7 +1735,7 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
             context,
             store,
             gift,
-            peerId: _recipientPeerId,
+            peerId: gift.ownerPeerId,
             isOwner: false,
           ),
         ),
@@ -2466,55 +2513,75 @@ class _ResaleGiftTileState extends State<_ResaleGiftTile> {
         scale: _hovered ? 1.03 : 1.0,
         duration: const Duration(milliseconds: 120),
         child: Container(
-          padding: const EdgeInsets.all(8),
           decoration: _uniqueDecoration(item, p, radius: 16),
-          child: Column(
+          clipBehavior: Clip.antiAlias,
+          child: Stack(
             children: <Widget>[
-              Expanded(
-                child: Center(
-                  child: _CatalogStickerPreview(
+              if (item.patternDocId != 0)
+                Positioned.fill(
+                  child: GiftBackdropPatternOverlay(
                     store: widget.store,
-                    docId: item.docId,
-                    size: 64,
-                    animate: widget.animate,
+                    patternDocId: item.patternDocId,
+                    color: item.backdropPattern != 0
+                        ? _resolveBgColor(item.backdropPattern)
+                        : Colors.white,
+                    opacity: 0.22,
+                    scatter: false,
+                    fallbackSparkles: false,
                   ),
                 ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                numVal > 0 ? '#$numVal' : item.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: hasBackdrop ? Colors.white : p.textPrimary,
-                  fontSize: 11.2,
-                  fontWeight: FontWeight.w600,
-                  fontFamily: widget.fontFamily,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 7,
-                  vertical: 3,
-                ),
-                decoration: BoxDecoration(
-                  color: (item.resaleTonOnly ? _kTonBlue : _kStarGold)
-                      .withValues(alpha: hasBackdrop ? 0.35 : 0.16),
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  priceLabel,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: hasBackdrop
-                        ? Colors.white
-                        : (item.resaleTonOnly ? _kTonBlue : _kStarGold),
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w700,
-                    fontFamily: widget.fontFamily,
-                  ),
+              Padding(
+                padding: const EdgeInsets.all(8),
+                child: Column(
+                  children: <Widget>[
+                    Expanded(
+                      child: Center(
+                        child: _CatalogStickerPreview(
+                          store: widget.store,
+                          docId: item.docId,
+                          size: 64,
+                          animate: widget.animate,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      numVal > 0 ? '#$numVal' : item.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: hasBackdrop ? Colors.white : p.textPrimary,
+                        fontSize: 11.2,
+                        fontWeight: FontWeight.w600,
+                        fontFamily: widget.fontFamily,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: (item.resaleTonOnly ? _kTonBlue : _kStarGold)
+                            .withValues(alpha: hasBackdrop ? 0.35 : 0.16),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        priceLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: hasBackdrop
+                              ? Colors.white
+                              : (item.resaleTonOnly ? _kTonBlue : _kStarGold),
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          fontFamily: widget.fontFamily,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],

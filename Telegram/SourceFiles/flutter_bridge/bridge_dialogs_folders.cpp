@@ -5,6 +5,7 @@
 #include "data/data_birthday.h"
 #include "data/data_saved_messages.h"
 #include "data/data_saved_sublist.h"
+#include "ui/chat/chat_style.h"
 #include "ui/filter_icons.h"
 
 #include <QDateTime>
@@ -98,7 +99,8 @@ void PopulateLastMessageExtras(
 	}
 	QJsonArray entArr;
 	if (!last->isService()) {
-		for (const auto &entity : last->originalText().entities) {
+		const auto notif = last->notificationText();
+		for (const auto &entity : notif.entities) {
 			if (entity.type() != EntityType::CustomEmoji) {
 				continue;
 			}
@@ -147,11 +149,17 @@ void PopulateLastMessageExtras(
 	obj[u"lastMediaDocId"_q] = mediaDocId;
 	obj[u"lastMediaMsgId"_q] = mediaMsgId;
 
-	if (const auto sender = last->from()) {
-		obj[u"lastSenderId"_q] = QString::number(sender->id.value);
-		obj[u"lastSenderName"_q] = sender->shortName().isEmpty()
-			? sender->name()
-			: sender->shortName();
+	const auto peer = last->history()->peer;
+	if ((peer->isChat() || peer->isMegagroup()) && !last->isService()) {
+		if (const auto sender = last->from()) {
+			obj[u"lastSenderId"_q] = QString::number(sender->id.value);
+			obj[u"lastSenderName"_q] = sender->shortName().isEmpty()
+				? sender->name()
+				: sender->shortName();
+		} else {
+			obj[u"lastSenderId"_q] = u"0"_q;
+			obj[u"lastSenderName"_q] = QString();
+		}
 	} else {
 		obj[u"lastSenderId"_q] = u"0"_q;
 		obj[u"lastSenderName"_q] = QString();
@@ -976,6 +984,10 @@ void CoreBridgeController::EmitFoldersAndDialogs() {
 				dObj[u"hasCustomTitle"_q] = !customTitle.empty();
 				dObj[u"peerKind"_q] = PeerKindString(peer);
 				dObj[u"isVerified"_q] = peer->isVerified();
+				const auto *dialogUser = peer->asUser();
+				dObj[u"isPremium"_q] = (dialogUser && dialogUser->isPremium());
+				dObj[u"isScam"_q] = peer->isScam();
+				dObj[u"isFake"_q] = peer->isFake();
 				dObj[u"isForum"_q] = peer->isForum();
 				if (peer->isForum()) {
 					QJsonArray recentTopicsArr;
@@ -1033,7 +1045,8 @@ void CoreBridgeController::EmitFoldersAndDialogs() {
 					dObj[u"lastRead"_q] = !last->unread(h);
 					dObj[u"lastPreview"_q] = last->notificationText().text.left(140);
 					PopulateLastMessageExtras(*this, _session, last, dObj);
-					if (peer->isChat() || peer->isMegagroup()) {
+					if ((peer->isChat() || peer->isMegagroup())
+							&& !last->isService()) {
 						const auto sender = last->from();
 						dObj[u"lastSenderColorIndex"_q] = static_cast<int>(sender->colorIndex());
 						dObj[u"lastSenderHasAvatar"_q] = sender->hasUserpic();
@@ -1248,6 +1261,8 @@ QJsonObject CoreBridgeController::BuildPeerInfoObject(
 	obj[u"soundId"_q] = QString::number(static_cast<qulonglong>(
 		peer->notify().sound() ? peer->notify().sound()->id : 0));
 	obj[u"isVerified"_q] = peer->isVerified();
+	obj[u"isScam"_q] = peer->isScam();
+	obj[u"isFake"_q] = peer->isFake();
 	obj[u"isForum"_q] = peer->isForum();
 	const auto *peerHistory = _session->data().historyLoaded(peer->id);
 	obj[u"isArchived"_q] = (peerHistory && peerHistory->folder() != nullptr);
@@ -1259,6 +1274,77 @@ QJsonObject CoreBridgeController::BuildPeerInfoObject(
 		? emojiStatus.collectible->documentId
 		: emojiStatus.documentId;
 	obj[u"emojiStatusDocId"_q] = QString::number(emojiStatusDocId);
+	if (const auto &col = emojiStatus.collectible) {
+		if (col->documentId) {
+			if (auto *d = _session->data().document(col->documentId).get();
+					d && !d->isNull()) {
+				RegisterDoc(d);
+			}
+		}
+		if (col->patternDocumentId) {
+			if (auto *d = _session->data().document(col->patternDocumentId).get();
+					d && !d->isNull()) {
+				RegisterDoc(d);
+			}
+		}
+		obj[u"wornCollectibleId"_q] = QString::number(
+			static_cast<qulonglong>(col->id));
+		obj[u"wornCollectibleSlug"_q] = col->slug;
+		obj[u"wornCollectibleTitle"_q] = col->title;
+		obj[u"wornCollectibleDocId"_q] = QString::number(
+			static_cast<qulonglong>(col->documentId));
+		obj[u"wornCollectiblePatternDocId"_q] = QString::number(
+			static_cast<qulonglong>(col->patternDocumentId));
+		obj[u"wornCollectibleCenterColor"_q] = static_cast<qint64>(
+			col->centerColor.rgba());
+		obj[u"wornCollectibleEdgeColor"_q] = static_cast<qint64>(
+			col->edgeColor.rgba());
+		obj[u"wornCollectiblePatternColor"_q] = static_cast<qint64>(
+			col->patternColor.rgba());
+		obj[u"wornCollectibleTextColor"_q] = static_cast<qint64>(
+			col->textColor.rgba());
+	} else if (const auto &cp = peer->colorProfileCollectible()) {
+		if (cp->giftEmojiId) {
+			if (auto *d = _session->data().document(cp->giftEmojiId).get();
+					d && !d->isNull()) {
+				RegisterDoc(d);
+			}
+		}
+		if (cp->backgroundEmojiId) {
+			if (auto *d = _session->data().document(cp->backgroundEmojiId).get();
+					d && !d->isNull()) {
+				RegisterDoc(d);
+			}
+		}
+		const auto edgeColor = cp->strip.empty()
+			? cp->accentColor
+			: cp->strip.front();
+		obj[u"wornCollectibleId"_q] = QString::number(
+			static_cast<qulonglong>(cp->collectibleId));
+		obj[u"wornCollectibleSlug"_q] = QString();
+		obj[u"wornCollectibleTitle"_q] = QString();
+		obj[u"wornCollectibleDocId"_q] = QString::number(
+			static_cast<qulonglong>(cp->giftEmojiId));
+		obj[u"wornCollectiblePatternDocId"_q] = QString::number(
+			static_cast<qulonglong>(cp->backgroundEmojiId));
+		obj[u"wornCollectibleCenterColor"_q] = static_cast<qint64>(
+			cp->accentColor.rgba());
+		obj[u"wornCollectibleEdgeColor"_q] = static_cast<qint64>(
+			edgeColor.rgba());
+		obj[u"wornCollectiblePatternColor"_q] = static_cast<qint64>(
+			edgeColor.rgba());
+		obj[u"wornCollectibleTextColor"_q] = 0;
+	} else {
+		obj[u"wornCollectibleId"_q] = u"0"_q;
+		obj[u"wornCollectibleSlug"_q] = QString();
+		obj[u"wornCollectibleTitle"_q] = QString();
+		obj[u"wornCollectibleDocId"_q] = u"0"_q;
+		obj[u"wornCollectiblePatternDocId"_q] = u"0"_q;
+		obj[u"wornCollectibleCenterColor"_q] = 0;
+		obj[u"wornCollectibleEdgeColor"_q] = 0;
+		obj[u"wornCollectiblePatternColor"_q] = 0;
+		obj[u"wornCollectibleTextColor"_q] = 0;
+	}
 	if (user && user->isBot()) {
 		const bool hasMainApp = user->botInfo && user->botInfo->hasMainApp;
 		const auto menuText = user->botInfo
@@ -1772,6 +1858,63 @@ void CoreBridgeController::ResolveUsername(const std::string &usernameUtf8) {
 		out[u"action"_q] = u"resolve_username"_q;
 		out[u"error"_q] = error.type();
 		PostJsonEvent("wave5_action_result", ToUtf8Json(out));
+	}).send();
+}
+
+void CoreBridgeController::ResolveUsernameInfo(
+		const std::string &usernameUtf8) {
+	auto uname = QString::fromStdString(usernameUtf8).trimmed();
+	if (uname.startsWith(QLatin1Char('@'))) {
+		uname = uname.mid(1);
+	}
+	if (!_session || uname.isEmpty()) {
+		QJsonObject out;
+		out[u"peerId"_q] = u"0"_q;
+		out[u"peerKind"_q] = QString();
+		out[u"username"_q] = uname;
+		out[u"isUser"_q] = false;
+		out[u"error"_q] = !_session ? u"NO_SESSION"_q : u"USERNAME_INVALID"_q;
+		PostJsonEvent("username_resolved", ToUtf8Json(out));
+		return;
+	}
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+	_session->api().request(MTPcontacts_ResolveUsername(
+		MTP_flags(0),
+		MTP_string(uname),
+		MTP_string()
+	)).done([this, alive, capturedSession, uname](
+			const MTPcontacts_ResolvedPeer &result) {
+		if (!*alive || _session != capturedSession || !_session) {
+			return;
+		}
+		const auto &data = result.data();
+		_session->data().processUsers(data.vusers());
+		_session->data().processChats(data.vchats());
+		const auto peerId = peerFromMTP(data.vpeer());
+		auto *peer = peerId ? _session->data().peerLoaded(peerId) : nullptr;
+		QJsonObject out;
+		out[u"peerId"_q] = peerId
+			? QString::number(static_cast<qulonglong>(peerId.value))
+			: u"0"_q;
+		out[u"peerKind"_q] = peer ? PeerKindString(peer) : QString();
+		out[u"username"_q] = (peer && !peer->username().isEmpty())
+			? peer->username()
+			: uname;
+		out[u"isUser"_q] = (peer != nullptr && peer->isUser());
+		out[u"error"_q] = peerId ? QString() : u"PEER_NOT_FOUND"_q;
+		PostJsonEvent("username_resolved", ToUtf8Json(out));
+	}).fail([this, alive, capturedSession, uname](const MTP::Error &error) {
+		if (!*alive || _session != capturedSession) {
+			return;
+		}
+		QJsonObject out;
+		out[u"peerId"_q] = u"0"_q;
+		out[u"peerKind"_q] = QString();
+		out[u"username"_q] = uname;
+		out[u"isUser"_q] = false;
+		out[u"error"_q] = error.type();
+		PostJsonEvent("username_resolved", ToUtf8Json(out));
 	}).send();
 }
 
@@ -2490,6 +2633,14 @@ void DispatchResolveUsername(std::string usernameUtf8) {
 	DispatchOnQtMain([usernameUtf8 = std::move(usernameUtf8)] {
 		if (auto *c = TryController()) {
 			c->ResolveUsername(usernameUtf8);
+		}
+	});
+}
+
+void DispatchResolveUsernameInfo(std::string usernameUtf8) {
+	DispatchOnQtMain([usernameUtf8 = std::move(usernameUtf8)] {
+		if (auto *c = TryController()) {
+			c->ResolveUsernameInfo(usernameUtf8);
 		}
 	});
 }

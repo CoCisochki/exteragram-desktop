@@ -228,6 +228,9 @@ class DialogItem {
     this.lastMediaKind = '',
     this.lastMediaDocId = 0,
     this.lastMediaMsgId = 0,
+    this.isPremium = false,
+    this.isScam = false,
+    this.isFake = false,
   });
 
   factory DialogItem.fromJson(Map<String, dynamic> json) {
@@ -272,6 +275,9 @@ class DialogItem {
       lastMediaKind: _parseString(json['lastMediaKind']),
       lastMediaDocId: parseUint64Id(json['lastMediaDocId']),
       lastMediaMsgId: parseUint64Id(json['lastMediaMsgId']),
+      isPremium: _parseBool(json['isPremium']),
+      isScam: _parseBool(json['isScam']),
+      isFake: _parseBool(json['isFake']),
     );
   }
 
@@ -305,6 +311,9 @@ class DialogItem {
   final String lastMediaKind;
   final int lastMediaDocId;
   final int lastMediaMsgId;
+  final bool isPremium;
+  final bool isScam;
+  final bool isFake;
 }
 
 class MessageEntity {
@@ -517,10 +526,23 @@ class ChatMessage {
     this.replyToAccentColorIndex = -1,
     this.replyToBackgroundEmojiId = 0,
     this.starsPaid = 0,
+    this.replyToEntities = const <MessageEntity>[],
+    this.giftPatternDocId = 0,
+    this.giftUniqueId = 0,
+    this.giftModelRarityLabel = '',
+    this.giftPatternRarityLabel = '',
+    this.giftBackdropRarityLabel = '',
+    this.giftOwnerPeerId = 0,
+    this.giftOwnerAddress = '',
+    this.giftSavedId = '',
+    this.giftCanSave = false,
+    this.giftCanConvert = false,
+    this.giftCanUpgrade = false,
   });
 
   factory ChatMessage.fromJson(Map<String, dynamic> json) {
     final rawEntities = _parseList(json['entities']);
+    final rawReplyEntities = _parseList(json['replyToEntities']);
     final rawReactions = _parseList(json['reactions']);
     final rawWaveform = _parseList(json['waveform']);
     final rawPoll = _parseMap(json['poll']);
@@ -747,6 +769,33 @@ class ChatMessage {
       replyToAccentColorIndex: _parseInt(json['replyToAccentColorIndex'], -1),
       replyToBackgroundEmojiId: parseUint64Id(json['replyToBackgroundEmojiId']),
       starsPaid: _parseInt(json['starsPaid']),
+      replyToEntities: rawReplyEntities
+          .map(_parseMap)
+          .whereType<Map<String, dynamic>>()
+          .map(MessageEntity.fromJson)
+          .toList(growable: false),
+      giftPatternDocId: parseUint64Id(json['giftPatternDocId'] ??
+          rawGift?['patternDocId'] ??
+          rawGift?['giftPatternDocId']),
+      giftUniqueId: parseUint64Id(json['giftUniqueId'] ??
+          rawGift?['uniqueId'] ??
+          rawGift?['giftUniqueId']),
+      giftModelRarityLabel: _parseString(
+          json['giftModelRarityLabel'] ?? rawGift?['modelRarityLabel']),
+      giftPatternRarityLabel: _parseString(
+          json['giftPatternRarityLabel'] ?? rawGift?['patternRarityLabel']),
+      giftBackdropRarityLabel: _parseString(
+          json['giftBackdropRarityLabel'] ?? rawGift?['backdropRarityLabel']),
+      giftOwnerPeerId:
+          parseUint64Id(json['giftOwnerPeerId'] ?? rawGift?['ownerPeerId']),
+      giftOwnerAddress:
+          _parseString(json['giftOwnerAddress'] ?? rawGift?['ownerAddress']),
+      giftSavedId: _parseString(json['giftSavedId'] ?? rawGift?['savedId']),
+      giftCanSave: _parseBool(json['giftCanSave'] ?? rawGift?['canSave']),
+      giftCanConvert:
+          _parseBool(json['giftCanConvert'] ?? rawGift?['canConvert']),
+      giftCanUpgrade:
+          _parseBool(json['giftCanUpgrade'] ?? rawGift?['canUpgrade']),
     );
   }
 
@@ -878,6 +927,18 @@ class ChatMessage {
   final int replyToAccentColorIndex;
   final int replyToBackgroundEmojiId;
   final int starsPaid;
+  final List<MessageEntity> replyToEntities;
+  final int giftPatternDocId;
+  final int giftUniqueId;
+  final String giftModelRarityLabel;
+  final String giftPatternRarityLabel;
+  final String giftBackdropRarityLabel;
+  final int giftOwnerPeerId;
+  final String giftOwnerAddress;
+  final String giftSavedId;
+  final bool giftCanSave;
+  final bool giftCanConvert;
+  final bool giftCanUpgrade;
 
   bool get hasSpoiler => mediaSpoiler;
 
@@ -912,6 +973,18 @@ class ChatMessage {
     int? replyToAccentColorIndex,
     int? replyToBackgroundEmojiId,
     int? starsPaid,
+    List<MessageEntity>? replyToEntities,
+    int? giftPatternDocId,
+    int? giftUniqueId,
+    String? giftModelRarityLabel,
+    String? giftPatternRarityLabel,
+    String? giftBackdropRarityLabel,
+    int? giftOwnerPeerId,
+    String? giftOwnerAddress,
+    String? giftSavedId,
+    bool? giftCanSave,
+    bool? giftCanConvert,
+    bool? giftCanUpgrade,
   }) {
     return ChatMessage(
       msgId: msgId,
@@ -1048,6 +1121,20 @@ class ChatMessage {
       replyToBackgroundEmojiId:
           replyToBackgroundEmojiId ?? this.replyToBackgroundEmojiId,
       starsPaid: starsPaid ?? this.starsPaid,
+      replyToEntities: replyToEntities ?? this.replyToEntities,
+      giftPatternDocId: giftPatternDocId ?? this.giftPatternDocId,
+      giftUniqueId: giftUniqueId ?? this.giftUniqueId,
+      giftModelRarityLabel: giftModelRarityLabel ?? this.giftModelRarityLabel,
+      giftPatternRarityLabel:
+          giftPatternRarityLabel ?? this.giftPatternRarityLabel,
+      giftBackdropRarityLabel:
+          giftBackdropRarityLabel ?? this.giftBackdropRarityLabel,
+      giftOwnerPeerId: giftOwnerPeerId ?? this.giftOwnerPeerId,
+      giftOwnerAddress: giftOwnerAddress ?? this.giftOwnerAddress,
+      giftSavedId: giftSavedId ?? this.giftSavedId,
+      giftCanSave: giftCanSave ?? this.giftCanSave,
+      giftCanConvert: giftCanConvert ?? this.giftCanConvert,
+      giftCanUpgrade: giftCanUpgrade ?? this.giftCanUpgrade,
     );
   }
 
@@ -1114,6 +1201,17 @@ class PeerInfo {
     this.businessIsOpen,
     this.businessLocationAddress = '',
     this.starsPerMessage = 0,
+    this.wornCollectibleId = 0,
+    this.wornCollectibleSlug = '',
+    this.wornCollectibleTitle = '',
+    this.wornCollectibleDocId = 0,
+    this.wornCollectiblePatternDocId = 0,
+    this.wornCollectibleCenterColor = 0,
+    this.wornCollectibleEdgeColor = 0,
+    this.wornCollectiblePatternColor = 0,
+    this.wornCollectibleTextColor = 0,
+    this.isScam = false,
+    this.isFake = false,
   });
 
   factory PeerInfo.fromJson(Map<String, dynamic> json) {
@@ -1184,6 +1282,20 @@ class PeerInfo {
           : null,
       businessLocationAddress: _parseString(json['businessLocationAddress']),
       starsPerMessage: _parseInt(json['starsPerMessage']),
+      wornCollectibleId: parseUint64Id(json['wornCollectibleId']),
+      wornCollectibleSlug: _parseString(json['wornCollectibleSlug']),
+      wornCollectibleTitle: _parseString(json['wornCollectibleTitle']),
+      wornCollectibleDocId: parseUint64Id(json['wornCollectibleDocId']),
+      wornCollectiblePatternDocId:
+          parseUint64Id(json['wornCollectiblePatternDocId']),
+      wornCollectibleCenterColor:
+          _parseInt(json['wornCollectibleCenterColor']),
+      wornCollectibleEdgeColor: _parseInt(json['wornCollectibleEdgeColor']),
+      wornCollectiblePatternColor:
+          _parseInt(json['wornCollectiblePatternColor']),
+      wornCollectibleTextColor: _parseInt(json['wornCollectibleTextColor']),
+      isScam: _parseBool(json['isScam']),
+      isFake: _parseBool(json['isFake']),
     );
   }
 
@@ -1241,6 +1353,17 @@ class PeerInfo {
   final bool? businessIsOpen;
   final String businessLocationAddress;
   final int starsPerMessage;
+  final int wornCollectibleId;
+  final String wornCollectibleSlug;
+  final String wornCollectibleTitle;
+  final int wornCollectibleDocId;
+  final int wornCollectiblePatternDocId;
+  final int wornCollectibleCenterColor;
+  final int wornCollectibleEdgeColor;
+  final int wornCollectiblePatternColor;
+  final int wornCollectibleTextColor;
+  final bool isScam;
+  final bool isFake;
 }
 
 class GlobalSearchPeer {
@@ -3844,6 +3967,22 @@ class StarGiftItem {
     this.worn = false,
     this.convertStars = 0,
     this.upgradeStars = 0,
+    this.modelDocId = 0,
+    this.patternDocId = 0,
+    this.backdropRarity = 0,
+    this.modelRarityLabel = '',
+    this.patternRarityLabel = '',
+    this.backdropRarityLabel = '',
+    this.ownerAddress = '',
+    this.giftAddress = '',
+    this.canExportAt = 0,
+    this.starsMinOffer = 0,
+    this.nanoTonMinOffer = 0,
+    this.valueCurrency = '',
+    this.valueAmount = 0,
+    this.valueFloorAmount = 0,
+    this.valueAverageAmount = 0,
+    this.fromPeerId = 0,
   });
 
   factory StarGiftItem.fromJson(Map<String, dynamic> json) {
@@ -3916,7 +4055,7 @@ class StarGiftItem {
           .toList(growable: false),
       ownerName: json['ownerName'] as String? ?? '',
       ownerPeerId: parseUint64Id(json['ownerPeerId']),
-      resaleTonOnly: json['resaleTonOnly'] as bool? ?? false,
+      resaleTonOnly: _parseBool(json['resellTonOnly'] ?? json['resaleTonOnly']),
       canResellAt: _parseInt(json['canResellAt']),
       canTransferAt: _parseInt(json['canTransferAt']),
       craftChancePermille: _parseInt(json['craftChancePermille']),
@@ -3925,6 +4064,22 @@ class StarGiftItem {
       worn: json['worn'] as bool? ?? false,
       convertStars: _parseInt(json['convertStars']),
       upgradeStars: _parseInt(json['upgradeStars']),
+      modelDocId: parseUint64Id(json['modelDocId']),
+      patternDocId: parseUint64Id(json['patternDocId']),
+      backdropRarity: _parseInt(json['backdropRarity']),
+      modelRarityLabel: _parseString(json['modelRarityLabel']),
+      patternRarityLabel: _parseString(json['patternRarityLabel']),
+      backdropRarityLabel: _parseString(json['backdropRarityLabel']),
+      ownerAddress: _parseString(json['ownerAddress']),
+      giftAddress: _parseString(json['giftAddress']),
+      canExportAt: _parseInt(json['canExportAt']),
+      starsMinOffer: _parseInt(json['starsMinOffer']),
+      nanoTonMinOffer: parseUint64Id(json['nanoTonMinOffer']),
+      valueCurrency: _parseString(json['valueCurrency']),
+      valueAmount: parseUint64Id(json['valueAmount']),
+      valueFloorAmount: parseUint64Id(json['valueFloorAmount']),
+      valueAverageAmount: parseUint64Id(json['valueAverageAmount']),
+      fromPeerId: parseUint64Id(json['fromPeerId']),
     );
   }
 
@@ -3982,6 +4137,24 @@ class StarGiftItem {
   final bool worn;
   final int convertStars;
   final int upgradeStars;
+  final int modelDocId;
+  final int patternDocId;
+  final int backdropRarity;
+  final String modelRarityLabel;
+  final String patternRarityLabel;
+  final String backdropRarityLabel;
+  final String ownerAddress;
+  final String giftAddress;
+  final int canExportAt;
+  final int starsMinOffer;
+  final int nanoTonMinOffer;
+  final String valueCurrency;
+  final int valueAmount;
+  final int valueFloorAmount;
+  final int valueAverageAmount;
+  final int fromPeerId;
+
+  bool get resellTonOnly => resaleTonOnly;
 }
 
 class BoostSlotItem {

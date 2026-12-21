@@ -8,6 +8,7 @@ import '../theme/extera_theme.dart';
 import 'extera_m3_controls.dart';
 import 'glass_surface.dart';
 import 'peer_avatar.dart';
+import 'profile_modal.dart';
 import 'social_modals.dart';
 import 'solar_icon.dart';
 
@@ -256,15 +257,12 @@ class _CallHistoryModalState extends State<CallHistoryModal> {
                                     subtitle: _statusSubtitle(item),
                                     missed: missed,
                                     onOpenChat: () {
-                                      Navigator.of(context).pop();
                                       if (item.peerId != 0) {
-                                        store.openChat(item.peerId);
-                                        if (item.msgId != 0) {
-                                          store.jumpToMessage(
-                                            item.peerId,
-                                            item.msgId,
-                                          );
-                                        }
+                                        showPeerProfileModal(
+                                          context,
+                                          store,
+                                          peerId: item.peerId,
+                                        );
                                       }
                                     },
                                     onCallBack: () {
@@ -370,14 +368,21 @@ class _CallHistoryRowState extends State<_CallHistoryRow> {
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
             child: Row(
               children: <Widget>[
-                PeerAvatar(
-                  size: 40,
-                  colorIndex: item.colorIndex,
-                  initials: item.initials,
-                  store: widget.store,
-                  peerId: item.peerId,
-                  hasAvatar: item.hasAvatar,
-                  avatarCorners: widget.avatarCorners,
+                MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: widget.onOpenChat,
+                    child: PeerAvatar(
+                      size: 40,
+                      colorIndex: item.colorIndex,
+                      initials: item.initials,
+                      store: widget.store,
+                      peerId: item.peerId,
+                      hasAvatar: item.hasAvatar,
+                      avatarCorners: widget.avatarCorners,
+                    ),
+                  ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(

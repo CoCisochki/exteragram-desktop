@@ -14,6 +14,7 @@ import '../theme/extera_theme.dart';
 import 'apple_emoji_atlas.dart';
 import 'channel_stats_modal.dart';
 import 'peer_avatar.dart';
+import 'profile_modal.dart';
 import 'settings/settings_routes.dart';
 import 'solar_icon.dart';
 
@@ -3180,77 +3181,101 @@ class _ParticipantRow extends StatelessWidget {
       ),
       child: Row(
         children: <Widget>[
-          PeerAvatar(
-            size: 38,
-            colorIndex: item.colorIndex,
-            initials: item.initials,
-            avatarCorners: config.avatarCorners,
-            store: store,
-            peerId: item.peerId,
-            hasAvatar: item.hasAvatar,
-          ),
-          const SizedBox(width: 11),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Row(
+            child: MouseRegion(
+              cursor: item.peerId != 0
+                  ? SystemMouseCursors.click
+                  : MouseCursor.defer,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: item.peerId != 0
+                    ? () => showPeerProfileModal(
+                          context,
+                          store,
+                          peerId: item.peerId,
+                        )
+                    : null,
+                child: Row(
                   children: <Widget>[
-                    Flexible(
-                      child: Text(
-                        item.name.isNotEmpty ? item.name : 'User ${item.peerId}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: p.textPrimary,
-                          fontSize: 13.8,
-                          fontWeight: FontWeight.w500,
-                          fontFamily: fontFamily,
-                          fontFamilyFallback: ExteraTypography.fallbackChain,
-                        ),
+                    PeerAvatar(
+                      size: 38,
+                      colorIndex: item.colorIndex,
+                      initials: item.initials,
+                      avatarCorners: config.avatarCorners,
+                      store: store,
+                      peerId: item.peerId,
+                      hasAvatar: item.hasAvatar,
+                    ),
+                    const SizedBox(width: 11),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Row(
+                            children: <Widget>[
+                              Flexible(
+                                child: Text(
+                                  item.name.isNotEmpty
+                                      ? item.name
+                                      : 'User ${item.peerId}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: p.textPrimary,
+                                    fontSize: 13.8,
+                                    fontWeight: FontWeight.w500,
+                                    fontFamily: fontFamily,
+                                    fontFamilyFallback:
+                                        ExteraTypography.fallbackChain,
+                                  ),
+                                ),
+                              ),
+                              if (badge != null) ...<Widget>[
+                                const SizedBox(width: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 7,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: badge.bg,
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Text(
+                                    badge.label,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: badge.fg,
+                                      fontSize: 10.8,
+                                      fontWeight: FontWeight.w500,
+                                      fontFamily: fontFamily,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                          if (item.username.isNotEmpty) ...<Widget>[
+                            const SizedBox(height: 1),
+                            Text(
+                              '@${item.username}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: p.textSecondary,
+                                fontSize: 12.0,
+                                fontFamily: fontFamily,
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
                     ),
-                    if (badge != null) ...<Widget>[
-                      const SizedBox(width: 6),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: badge.bg,
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          badge.label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: badge.fg,
-                            fontSize: 10.8,
-                            fontWeight: FontWeight.w500,
-                            fontFamily: fontFamily,
-                          ),
-                        ),
-                      ),
-                    ],
                   ],
                 ),
-                if (item.username.isNotEmpty) ...<Widget>[
-                  const SizedBox(height: 1),
-                  Text(
-                    '@${item.username}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: p.textSecondary,
-                      fontSize: 12.0,
-                      fontFamily: fontFamily,
-                    ),
-                  ),
-                ],
-              ],
+              ),
             ),
           ),
           if (actions.isNotEmpty) ...<Widget>[
@@ -3294,55 +3319,79 @@ class _JoinRequestRow extends StatelessWidget {
       ),
       child: Row(
         children: <Widget>[
-          PeerAvatar(
-            size: 38,
-            colorIndex: item.colorIndex,
-            initials: item.initials,
-            avatarCorners: store.config.avatarCorners,
-            store: store,
-            peerId: item.userId,
-            hasAvatar: item.hasAvatar,
-          ),
-          const SizedBox(width: 11),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(
-                  item.name.isNotEmpty ? item.name : 'User ${item.userId}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: p.textPrimary,
-                    fontSize: 13.8,
-                    fontWeight: FontWeight.w500,
-                    fontFamily: fontFamily,
-                    fontFamilyFallback: ExteraTypography.fallbackChain,
-                  ),
+            child: MouseRegion(
+              cursor: item.userId != 0
+                  ? SystemMouseCursors.click
+                  : MouseCursor.defer,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: item.userId != 0
+                    ? () => showPeerProfileModal(
+                          context,
+                          store,
+                          peerId: item.userId,
+                        )
+                    : null,
+                child: Row(
+                  children: <Widget>[
+                    PeerAvatar(
+                      size: 38,
+                      colorIndex: item.colorIndex,
+                      initials: item.initials,
+                      avatarCorners: store.config.avatarCorners,
+                      store: store,
+                      peerId: item.userId,
+                      hasAvatar: item.hasAvatar,
+                    ),
+                    const SizedBox(width: 11),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            item.name.isNotEmpty
+                                ? item.name
+                                : 'User ${item.userId}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: p.textPrimary,
+                              fontSize: 13.8,
+                              fontWeight: FontWeight.w500,
+                              fontFamily: fontFamily,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                          if (item.username.isNotEmpty)
+                            Text(
+                              '@${item.username}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: p.accent,
+                                fontSize: 11.8,
+                                fontFamily: fontFamily,
+                              ),
+                            ),
+                          if (item.bio.isNotEmpty)
+                            Text(
+                              item.bio,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: p.textSecondary,
+                                fontSize: 11.8,
+                                fontFamily: fontFamily,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
-                if (item.username.isNotEmpty)
-                  Text(
-                    '@${item.username}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: p.accent,
-                      fontSize: 11.8,
-                      fontFamily: fontFamily,
-                    ),
-                  ),
-                if (item.bio.isNotEmpty)
-                  Text(
-                    item.bio,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: p.textSecondary,
-                      fontSize: 11.8,
-                      fontFamily: fontFamily,
-                    ),
-                  ),
-              ],
+              ),
             ),
           ),
           const SizedBox(width: 8),

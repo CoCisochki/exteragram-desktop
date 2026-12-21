@@ -22,6 +22,7 @@ import 'extera_settings_modal.dart';
 import 'glass_surface.dart';
 import 'media_viewer_dialog.dart';
 import 'peer_avatar.dart';
+import 'peer_badges_row.dart';
 import 'qr_code_modal.dart';
 import 'solar_icon.dart';
 import 'star_gift_detail_modal.dart';
@@ -32,6 +33,7 @@ Future<void> showPeerProfileModal(
   BuildContext context,
   ChatStore store, {
   required int peerId,
+  String? initialTab,
 }) {
   final duration = ExteraMotion.duration(
     context,
@@ -49,12 +51,17 @@ Future<void> showPeerProfileModal(
       return _PeerProfileModal(
         store: store,
         peerId: peerId,
+        initialTab: initialTab,
       );
     },
     transitionBuilder: (_, animation, __, child) {
       final curved = CurvedAnimation(parent: animation, curve: curve);
+      final fadeCurved = CurvedAnimation(
+        parent: animation,
+        curve: Curves.easeOutCubic,
+      );
       return FadeTransition(
-        opacity: curved,
+        opacity: fadeCurved,
         child: ScaleTransition(
           scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
           child: child,
@@ -72,10 +79,12 @@ class _PeerProfileModal extends StatefulWidget {
   const _PeerProfileModal({
     required this.store,
     required this.peerId,
+    this.initialTab,
   });
 
   final ChatStore store;
   final int peerId;
+  final String? initialTab;
 
   @override
   State<_PeerProfileModal> createState() => _PeerProfileModalState();
@@ -109,6 +118,20 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
   @override
   void initState() {
     super.initState();
+    switch (widget.initialTab) {
+      case 'gifts':
+        _activeTab = _ProfileTab.gifts;
+        _userPickedTab = true;
+      case 'groups':
+        _activeTab = _ProfileTab.groups;
+        _userPickedTab = true;
+      case 'members':
+        _activeTab = _ProfileTab.members;
+        _userPickedTab = true;
+      case 'media':
+        _activeTab = _ProfileTab.media;
+        _userPickedTab = true;
+    }
     _scrollCtrl.addListener(_onScroll);
     HardwareKeyboard.instance.addHandler(_handleKeyEvent);
     _previousBackHandler = widget.store.activeModalBackHandler;
@@ -216,6 +239,18 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
     bool hasAvatar,
     bool isVerified,
     bool isPremium,
+    bool isScam,
+    bool isFake,
+    int emojiStatusDocId,
+    int wornCollectibleId,
+    String wornCollectibleSlug,
+    String wornCollectibleTitle,
+    int wornCollectibleDocId,
+    int wornCollectiblePatternDocId,
+    int wornCollectibleCenterColor,
+    int wornCollectibleEdgeColor,
+    int wornCollectiblePatternColor,
+    int wornCollectibleTextColor,
     bool isMuted,
     bool isSelf,
     int membersCount,
@@ -273,6 +308,20 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
     final isVerified = info?.isVerified ?? dialog?.isVerified ?? false;
     final isPremium =
         info?.isPremium ?? (isSelf ? store.premiumStars.isPremium : false);
+    final isScam = info?.isScam ?? dialog?.isScam ?? false;
+    final isFake = info?.isFake ?? dialog?.isFake ?? false;
+    final emojiStatusDocId = info?.emojiStatusDocId ??
+        dialog?.emojiStatusDocId ??
+        0;
+    final wornCollectibleId = info?.wornCollectibleId ?? 0;
+    final wornCollectibleSlug = info?.wornCollectibleSlug ?? '';
+    final wornCollectibleTitle = info?.wornCollectibleTitle ?? '';
+    final wornCollectibleDocId = info?.wornCollectibleDocId ?? 0;
+    final wornCollectiblePatternDocId = info?.wornCollectiblePatternDocId ?? 0;
+    final wornCollectibleCenterColor = info?.wornCollectibleCenterColor ?? 0;
+    final wornCollectibleEdgeColor = info?.wornCollectibleEdgeColor ?? 0;
+    final wornCollectiblePatternColor = info?.wornCollectiblePatternColor ?? 0;
+    final wornCollectibleTextColor = info?.wornCollectibleTextColor ?? 0;
     final isMuted = info?.isMuted ?? dialog?.isMuted ?? false;
     final membersCount = info?.membersCount ?? 0;
     final birthday = formatPeerBirthday(info);
@@ -303,6 +352,18 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
       hasAvatar: hasAvatar,
       isVerified: isVerified,
       isPremium: isPremium,
+      isScam: isScam,
+      isFake: isFake,
+      emojiStatusDocId: emojiStatusDocId,
+      wornCollectibleId: wornCollectibleId,
+      wornCollectibleSlug: wornCollectibleSlug,
+      wornCollectibleTitle: wornCollectibleTitle,
+      wornCollectibleDocId: wornCollectibleDocId,
+      wornCollectiblePatternDocId: wornCollectiblePatternDocId,
+      wornCollectibleCenterColor: wornCollectibleCenterColor,
+      wornCollectibleEdgeColor: wornCollectibleEdgeColor,
+      wornCollectiblePatternColor: wornCollectiblePatternColor,
+      wornCollectibleTextColor: wornCollectibleTextColor,
       isMuted: isMuted,
       isSelf: isSelf,
       membersCount: membersCount,
@@ -998,13 +1059,64 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
         final showLineDivider = config.dividerStyle == DividerStyle.line;
         final useBlur = config.headerBlurStyle != HeaderBlurStyle.solid;
 
-        // Collectible / accent radial backdrop resolution (prioritizing pinned & worn)
+        // Collectible / accent radial backdrop resolution (prioritizing worn collectible)
         final giftPriority = prioritizeProfileGifts(gifts);
+        final wornGift = data.wornCollectibleId != 0
+            ? StarGiftItem(
+                id: data.wornCollectibleId,
+                uniqueId: data.wornCollectibleId,
+                docId: data.wornCollectibleDocId,
+                patternDocId: data.wornCollectiblePatternDocId,
+                stars: 0,
+                message: '',
+                date: 0,
+                anonymous: false,
+                pinned: false,
+                upgradable: false,
+                limitedCount: 0,
+                limitedLeft: 0,
+                title: data.wornCollectibleTitle.isNotEmpty
+                    ? data.wornCollectibleTitle
+                    : 'Collectible',
+                number: 0,
+                slug: data.wornCollectibleSlug,
+                fromName: '',
+                isUnique: true,
+                worn: true,
+                backdropCenter: data.wornCollectibleCenterColor,
+                backdropCenterColor: data.wornCollectibleCenterColor,
+                backdropEdge: data.wornCollectibleEdgeColor,
+                backdropEdgeColor: data.wornCollectibleEdgeColor,
+                backdropPattern: data.wornCollectiblePatternColor,
+                backdropText: data.wornCollectibleTextColor,
+                ownerPeerId: pid,
+              )
+            : null;
         final backdropGift = giftPriority.backdropGift;
-        final badgeGift = giftPriority.badgeGift;
+        final badgeGift = giftPriority.badgeGift ?? wornGift;
+        final hasWornBackdrop = data.wornCollectibleId != 0 &&
+            (data.wornCollectibleCenterColor != 0 ||
+                data.wornCollectibleEdgeColor != 0);
         final Color heroCenter;
         final Color heroEdge;
-        if (backdropGift != null) {
+        final int heroPatternDocId;
+        final int heroPatternColor;
+        if (hasWornBackdrop) {
+          final rawC = data.wornCollectibleCenterColor != 0
+              ? data.wornCollectibleCenterColor
+              : data.wornCollectibleEdgeColor;
+          final rawE = data.wornCollectibleEdgeColor != 0
+              ? data.wornCollectibleEdgeColor
+              : data.wornCollectibleCenterColor;
+          heroCenter = _resolveGiftColor(rawC);
+          heroEdge = _resolveGiftColor(rawE);
+          heroPatternDocId = data.wornCollectiblePatternDocId != 0
+              ? data.wornCollectiblePatternDocId
+              : (backdropGift?.patternDocId ?? 0);
+          heroPatternColor = data.wornCollectiblePatternColor != 0
+              ? data.wornCollectiblePatternColor
+              : (backdropGift?.backdropPattern ?? 0);
+        } else if (backdropGift != null) {
           final rawC = backdropGift.backdropCenterColor != 0
               ? backdropGift.backdropCenterColor
               : backdropGift.backdropCenter;
@@ -1013,6 +1125,12 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
               : backdropGift.backdropEdge;
           heroCenter = _resolveGiftColor(rawC != 0 ? rawC : rawE);
           heroEdge = _resolveGiftColor(rawE != 0 ? rawE : rawC);
+          heroPatternDocId = data.wornCollectiblePatternDocId != 0
+              ? data.wornCollectiblePatternDocId
+              : backdropGift.patternDocId;
+          heroPatternColor = data.wornCollectiblePatternColor != 0
+              ? data.wornCollectiblePatternColor
+              : backdropGift.backdropPattern;
         } else {
           final peerTone = resolvePeerBackdropTint(
             store,
@@ -1024,6 +1142,8 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
               Color.lerp(peerTone, p.accent, 0.24) ?? peerTone;
           heroEdge =
               Color.lerp(peerTone, const Color(0xFF0E1722), 0.42) ?? peerTone;
+          heroPatternDocId = data.wornCollectiblePatternDocId;
+          heroPatternColor = data.wornCollectiblePatternColor;
         }
         _syncMuteTicker(data.muteUntil);
 
@@ -1501,13 +1621,25 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
                           child: Stack(
                             children: <Widget>[
                               Positioned.fill(
-                                child: ProfileBackgroundEmojiLayer(
-                                  store: store,
-                                  emojiId:
-                                      data.info?.profileBackgroundEmojiId ?? 0,
-                                  heroCenter: heroCenter,
-                                  heroEdge: heroEdge,
-                                ),
+                                child: heroPatternDocId != 0
+                                    ? GiftBackdropPatternOverlay(
+                                        store: store,
+                                        patternDocId: heroPatternDocId,
+                                        color: heroPatternColor != 0
+                                            ? _resolveGiftColor(heroPatternColor)
+                                            : Colors.white,
+                                        opacity: 0.26,
+                                        scatter: true,
+                                        fallbackSparkles: false,
+                                      )
+                                    : ProfileBackgroundEmojiLayer(
+                                        store: store,
+                                        emojiId:
+                                            data.info?.profileBackgroundEmojiId ??
+                                                0,
+                                        heroCenter: heroCenter,
+                                        heroEdge: heroEdge,
+                                      ),
                               ),
                               Padding(
                                 padding: const EdgeInsets.fromLTRB(
@@ -1527,14 +1659,15 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
                                         children: <Widget>[
                                           if (floatingUniqueGifts.isNotEmpty)
                                             Positioned.fill(
-                                              child: IgnorePointer(
-                                                child:
-                                                    ProfileFloatingGiftsOverlay(
-                                                  store: store,
-                                                  gifts: floatingUniqueGifts,
-                                                  animate: animateGifts,
-                                                  palette: p,
-                                                ),
+                                              child:
+                                                  ProfileFloatingGiftsOverlay(
+                                                store: store,
+                                                gifts: floatingUniqueGifts,
+                                                animate: animateGifts,
+                                                palette: p,
+                                                peerId: pid,
+                                                isOwner: data.isSelf,
+                                                surfaceKey: 'profile_orbit:$pid',
                                               ),
                                             ),
                                           ValueListenableBuilder<int>(
@@ -1577,6 +1710,14 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
                                                 child: ProfilePinnedGiftBadge(
                                                   gift: badgeGift,
                                                   fontFamily: fontFamily,
+                                                  onTap: () =>
+                                                      StarGiftDetailModal.show(
+                                                    context,
+                                                    store,
+                                                    badgeGift,
+                                                    peerId: pid,
+                                                    isOwner: data.isSelf,
+                                                  ),
                                                 ),
                                               ),
                                             ),
@@ -1611,22 +1752,21 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
                                             textAlign: TextAlign.center,
                                           ),
                                         ),
-                                        if (data.isVerified) ...<Widget>[
-                                          const SizedBox(width: 5),
-                                          const SolarIcon(
-                                            'verified',
-                                            size: 17,
-                                            color: Colors.white,
-                                          ),
-                                        ],
-                                        if (data.isPremium) ...<Widget>[
-                                          const SizedBox(width: 5),
-                                          const SolarIcon(
-                                            'premium',
-                                            size: 17,
-                                            color: Colors.white,
-                                          ),
-                                        ],
+                                        const SizedBox(width: 5),
+                                        PeerBadgesRow(
+                                          store: store,
+                                          peerId: pid,
+                                          size: 17.0,
+                                          isVerified: data.isVerified,
+                                          isPremium: data.isPremium,
+                                          isScam: data.isScam,
+                                          isFake: data.isFake,
+                                          isChannel:
+                                              data.peerKind == 'channel',
+                                          emojiStatusDocId:
+                                              data.emojiStatusDocId,
+                                          color: Colors.white,
+                                        ),
                                       ],
                                     ),
                                     const SizedBox(height: 4),
@@ -1791,8 +1931,8 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
                                 context,
                                 const Duration(milliseconds: 180),
                               ),
-                              switchInCurve: ExteraSprings.smooth,
-                              switchOutCurve: ExteraSprings.smooth,
+                              switchInCurve: Curves.easeOutCubic,
+                              switchOutCurve: Curves.easeIn,
                               transitionBuilder: (child, animation) =>
                                   AnimatedBuilder(
                                 animation: animation,
@@ -2311,6 +2451,9 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
                     gift: gift,
                     animate: animateGifts,
                     fontFamily: fontFamily,
+                    disableNumberRounding: config.disableNumberRounding,
+                    streamKey:
+                        'profile_grid:$peerId:${gift.savedId.isNotEmpty ? gift.savedId : '${gift.docId}:$index'}',
                     onTap: () => StarGiftDetailModal.show(
                       context,
                       store,
@@ -2320,6 +2463,31 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
                     ),
                   );
                 },
+              ),
+            if (store.hasMoreStarGiftsFor(peerId))
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                child: store.starGiftsLoadingMoreFor(peerId)
+                    ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          child: ExteraM3Loader(
+                            color: p.accent,
+                            size: 24,
+                            enabled: config.newLoadingStyle,
+                          ),
+                        ),
+                      )
+                    : ExteraTonalButton(
+                        palette: p,
+                        fontFamily: fontFamily,
+                        label: 'Load More Gifts',
+                        height: 38,
+                        onTap: () => store.loadMoreStarGifts(
+                          peerId,
+                          collectionId: 0,
+                        ),
+                      ),
               ),
           ],
         );
@@ -2391,13 +2559,14 @@ BoxDecoration _giftDecoration(
   );
 }
 
-class _GiftStickerPreview extends StatelessWidget {
+class _GiftStickerPreview extends StatefulWidget {
   const _GiftStickerPreview({
     required this.store,
     required this.gift,
     required this.size,
     required this.animate,
     required this.palette,
+    required this.streamKey,
   });
 
   final ChatStore store;
@@ -2405,45 +2574,71 @@ class _GiftStickerPreview extends StatelessWidget {
   final double size;
   final bool animate;
   final ExteraPalette palette;
+  final String streamKey;
+
+  @override
+  State<_GiftStickerPreview> createState() => _GiftStickerPreviewState();
+}
+
+class _GiftStickerPreviewState extends State<_GiftStickerPreview> {
+  @override
+  void initState() {
+    super.initState();
+    if (widget.gift.docId != 0) {
+      widget.store.ensureDocThumbById(widget.gift.docId);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _GiftStickerPreview oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.gift.docId != 0 &&
+        (oldWidget.store != widget.store ||
+            oldWidget.gift.docId != widget.gift.docId)) {
+      widget.store.ensureDocThumbById(widget.gift.docId);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    if (gift.docId == 0) {
+    if (widget.gift.docId == 0) {
       return SolarIcon(
         'gift',
-        size: size * 0.48,
-        color: gift.isUnique ? Colors.white : const Color(0xFFF5A623),
+        size: widget.size * 0.48,
+        color: widget.gift.isUnique ? Colors.white : const Color(0xFFF5A623),
       );
     }
     return ValueListenableBuilder<int>(
-      valueListenable: store.docThumbByIdNotifier(gift.docId),
+      valueListenable: widget.store.docThumbByIdNotifier(widget.gift.docId),
       builder: (context, _, __) {
-        final thumb = store.docThumbById(gift.docId);
+        final thumb = widget.store.docThumbById(widget.gift.docId);
         final fallback = thumb != null
             ? Image.memory(
                 thumb,
-                width: size,
-                height: size,
-                cacheWidth: (size * 2).round(),
-                cacheHeight: (size * 2).round(),
+                width: widget.size,
+                height: widget.size,
+                cacheWidth: (widget.size * 2).round(),
+                cacheHeight: (widget.size * 2).round(),
                 fit: BoxFit.contain,
                 gaplessPlayback: true,
               )
             : SolarIcon(
                 'gift',
-                size: size * 0.46,
-                color: gift.isUnique ? Colors.white : const Color(0xFFF5A623),
+                size: widget.size * 0.46,
+                color: widget.gift.isUnique
+                    ? Colors.white
+                    : const Color(0xFFF5A623),
               );
-        if (!animate) {
+        if (!widget.animate) {
           return fallback;
         }
         return AnimatedMediaFrame(
-          store: store,
-          streamKey: 'gift:${gift.docId}',
-          docId: gift.docId,
-          targetSize: (size * 2).round(),
-          width: size,
-          height: size,
+          store: widget.store,
+          streamKey: widget.streamKey,
+          docId: widget.gift.docId,
+          targetSize: (widget.size * 2).round(),
+          width: widget.size,
+          height: widget.size,
           fit: BoxFit.contain,
           fallbackBytes: thumb,
           placeholder: fallback,
@@ -2453,6 +2648,23 @@ class _GiftStickerPreview extends StatelessWidget {
   }
 }
 
+String _formatGiftCompactCount(int count, bool disableRounding) {
+  if (count <= 0) {
+    return '0';
+  }
+  if (disableRounding || count < 1000) {
+    return '$count';
+  }
+  if (count < 1000000) {
+    final k = count / 1000.0;
+    final formatted = k >= 100 ? '${k.round()}' : k.toStringAsFixed(1);
+    return '${formatted.endsWith('.0') ? formatted.substring(0, formatted.length - 2) : formatted}K';
+  }
+  final m = count / 1000000.0;
+  final formatted = m.toStringAsFixed(1);
+  return '${formatted.endsWith('.0') ? formatted.substring(0, formatted.length - 2) : formatted}M';
+}
+
 class _GiftGridTile extends StatefulWidget {
   const _GiftGridTile({
     required this.store,
@@ -2460,7 +2672,9 @@ class _GiftGridTile extends StatefulWidget {
     required this.gift,
     required this.animate,
     required this.fontFamily,
+    required this.streamKey,
     required this.onTap,
+    this.disableNumberRounding = false,
   });
 
   final ChatStore store;
@@ -2468,7 +2682,9 @@ class _GiftGridTile extends StatefulWidget {
   final StarGiftItem gift;
   final bool animate;
   final String fontFamily;
+  final String streamKey;
   final VoidCallback onTap;
+  final bool disableNumberRounding;
 
   @override
   State<_GiftGridTile> createState() => _GiftGridTileState();
@@ -2481,9 +2697,33 @@ class _GiftGridTileState extends State<_GiftGridTile> {
   Widget build(BuildContext context) {
     final p = widget.palette;
     final gift = widget.gift;
-    final badgeText = gift.isUnique && gift.number > 0
-        ? '#${gift.number}'
+    final numVal = gift.num > 0 ? gift.num : gift.number;
+    final badgeText = gift.isUnique && numVal > 0
+        ? '#$numVal'
         : (gift.stars > 0 ? '${gift.stars}' : '');
+    final showLimitedRibbon = !gift.isUnique && gift.limitedCount > 0;
+    final statusLabel = gift.worn
+        ? 'Worn'
+        : (gift.hidden
+            ? 'Hidden'
+            : ((gift.resaleStars > 0 || gift.resaleNanoTon > 0)
+                ? 'Resale'
+                : (gift.pinned ? 'Pinned' : '')));
+    final statusIcon = gift.hidden
+        ? 'eye_off'
+        : (gift.worn
+            ? 'star'
+            : ((gift.resaleStars > 0 || gift.resaleNanoTon > 0)
+                ? 'filter_money'
+                : 'pin'));
+    final statusBgColor = gift.hidden
+        ? const Color(0xFFD9383A).withValues(alpha: 0.85)
+        : (gift.worn
+            ? p.accent.withValues(alpha: 0.88)
+            : Colors.black.withValues(alpha: 0.44));
+    final patternTint = gift.backdropPattern != 0
+        ? _resolveGiftColor(gift.backdropPattern)
+        : Colors.white;
 
     return MouseRegion(
       cursor: SystemMouseCursors.click,
@@ -2497,66 +2737,172 @@ class _GiftGridTileState extends State<_GiftGridTile> {
           child: Container(
             decoration: _giftDecoration(gift, p, radius: 16),
             clipBehavior: Clip.antiAlias,
-            child: Stack(
-              children: <Widget>[
-                Center(
-                  child: Padding(
-                    padding: const EdgeInsets.only(bottom: 14),
-                    child: _GiftStickerPreview(
-                      store: widget.store,
-                      gift: gift,
-                      size: 62,
-                      animate: widget.animate,
-                      palette: p,
-                    ),
-                  ),
-                ),
-                if (badgeText.isNotEmpty)
-                  Positioned(
-                    right: 6,
-                    top: 6,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 2,
-                      ),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final isCompact = constraints.maxWidth < 108;
+                final hasTopLeft = statusLabel.isNotEmpty;
+                final hasTopRight = !showLimitedRibbon && badgeText.isNotEmpty;
+
+                Widget buildStatusOverlay() {
+                  if (isCompact) {
+                    return Container(
+                      width: 16,
+                      height: 16,
                       decoration: BoxDecoration(
-                        color: gift.isUnique
-                            ? Colors.black.withValues(alpha: 0.34)
-                            : p.accentSoft,
-                        borderRadius: BorderRadius.circular(999),
+                        color: statusBgColor,
+                        shape: BoxShape.circle,
                       ),
+                      alignment: Alignment.center,
+                      child: SolarIcon(
+                        statusIcon,
+                        size: 9,
+                        color: Colors.white,
+                      ),
+                    );
+                  }
+                  return Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 5,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: statusBgColor,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      statusLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 8.8,
+                        fontWeight: FontWeight.w600,
+                        fontFamily: widget.fontFamily,
+                      ),
+                    ),
+                  );
+                }
+
+                Widget buildBadgePill() {
+                  return Container(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: isCompact ? 5 : 6,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: gift.isUnique
+                          ? Colors.black.withValues(alpha: 0.34)
+                          : p.accentSoft,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      badgeText,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: gift.isUnique ? Colors.white : p.accent,
+                        fontSize: isCompact ? 9.4 : 10.0,
+                        fontWeight: FontWeight.w600,
+                        fontFamily: widget.fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                  );
+                }
+
+                return Stack(
+                  children: <Widget>[
+                    if (gift.patternDocId != 0)
+                      Positioned.fill(
+                        child: GiftBackdropPatternOverlay(
+                          store: widget.store,
+                          patternDocId: gift.patternDocId,
+                          color: patternTint,
+                          opacity: 0.24,
+                          scatter: false,
+                          fallbackSparkles: false,
+                        ),
+                      ),
+                    Center(
+                      child: Padding(
+                        padding: const EdgeInsets.only(bottom: 14),
+                        child: _GiftStickerPreview(
+                          store: widget.store,
+                          gift: gift,
+                          size: 62,
+                          animate: widget.animate,
+                          palette: p,
+                          streamKey: widget.streamKey,
+                        ),
+                      ),
+                    ),
+                    if (showLimitedRibbon)
+                      Positioned(
+                        top: 10,
+                        right: -24,
+                        child: Transform.rotate(
+                          angle: 0.785398,
+                          child: Container(
+                            width: 82,
+                            padding: const EdgeInsets.symmetric(vertical: 2),
+                            color: p.accent.withValues(alpha: 0.90),
+                            alignment: Alignment.center,
+                            child: Text(
+                              '1 of ${_formatGiftCompactCount(gift.limitedCount, widget.disableNumberRounding)}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 8.6,
+                                fontWeight: FontWeight.w600,
+                                fontFamily: widget.fontFamily,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (hasTopLeft || hasTopRight)
+                      Positioned(
+                        left: 5,
+                        right: 6,
+                        top: 5,
+                        child: Row(
+                          mainAxisAlignment: hasTopLeft
+                              ? MainAxisAlignment.spaceBetween
+                              : MainAxisAlignment.end,
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: <Widget>[
+                            if (hasTopLeft)
+                              isCompact
+                                  ? buildStatusOverlay()
+                                  : Flexible(child: buildStatusOverlay()),
+                            if (hasTopLeft && hasTopRight)
+                              const SizedBox(width: 4),
+                            if (hasTopRight) Flexible(child: buildBadgePill()),
+                          ],
+                        ),
+                      ),
+                    Positioned(
+                      left: 6,
+                      right: 6,
+                      bottom: 6,
                       child: Text(
-                        badgeText,
+                        gift.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
                         style: TextStyle(
-                          color: gift.isUnique ? Colors.white : p.accent,
-                          fontSize: 10.0,
-                          fontWeight: FontWeight.w600,
+                          color: gift.isUnique ? Colors.white : p.textPrimary,
+                          fontSize: 11.0,
+                          fontWeight: FontWeight.w500,
                           fontFamily: widget.fontFamily,
                           fontFamilyFallback: ExteraTypography.fallbackChain,
                         ),
                       ),
                     ),
-                  ),
-                Positioned(
-                  left: 6,
-                  right: 6,
-                  bottom: 6,
-                  child: Text(
-                    gift.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: gift.isUnique ? Colors.white : p.textPrimary,
-                      fontSize: 11.0,
-                      fontWeight: FontWeight.w500,
-                      fontFamily: widget.fontFamily,
-                      fontFamilyFallback: ExteraTypography.fallbackChain,
-                    ),
-                  ),
-                ),
-              ],
+                  ],
+                );
+              },
             ),
           ),
         ),
@@ -4165,10 +4511,10 @@ class _ProfileBackdropPatternPainter extends CustomPainter {
   }
 
   int priority(StarGiftItem g) {
-    if (g.pinned && g.isUnique) return 0;
-    if (g.worn && g.isUnique) return 1;
-    if (g.pinned) return 2;
-    if (g.worn) return 3;
+    if (g.worn && g.isUnique) return 0;
+    if (g.pinned && g.isUnique) return 1;
+    if (g.worn) return 2;
+    if (g.pinned) return 3;
     return 4;
   }
 
@@ -4178,8 +4524,8 @@ class _ProfileBackdropPatternPainter extends CustomPainter {
     ..sort((a, b) => priority(a).compareTo(priority(b)));
 
   return (
-    backdropGift: pinnedBackdrop ?? wornBackdrop ?? anyBackdrop,
-    badgeGift: pinnedUnique ?? wornUnique ?? anyPinned ?? anyWorn,
+    backdropGift: wornBackdrop ?? pinnedBackdrop ?? anyBackdrop,
+    badgeGift: wornUnique ?? pinnedUnique ?? anyWorn ?? anyPinned,
     orbitingGifts: orbiting.take(6).toList(growable: false),
   );
 }
@@ -4191,12 +4537,20 @@ class ProfileFloatingGiftsOverlay extends StatelessWidget {
     required this.gifts,
     required this.animate,
     required this.palette,
+    this.peerId = 0,
+    this.isOwner = false,
+    this.surfaceKey = 'orbit',
+    this.onTapGift,
   });
 
   final ChatStore store;
   final List<StarGiftItem> gifts;
   final bool animate;
   final ExteraPalette palette;
+  final int peerId;
+  final bool isOwner;
+  final String surfaceKey;
+  final ValueChanged<StarGiftItem>? onTapGift;
 
   @override
   Widget build(BuildContext context) {
@@ -4221,16 +4575,39 @@ class ProfileFloatingGiftsOverlay extends StatelessWidget {
           children: <Widget>[
             for (var i = 0; i < gifts.length && i < slots.length; i++)
               Positioned(
-                left: (slots[i].dx - size / 2).clamp(4.0, math.max(4.0, w - size - 4.0)),
+                left: (slots[i].dx - size / 2)
+                    .clamp(4.0, math.max(4.0, w - size - 4.0)),
                 top: slots[i].dy,
-                child: Opacity(
-                  opacity: 0.92,
-                  child: _GiftStickerPreview(
-                    store: store,
-                    gift: gifts[i],
-                    size: size,
-                    animate: animate,
-                    palette: palette,
+                child: MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {
+                      final g = gifts[i];
+                      if (onTapGift != null) {
+                        onTapGift!(g);
+                      } else if (peerId != 0) {
+                        StarGiftDetailModal.show(
+                          context,
+                          store,
+                          g,
+                          peerId: peerId,
+                          isOwner: isOwner,
+                        );
+                      }
+                    },
+                    child: Opacity(
+                      opacity: 0.94,
+                      child: _GiftStickerPreview(
+                        store: store,
+                        gift: gifts[i],
+                        size: size,
+                        animate: animate,
+                        palette: palette,
+                        streamKey:
+                            '$surfaceKey:$i:${gifts[i].savedId.isNotEmpty ? gifts[i].savedId : gifts[i].docId}',
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -4246,16 +4623,18 @@ class ProfilePinnedGiftBadge extends StatelessWidget {
     super.key,
     required this.gift,
     required this.fontFamily,
+    this.onTap,
   });
 
   final StarGiftItem gift;
   final String? fontFamily;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final number = gift.num > 0 ? gift.num : gift.number;
     final label = number > 0 ? '${gift.title} #$number' : gift.title;
-    return ConstrainedBox(
+    final chip = ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 190),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
@@ -4281,7 +4660,92 @@ class ProfilePinnedGiftBadge extends StatelessWidget {
         ),
       ),
     );
+    if (onTap == null) {
+      return chip;
+    }
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: chip,
+      ),
+    );
   }
+}
+
+/// Reusable NFT gift tile for profile side panels (e.g. PeerInfoPanel).
+class ProfileGiftGridTile extends StatelessWidget {
+  const ProfileGiftGridTile({
+    super.key,
+    required this.store,
+    required this.palette,
+    required this.gift,
+    required this.animate,
+    required this.fontFamily,
+    required this.streamKey,
+    required this.onTap,
+    this.disableNumberRounding = false,
+  });
+
+  final ChatStore store;
+  final ExteraPalette palette;
+  final StarGiftItem gift;
+  final bool animate;
+  final String fontFamily;
+  final String streamKey;
+  final VoidCallback onTap;
+  final bool disableNumberRounding;
+
+  @override
+  Widget build(BuildContext context) {
+    return _GiftGridTile(
+      store: store,
+      palette: palette,
+      gift: gift,
+      animate: animate,
+      fontFamily: fontFamily,
+      streamKey: streamKey,
+      onTap: onTap,
+      disableNumberRounding: disableNumberRounding,
+    );
+  }
+}
+
+/// Helper to build a synthetic StarGiftItem from PeerInfo.wornCollectible* fields.
+StarGiftItem? wornCollectibleGiftFor(PeerInfo? info) {
+  if (info == null || info.wornCollectibleId == 0) {
+    return null;
+  }
+  return StarGiftItem(
+    id: info.wornCollectibleId,
+    uniqueId: info.wornCollectibleId,
+    docId: info.wornCollectibleDocId,
+    patternDocId: info.wornCollectiblePatternDocId,
+    stars: 0,
+    message: '',
+    date: 0,
+    anonymous: false,
+    pinned: false,
+    upgradable: false,
+    limitedCount: 0,
+    limitedLeft: 0,
+    title: info.wornCollectibleTitle.isNotEmpty
+        ? info.wornCollectibleTitle
+        : 'Collectible',
+    number: 0,
+    slug: info.wornCollectibleSlug,
+    fromName: '',
+    isUnique: true,
+    worn: true,
+    backdropCenter: info.wornCollectibleCenterColor,
+    backdropCenterColor: info.wornCollectibleCenterColor,
+    backdropEdge: info.wornCollectibleEdgeColor,
+    backdropEdgeColor: info.wornCollectibleEdgeColor,
+    backdropPattern: info.wornCollectiblePatternColor,
+    backdropText: info.wornCollectibleTextColor,
+    ownerPeerId: info.peerId,
+  );
 }
 
 List<String> secondaryUsernamesFor(PeerInfo? info, String primaryUsername) {

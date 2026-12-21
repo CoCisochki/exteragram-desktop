@@ -1143,6 +1143,35 @@ QJsonObject CoreBridgeController::SerializeMessage(
 	if (!isTopicAnchorOnly
 		&& replyId > 0
 		&& (replied != nullptr || !replyQuoteText.isEmpty())) {
+		auto serializeReplyEntities = [&](const EntitiesInText &entities) {
+			QJsonArray arr;
+			for (const auto &entity : entities) {
+				const auto typeStr = EntityTypeString(entity.type());
+				if (typeStr.isEmpty()) {
+					continue;
+				}
+				QJsonObject eObj;
+				eObj[u"type"_q] = typeStr;
+				eObj[u"offset"_q] = entity.offset();
+				eObj[u"length"_q] = entity.length();
+				if (entity.type() == EntityType::CustomEmoji) {
+					const auto docId = Data::ParseCustomEmojiData(entity.data());
+					const auto docIdStr = QString::number(
+						static_cast<qulonglong>(docId));
+					eObj[u"data"_q] = docIdStr;
+					eObj[u"documentId"_q] = docIdStr;
+					if (auto *doc = _session->data().document(docId).get();
+							doc && !doc->isNull()) {
+						RegisterDoc(doc);
+					}
+				} else {
+					eObj[u"data"_q] = entity.data();
+					eObj[u"documentId"_q] = QString();
+				}
+				arr.append(eObj);
+			}
+			return arr;
+		};
 		mObj[u"replyToMsgId"_q] = QString::number(replyId.bare);
 		if (replied) {
 			const auto repliedSender = replied->from();
@@ -1151,9 +1180,16 @@ QJsonObject CoreBridgeController::SerializeMessage(
 				static_cast<int>(repliedSender->colorIndex());
 			mObj[u"replyToBackgroundEmojiId"_q] = QString::number(
 				static_cast<qulonglong>(repliedSender->backgroundEmojiId()));
-			mObj[u"replyToPreview"_q] = !replyQuoteText.isEmpty()
-				? replyQuoteText.left(120)
-				: replied->notificationText().text.left(120);
+			if (!replyQuoteText.isEmpty()) {
+				mObj[u"replyToPreview"_q] = replyQuoteText.left(120);
+				mObj[u"replyToEntities"_q] =
+					serializeReplyEntities(item->replyTo().quote.entities);
+			} else {
+				const auto replyNotif = replied->notificationText();
+				mObj[u"replyToPreview"_q] = replyNotif.text.left(120);
+				mObj[u"replyToEntities"_q] =
+					serializeReplyEntities(replyNotif.entities);
+			}
 			mObj[u"replyHasPhoto"_q] =
 				(replied->media() && replied->media()->photo() != nullptr);
 		} else {
@@ -1161,12 +1197,15 @@ QJsonObject CoreBridgeController::SerializeMessage(
 			mObj[u"replyToAccentColorIndex"_q] = -1;
 			mObj[u"replyToBackgroundEmojiId"_q] = u"0"_q;
 			mObj[u"replyToPreview"_q] = replyQuoteText.left(120);
+			mObj[u"replyToEntities"_q] =
+				serializeReplyEntities(item->replyTo().quote.entities);
 			mObj[u"replyHasPhoto"_q] = false;
 		}
 	} else {
 		mObj[u"replyToMsgId"_q] = u"0"_q;
 		mObj[u"replyToAccentColorIndex"_q] = -1;
 		mObj[u"replyToBackgroundEmojiId"_q] = u"0"_q;
+		mObj[u"replyToEntities"_q] = QJsonArray();
 	}
 	mObj[u"replyQuote"_q] = replyQuoteText;
 
@@ -1705,6 +1744,22 @@ QJsonObject CoreBridgeController::SerializeMessage(
 			gObj[u"saved"_q] = gift->saved;
 			gObj[u"refunded"_q] = gift->refunded;
 			gObj[u"upgradable"_q] = gift->upgradable;
+			QString savedId;
+			if (gift->channel && gift->channelSavedId) {
+				savedId = u"c:%1:%2"_q
+					.arg(gift->channel->id.value)
+					.arg(gift->channelSavedId);
+			} else if (gift->realGiftMsgId) {
+				savedId = u"u:%1"_q.arg(gift->realGiftMsgId.bare);
+			} else if (IsServerMsgId(item->id) && peer->isUser()) {
+				savedId = u"u:%1"_q.arg(item->id.bare);
+			} else if (gift->unique && !gift->unique->slug.isEmpty()) {
+				savedId = u"s:%1"_q.arg(gift->unique->slug);
+			}
+			gObj[u"savedId"_q] = savedId;
+			gObj[u"canSave"_q] = !gift->saved;
+			gObj[u"canConvert"_q] = (!gift->converted && gift->starsConverted > 0);
+			gObj[u"canUpgrade"_q] = (gift->upgradable && !gift->upgraded);
 			gObj[u"message"_q] = gift->message.text;
 			gObj[u"summaryText"_q] = item->notificationText().text;
 			const auto *giftBox = dynamic_cast<const Data::MediaGiftBox*>(media);
@@ -1757,6 +1812,33 @@ QJsonObject CoreBridgeController::SerializeMessage(
 			}
 
 			if (const auto &unique = gift->unique) {
+				const auto rarityLabel = [](const Data::UniqueGiftAttribute &attr) {
+					switch (attr.rarityType()) {
+					case Data::UniqueGiftRarity::Uncommon: return u"Uncommon"_q;
+					case Data::UniqueGiftRarity::Rare: return u"Rare"_q;
+					case Data::UniqueGiftRarity::Epic: return u"Epic"_q;
+					case Data::UniqueGiftRarity::Legendary: return u"Legendary"_q;
+					case Data::UniqueGiftRarity::Default: break;
+					}
+					const int permille = attr.rarityPermille();
+					return (permille > 0)
+						? (QString::number(
+							permille / 10.0,
+							'f',
+							(permille % 10 == 0) ? 0 : 1) + u"%"_q)
+						: u"< 0.1%"_q;
+				};
+				if (auto *patternDoc = unique->pattern.document.get();
+						patternDoc && !patternDoc->isNull()) {
+					RegisterDoc(patternDoc);
+					TouchPickerDocEntry(patternDoc->id, patternDoc);
+					gObj[u"patternDocId"_q] = QString::number(
+						static_cast<qulonglong>(patternDoc->id));
+				} else {
+					gObj[u"patternDocId"_q] = u"0"_q;
+				}
+				gObj[u"uniqueId"_q] = QString::number(
+					static_cast<qulonglong>(unique->id));
 				gObj[u"backdropCenter"_q] = static_cast<qint64>(
 					unique->backdrop.centerColor.rgba());
 				gObj[u"backdropEdge"_q] = static_cast<qint64>(
@@ -1766,18 +1848,85 @@ QJsonObject CoreBridgeController::SerializeMessage(
 				gObj[u"backdropText"_q] = static_cast<qint64>(
 					unique->backdrop.textColor.rgba());
 				gObj[u"modelName"_q] = unique->model.name;
+				gObj[u"modelRarity"_q] = unique->model.rarityValue;
+				gObj[u"modelRarityLabel"_q] = rarityLabel(unique->model);
 				gObj[u"patternName"_q] = unique->pattern.name;
+				gObj[u"patternRarity"_q] = unique->pattern.rarityValue;
+				gObj[u"patternRarityLabel"_q] = rarityLabel(unique->pattern);
 				gObj[u"backdropName"_q] = unique->backdrop.name;
+				gObj[u"backdropRarity"_q] = unique->backdrop.rarityValue;
+				gObj[u"backdropRarityLabel"_q] = rarityLabel(unique->backdrop);
+				gObj[u"ownerPeerId"_q] = unique->ownerId
+					? QString::number(static_cast<qulonglong>(unique->ownerId.value))
+					: u"0"_q;
 				gObj[u"ownerName"_q] = unique->ownerName;
+				gObj[u"ownerAddress"_q] = unique->ownerAddress;
+				gObj[u"giftAddress"_q] = unique->giftAddress;
+				gObj[u"resaleStars"_q] = static_cast<qint64>(unique->starsForResale);
+				gObj[u"resaleNanoTon"_q] = static_cast<qint64>(unique->nanoTonForResale);
+				gObj[u"transferStars"_q] = static_cast<qint64>(unique->starsForTransfer);
+				gObj[u"onlyAcceptTon"_q] = unique->onlyAcceptTon;
+				gObj[u"resaleTonOnly"_q] = unique->onlyAcceptTon;
+				gObj[u"resellTonOnly"_q] = unique->onlyAcceptTon;
+				gObj[u"onchainSale"_q] = unique->onchainSale;
+				gObj[u"canExportAt"_q] = static_cast<qint64>(unique->exportAt);
+				gObj[u"canTransferAt"_q] = static_cast<qint64>(unique->canTransferAt);
+				gObj[u"canResellAt"_q] = static_cast<qint64>(unique->canResellAt);
+				gObj[u"canCraftAt"_q] = static_cast<qint64>(unique->canCraftAt);
+				gObj[u"craftChancePermille"_q] = unique->craftChancePermille;
+				gObj[u"crafted"_q] = unique->crafted;
+				gObj[u"burned"_q] = unique->burned;
+				gObj[u"starsMinOffer"_q] = static_cast<qint64>(unique->starsMinOffer);
+				gObj[u"nanoTonMinOffer"_q] = static_cast<qint64>(unique->nanoTonMinOffer);
+				gObj[u"valueCurrency"_q] = unique->value
+					? unique->value->currency
+					: QString();
+				gObj[u"valueAmount"_q] = static_cast<qint64>(
+					unique->value ? unique->value->valuePrice : 0);
+				gObj[u"valueFloorAmount"_q] = static_cast<qint64>(
+					unique->value ? unique->value->minimumPrice : 0);
+				gObj[u"valueAverageAmount"_q] = static_cast<qint64>(
+					unique->value ? unique->value->averagePrice : 0);
 			} else {
+				gObj[u"patternDocId"_q] = u"0"_q;
+				gObj[u"uniqueId"_q] = QString();
 				gObj[u"backdropCenter"_q] = 0;
 				gObj[u"backdropEdge"_q] = 0;
 				gObj[u"backdropPattern"_q] = 0;
 				gObj[u"backdropText"_q] = 0;
 				gObj[u"modelName"_q] = QString();
+				gObj[u"modelRarity"_q] = 0;
+				gObj[u"modelRarityLabel"_q] = QString();
 				gObj[u"patternName"_q] = QString();
+				gObj[u"patternRarity"_q] = 0;
+				gObj[u"patternRarityLabel"_q] = QString();
 				gObj[u"backdropName"_q] = QString();
+				gObj[u"backdropRarity"_q] = 0;
+				gObj[u"backdropRarityLabel"_q] = QString();
+				gObj[u"ownerPeerId"_q] = u"0"_q;
 				gObj[u"ownerName"_q] = QString();
+				gObj[u"ownerAddress"_q] = QString();
+				gObj[u"giftAddress"_q] = QString();
+				gObj[u"resaleStars"_q] = -1;
+				gObj[u"resaleNanoTon"_q] = -1;
+				gObj[u"transferStars"_q] = -1;
+				gObj[u"onlyAcceptTon"_q] = false;
+				gObj[u"resaleTonOnly"_q] = false;
+				gObj[u"resellTonOnly"_q] = false;
+				gObj[u"onchainSale"_q] = false;
+				gObj[u"canExportAt"_q] = 0;
+				gObj[u"canTransferAt"_q] = 0;
+				gObj[u"canResellAt"_q] = 0;
+				gObj[u"canCraftAt"_q] = 0;
+				gObj[u"craftChancePermille"_q] = 0;
+				gObj[u"crafted"_q] = false;
+				gObj[u"burned"_q] = false;
+				gObj[u"starsMinOffer"_q] = -1;
+				gObj[u"nanoTonMinOffer"_q] = 0;
+				gObj[u"valueCurrency"_q] = QString();
+				gObj[u"valueAmount"_q] = 0;
+				gObj[u"valueFloorAmount"_q] = 0;
+				gObj[u"valueAverageAmount"_q] = 0;
 			}
 			mObj[u"gift"_q] = gObj;
 		}

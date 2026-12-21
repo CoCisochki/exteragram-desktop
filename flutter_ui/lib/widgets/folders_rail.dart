@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../models/chat_models.dart';
@@ -6,6 +8,7 @@ import '../state/extera_config.dart';
 import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import 'animated_custom_emoji.dart';
+import 'apple_emoji_atlas.dart';
 import 'csd_window_frame.dart';
 import 'extera_m3_controls.dart';
 import 'extera_settings_modal.dart';
@@ -22,7 +25,7 @@ double _tabRadiusForStyle(TabStyle style) {
   };
 }
 
-class FoldersRail extends StatelessWidget {
+class FoldersRail extends StatefulWidget {
   const FoldersRail({
     super.key,
     required this.store,
@@ -30,7 +33,21 @@ class FoldersRail extends StatelessWidget {
 
   final ChatStore store;
 
+  @override
+  State<FoldersRail> createState() => _FoldersRailState();
+}
+
+class _FoldersRailState extends State<FoldersRail> {
+  bool _autoSelectScheduled = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _maybeAutoSelectFirstVisible();
+  }
+
   List<FolderItem> _buildVisibleFolders(ExteraConfig config) {
+    final store = widget.store;
     final result = <FolderItem>[];
     for (final f in store.folders) {
       if (f.kind == 1) {
@@ -63,8 +80,51 @@ class FoldersRail extends StatelessWidget {
     return result;
   }
 
+  int _findActiveIndex(List<FolderItem> visibleFolders) {
+    final store = widget.store;
+    for (var i = 0; i < visibleFolders.length; i++) {
+      final f = visibleFolders[i];
+      final effectiveFilterId = f.kind == 1 ? 0 : f.filterId;
+      if (f.kind == store.activeFolderKind &&
+          effectiveFilterId == store.activeFilterId) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  void _maybeAutoSelectFirstVisible() {
+    final store = widget.store;
+    final config = store.config;
+    if (!config.hideAllChats || _autoSelectScheduled) {
+      return;
+    }
+    final visibleFolders = _buildVisibleFolders(config);
+    if (visibleFolders.isEmpty || _findActiveIndex(visibleFolders) >= 0) {
+      return;
+    }
+    _autoSelectScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _autoSelectScheduled = false;
+      if (!mounted) {
+        return;
+      }
+      final curStore = widget.store;
+      if (!curStore.config.hideAllChats) {
+        return;
+      }
+      final curVisible = _buildVisibleFolders(curStore.config);
+      if (curVisible.isEmpty || _findActiveIndex(curVisible) >= 0) {
+        return;
+      }
+      final first = curVisible.first;
+      curStore.selectFolder(first.kind, first.kind == 1 ? 0 : first.filterId);
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
+    final store = widget.store;
     final p = store.palette;
     final config = store.config;
     final visibleFolders = _buildVisibleFolders(config);
@@ -75,15 +135,9 @@ class FoldersRail extends StatelessWidget {
     };
     const verticalGap = 2.0;
     final rowStride = itemHeight + verticalGap * 2;
-    int activeIndex = -1;
-    for (var i = 0; i < visibleFolders.length; i++) {
-      final f = visibleFolders[i];
-      final effectiveFilterId = f.kind == 1 ? 0 : f.filterId;
-      if (f.kind == store.activeFolderKind &&
-          effectiveFilterId == store.activeFilterId) {
-        activeIndex = i;
-        break;
-      }
+    final activeIndex = _findActiveIndex(visibleFolders);
+    if (config.hideAllChats && activeIndex < 0 && visibleFolders.isNotEmpty) {
+      _maybeAutoSelectFirstVisible();
     }
     Color? activePillColor;
     if (activeIndex >= 0 && config.tabStyle != TabStyle.textOnly) {
@@ -293,6 +347,33 @@ class _FolderItemButton extends StatefulWidget {
 class _FolderItemButtonState extends State<_FolderItemButton> {
   bool _hovered = false;
 
+  Future<bool> _waitForFolderSnapshot(
+    ChatStore store,
+    List<DialogItem> prevDialogs,
+  ) async {
+    final completer = Completer<bool>();
+    late final VoidCallback listener;
+    Timer? timer;
+
+    void finish(bool loaded) {
+      if (completer.isCompleted) {
+        return;
+      }
+      timer?.cancel();
+      store.dialogsTick.removeListener(listener);
+      completer.complete(loaded);
+    }
+
+    listener = () {
+      if (!identical(store.dialogs, prevDialogs)) {
+        finish(true);
+      }
+    };
+    store.dialogsTick.addListener(listener);
+    timer = Timer(const Duration(seconds: 3), () => finish(false));
+    return completer.future;
+  }
+
   Future<void> _openContextMenu(BuildContext context, Offset globalPos) async {
     final p = widget.palette;
     final cfg = widget.config;
@@ -346,23 +427,35 @@ class _FolderItemButtonState extends State<_FolderItemButton> {
         );
         break;
       case 'mark_read':
+        final targetKind = f.kind;
+        final targetFilterId = f.kind == 1 ? 0 : f.filterId;
+        final store = widget.store;
         if (!widget.active) {
-          widget.store.selectFolder(f.kind, f.filterId);
-          await Future<void>.delayed(const Duration(milliseconds: 260));
+          final prevDialogs = store.dialogs;
+          final loadedFuture = _waitForFolderSnapshot(store, prevDialogs);
+          store.selectFolder(targetKind, targetFilterId);
+          final loaded = await loadedFuture;
           if (!context.mounted) {
             return;
           }
+          if (!loaded ||
+              store.activeFolderKind != targetKind ||
+              store.activeFilterId != targetFilterId) {
+            store.showToast('Unable to load folder chats');
+            return;
+          }
         }
-        final unread = widget.store.dialogs
+        final unreadPeerIds = store.dialogs
             .where((d) => d.unreadCount > 0)
+            .map((d) => d.peerId)
             .toList(growable: false);
-        for (final d in unread) {
-          widget.store.bridge.markPeerReadExplicit(d.peerId);
+        for (final peerId in unreadPeerIds) {
+          store.bridge.markPeerReadExplicit(peerId);
         }
-        widget.store.showToast(
-          unread.isEmpty
+        store.showToast(
+          unreadPeerIds.isEmpty
               ? 'No unread chats'
-              : 'Marked ${unread.length} ${unread.length == 1 ? 'chat' : 'chats'} as read',
+              : 'Marked ${unreadPeerIds.length} ${unreadPeerIds.length == 1 ? 'chat' : 'chats'} as read',
         );
         break;
       case 'delete':
@@ -621,12 +714,17 @@ class _FolderItemButtonState extends State<_FolderItemButton> {
         ..sort((a, b) => a.offset.compareTo(b.offset));
 
       if (entities.isEmpty) {
-        return Text(
-          title,
+        return Text.rich(
+          TextSpan(
+            children: buildAppleEmojiSpans(
+              title,
+              style: labelStyle,
+              emojiSize: emojiSize,
+            ),
+          ),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           textAlign: TextAlign.center,
-          style: labelStyle,
         );
       }
 
@@ -641,7 +739,13 @@ class _FolderItemButtonState extends State<_FolderItemButton> {
           continue;
         }
         if (start > cursor) {
-          spans.add(TextSpan(text: title.substring(cursor, start)));
+          spans.addAll(
+            buildAppleEmojiSpans(
+              title.substring(cursor, start),
+              style: labelStyle,
+              emojiSize: emojiSize,
+            ),
+          );
         }
         final docId = parseUint64Id(entity.data);
         final fallback = title.substring(start, end);
@@ -656,6 +760,7 @@ class _FolderItemButtonState extends State<_FolderItemButton> {
                 fallbackEmoji: fallback,
                 size: emojiSize,
                 animate: animateCe,
+                color: labelStyle.color,
               ),
             ),
           ),
@@ -663,15 +768,26 @@ class _FolderItemButtonState extends State<_FolderItemButton> {
         cursor = end;
       }
       if (cursor < title.length) {
-        spans.add(TextSpan(text: title.substring(cursor)));
+        spans.addAll(
+          buildAppleEmojiSpans(
+            title.substring(cursor),
+            style: labelStyle,
+            emojiSize: emojiSize,
+          ),
+        );
       }
       if (spans.isEmpty) {
-        return Text(
-          title,
+        return Text.rich(
+          TextSpan(
+            children: buildAppleEmojiSpans(
+              title,
+              style: labelStyle,
+              emojiSize: emojiSize,
+            ),
+          ),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           textAlign: TextAlign.center,
-          style: labelStyle,
         );
       }
       return Text.rich(

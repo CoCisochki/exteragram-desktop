@@ -292,6 +292,11 @@ TG_BRIDGE_EXPORT void tg_bridge_group_call_action(const char *json_utf8);
 // chat export, and native WebKitGTK Mini Apps.
 TG_BRIDGE_EXPORT void tg_bridge_load_premium_stars(void);
 TG_BRIDGE_EXPORT void tg_bridge_load_star_gifts(int64_t peer_id_raw);
+TG_BRIDGE_EXPORT void tg_bridge_load_star_gifts_paged(
+	uint64_t peer_id_raw,
+	const char *offset_utf8,
+	int32_t collection_id,
+	int32_t sort_flags);
 TG_BRIDGE_EXPORT void tg_bridge_load_boosts(int64_t peer_id_raw);
 TG_BRIDGE_EXPORT void tg_bridge_apply_boost(
 	int64_t peer_id_raw,
@@ -358,6 +363,7 @@ TG_BRIDGE_EXPORT void tg_bridge_delete_or_leave_chat(
 	int32_t revoke);
 TG_BRIDGE_EXPORT void tg_bridge_join_peer(int64_t peer_id_raw);
 TG_BRIDGE_EXPORT void tg_bridge_resolve_username(const char *username_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_resolve_username_info(const char *username_utf8);
 TG_BRIDGE_EXPORT void tg_bridge_press_callback_button(
 	int64_t peer_id_raw,
 	int64_t msg_id,

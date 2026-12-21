@@ -642,6 +642,10 @@ void CoreBridgeController::Shutdown() {
 	_pendingStreamInit.clear();
 	_customEmojiEntries.clear();
 	_customEmojiOrder.clear();
+	_customEmojiResumeQueue.clear();
+	if (_customEmojiResumeTimer) {
+		_customEmojiResumeTimer->cancel();
+	}
 	_pickerDocViews.clear();
 	_pickerDocOrder.clear();
 	_pendingPickerDocs.clear();
@@ -792,6 +796,10 @@ void CoreBridgeController::OnSessionChanged(Main::Session *session) {
 	_pendingStreamInit.clear();
 	_customEmojiEntries.clear();
 	_customEmojiOrder.clear();
+	_customEmojiResumeQueue.clear();
+	if (_customEmojiResumeTimer) {
+		_customEmojiResumeTimer->cancel();
+	}
 	_pickerDocViews.clear();
 	_pickerDocOrder.clear();
 	_pendingPickerDocs.clear();

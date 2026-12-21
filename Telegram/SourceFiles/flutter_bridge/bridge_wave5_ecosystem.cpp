@@ -923,7 +923,24 @@ void SerializeStarGiftFields(
 		not_null<Main::Session*> session,
 		const Data::StarGift &info,
 		const Data::SavedStarGift *saved,
-		QJsonObject &o) {
+		QJsonObject &o,
+		PeerData *targetPeer = nullptr) {
+	const auto rarityLabel = [](const Data::UniqueGiftAttribute &attr) {
+		switch (attr.rarityType()) {
+		case Data::UniqueGiftRarity::Uncommon: return u"Uncommon"_q;
+		case Data::UniqueGiftRarity::Rare: return u"Rare"_q;
+		case Data::UniqueGiftRarity::Epic: return u"Epic"_q;
+		case Data::UniqueGiftRarity::Legendary: return u"Legendary"_q;
+		case Data::UniqueGiftRarity::Default: break;
+		}
+		const int permille = attr.rarityPermille();
+		return (permille > 0)
+			? (QString::number(
+				permille / 10.0,
+				'f',
+				(permille % 10 == 0) ? 0 : 1) + u"%"_q)
+			: u"< 0.1%"_q;
+	};
 	DocumentData *doc = info.document.get();
 	if (doc) {
 		ctrl.RegisterDoc(doc);
@@ -954,6 +971,24 @@ void SerializeStarGiftFields(
 	const bool isUnique = (info.unique != nullptr);
 	o[u"isUnique"_q] = isUnique;
 	if (const auto &unique = info.unique) {
+		DocumentData *modelDoc = unique->model.document.get();
+		DocumentData *patternDoc = unique->pattern.document.get();
+		if (modelDoc && !modelDoc->isNull()) {
+			ctrl.RegisterDoc(modelDoc);
+		} else {
+			modelDoc = nullptr;
+		}
+		if (patternDoc && !patternDoc->isNull()) {
+			ctrl.RegisterDoc(patternDoc);
+		} else {
+			patternDoc = nullptr;
+		}
+		o[u"modelDocId"_q] = modelDoc
+			? QString::number(static_cast<qulonglong>(modelDoc->id))
+			: u"0"_q;
+		o[u"patternDocId"_q] = patternDoc
+			? QString::number(static_cast<qulonglong>(patternDoc->id))
+			: u"0"_q;
 		o[u"uniqueId"_q] = QString::number(static_cast<qulonglong>(unique->id));
 		o[u"title"_q] = unique->title;
 		o[u"number"_q] = unique->number;
@@ -965,38 +1000,69 @@ void SerializeStarGiftFields(
 		o[u"backdropText"_q] = static_cast<qint64>(unique->backdrop.textColor.rgba());
 		o[u"modelName"_q] = unique->model.name;
 		o[u"modelRarity"_q] = unique->model.rarityValue;
+		o[u"modelRarityLabel"_q] = rarityLabel(unique->model);
 		o[u"patternName"_q] = unique->pattern.name;
 		o[u"patternRarity"_q] = unique->pattern.rarityValue;
+		o[u"patternRarityLabel"_q] = rarityLabel(unique->pattern);
 		o[u"backdropName"_q] = unique->backdrop.name;
+		o[u"backdropRarity"_q] = unique->backdrop.rarityValue;
+		o[u"backdropRarityLabel"_q] = rarityLabel(unique->backdrop);
 		o[u"backdropCenterColor"_q] = static_cast<qint64>(unique->backdrop.centerColor.rgba());
 		o[u"backdropEdgeColor"_q] = static_cast<qint64>(unique->backdrop.edgeColor.rgba());
+		o[u"ownerPeerId"_q] = unique->ownerId
+			? QString::number(static_cast<qulonglong>(unique->ownerId.value))
+			: u"0"_q;
+		o[u"ownerName"_q] = unique->ownerName;
+		o[u"ownerAddress"_q] = unique->ownerAddress;
+		o[u"giftAddress"_q] = unique->giftAddress;
 		o[u"resaleStars"_q] = static_cast<qint64>(unique->starsForResale);
 		o[u"resaleNanoTon"_q] = static_cast<qint64>(unique->nanoTonForResale);
 		o[u"transferStars"_q] = static_cast<qint64>(unique->starsForTransfer);
+		o[u"canExportAt"_q] = static_cast<qint64>(unique->exportAt);
+		o[u"canTransferAt"_q] = static_cast<qint64>(unique->canTransferAt);
+		o[u"canResellAt"_q] = static_cast<qint64>(unique->canResellAt);
 		o[u"canCraftAt"_q] = static_cast<qint64>(unique->canCraftAt);
+		o[u"craftChancePermille"_q] = unique->craftChancePermille;
+		o[u"crafted"_q] = unique->crafted;
+		o[u"burned"_q] = unique->burned;
+		o[u"starsMinOffer"_q] = static_cast<qint64>(unique->starsMinOffer);
+		o[u"nanoTonMinOffer"_q] = static_cast<qint64>(unique->nanoTonMinOffer);
+		o[u"valueCurrency"_q] = unique->value ? unique->value->currency : QString();
+		o[u"valueAmount"_q] = static_cast<qint64>(
+			unique->value ? unique->value->valuePrice : 0);
+		o[u"valueFloorAmount"_q] = static_cast<qint64>(
+			unique->value ? unique->value->minimumPrice : 0);
+		o[u"valueAverageAmount"_q] = static_cast<qint64>(
+			unique->value ? unique->value->averagePrice : 0);
+		const bool tonOnly = static_cast<bool>(info.resellTonOnly)
+			|| unique->onlyAcceptTon;
 		o[u"onlyAcceptTon"_q] = unique->onlyAcceptTon;
-		o[u"resaleTonOnly"_q] = unique->onlyAcceptTon;
+		o[u"resaleTonOnly"_q] = tonOnly;
+		o[u"resellTonOnly"_q] = tonOnly;
 		o[u"onchainSale"_q] = unique->onchainSale;
 		bool worn = false;
 		{
-			const auto self = session->user();
-			const auto status = self->emojiStatusId();
+			PeerData *wornPeer = targetPeer ? targetPeer : session->user().get();
+			const auto status = wornPeer->emojiStatusId();
 			if (status.collectible && status.collectible->id == unique->id) {
 				worn = true;
 			}
-			if (const auto &c = self->colorCollectible();
+			if (const auto &c = wornPeer->colorCollectible();
 					c && c->collectibleId == unique->id) {
 				worn = true;
 			}
-			if (const auto &cp = self->colorProfileCollectible();
+			if (const auto &cp = wornPeer->colorProfileCollectible();
 					cp && cp->collectibleId == unique->id) {
 				worn = true;
 			}
 		}
 		o[u"worn"_q] = worn;
 	} else {
+		o[u"modelDocId"_q] = u"0"_q;
+		o[u"patternDocId"_q] = u"0"_q;
 		o[u"worn"_q] = false;
-		o[u"resaleTonOnly"_q] = false;
+		o[u"resaleTonOnly"_q] = static_cast<bool>(info.resellTonOnly);
+		o[u"resellTonOnly"_q] = static_cast<bool>(info.resellTonOnly);
 		o[u"uniqueId"_q] = QString();
 		o[u"title"_q] = info.resellTitle.isEmpty()
 			? (saved ? u"Star Gift"_q : QString())
@@ -1006,15 +1072,35 @@ void SerializeStarGiftFields(
 		o[u"slug"_q] = QString();
 		o[u"modelName"_q] = QString();
 		o[u"modelRarity"_q] = 0;
+		o[u"modelRarityLabel"_q] = QString();
 		o[u"patternName"_q] = QString();
 		o[u"patternRarity"_q] = 0;
+		o[u"patternRarityLabel"_q] = QString();
 		o[u"backdropName"_q] = QString();
+		o[u"backdropRarity"_q] = 0;
+		o[u"backdropRarityLabel"_q] = QString();
 		o[u"backdropCenterColor"_q] = 0;
 		o[u"backdropEdgeColor"_q] = 0;
+		o[u"ownerPeerId"_q] = u"0"_q;
+		o[u"ownerName"_q] = QString();
+		o[u"ownerAddress"_q] = QString();
+		o[u"giftAddress"_q] = QString();
 		o[u"resaleStars"_q] = -1;
 		o[u"resaleNanoTon"_q] = -1;
 		o[u"transferStars"_q] = -1;
+		o[u"canExportAt"_q] = 0;
+		o[u"canTransferAt"_q] = 0;
+		o[u"canResellAt"_q] = 0;
 		o[u"canCraftAt"_q] = 0;
+		o[u"craftChancePermille"_q] = 0;
+		o[u"crafted"_q] = false;
+		o[u"burned"_q] = false;
+		o[u"starsMinOffer"_q] = -1;
+		o[u"nanoTonMinOffer"_q] = 0;
+		o[u"valueCurrency"_q] = QString();
+		o[u"valueAmount"_q] = 0;
+		o[u"valueFloorAmount"_q] = 0;
+		o[u"valueAverageAmount"_q] = 0;
 		if (const auto &bg = info.background) {
 			o[u"backdropCenter"_q] = static_cast<qint64>(bg->center.rgba());
 			o[u"backdropEdge"_q] = static_cast<qint64>(bg->edge.rgba());
@@ -1047,12 +1133,18 @@ void SerializeStarGiftFields(
 		o[u"saved"_q] = !saved->hidden;
 		o[u"canSave"_q] = saved->hidden;
 		QString fromName = u"Anonymous"_q;
+		QString fromPeerId = u"0"_q;
 		if (!saved->anonymous && saved->fromId) {
+			fromPeerId = QString::number(
+				static_cast<qulonglong>(saved->fromId.value));
 			if (auto *fromPeer = session->data().peerLoaded(saved->fromId)) {
 				fromName = fromPeer->name();
 			}
 		}
 		o[u"fromName"_q] = fromName;
+		o[u"fromPeerId"_q] = fromPeerId;
+	} else {
+		o[u"fromPeerId"_q] = u"0"_q;
 	}
 	o[u"collectionIds"_q] = colIds;
 }
@@ -1590,33 +1682,63 @@ void CoreBridgeController::LoadAffiliatePrograms(
 }
 
 void CoreBridgeController::LoadStarGifts(int64_t peerIdRaw) {
+	LoadStarGiftsPaged(
+		(peerIdRaw == 0) ? 0ULL : static_cast<uint64_t>(peerIdRaw),
+		std::string(),
+		0,
+		0);
+}
+
+void CoreBridgeController::LoadStarGiftsPaged(
+		uint64_t peerIdRaw,
+		const std::string &offsetUtf8,
+		int32_t collectionId,
+		int32_t sortFlags) {
 	if (!_session) {
 		return;
 	}
+	const auto offset = QString::fromStdString(offsetUtf8);
+	const bool isAppend = !offset.isEmpty();
 	auto *peer = (peerIdRaw == 0)
 		? static_cast<PeerData*>(_session->user())
-		: _session->data().peerLoaded(PeerId(static_cast<uint64>(peerIdRaw)));
-	const auto peerId = peer
-		? peer->id
-		: PeerId(static_cast<uint64>(peerIdRaw));
+		: _session->data().peerLoaded(PeerId(peerIdRaw));
+	const auto peerId = peer ? peer->id : PeerId(peerIdRaw);
 	if (!peer) {
 		QJsonObject out;
 		out[u"peerId"_q] = QString::number(peerId.value);
 		out[u"count"_q] = 0;
+		out[u"nextOffset"_q] = QString();
+		out[u"append"_q] = isAppend;
 		out[u"gifts"_q] = QJsonArray();
 		out[u"error"_q] = u"PEER_NOT_FOUND"_q;
 		PostJsonEvent("star_gifts", ToUtf8Json(out));
 		return;
 	}
+	using Flag = MTPpayments_GetSavedStarGifts::Flag;
+	const auto kAllowedFlags =
+		Flag::f_exclude_unsaved
+		| Flag::f_exclude_saved
+		| Flag::f_exclude_unlimited
+		| Flag::f_exclude_unique
+		| Flag::f_sort_by_value
+		| Flag::f_exclude_upgradable
+		| Flag::f_exclude_unupgradable
+		| Flag::f_peer_color_available
+		| Flag::f_exclude_hosted;
+	auto flags = MTPpayments_GetSavedStarGifts::Flags::from_raw(
+		static_cast<uint32_t>(sortFlags)) & kAllowedFlags;
+	if (collectionId > 0) {
+		flags |= Flag::f_collection_id;
+	}
 	const auto alive = _aliveToken;
 	auto *capturedSession = _session;
 	_session->api().request(MTPpayments_GetSavedStarGifts(
-		MTP_flags(MTPpayments_GetSavedStarGifts::Flags(0)),
+		MTP_flags(flags),
 		peer->input(),
-		MTP_int(0),
-		MTP_string(QString()),
+		MTP_int(collectionId > 0 ? collectionId : 0),
+		MTP_string(offset),
 		MTP_int(40)
-	)).done([this, alive, capturedSession, peer](
+	)).done([this, alive, capturedSession, peer, isAppend](
 			const MTPpayments_SavedStarGifts &result) {
 		if (!*alive || _session != capturedSession || !_session) return;
 		const auto &data = result.data();
@@ -1628,19 +1750,29 @@ void CoreBridgeController::LoadStarGifts(int64_t peerIdRaw) {
 			const auto parsed = Api::FromTL(peer, tlGift);
 			if (!parsed) continue;
 			QJsonObject o;
-			SerializeStarGiftFields(*this, capturedSession, parsed->info, &(*parsed), o);
+			SerializeStarGiftFields(
+				*this,
+				capturedSession,
+				parsed->info,
+				&(*parsed),
+				o,
+				peer);
 			arr.append(o);
 		}
 		QJsonObject out;
 		out[u"peerId"_q] = QString::number(peer->id.value);
 		out[u"count"_q] = data.vcount().v;
+		out[u"nextOffset"_q] = qs(data.vnext_offset().value_or_empty());
+		out[u"append"_q] = isAppend;
 		out[u"gifts"_q] = arr;
 		PostJsonEvent("star_gifts", ToUtf8Json(out));
-	}).fail([this, alive, peerId](const MTP::Error &error) {
+	}).fail([this, alive, peerId, isAppend](const MTP::Error &error) {
 		if (!*alive) return;
 		QJsonObject out;
 		out[u"peerId"_q] = QString::number(peerId.value);
 		out[u"count"_q] = 0;
+		out[u"nextOffset"_q] = QString();
+		out[u"append"_q] = isAppend;
 		out[u"gifts"_q] = QJsonArray();
 		out[u"error"_q] = error.type();
 		PostJsonEvent("star_gifts", ToUtf8Json(out));
@@ -5823,6 +5955,22 @@ void DispatchLoadPremiumStars() {
 void DispatchLoadStarGifts(int64_t peerIdRaw) {
 	DispatchOnQtMain([peerIdRaw] {
 		if (auto *c = TryController()) c->LoadStarGifts(peerIdRaw);
+	});
+}
+
+void DispatchLoadStarGiftsPaged(
+		uint64_t peerIdRaw,
+		std::string offsetUtf8,
+		int32_t collectionId,
+		int32_t sortFlags) {
+	DispatchOnQtMain([
+			peerIdRaw,
+			offsetUtf8 = std::move(offsetUtf8),
+			collectionId,
+			sortFlags] {
+		if (auto *c = TryController()) {
+			c->LoadStarGiftsPaged(peerIdRaw, offsetUtf8, collectionId, sortFlags);
+		}
 	});
 }
 

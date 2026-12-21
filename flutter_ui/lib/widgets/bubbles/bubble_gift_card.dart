@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-import '../../kit/extera_kit.dart';
 import '../../models/chat_models.dart';
 import '../../state/chat_store.dart';
 import '../../state/extera_config.dart';
@@ -8,10 +7,8 @@ import '../../theme/extera_motion.dart';
 import '../../theme/extera_theme.dart';
 import '../animated_media_frame.dart';
 import '../glass_surface.dart';
-import '../profile_modal.dart';
-import '../settings/settings_routes.dart';
 import '../solar_icon.dart';
-import '../star_gift_shop_modal.dart';
+import '../star_gift_detail_modal.dart';
 
 Color _giftRgbColor(int rgb, Color fallback) {
   if (rgb == 0) {
@@ -175,17 +172,78 @@ class BubbleGiftCard extends StatelessWidget {
     return '';
   }
 
+  StarGiftItem _toStarGiftItem() {
+    final savedId =
+        message.giftSavedId.isNotEmpty ? message.giftSavedId : gift.savedId;
+    final issued = gift.limitedCount > 0
+        ? (gift.limitedCount - gift.limitedLeft).clamp(0, gift.limitedCount)
+        : 0;
+    return StarGiftItem(
+      id: gift.giftId != 0 ? gift.giftId : message.giftUniqueId,
+      uniqueId: message.giftUniqueId,
+      docId: gift.stickerDocId,
+      patternDocId: message.giftPatternDocId,
+      stars: gift.stars,
+      convertStars: gift.starsConverted,
+      upgradeStars: gift.starsToUpgrade,
+      message: gift.message,
+      date: message.date,
+      anonymous: gift.anonymous,
+      pinned: false,
+      upgradable: gift.upgradable,
+      limitedCount: gift.limitedCount,
+      limitedLeft: gift.limitedLeft,
+      availabilityIssued: issued,
+      availabilityTotal: gift.limitedCount,
+      title: gift.title.isNotEmpty
+          ? gift.title
+          : (gift.giftType == 'premium' ? 'Telegram Premium' : 'Star Gift'),
+      number: gift.number,
+      num: gift.number,
+      slug: gift.slug,
+      fromName: gift.fromName,
+      fromPeerId: gift.fromPeerId,
+      isUnique: gift.isUnique,
+      backdropCenter: gift.backdropCenter,
+      backdropCenterColor: gift.backdropCenter,
+      backdropEdge: gift.backdropEdge,
+      backdropEdgeColor: gift.backdropEdge,
+      backdropPattern: gift.backdropPattern,
+      backdropText: gift.backdropText,
+      refunded: gift.refunded,
+      converted: gift.converted,
+      saved: gift.saved,
+      savedId: savedId,
+      canConvert: message.giftCanConvert || gift.canConvert,
+      canSave: message.giftCanSave || gift.canSave,
+      canUpgrade: message.giftCanUpgrade || gift.canUpgrade,
+      modelName: gift.modelName,
+      modelRarityLabel: message.giftModelRarityLabel,
+      patternName: gift.patternName,
+      patternRarityLabel: message.giftPatternRarityLabel,
+      backdropName: gift.backdropName,
+      backdropRarityLabel: message.giftBackdropRarityLabel,
+      ownerName: gift.ownerName,
+      ownerPeerId: message.giftOwnerPeerId,
+      ownerAddress: message.giftOwnerAddress,
+    );
+  }
+
   void _openDetails(BuildContext context) {
-    showExteraDialog<void>(
-      context: context,
-      barrierColor: Colors.black54,
-      builder: (_) => _GiftDetailsDialog(
-        message: message,
-        gift: gift,
-        palette: palette,
-        config: config,
-        store: store,
-      ),
+    final item = _toStarGiftItem();
+    final selfId = store.session.selfId;
+    final ownerId = message.giftOwnerPeerId != 0
+        ? message.giftOwnerPeerId
+        : (message.isOut ? message.peerId : selfId);
+    final isOwner = message.giftOwnerPeerId != 0
+        ? message.giftOwnerPeerId == selfId
+        : (!message.isOut && item.savedId.startsWith('u:'));
+    StarGiftDetailModal.show(
+      context,
+      store,
+      item,
+      peerId: ownerId,
+      isOwner: isOwner,
     );
   }
 
@@ -250,6 +308,19 @@ class BubbleGiftCard extends StatelessWidget {
     final cardBody = Stack(
       clipBehavior: Clip.hardEdge,
       children: <Widget>[
+        if (isUnique && message.giftPatternDocId != 0)
+          Positioned.fill(
+            child: GiftBackdropPatternOverlay(
+              store: store,
+              patternDocId: message.giftPatternDocId,
+              color: gift.backdropPattern != 0
+                  ? _giftRgbColor(gift.backdropPattern, textOnUnique)
+                  : textOnUnique,
+              opacity: 0.24,
+              scatter: true,
+              fallbackSparkles: false,
+            ),
+          ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
           child: Column(
@@ -469,437 +540,3 @@ class _GiftViewButtonState extends State<_GiftViewButton> {
   }
 }
 
-class _GiftDetailsDialog extends StatefulWidget {
-  const _GiftDetailsDialog({
-    required this.message,
-    required this.gift,
-    required this.palette,
-    required this.config,
-    required this.store,
-  });
-
-  final ChatMessage message;
-  final MessageGiftData gift;
-  final ExteraPalette palette;
-  final ExteraConfig config;
-  final ChatStore store;
-
-  @override
-  State<_GiftDetailsDialog> createState() => _GiftDetailsDialogState();
-}
-
-class _GiftDetailsDialogState extends State<_GiftDetailsDialog> {
-  late bool _saved;
-  bool _pinned = false;
-  late bool _converted;
-
-  @override
-  void initState() {
-    super.initState();
-    _saved = widget.gift.saved;
-    _converted = widget.gift.converted;
-  }
-
-  String _statusText() {
-    final gift = widget.gift;
-    final statuses = <String>[
-      if (_saved) 'Saved to Profile',
-      if (_converted) 'Converted to Stars',
-      if (gift.upgraded) 'Upgraded to Collectible',
-      if (gift.refunded) 'Refunded',
-    ];
-    return statuses.join(' • ');
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final message = widget.message;
-    final gift = widget.gift;
-    final p = widget.palette;
-    final config = widget.config;
-    final store = widget.store;
-    final ff = ExteraTypography.fontFamily(config.fontMode);
-    final isUnique = gift.isUnique;
-    final centerColor = _giftRgbColor(gift.backdropCenter, p.accent);
-    final edgeColor = _giftRgbColor(
-      gift.backdropEdge,
-      Color.lerp(p.accent, Colors.black, 0.42) ?? p.accent,
-    );
-    final title = gift.giftType == 'premium'
-        ? 'Telegram Premium'
-        : (gift.title.isNotEmpty
-            ? gift.title
-            : (gift.anonymous ? 'Anonymous Gift' : 'Gift'));
-    final subtitle = isUnique && gift.number > 0
-        ? 'Collectible #${gift.number}'
-        : (gift.limitedCount > 0
-            ? '${gift.limitedLeft} of ${gift.limitedCount} remaining'
-            : (gift.giftType == 'premium' && gift.count > 0
-                ? '${gift.count} months subscription'
-                : 'Star Gift'));
-    final status = _statusText();
-    final managePeerId =
-        message.peerId != 0 ? message.peerId : store.session.selfId;
-    final canManage =
-        gift.savedId.isNotEmpty && managePeerId != 0 && !_converted && !gift.refunded;
-    final convertStars =
-        gift.starsConverted > 0 ? gift.starsConverted : gift.stars;
-    final sendBackPeerId =
-        gift.fromPeerId != 0 ? gift.fromPeerId : message.peerId;
-    final sendBackTitle = gift.fromName.isNotEmpty
-        ? gift.fromName
-        : (store.peerInfo?.peerId == sendBackPeerId
-            ? store.peerInfo!.title
-            : null);
-
-    return ExteraDialogShell(
-      palette: p,
-      config: config,
-      title: 'Gift Details',
-      fontFamily: ff,
-      width: 400,
-      maxHeight: 620,
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            ClipRRect(
-              borderRadius: BorderRadius.circular(18),
-              child: Container(
-                padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 16),
-                decoration: BoxDecoration(
-                  gradient: isUnique
-                      ? RadialGradient(
-                          center: const Alignment(0, -0.25),
-                          radius: 0.95,
-                          colors: <Color>[centerColor, edgeColor],
-                        )
-                      : LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: <Color>[
-                            p.accent.withValues(alpha: 0.18),
-                            p.accent.withValues(alpha: 0.06),
-                          ],
-                        ),
-                ),
-                child: Column(
-                  children: <Widget>[
-                    SizedBox(
-                      width: 120,
-                      height: 120,
-                      child: gift.stickerDocId != 0
-                          ? _GiftStickerFrame(
-                              store: store,
-                              streamKey:
-                                  'gift_dlg:${message.peerId}:${message.msgId}:${gift.stickerDocId}',
-                              docId: gift.stickerDocId,
-                              size: 120,
-                              placeholder: Center(
-                                child: SolarIcon(
-                                  'gift',
-                                  size: 52,
-                                  color: isUnique ? Colors.white : p.accent,
-                                ),
-                              ),
-                            )
-                          : Center(
-                              child: SolarIcon(
-                                'gift',
-                                size: 52,
-                                color: isUnique ? Colors.white : p.accent,
-                              ),
-                            ),
-                    ),
-                    const SizedBox(height: 10),
-                    Text(
-                      title,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: isUnique ? Colors.white : p.textPrimary,
-                        fontSize: 17.0,
-                        fontWeight: FontWeight.w500,
-                        fontFamily: ff,
-                        fontFamilyFallback: ExteraTypography.fallbackChain,
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      subtitle,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: isUnique
-                            ? Colors.white.withValues(alpha: 0.82)
-                            : p.textSecondary,
-                        fontSize: 12.5,
-                        fontFamily: ff,
-                        fontFamilyFallback: ExteraTypography.fallbackChain,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
-            ExteraSectionCard(
-              palette: p,
-              radius: config.sectionRadius,
-              dividerIndent: 16.0,
-              children: <Widget>[
-                _GiftDetailRow(
-                  label: 'From',
-                  value: gift.anonymous
-                      ? 'Anonymous'
-                      : (gift.fromName.isNotEmpty ? gift.fromName : 'Unknown'),
-                  accentValue: !gift.anonymous && gift.fromPeerId != 0,
-                  palette: p,
-                  fontFamily: ff,
-                  onTap: !gift.anonymous && gift.fromPeerId != 0
-                      ? () {
-                          Navigator.of(context).pop();
-                          showPeerProfileModal(
-                            context,
-                            store,
-                            peerId: gift.fromPeerId,
-                          );
-                        }
-                      : null,
-                ),
-                if (gift.stars > 0)
-                  _GiftDetailRow(
-                    label: 'Value',
-                    value: '${gift.stars} Stars',
-                    palette: p,
-                    fontFamily: ff,
-                  ),
-                if (gift.starsConverted > 0)
-                  _GiftDetailRow(
-                    label: 'Converted Value',
-                    value: '${gift.starsConverted} Stars',
-                    palette: p,
-                    fontFamily: ff,
-                  ),
-                if (status.isNotEmpty)
-                  _GiftDetailRow(
-                    label: 'Status',
-                    value: status,
-                    palette: p,
-                    fontFamily: ff,
-                  ),
-                if (gift.ownerName.isNotEmpty)
-                  _GiftDetailRow(
-                    label: 'Owner',
-                    value: gift.ownerName,
-                    palette: p,
-                    fontFamily: ff,
-                  ),
-                if (gift.modelName.isNotEmpty)
-                  _GiftDetailRow(
-                    label: 'Model',
-                    value: gift.modelName,
-                    palette: p,
-                    fontFamily: ff,
-                  ),
-                if (gift.patternName.isNotEmpty)
-                  _GiftDetailRow(
-                    label: 'Pattern',
-                    value: gift.patternName,
-                    palette: p,
-                    fontFamily: ff,
-                  ),
-                if (gift.backdropName.isNotEmpty)
-                  _GiftDetailRow(
-                    label: 'Backdrop',
-                    value: gift.backdropName,
-                    palette: p,
-                    fontFamily: ff,
-                  ),
-              ],
-            ),
-            if (gift.message.isNotEmpty) ...<Widget>[
-              const SizedBox(height: 10),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: p.settingsCard,
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Text(
-                  gift.message,
-                  style: TextStyle(
-                    color: p.textPrimary,
-                    fontSize: 13.0,
-                    height: 1.35,
-                    fontFamily: ff,
-                    fontFamilyFallback: ExteraTypography.fallbackChain,
-                  ),
-                ),
-              ),
-            ],
-            if (canManage && gift.canSave) ...<Widget>[
-              const SizedBox(height: 12),
-              ExteraTonalButton(
-                palette: p,
-                fontFamily: ff,
-                label: _saved ? 'Hide from Profile' : 'Display on Profile',
-                onTap: () {
-                  final next = !_saved;
-                  store.manageStarGift(
-                    managePeerId,
-                    gift.savedId,
-                    next ? 'save' : 'unsave',
-                  );
-                  setState(() => _saved = next);
-                  store.showToast(
-                    next
-                        ? 'Displayed gift on profile'
-                        : 'Hidden gift from profile',
-                  );
-                },
-              ),
-            ],
-            if (canManage && isUnique && _saved) ...<Widget>[
-              const SizedBox(height: 8),
-              ExteraTonalButton(
-                palette: p,
-                fontFamily: ff,
-                label: _pinned ? 'Unpin' : 'Pin',
-                onTap: () {
-                  final next = !_pinned;
-                  store.manageStarGift(
-                    managePeerId,
-                    gift.savedId,
-                    next ? 'pin' : 'unpin',
-                  );
-                  setState(() => _pinned = next);
-                  store.showToast(next ? 'Gift pinned' : 'Gift unpinned');
-                },
-              ),
-            ],
-            if (canManage && gift.canConvert && convertStars > 0) ...<Widget>[
-              const SizedBox(height: 8),
-              ExteraTonalButton(
-                palette: p,
-                fontFamily: ff,
-                label: 'Convert to $convertStars Stars',
-                onTap: () async {
-                  final confirmed = await showExteraConfirmDialog(
-                    context,
-                    palette: p,
-                    config: config,
-                    fontFamily: ff,
-                    title: 'Convert Gift',
-                    message:
-                        'Convert this gift into $convertStars Stars? This action cannot be undone.',
-                    confirmLabel: 'Convert',
-                    destructive: true,
-                  );
-                  if (!confirmed || !context.mounted) {
-                    return;
-                  }
-                  store.manageStarGift(managePeerId, gift.savedId, 'convert');
-                  setState(() => _converted = true);
-                  store.showToast('Converted to $convertStars Stars');
-                  Navigator.of(context).pop();
-                },
-              ),
-            ],
-            if (sendBackPeerId != 0 &&
-                sendBackPeerId != store.session.selfId) ...<Widget>[
-              const SizedBox(height: 8),
-              ExteraPrimaryButton(
-                palette: p,
-                fontFamily: ff,
-                label: 'Send Gift Back',
-                onTap: () {
-                  final nav = Navigator.of(context);
-                  nav.pop();
-                  showSendStarGiftModal(
-                    context,
-                    store,
-                    peerId: sendBackPeerId,
-                    peerTitle: sendBackTitle,
-                  );
-                },
-              ),
-            ],
-            const SizedBox(height: 10),
-            ExteraTonalButton(
-              palette: p,
-              fontFamily: ff,
-              label: 'Close',
-              onTap: () => Navigator.of(context).pop(),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _GiftDetailRow extends StatelessWidget {
-  const _GiftDetailRow({
-    required this.label,
-    required this.value,
-    required this.palette,
-    required this.fontFamily,
-    this.accentValue = false,
-    this.onTap,
-  });
-
-  final String label;
-  final String value;
-  final ExteraPalette palette;
-  final String fontFamily;
-  final bool accentValue;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final row = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      child: Row(
-        children: <Widget>[
-          Text(
-            label,
-            style: TextStyle(
-              color: palette.textSecondary,
-              fontSize: 13.0,
-              fontFamily: fontFamily,
-              fontFamilyFallback: ExteraTypography.fallbackChain,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              value,
-              textAlign: TextAlign.right,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: accentValue ? palette.accent : palette.textPrimary,
-                fontSize: 13.0,
-                fontWeight: FontWeight.w500,
-                fontFamily: fontFamily,
-                fontFamilyFallback: ExteraTypography.fallbackChain,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-    if (onTap == null) {
-      return row;
-    }
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: row,
-      ),
-    );
-  }
-}

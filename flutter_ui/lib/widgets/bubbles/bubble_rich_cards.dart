@@ -12,8 +12,10 @@ import '../../state/extera_config.dart';
 import '../../theme/extera_motion.dart';
 import '../../theme/extera_theme.dart';
 import '../../utils/url_launcher.dart';
+import '../animated_custom_emoji.dart';
 import '../apple_emoji_atlas.dart';
 import '../extera_m3_controls.dart';
+import '../forum_topics_pane.dart';
 import '../invoice_checkout_modal.dart';
 import '../paid_reaction_sheet.dart';
 import '../peer_avatar.dart';
@@ -238,26 +240,39 @@ class _BubbleReplyQuoteState extends State<BubbleReplyQuote> {
                               ),
                               if (previewText.isNotEmpty) ...<Widget>[
                                 const SizedBox(height: 1),
-                                Text.rich(
-                                  TextSpan(
-                                    children: buildAppleEmojiSpans(
-                                      previewText,
-                                      style: TextStyle(
-                                        color: widget.textColor
-                                            .withValues(alpha: 0.85),
-                                        fontSize: 12.2,
-                                        fontStyle: quoteText.isNotEmpty
-                                            ? FontStyle.italic
-                                            : FontStyle.normal,
-                                        height: 1.2,
-                                        fontFamily: fontFamily,
-                                        fontFamilyFallback:
-                                            ExteraTypography.fallbackChain,
+                                Builder(
+                                  builder: (context) {
+                                    final previewStyle = TextStyle(
+                                      color: widget.textColor
+                                          .withValues(alpha: 0.85),
+                                      fontSize: 12.2,
+                                      fontStyle: quoteText.isNotEmpty
+                                          ? FontStyle.italic
+                                          : FontStyle.normal,
+                                      height: 1.2,
+                                      fontFamily: fontFamily,
+                                      fontFamilyFallback:
+                                          ExteraTypography.fallbackChain,
+                                    );
+                                    final animateCe = !widget.forPreview &&
+                                        widget.store.coreSettings
+                                            .isAnimationEnabled(
+                                          PowerSavingBits.emojiChat,
+                                        );
+                                    return Text.rich(
+                                      TextSpan(
+                                        children: buildRichPreviewSpans(
+                                          store: widget.store,
+                                          text: previewText,
+                                          entities: msg.replyToEntities,
+                                          style: previewStyle,
+                                          animate: animateCe,
+                                        ),
                                       ),
-                                    ),
-                                  ),
-                                  maxLines: quoteText.isNotEmpty ? 2 : 1,
-                                  overflow: TextOverflow.ellipsis,
+                                      maxLines: quoteText.isNotEmpty ? 2 : 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    );
+                                  },
                                 ),
                               ],
                             ],
@@ -299,50 +314,39 @@ class _ReplyBackgroundPattern extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    store.ensureDocThumbById(docId);
-    return ValueListenableBuilder<int>(
-      valueListenable: store.docThumbByIdNotifier(docId),
-      builder: (context, _, __) {
-        final bytes = store.docThumbById(docId);
-        if (bytes == null || bytes.isEmpty) {
-          return const SizedBox.shrink();
-        }
-        return ShaderMask(
-          blendMode: BlendMode.dstIn,
-          shaderCallback: (bounds) => const LinearGradient(
-            begin: Alignment.centerLeft,
-            end: Alignment.centerRight,
-            colors: <Color>[Colors.transparent, Colors.white, Colors.white],
-            stops: <double>[0.0, 0.45, 1.0],
-          ).createShader(bounds),
-          child: ClipRect(
-            child: Stack(
-              fit: StackFit.expand,
-              children: <Widget>[
-                for (final spot in _placements)
-                  Positioned(
-                    right: spot.right,
-                    top: spot.top,
-                    child: Transform.rotate(
-                      angle: spot.angle,
-                      child: Image.memory(
-                        bytes,
-                        width: spot.size,
-                        height: spot.size,
-                        cacheWidth: 32,
-                        cacheHeight: 32,
-                        fit: BoxFit.contain,
-                        gaplessPlayback: true,
-                        color: tintColor.withValues(alpha: spot.opacity),
-                        colorBlendMode: BlendMode.srcIn,
-                      ),
+    return ShaderMask(
+      blendMode: BlendMode.dstIn,
+      shaderCallback: (bounds) => const LinearGradient(
+        begin: Alignment.centerLeft,
+        end: Alignment.centerRight,
+        colors: <Color>[Colors.transparent, Colors.white, Colors.white],
+        stops: <double>[0.0, 0.45, 1.0],
+      ).createShader(bounds),
+      child: ClipRect(
+        child: Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            for (final spot in _placements)
+              Positioned(
+                right: spot.right,
+                top: spot.top,
+                child: Transform.rotate(
+                  angle: spot.angle,
+                  child: Opacity(
+                    opacity: spot.opacity,
+                    child: AnimatedCustomEmoji(
+                      store: store,
+                      docId: docId,
+                      size: spot.size,
+                      animate: false,
+                      color: tintColor,
                     ),
                   ),
-              ],
-            ),
-          ),
-        );
-      },
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -389,11 +393,39 @@ class BubbleBlockquoteCard extends StatelessWidget {
       fontFamilyFallback: ExteraTypography.fallbackChain,
     );
 
+    final measureSpan = TextSpan(
+      style: bodyStyle,
+      children: <InlineSpan>[formattedSpan],
+    );
+    final placeholderDims = <PlaceholderDimensions>[];
+    final defaultEmojiSize = (bodyStyle.fontSize ?? 13.0) * 1.18;
+    void collectPlaceholders(InlineSpan span) {
+      if (span is WidgetSpan) {
+        placeholderDims.add(
+          PlaceholderDimensions(
+            size: Size(defaultEmojiSize, defaultEmojiSize),
+            alignment: span.alignment,
+            baseline: span.baseline,
+          ),
+        );
+      } else if (span is TextSpan && span.children != null) {
+        for (final child in span.children!) {
+          collectPlaceholders(child);
+        }
+      }
+    }
+
+    collectPlaceholders(measureSpan);
     final painter = TextPainter(
-      text: TextSpan(text: quoteText, style: bodyStyle),
+      text: measureSpan,
       textDirection: TextDirection.ltr,
-    )..layout(maxWidth: math.max(120.0, maxInnerWidth - 32.0));
+    );
+    if (placeholderDims.isNotEmpty) {
+      painter.setPlaceholderDimensions(placeholderDims);
+    }
+    painter.layout(maxWidth: math.max(120.0, maxInnerWidth - 32.0));
     final lineCount = painter.computeLineMetrics().length;
+    painter.dispose();
     final canCollapse = expandable || lineCount > 3;
 
     final animDuration = Material3Tokens.durationFor(

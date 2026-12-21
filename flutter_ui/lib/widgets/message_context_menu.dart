@@ -20,6 +20,7 @@ import 'extera_m3_controls.dart';
 import 'glass_surface.dart';
 import 'paid_reaction_sheet.dart';
 import 'peer_avatar.dart';
+import 'profile_modal.dart';
 import 'solar_icon.dart';
 import 'sticker_pack_preview_modal.dart';
 
@@ -452,47 +453,64 @@ Future<void> _showSeenByDialog(
                   final readTime = r.date > 0
                       ? formatBubbleTime(r.date, cfg.formatTimeWithSeconds)
                       : '';
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    child: Row(
-                      children: <Widget>[
-                        PeerAvatar(
-                          size: 32,
-                          colorIndex: r.peerId,
-                          initials: initials.isNotEmpty ? initials : '?',
-                          avatarCorners: cfg.avatarCorners,
-                          store: store,
-                          peerId: r.peerId,
-                          hasAvatar: r.peerId != 0,
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: p.textPrimary,
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w500,
-                              fontFamily: ff,
-                              fontFamilyFallback: ExteraTypography.fallbackChain,
+                  return ExteraSpringTap(
+                    pressScale: 0.985,
+                    onTap: r.peerId != 0
+                        ? () {
+                            final hostContext =
+                                Navigator.of(dialogCtx).context;
+                            Navigator.of(dialogCtx).pop();
+                            showPeerProfileModal(
+                              hostContext,
+                              store,
+                              peerId: r.peerId,
+                            );
+                          }
+                        : null,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Row(
+                        children: <Widget>[
+                          PeerAvatar(
+                            size: 32,
+                            colorIndex: r.peerId,
+                            initials: initials.isNotEmpty ? initials : '?',
+                            avatarCorners: cfg.avatarCorners,
+                            store: store,
+                            peerId: r.peerId,
+                            hasAvatar: r.peerId != 0,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: p.textPrimary,
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w500,
+                                fontFamily: ff,
+                                fontFamilyFallback:
+                                    ExteraTypography.fallbackChain,
+                              ),
                             ),
                           ),
-                        ),
-                        if (readTime.isNotEmpty) ...<Widget>[
-                          const SizedBox(width: 8),
-                          Text(
-                            readTime,
-                            style: TextStyle(
-                              color: p.textSecondary,
-                              fontSize: 11.5,
-                              fontFamily: ff,
-                              fontFamilyFallback: ExteraTypography.fallbackChain,
+                          if (readTime.isNotEmpty) ...<Widget>[
+                            const SizedBox(width: 8),
+                            Text(
+                              readTime,
+                              style: TextStyle(
+                                color: p.textSecondary,
+                                fontSize: 11.5,
+                                fontFamily: ff,
+                                fontFamilyFallback:
+                                    ExteraTypography.fallbackChain,
+                              ),
                             ),
-                          ),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
                   );
                 },
@@ -2955,8 +2973,14 @@ class _MessageReactionsModalState extends State<_MessageReactionsModal> {
                                   pressScale: 0.985,
                                   onTap: item.peerId != 0
                                       ? () {
+                                          final hostContext =
+                                              Navigator.of(context).context;
                                           Navigator.of(context).pop();
-                                          store.openChat(item.peerId);
+                                          showPeerProfileModal(
+                                            hostContext,
+                                            store,
+                                            peerId: item.peerId,
+                                          );
                                         }
                                       : null,
                                   child: Container(

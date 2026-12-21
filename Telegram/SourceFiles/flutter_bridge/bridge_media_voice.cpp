@@ -1456,10 +1456,14 @@ void CoreBridgeController::RequestCustomEmoji(int64_t docIdRaw, int32_t sizePx) 
 		return;
 	}
 	const auto docId = static_cast<DocumentId>(docIdRaw);
-	const auto clamped = std::clamp(sizePx, 16, 128);
-	const auto tag = (clamped <= 28)
+	const int dpr = std::max(1, style::DevicePixelRatio());
+	const auto tag = (sizePx <= 64)
 		? Data::CustomEmojiManager::SizeTag::Normal
 		: Data::CustomEmojiManager::SizeTag::Large;
+	const int targetPhysicalPx =
+		(tag == Data::CustomEmojiManager::SizeTag::Normal) ? 64 : 128;
+	// Divide out DPR once because CustomEmojiManager multiplies sizeOverride by DPR.
+	const int logicalSize = std::max(16, targetPhysicalPx / dpr);
 	const auto alive = _aliveToken;
 	auto *capturedSession = _session;
 	auto makeEmoji = [&] {
@@ -1471,7 +1475,7 @@ void CoreBridgeController::RequestCustomEmoji(int64_t docIdRaw, int32_t sizePx) 
 				}
 			},
 			tag,
-			clamped);
+			logicalSize);
 	};
 	auto it = _customEmojiEntries.find(docId);
 	if (it == _customEmojiEntries.end()) {
@@ -1481,15 +1485,17 @@ void CoreBridgeController::RequestCustomEmoji(int64_t docIdRaw, int32_t sizePx) 
 			_customEmojiEntries.erase(evict);
 		}
 		auto entry = std::make_unique<CustomEmojiEntry>();
-		entry->sizePx = clamped;
+		entry->sizePx = logicalSize;
 		entry->sizeTag = tag;
+		entry->forceFirstFrame = true;
 		entry->emoji = makeEmoji();
 		_customEmojiOrder.push_back(docId);
 		_customEmojiEntries.emplace(docId, std::move(entry));
 	} else {
-		it->second->sizePx = clamped;
+		it->second->sizePx = logicalSize;
 		if (it->second->sizeTag != tag || !it->second->emoji) {
 			it->second->sizeTag = tag;
+			it->second->forceFirstFrame = true;
 			it->second->emoji = makeEmoji();
 		}
 	}
@@ -1916,14 +1922,17 @@ void CoreBridgeController::TickMediaStream(const std::string &streamKey) {
 }
 
 void CoreBridgeController::PaintCustomEmoji(DocumentId docId) {
+	if (!_session) {
+		return;
+	}
 	auto it = _customEmojiEntries.find(docId);
 	if (it == _customEmojiEntries.end() || !it->second || !it->second->emoji) {
 		return;
 	}
 	auto &entry = *it->second;
 	const int dpr = std::max(1, style::DevicePixelRatio());
-	const int sz = std::clamp(entry.sizePx, 16, 128);
-	const int bufPx = sz * dpr;
+	const int logicalSz = std::max(16, entry.sizePx);
+	const int bufPx = logicalSz * dpr;
 	QImage img(bufPx, bufPx, QImage::Format_RGBA8888_Premultiplied);
 	img.setDevicePixelRatio(dpr);
 	img.fill(Qt::transparent);
@@ -1933,31 +1942,67 @@ void CoreBridgeController::PaintCustomEmoji(DocumentId docId) {
 		p.setRenderHint(QPainter::SmoothPixmapTransform);
 		Ui::Text::CustomEmoji::Context ctx{
 			.textColor = QColor(255, 255, 255),
-			.size = QSize(sz, sz),
+			.size = QSize(logicalSz, logicalSz),
 			.now = crl::now(),
 			.scale = 1.0,
 			.position = QPoint(0, 0),
 			.paused = !FlutterBridge::IsHostWindowActive(),
 		};
-		ctx.internal.forceFirstFrame = false;
+		ctx.internal.forceFirstFrame = entry.forceFirstFrame;
 		// paint() initiates async loader initialization if not yet ready().
 		entry.emoji->paint(p, ctx);
 	}
 	if (!entry.emoji->ready()) {
 		return;
 	}
+	entry.forceFirstFrame = false;
+	bool colored = false;
+	if (auto *doc = _session->data().document(docId).get();
+			doc && !doc->isNull()) {
+		colored = doc->emojiUsesTextColor();
+	}
 	EmitRgbaFrame(
-		"cemoji_frame:" + std::to_string(static_cast<uint64>(docId)),
+		"cemoji_frame:"
+			+ std::to_string(static_cast<uint64>(docId))
+			+ (colored ? ":1" : ":0"),
 		std::move(img));
+}
+
+void CoreBridgeController::DrainCustomEmojiResumeQueue() {
+	if (!_session || !FlutterBridge::IsHostWindowActive()) {
+		_customEmojiResumeQueue.clear();
+		return;
+	}
+	constexpr size_t kMaxRepaintsPerTick = 16;
+	size_t painted = 0;
+	while (!_customEmojiResumeQueue.empty() && painted < kMaxRepaintsPerTick) {
+		const auto docId = _customEmojiResumeQueue.front();
+		_customEmojiResumeQueue.pop_front();
+		if (_customEmojiEntries.find(docId) == _customEmojiEntries.end()) {
+			continue;
+		}
+		PaintCustomEmoji(docId);
+		++painted;
+	}
+	if (!_customEmojiResumeQueue.empty()) {
+		if (!_customEmojiResumeTimer) {
+			_customEmojiResumeTimer = std::make_unique<base::Timer>([this] {
+				DrainCustomEmojiResumeQueue();
+			});
+		}
+		_customEmojiResumeTimer->callOnce(16);
+	}
 }
 
 void CoreBridgeController::ResumeCustomEmojis() {
 	if (!_session || !FlutterBridge::IsHostWindowActive()) {
 		return;
 	}
-	for (const auto docId : _customEmojiOrder) {
-		PaintCustomEmoji(docId);
+	_customEmojiResumeQueue = _customEmojiOrder;
+	if (_customEmojiResumeTimer) {
+		_customEmojiResumeTimer->cancel();
 	}
+	DrainCustomEmojiResumeQueue();
 }
 
 void CoreBridgeController::EmitStickerSets() {

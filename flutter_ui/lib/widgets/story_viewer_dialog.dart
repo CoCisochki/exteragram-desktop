@@ -18,6 +18,7 @@ import 'apple_emoji_atlas.dart';
 import 'extera_m3_controls.dart';
 import 'glass_surface.dart';
 import 'peer_avatar.dart';
+import 'profile_modal.dart';
 import 'settings/settings_routes.dart';
 import 'solar_icon.dart';
 
@@ -793,6 +794,24 @@ class _StoryViewerDialogState extends State<_StoryViewerDialog>
                                   }
                                 : null,
                             onClose: () => Navigator.of(context).pop(),
+                            onTapAuthor: () {
+                              final targetId = _currentPeerId;
+                              if (targetId != 0) {
+                                final wasPaused = _isPaused;
+                                if (!wasPaused) {
+                                  _setHoldPaused(true);
+                                }
+                                showPeerProfileModal(
+                                  context,
+                                  store,
+                                  peerId: targetId,
+                                ).then((_) {
+                                  if (mounted && !wasPaused) {
+                                    _setHoldPaused(false);
+                                  }
+                                });
+                              }
+                            },
                             onReact: (emoji) {
                               if (currentStory != null) {
                                 _toggleReaction(currentStory, emoji);
@@ -916,6 +935,7 @@ class _StoryStageCard extends StatelessWidget {
     required this.onTogglePause,
     required this.onToggleMute,
     required this.onClose,
+    this.onTapAuthor,
     required this.onReact,
     required this.onSendReply,
     required this.onOpenViews,
@@ -960,6 +980,7 @@ class _StoryStageCard extends StatelessWidget {
   final VoidCallback onTogglePause;
   final VoidCallback? onToggleMute;
   final VoidCallback onClose;
+  final VoidCallback? onTapAuthor;
   final ValueChanged<String> onReact;
   final VoidCallback onSendReply;
   final VoidCallback onOpenViews;
@@ -1117,55 +1138,77 @@ class _StoryStageCard extends StatelessWidget {
                           const SizedBox(height: 12),
                           Row(
                             children: <Widget>[
-                              PeerAvatar(
-                                size: 34,
-                                colorIndex: peerColorIndex,
-                                initials: peerInitials,
-                                store: store,
-                                peerId: peerId,
-                                hasAvatar: peerHasAvatar,
-                                avatarCorners: avatarCorners,
-                              ),
-                              const SizedBox(width: 10),
                               Expanded(
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: <Widget>[
-                                    Text(
-                                      peerName,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 13.8,
-                                        fontWeight: FontWeight.w600,
-                                        height: 1.2,
-                                        fontFamily: fontFamily,
-                                        fontFamilyFallback:
-                                            ExteraTypography.fallbackChain,
-                                      ),
-                                    ),
-                                    if (timeLabel.isNotEmpty) ...<Widget>[
-                                      const SizedBox(height: 1),
-                                      Text(
-                                        paused
-                                            ? '$timeLabel · Paused'
-                                            : timeLabel,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          color: Colors.white
-                                              .withValues(alpha: 0.74),
-                                          fontSize: 11.8,
-                                          height: 1.2,
-                                          fontFamily: fontFamily,
-                                          fontFamilyFallback:
-                                              ExteraTypography.fallbackChain,
+                                child: MouseRegion(
+                                  cursor: onTapAuthor != null
+                                      ? SystemMouseCursors.click
+                                      : MouseCursor.defer,
+                                  child: GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onTap: onTapAuthor,
+                                    child: Row(
+                                      children: <Widget>[
+                                        PeerAvatar(
+                                          size: 34,
+                                          colorIndex: peerColorIndex,
+                                          initials: peerInitials,
+                                          store: store,
+                                          peerId: peerId,
+                                          hasAvatar: peerHasAvatar,
+                                          avatarCorners: avatarCorners,
                                         ),
-                                      ),
-                                    ],
-                                  ],
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Column(
+                                            mainAxisSize: MainAxisSize.min,
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: <Widget>[
+                                              Text(
+                                                peerName,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  color: Colors.white,
+                                                  fontSize: 13.8,
+                                                  fontWeight: FontWeight.w600,
+                                                  height: 1.2,
+                                                  fontFamily: fontFamily,
+                                                  fontFamilyFallback:
+                                                      ExteraTypography
+                                                          .fallbackChain,
+                                                ),
+                                              ),
+                                              if (timeLabel
+                                                  .isNotEmpty) ...<Widget>[
+                                                const SizedBox(height: 1),
+                                                Text(
+                                                  paused
+                                                      ? '$timeLabel · Paused'
+                                                      : timeLabel,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    color: Colors.white
+                                                        .withValues(
+                                                      alpha: 0.74,
+                                                    ),
+                                                    fontSize: 11.8,
+                                                    height: 1.2,
+                                                    fontFamily: fontFamily,
+                                                    fontFamilyFallback:
+                                                        ExteraTypography
+                                                            .fallbackChain,
+                                                  ),
+                                                ),
+                                              ],
+                                            ],
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
                                 ),
                               ),
                               if (onToggleMute != null) ...<Widget>[
@@ -2219,10 +2262,15 @@ class _StoryViewsDialogState extends State<_StoryViewsDialog> {
                                       subtitle: _formatTime(v.date),
                                       trailing: trailing,
                                       onTap: () {
+                                        final viewerId = v.peerId;
                                         Navigator.of(context).pop();
                                         widget.onCloseParentViewer();
-                                        if (v.peerId != 0) {
-                                          store.openChat(v.peerId);
+                                        if (viewerId != 0) {
+                                          showPeerProfileModal(
+                                            context,
+                                            store,
+                                            peerId: viewerId,
+                                          );
                                         }
                                       },
                                     );

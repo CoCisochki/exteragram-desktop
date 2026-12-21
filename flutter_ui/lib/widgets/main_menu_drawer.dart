@@ -14,6 +14,7 @@ import 'csd_window_frame.dart';
 import 'extera_m3_controls.dart';
 import 'extera_settings_modal.dart';
 import 'peer_avatar.dart';
+import 'peer_badges_row.dart';
 import 'profile_modal.dart';
 import 'social_modals.dart';
 import 'solar_icon.dart';
@@ -295,6 +296,9 @@ class _MainMenuDrawerState extends State<MainMenuDrawer> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && widget.store.drawerOpen) {
           widget.store.loadAccounts();
+          if (widget.store.session.selfId != 0) {
+            widget.store.loadProfileInfo(widget.store.session.selfId);
+          }
         }
       });
     } else if (!open && _wasOpen) {
@@ -310,6 +314,7 @@ class _MainMenuDrawerState extends State<MainMenuDrawer> {
     final fontFamily = ExteraTypography.fontFamily(config.fontMode);
 
     final self = store.session;
+    final selfProfile = store.profileFor(self.selfId);
     final selfInitial = self.selfName.isNotEmpty
         ? String.fromCharCode(self.selfName.runes.first).toUpperCase()
         : 'T';
@@ -453,40 +458,95 @@ class _MainMenuDrawerState extends State<MainMenuDrawer> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 mainAxisSize: MainAxisSize.min,
                                 children: <Widget>[
-                                  Text.rich(
-                                    TextSpan(
-                                      children: buildAppleEmojiSpans(
-                                        displayName,
-                                        style: TextStyle(
-                                          color: headerTitleColor,
-                                          fontSize: 15.0,
-                                          fontWeight: FontWeight.w700,
-                                          height: 1.2,
-                                          fontFamily: fontFamily,
-                                          fontFamilyFallback:
-                                              ExteraTypography.fallbackChain,
-                                        ),
+                                  MouseRegion(
+                                    cursor: SystemMouseCursors.click,
+                                    child: GestureDetector(
+                                      behavior: HitTestBehavior.opaque,
+                                      onTap: () {
+                                        store.closeDrawer();
+                                        showPeerProfileModal(
+                                          context,
+                                          store,
+                                          peerId: self.selfId,
+                                        );
+                                      },
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: <Widget>[
+                                          Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: <Widget>[
+                                              Flexible(
+                                                child: Text.rich(
+                                                  TextSpan(
+                                                    children:
+                                                        buildAppleEmojiSpans(
+                                                      displayName,
+                                                      style: TextStyle(
+                                                        color: headerTitleColor,
+                                                        fontSize: 15.0,
+                                                        fontWeight:
+                                                            FontWeight.w700,
+                                                        height: 1.2,
+                                                        fontFamily: fontFamily,
+                                                        fontFamilyFallback:
+                                                            ExteraTypography
+                                                                .fallbackChain,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                ),
+                                              ),
+                                              const SizedBox(width: 4),
+                                              PeerBadgesRow(
+                                                store: store,
+                                                peerId: self.selfId,
+                                                size: 14.5,
+                                                isVerified:
+                                                    selfProfile?.isVerified ??
+                                                        false,
+                                                isPremium:
+                                                    selfProfile?.isPremium ??
+                                                        self.selfIsPremium,
+                                                isScam:
+                                                    selfProfile?.isScam ?? false,
+                                                isFake:
+                                                    selfProfile?.isFake ?? false,
+                                                emojiStatusDocId: selfProfile
+                                                        ?.emojiStatusDocId ??
+                                                    0,
+                                                color: useBlurredHeader
+                                                    ? Colors.white
+                                                    : p.accent,
+                                              ),
+                                            ],
+                                          ),
+                                          if (secondaryLine != null) ...<Widget>[
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              secondaryLine,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                color: headerSubColor,
+                                                fontSize: 12.2,
+                                                height: 1.2,
+                                                fontFamily: fontFamily,
+                                                fontFamilyFallback:
+                                                    ExteraTypography
+                                                        .fallbackChain,
+                                              ),
+                                            ),
+                                          ],
+                                        ],
                                       ),
                                     ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
                                   ),
-                                  if (secondaryLine != null) ...<Widget>[
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      secondaryLine,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        color: headerSubColor,
-                                        fontSize: 12.2,
-                                        height: 1.2,
-                                        fontFamily: fontFamily,
-                                        fontFamilyFallback:
-                                            ExteraTypography.fallbackChain,
-                                      ),
-                                    ),
-                                  ],
                                   const SizedBox(height: 3),
                                   _HeaderQuickLink(
                                     label: 'AyuGram Preferences',

@@ -109,6 +109,11 @@ typedef _SendFileDart = void Function(
 typedef _PairInt64Native = Void Function(Int64, Int64);
 typedef _PairInt64Dart = void Function(int, int);
 
+typedef _LoadStarGiftsPagedNative = Void Function(
+    Uint64, Pointer<Utf8>, Int32, Int32);
+typedef _LoadStarGiftsPagedDart = void Function(
+    int, Pointer<Utf8>, int, int);
+
 typedef _VoiceSeekNative = Void Function(Int64, Int64, Double);
 typedef _VoiceSeekDart = void Function(int, int, double);
 
@@ -748,6 +753,8 @@ class NativeBridge {
   _TwoPtrUtf8Dart? _loadAffiliatePrograms;
   _SetSearchDart? _sendAsAction;
   _SetSearchDart? _messageExtraAction;
+  _LoadStarGiftsPagedDart? _loadStarGiftsPaged;
+  _SetSearchDart? _resolveUsernameInfo;
 
   void _bind() {
     try {
@@ -2910,6 +2917,53 @@ class NativeBridge {
       (n) => lib.lookupFunction<_SetSearchNative, _SetSearchDart>(n),
       'tg_bridge_message_extra_action',
     );
+    _loadStarGiftsPaged = tryLookup(
+      (n) => lib.lookupFunction<_LoadStarGiftsPagedNative,
+          _LoadStarGiftsPagedDart>(n),
+      'tg_bridge_load_star_gifts_paged',
+    );
+    _resolveUsernameInfo = tryLookup(
+      (n) => lib.lookupFunction<_SetSearchNative, _SetSearchDart>(n),
+      'tg_bridge_resolve_username_info',
+    );
+  }
+
+  void loadStarGiftsPaged(
+    int peerId, {
+    String offset = '',
+    int collectionId = 0,
+    int sortFlags = 0,
+  }) {
+    final fn = _loadStarGiftsPaged;
+    if (!_connected || peerId == 0) {
+      return;
+    }
+    if (fn == null) {
+      if (offset.isEmpty) {
+        loadStarGifts(peerId);
+      }
+      return;
+    }
+    final offsetPtr = offset.toNativeUtf8();
+    try {
+      fn(peerId, offsetPtr, collectionId, sortFlags);
+    } finally {
+      calloc.free(offsetPtr);
+    }
+  }
+
+  void resolveUsernameInfo(String username) {
+    final fn = _resolveUsernameInfo;
+    final cleaned = username.trim();
+    if (!_connected || fn == null || cleaned.isEmpty) {
+      return;
+    }
+    final ptr = cleaned.toNativeUtf8();
+    try {
+      fn(ptr);
+    } finally {
+      calloc.free(ptr);
+    }
   }
 
   void loadAvailableReactions(int peerId) {

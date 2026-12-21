@@ -12,7 +12,7 @@ namespace {
 
 std::atomic<Dart_Port_DL> gSendPort{ILLEGAL_PORT};
 std::atomic<bool> gDartApiReady{false};
-std::atomic<bool> gHostWindowActive{false};
+std::atomic<bool> gHostWindowActive{true};
 
 void PostPong(const FlutterBridge::PingReply &reply) {
 	if (!gDartApiReady.load(std::memory_order_acquire)) {
@@ -889,6 +889,18 @@ void tg_bridge_load_star_gifts(int64_t peer_id_raw) {
 	FlutterBridge::DispatchLoadStarGifts(peer_id_raw);
 }
 
+void tg_bridge_load_star_gifts_paged(
+		uint64_t peer_id_raw,
+		const char *offset_utf8,
+		int32_t collection_id,
+		int32_t sort_flags) {
+	FlutterBridge::DispatchLoadStarGiftsPaged(
+		peer_id_raw,
+		offset_utf8 ? offset_utf8 : "",
+		collection_id,
+		sort_flags);
+}
+
 void tg_bridge_load_boosts(int64_t peer_id_raw) {
 	FlutterBridge::DispatchLoadBoosts(peer_id_raw);
 }
@@ -1033,6 +1045,11 @@ void tg_bridge_join_peer(int64_t peer_id_raw) {
 
 void tg_bridge_resolve_username(const char *username_utf8) {
 	FlutterBridge::DispatchResolveUsername(username_utf8 ? username_utf8 : "");
+}
+
+void tg_bridge_resolve_username_info(const char *username_utf8) {
+	FlutterBridge::DispatchResolveUsernameInfo(
+		username_utf8 ? username_utf8 : "");
 }
 
 void tg_bridge_press_callback_button(

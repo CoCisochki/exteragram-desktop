@@ -34,6 +34,7 @@ import 'instant_view_modal.dart';
 import 'message_context_menu.dart';
 import 'mini_app_launcher.dart';
 import 'peer_avatar.dart';
+import 'peer_badges_row.dart';
 import 'profile_modal.dart';
 import 'solar_icon.dart';
 import 'sticker_pack_preview_modal.dart';
@@ -125,6 +126,7 @@ class MessageBubble extends StatefulWidget {
     required this.isFirstInGroup,
     required this.isLastInGroup,
     required this.isGroup,
+    this.isChannel = false,
     required this.palette,
     required this.store,
     required this.onReply,
@@ -141,6 +143,7 @@ class MessageBubble extends StatefulWidget {
   final bool isFirstInGroup;
   final bool isLastInGroup;
   final bool isGroup;
+  final bool isChannel;
   final ExteraPalette palette;
   final ChatStore store;
   final VoidCallback onReply;
@@ -1039,7 +1042,7 @@ class _MessageBubbleState extends State<MessageBubble>
 
     final Widget alignedContent = Align(
       alignment: alignRight ? Alignment.centerRight : Alignment.centerLeft,
-      child: widget.isGroup && !isOut
+      child: widget.isGroup && !widget.isChannel && !isOut
           ? Row(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.end,
@@ -1318,6 +1321,7 @@ class _MessageBubbleState extends State<MessageBubble>
         !hasTranslation &&
         !hasExtraCards;
     final showSenderName = widget.isGroup &&
+        !widget.isChannel &&
         !isOut &&
         widget.isFirstInGroup &&
         msg.fromName.isNotEmpty;
@@ -1458,11 +1462,16 @@ class _MessageBubbleState extends State<MessageBubble>
         !hasExtraCards &&
         !hasAnyReactions &&
         lastSegmentIsText;
+    final isPoll = msg.mediaType == 'poll' && msg.poll != null;
     final renderBottomFlowMeta = showOverlayTimeInBubble &&
         !embedMetaInTranslation &&
         !embedMetaInLastText &&
         !hasAnyReactions &&
-        (hasWebpage || hasExtraCards || (hasText && !lastSegmentIsText));
+        (hasWebpage ||
+            hasExtraCards ||
+            isPoll ||
+            isVideoNote ||
+            (hasText && !lastSegmentIsText));
     final usePositionedOverlayMeta = showOverlayTimeInBubble &&
         !embedMetaInTranslation &&
         !embedMetaInLastText &&
@@ -1552,14 +1561,25 @@ class _MessageBubbleState extends State<MessageBubble>
                             padding:
                                 EdgeInsets.only(bottom: hasReply ? 4 : 2),
                             child: MouseRegion(
-                              cursor: (!forPreview && msg.fwdFromPeerId != 0)
+                              cursor: !forPreview
                                   ? SystemMouseCursors.click
                                   : MouseCursor.defer,
                               child: GestureDetector(
                                 behavior: HitTestBehavior.opaque,
-                                onTap: (!forPreview && msg.fwdFromPeerId != 0)
-                                    ? () => widget.store
-                                        .openChat(msg.fwdFromPeerId)
+                                onTap: !forPreview
+                                    ? () {
+                                        if (msg.fwdFromPeerId != 0) {
+                                          showPeerProfileModal(
+                                            context,
+                                            widget.store,
+                                            peerId: msg.fwdFromPeerId,
+                                          );
+                                        } else {
+                                          widget.store.showToast(
+                                            'Sender profile is hidden by privacy settings',
+                                          );
+                                        }
+                                      }
                                     : null,
                                 child: Row(
                                   mainAxisSize: MainAxisSize.min,
@@ -2590,15 +2610,38 @@ class _MessageBubbleState extends State<MessageBubble>
                       ),
                     ),
                   ),
-                  if (msg.senderEmojiStatusDocId != 0) ...<Widget>[
-                    const SizedBox(width: 4),
-                    AnimatedCustomEmoji(
-                      store: widget.store,
-                      docId: msg.senderEmojiStatusDocId,
-                      size: 14,
-                      animate: animateStatus,
-                    ),
-                  ],
+                  Builder(
+                    builder: (ctx) {
+                      final senderColor = ExteraTokens.peerColor(
+                        msg.fromColorIndex,
+                      );
+                      final cached = msg.fromId != 0
+                          ? widget.store.profileFor(msg.fromId)
+                          : null;
+                      final statusDocId = msg.senderEmojiStatusDocId != 0
+                          ? msg.senderEmojiStatusDocId
+                          : (cached?.emojiStatusDocId ?? 0);
+                      return Padding(
+                        padding: const EdgeInsets.only(left: 4),
+                        child: TickerMode(
+                          enabled: animateStatus,
+                          child: PeerBadgesRow(
+                            store: widget.store,
+                            peerId: msg.fromId,
+                            size: 14,
+                            isVerified: cached?.isVerified ?? false,
+                            isPremium: cached?.isPremium ?? false,
+                            isScam: cached?.isScam ?? false,
+                            isFake: cached?.isFake ?? false,
+                            isChannel: cached?.peerKind == 'channel',
+                            emojiStatusDocId: statusDocId,
+                            color: senderColor,
+                            interactive: !forPreview,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
                 ],
               ),
             ),
@@ -2643,6 +2686,7 @@ class _MessageBubbleState extends State<MessageBubble>
   }) {
     final isOut = msg.isOut;
     final showSenderName = widget.isGroup &&
+        !widget.isChannel &&
         !isOut &&
         widget.isFirstInGroup &&
         msg.fromName.isNotEmpty;
@@ -2705,6 +2749,7 @@ class _MessageBubbleState extends State<MessageBubble>
     };
 
     final showSenderName = widget.isGroup &&
+        !widget.isChannel &&
         !isOut &&
         widget.isFirstInGroup &&
         msg.fromName.isNotEmpty;
@@ -2991,6 +3036,7 @@ class _MessageBubbleState extends State<MessageBubble>
     final p = widget.palette;
     final isOut = msg.isOut;
     final showSenderName = widget.isGroup &&
+        !widget.isChannel &&
         !isOut &&
         widget.isFirstInGroup &&
         msg.fromName.isNotEmpty;
@@ -3079,6 +3125,7 @@ class _MessageBubbleState extends State<MessageBubble>
     final p = widget.palette;
     final isOut = msg.isOut;
     final showSenderName = widget.isGroup &&
+        !widget.isChannel &&
         !isOut &&
         widget.isFirstInGroup &&
         msg.fromName.isNotEmpty;
@@ -3184,12 +3231,37 @@ class _MessageBubbleState extends State<MessageBubble>
     final defaultFamily = ExteraTypography.fontFamily(config.fontMode);
     final cuts = <int>{safeStart, safeEnd};
 
+    final customEmojiRanges = <({int start, int end})>[];
+    for (final e in msg.entities) {
+      if (e.type == 'custom_emoji' && parseUint64Id(e.data) != 0) {
+        final start = e.offset.clamp(safeStart, safeEnd);
+        final end = (e.offset + e.length).clamp(start, safeEnd);
+        if (end > start) {
+          customEmojiRanges.add((start: start, end: end));
+          cuts.add(start);
+          cuts.add(end);
+        }
+      }
+    }
+    bool insideCustomEmoji(int pos) {
+      for (final ce in customEmojiRanges) {
+        if (pos > ce.start && pos < ce.end) {
+          return true;
+        }
+      }
+      return false;
+    }
+
     for (final e in msg.entities) {
       final start = e.offset.clamp(safeStart, safeEnd);
       final end = (e.offset + e.length).clamp(safeStart, safeEnd);
       if (end > start) {
-        cuts.add(start);
-        cuts.add(end);
+        if (!insideCustomEmoji(start)) {
+          cuts.add(start);
+        }
+        if (!insideCustomEmoji(end)) {
+          cuts.add(end);
+        }
       }
     }
 
@@ -3207,8 +3279,12 @@ class _MessageBubbleState extends State<MessageBubble>
         final absStart = safeStart + matchIdx;
         final absEnd = absStart + lowerQuery.length;
         highlightRanges.add((start: absStart, end: absEnd));
-        cuts.add(absStart);
-        cuts.add(absEnd);
+        if (!insideCustomEmoji(absStart)) {
+          cuts.add(absStart);
+        }
+        if (!insideCustomEmoji(absEnd)) {
+          cuts.add(absEnd);
+        }
         searchFrom = matchIdx + lowerQuery.length;
       }
     }
@@ -3283,6 +3359,12 @@ class _MessageBubbleState extends State<MessageBubble>
               linkTarget =
                   e.data.isNotEmpty ? e.data : text.substring(eStart, eEnd);
               break;
+            case 'mention_name':
+              color = isOut ? const Color(0xFFBFE6FF) : p.accent;
+              linkEntityIndex = ei;
+              interactiveKind = 'mention_name';
+              interactiveToken = e.data.trim();
+              break;
             case 'mention':
             case 'hashtag':
             case 'bot_command':
@@ -3344,8 +3426,13 @@ class _MessageBubbleState extends State<MessageBubble>
               if (token.isEmpty) {
                 return;
               }
-              if (kind == 'mention') {
-                widget.store.resolveUsername(token);
+              if (kind == 'mention_name') {
+                final uid = parseUint64Id(token);
+                if (uid != 0) {
+                  showPeerProfileModal(context, widget.store, peerId: uid);
+                }
+              } else if (kind == 'mention') {
+                widget.store.resolveUsernameInfo(token);
               } else if (kind == 'hashtag' || kind == 'cashtag') {
                 widget.store.openSearchWithQuery(token);
               } else if (kind == 'bot_command') {
@@ -3383,20 +3470,21 @@ class _MessageBubbleState extends State<MessageBubble>
           (!forPreview && !hiddenSpoiler) ? linkEntityIndex : null;
 
       if (customEmojiDocId != null && customEmojiDocId != 0 && !hiddenSpoiler) {
-        final ceSize = (config.messageFontSize * 1.32).clamp(16.0, 28.0);
+        final ceSize = (config.messageFontSize * 1.18).clamp(14.0, 24.0);
         spans.add(
           WidgetSpan(
             alignment: PlaceholderAlignment.middle,
-            child: BubbleCustomEmojiInline(
+            child: AnimatedCustomEmoji(
               store: widget.store,
               docId: customEmojiDocId,
-              fallbackText: text.substring(start, end),
+              fallbackEmoji: text.substring(start, end),
               size: ceSize,
               animate: !forPreview &&
                   widget.store.coreSettings.isAnimationEnabled(
                     PowerSavingBits.emojiChat,
                   ),
-              style: TextStyle(
+              color: color,
+              fallbackStyle: TextStyle(
                 fontSize: fontSize ?? config.messageFontSize,
                 fontFamily: fontFamily ?? defaultFamily,
                 fontFamilyFallback: ExteraTypography.fallbackChain,
@@ -3493,7 +3581,7 @@ class _MessageBubbleState extends State<MessageBubble>
       if (uri.scheme == 'tg' && uri.host == 'resolve') {
         final domain = uri.queryParameters['domain']?.trim() ?? '';
         if (domain.isNotEmpty && uri.queryParameters['post'] == null) {
-          widget.store.resolveUsername('@$domain');
+          widget.store.resolveUsernameInfo('@$domain');
           return;
         }
       }
@@ -3530,7 +3618,7 @@ class _MessageBubbleState extends State<MessageBubble>
         if (segs.length == 1 &&
             !segs.first.startsWith('+') &&
             !reserved.contains(segs.first.toLowerCase())) {
-          widget.store.resolveUsername('@${segs.first}');
+          widget.store.resolveUsernameInfo('@${segs.first}');
           return;
         }
       }
@@ -4169,6 +4257,7 @@ class _AnimatedBubbleReactionsRow extends StatelessWidget {
                                     : '',
                             size: 18,
                             animate: animateCe,
+                            color: textColor,
                             fallbackStyle: TextStyle(
                               color: textColor,
                               fontSize: 13,

@@ -12,6 +12,7 @@ class AnimatedCustomEmoji extends StatefulWidget {
     this.size = 20.0,
     this.animate = true,
     this.fallbackStyle,
+    this.color,
   });
 
   final ChatStore store;
@@ -20,6 +21,7 @@ class AnimatedCustomEmoji extends StatefulWidget {
   final double size;
   final bool animate;
   final TextStyle? fallbackStyle;
+  final Color? color;
 
   @override
   State<AnimatedCustomEmoji> createState() => _AnimatedCustomEmojiState();
@@ -82,24 +84,31 @@ class _AnimatedCustomEmojiState extends State<AnimatedCustomEmoji> {
         style: widget.fallbackStyle,
       );
     }
-    final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0;
-    final targetPx = (widget.size * dpr).round().clamp(16, 128);
+    final targetPx = widget.size <= 28 ? 64 : 128;
     final frame = widget.store.customEmojiFrameFor(
       widget.docId,
       sizePx: targetPx,
     );
     if (frame != null) {
       _capturedStatic = true;
+      Widget image = RawImage(
+        image: frame,
+        width: widget.size,
+        height: widget.size,
+        fit: BoxFit.contain,
+        filterQuality: FilterQuality.medium,
+      );
+      if (widget.color != null &&
+          widget.store.customEmojiIsColored(widget.docId)) {
+        image = ColorFiltered(
+          colorFilter: ColorFilter.mode(widget.color!, BlendMode.srcIn),
+          child: image,
+        );
+      }
       return SizedBox(
         width: widget.size,
         height: widget.size,
-        child: RawImage(
-          image: frame,
-          width: widget.size,
-          height: widget.size,
-          fit: BoxFit.contain,
-          filterQuality: FilterQuality.medium,
-        ),
+        child: image,
       );
     }
     if (widget.fallbackEmoji.isEmpty) {

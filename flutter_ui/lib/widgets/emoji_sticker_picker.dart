@@ -197,11 +197,11 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker>
   final FocusNode _searchFocus = FocusNode();
   final ScrollController _emojiScrollController = ScrollController();
   final ScrollController _customScrollController = ScrollController();
+  final ScrollController _stickerScrollController = ScrollController();
   final ScrollController _packRailController = ScrollController();
   final ScrollController _customPackRailController = ScrollController();
   final GlobalKey _pickerBoxKey = GlobalKey();
   final GlobalKey _recentSectionKey = GlobalKey();
-  final GlobalKey _recentCustomSectionKey = GlobalKey();
   final List<GlobalKey> _categorySectionKeys = List<GlobalKey>.generate(
     kAppleEmojiCategories.length,
     (_) => GlobalKey(),
@@ -268,6 +268,7 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker>
     _searchFocus.dispose();
     _emojiScrollController.dispose();
     _customScrollController.dispose();
+    _stickerScrollController.dispose();
     _packRailController.dispose();
     _customPackRailController.dispose();
     super.dispose();
@@ -1158,17 +1159,20 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker>
     return (installed: installed, featured: featured);
   }
 
-  void _scrollToCustomSection(GlobalKey key, int packId) {
+  void _scrollToCustomSection(double offset, int packId) {
     setState(() => _selectedCustomPackId = packId);
-    final ctx = key.currentContext;
-    if (ctx != null) {
-      Scrollable.ensureVisible(
-        ctx,
-        duration: const Duration(milliseconds: 220),
-        curve: Curves.easeOutCubic,
-        alignment: 0.0,
-      );
+    if (!_customScrollController.hasClients) {
+      return;
     }
+    final target = offset.clamp(
+      0.0,
+      _customScrollController.position.maxScrollExtent,
+    );
+    _customScrollController.animateTo(
+      target,
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+    );
   }
 
   Widget _buildCustomTab(
@@ -1283,12 +1287,17 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker>
         ? allPacks.first.id
         : _selectedCustomPackId;
 
+    const double kRecentHeaderH = 24.0;
+    const double kGroupHeaderH = 30.0;
+    const double kPackHeaderH = 34.0;
+
     Widget buildPackHeader(_CustomEmojiPackSection pack, {required bool isFeatured}) {
-      return Padding(
-        key: _keyForCustomPack(pack.id),
-        padding: const EdgeInsets.only(top: 10, bottom: 5),
-        child: Row(
-          children: <Widget>[
+      return SizedBox(
+        height: kPackHeaderH,
+        child: Padding(
+          padding: const EdgeInsets.only(top: 10, bottom: 4),
+          child: Row(
+            children: <Widget>[
             Expanded(
               child: Text(
                 pack.title,
@@ -1348,7 +1357,8 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker>
                 ),
               ),
             ],
-          ],
+            ],
+          ),
         ),
       );
     }
@@ -1376,137 +1386,186 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker>
       );
     }
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        _buildSearchField(p, fontFamily, hintText: 'Search custom emoji'),
-        const SizedBox(height: 8),
-        SizedBox(
-          height: 36,
-          child: ListView(
-            controller: _customPackRailController,
-            scrollDirection: Axis.horizontal,
-            children: <Widget>[
-              if (recent.isNotEmpty) ...<Widget>[
-                _CategoryJumpIcon(
-                  icon: 'emoji_recent',
-                  tooltip: 'Recent',
-                  palette: p,
-                  selected: activePackId == -1,
-                  onTap: () => _scrollToCustomSection(
-                    _recentCustomSectionKey,
-                    -1,
-                  ),
-                ),
-                const SizedBox(width: 4),
-              ],
-              for (final pack in installed) ...<Widget>[
-                _CustomPackJumpThumb(
-                  palette: p,
-                  store: widget.store,
-                  docId: pack.thumbDocId,
-                  fallbackEmoji:
-                      pack.items.isNotEmpty ? pack.items.first.emoji : '',
-                  tooltip: pack.title,
-                  selected: activePackId == pack.id,
-                  onTap: () => _scrollToCustomSection(
-                    _keyForCustomPack(pack.id),
-                    pack.id,
-                  ),
-                ),
-                const SizedBox(width: 4),
-              ],
-              if (installed.isNotEmpty && featured.isNotEmpty)
-                Container(
-                  width: 1,
-                  margin: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-                  color: p.divider.withValues(alpha: 0.6),
-                ),
-              for (final pack in featured) ...<Widget>[
-                _CustomPackJumpThumb(
-                  palette: p,
-                  store: widget.store,
-                  docId: pack.thumbDocId,
-                  fallbackEmoji:
-                      pack.items.isNotEmpty ? pack.items.first.emoji : '',
-                  tooltip: pack.title,
-                  selected: activePackId == pack.id,
-                  onTap: () => _scrollToCustomSection(
-                    _keyForCustomPack(pack.id),
-                    pack.id,
-                  ),
-                ),
-                const SizedBox(width: 4),
-              ],
-            ],
-          ),
-        ),
-        const SizedBox(height: 6),
-        Expanded(
-          child: CustomScrollView(
-            controller: _customScrollController,
-            slivers: <Widget>[
-              if (recent.isNotEmpty) ...<Widget>[
-                SliverToBoxAdapter(
-                  child: Padding(
-                    key: _recentCustomSectionKey,
-                    padding: const EdgeInsets.only(top: 2, bottom: 5),
-                    child: _SectionLabel(
-                      title: 'Recent',
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final gridWidth = constraints.maxWidth.isFinite &&
+                constraints.maxWidth > 0
+            ? constraints.maxWidth
+            : 320.0;
+        final cellExtent = math.max(1.0, (gridWidth - 7 * 2.0) / 8.0);
+        double gridHeight(int count) {
+          if (count <= 0) {
+            return 0.0;
+          }
+          final rows = (count + 7) ~/ 8;
+          return rows * cellExtent + math.max(0, rows - 1) * 2.0;
+        }
+
+        var runningOffset = 0.0;
+        final recentOffset = runningOffset;
+        if (recent.isNotEmpty) {
+          runningOffset += kRecentHeaderH + gridHeight(recent.length);
+        }
+        final packOffsets = <int, double>{};
+        if (installed.isNotEmpty) {
+          runningOffset += kGroupHeaderH;
+          for (final pack in installed) {
+            packOffsets[pack.id] = runningOffset;
+            runningOffset += kPackHeaderH + gridHeight(pack.items.length);
+          }
+        }
+        if (featured.isNotEmpty) {
+          runningOffset += kGroupHeaderH;
+          for (final pack in featured) {
+            packOffsets[pack.id] = runningOffset;
+            runningOffset += kPackHeaderH + gridHeight(pack.items.length);
+          }
+        }
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            _buildSearchField(p, fontFamily, hintText: 'Search custom emoji'),
+            const SizedBox(height: 8),
+            SizedBox(
+              height: 36,
+              child: ListView(
+                controller: _customPackRailController,
+                scrollDirection: Axis.horizontal,
+                children: <Widget>[
+                  if (recent.isNotEmpty) ...<Widget>[
+                    _CategoryJumpIcon(
+                      icon: 'emoji_recent',
+                      tooltip: 'Recent',
                       palette: p,
-                      fontFamily: fontFamily,
+                      selected: activePackId == -1,
+                      onTap: () => _scrollToCustomSection(recentOffset, -1),
                     ),
-                  ),
-                ),
-                buildEmojiGridSliver(recent),
-              ],
-              if (installed.isNotEmpty) ...<Widget>[
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: EdgeInsets.only(
-                      top: recent.isNotEmpty ? 12 : 2,
-                      bottom: 2,
-                    ),
-                    child: _SectionLabel(
-                      title: 'Installed Packs',
+                    const SizedBox(width: 4),
+                  ],
+                  for (final pack in installed) ...<Widget>[
+                    _CustomPackJumpThumb(
                       palette: p,
-                      fontFamily: fontFamily,
+                      store: widget.store,
+                      docId: pack.thumbDocId,
+                      fallbackEmoji:
+                          pack.items.isNotEmpty ? pack.items.first.emoji : '',
+                      tooltip: pack.title,
+                      selected: activePackId == pack.id,
+                      onTap: () => _scrollToCustomSection(
+                        packOffsets[pack.id] ?? 0.0,
+                        pack.id,
+                      ),
                     ),
-                  ),
-                ),
-                for (final pack in installed) ...<Widget>[
-                  SliverToBoxAdapter(
-                    child: buildPackHeader(pack, isFeatured: false),
-                  ),
-                  buildEmojiGridSliver(pack.items),
+                    const SizedBox(width: 4),
+                  ],
+                  if (installed.isNotEmpty && featured.isNotEmpty)
+                    Container(
+                      width: 1,
+                      margin: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 8,
+                      ),
+                      color: p.divider.withValues(alpha: 0.6),
+                    ),
+                  for (final pack in featured) ...<Widget>[
+                    _CustomPackJumpThumb(
+                      palette: p,
+                      store: widget.store,
+                      docId: pack.thumbDocId,
+                      fallbackEmoji:
+                          pack.items.isNotEmpty ? pack.items.first.emoji : '',
+                      tooltip: pack.title,
+                      selected: activePackId == pack.id,
+                      onTap: () => _scrollToCustomSection(
+                        packOffsets[pack.id] ?? 0.0,
+                        pack.id,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                  ],
                 ],
-              ],
-              if (featured.isNotEmpty) ...<Widget>[
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: EdgeInsets.only(
-                      top: (recent.isNotEmpty || installed.isNotEmpty) ? 14 : 2,
-                      bottom: 2,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Expanded(
+              child: CustomScrollView(
+                controller: _customScrollController,
+                slivers: <Widget>[
+                  if (recent.isNotEmpty) ...<Widget>[
+                    SliverToBoxAdapter(
+                      child: SizedBox(
+                        height: kRecentHeaderH,
+                        child: Padding(
+                          padding: const EdgeInsets.only(bottom: 4),
+                          child: Align(
+                            alignment: Alignment.bottomLeft,
+                            child: _SectionLabel(
+                              title: 'Recent',
+                              palette: p,
+                              fontFamily: fontFamily,
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
-                    child: _SectionLabel(
-                      title: 'Trending / Featured',
-                      palette: p,
-                      fontFamily: fontFamily,
+                    buildEmojiGridSliver(recent),
+                  ],
+                  if (installed.isNotEmpty) ...<Widget>[
+                    SliverToBoxAdapter(
+                      child: SizedBox(
+                        height: kGroupHeaderH,
+                        child: Padding(
+                          padding: const EdgeInsets.only(bottom: 2),
+                          child: Align(
+                            alignment: Alignment.bottomLeft,
+                            child: _SectionLabel(
+                              title: 'Installed Packs',
+                              palette: p,
+                              fontFamily: fontFamily,
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-                for (final pack in featured) ...<Widget>[
-                  SliverToBoxAdapter(
-                    child: buildPackHeader(pack, isFeatured: true),
-                  ),
-                  buildEmojiGridSliver(pack.items),
+                    for (final pack in installed) ...<Widget>[
+                      SliverToBoxAdapter(
+                        child: buildPackHeader(pack, isFeatured: false),
+                      ),
+                      buildEmojiGridSliver(pack.items),
+                    ],
+                  ],
+                  if (featured.isNotEmpty) ...<Widget>[
+                    SliverToBoxAdapter(
+                      child: SizedBox(
+                        height: kGroupHeaderH,
+                        child: Padding(
+                          padding: const EdgeInsets.only(bottom: 2),
+                          child: Align(
+                            alignment: Alignment.bottomLeft,
+                            child: _SectionLabel(
+                              title: 'Trending / Featured',
+                              palette: p,
+                              fontFamily: fontFamily,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    for (final pack in featured) ...<Widget>[
+                      SliverToBoxAdapter(
+                        child: buildPackHeader(pack, isFeatured: true),
+                      ),
+                      buildEmojiGridSliver(pack.items),
+                    ],
+                  ],
+                  const SliverToBoxAdapter(child: SizedBox(height: 8)),
                 ],
-              ],
-              const SliverToBoxAdapter(child: SizedBox(height: 8)),
-            ],
-          ),
-        ),
-      ],
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -1747,132 +1806,194 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker>
           sets.isNotEmpty ? _selectedSetIndex.clamp(0, sets.length - 1) : 0;
       final activeSet = sets.isNotEmpty ? sets[safeIdx] : null;
 
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          _buildSearchField(
-            p,
-            fontFamily,
-            hintText: 'Search stickers & remote packs',
-          ),
-          const SizedBox(height: 8),
-          if (sets.isNotEmpty) ...<Widget>[
-            SizedBox(
-              height: 40,
-              child: ListView.separated(
-                controller: _packRailController,
-                scrollDirection: Axis.horizontal,
-                itemCount: sets.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 6),
-                itemBuilder: (context, idx) {
-                  final s = sets[idx];
-                  final thumbDocId = s.thumbDocId != 0
-                      ? s.thumbDocId
-                      : (s.stickers.isNotEmpty ? s.stickers.first.docId : 0);
-                  return ValueListenableBuilder<int>(
-                    valueListenable:
-                        widget.store.docThumbByIdNotifier(thumbDocId),
-                    builder: (context, _, __) {
-                      final thumb = widget.store.docThumbById(thumbDocId);
-                      return _PackRailTile(
-                        palette: p,
-                        title: s.title,
-                        selected: idx == safeIdx,
-                        thumbBytes: thumb,
-                        onTap: () => setState(() => _selectedSetIndex = idx),
+      return LayoutBuilder(
+        builder: (context, constraints) {
+          const double kStickerHeaderH = 24.0;
+          const double kStickerSectionGap = 10.0;
+          final gridWidth = constraints.maxWidth.isFinite &&
+                  constraints.maxWidth > 0
+              ? constraints.maxWidth
+              : 320.0;
+          final cellExtent = math.max(1.0, (gridWidth - 3 * 8.0) / 4.0);
+          double stickerGridHeight(int count) {
+            if (count <= 0) {
+              return 0.0;
+            }
+            final rows = (count + 3) ~/ 4;
+            return rows * cellExtent + math.max(0, rows - 1) * 8.0;
+          }
+
+          final validFavedCount = faved.where((s) => s.docId != 0).length;
+          final validRecentCount = recent.where((s) => s.docId != 0).length;
+          var packsOffset = 0.0;
+          if (faved.isNotEmpty) {
+            packsOffset += kStickerHeaderH +
+                stickerGridHeight(validFavedCount) +
+                kStickerSectionGap;
+          }
+          if (recent.isNotEmpty) {
+            packsOffset += kStickerHeaderH +
+                stickerGridHeight(validRecentCount) +
+                kStickerSectionGap;
+          }
+
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              _buildSearchField(
+                p,
+                fontFamily,
+                hintText: 'Search stickers & remote packs',
+              ),
+              const SizedBox(height: 8),
+              if (sets.isNotEmpty) ...<Widget>[
+                SizedBox(
+                  height: 40,
+                  child: ListView.separated(
+                    controller: _packRailController,
+                    scrollDirection: Axis.horizontal,
+                    itemCount: sets.length,
+                    separatorBuilder: (_, __) => const SizedBox(width: 6),
+                    itemBuilder: (context, idx) {
+                      final s = sets[idx];
+                      final thumbDocId = s.thumbDocId != 0
+                          ? s.thumbDocId
+                          : (s.stickers.isNotEmpty
+                              ? s.stickers.first.docId
+                              : 0);
+                      return ValueListenableBuilder<int>(
+                        valueListenable:
+                            widget.store.docThumbByIdNotifier(thumbDocId),
+                        builder: (context, _, __) {
+                          final thumb = widget.store.docThumbById(thumbDocId);
+                          return _PackRailTile(
+                            palette: p,
+                            title: s.title,
+                            selected: idx == safeIdx,
+                            thumbBytes: thumb,
+                            onTap: () {
+                              setState(() => _selectedSetIndex = idx);
+                              WidgetsBinding.instance.addPostFrameCallback((_) {
+                                if (!mounted ||
+                                    !_stickerScrollController.hasClients) {
+                                  return;
+                                }
+                                final target = packsOffset.clamp(
+                                  0.0,
+                                  _stickerScrollController
+                                      .position.maxScrollExtent,
+                                );
+                                _stickerScrollController.animateTo(
+                                  target,
+                                  duration: const Duration(milliseconds: 220),
+                                  curve: Curves.easeOutCubic,
+                                );
+                              });
+                            },
+                          );
+                        },
                       );
                     },
-                  );
-                },
-              ),
-            ),
-            const SizedBox(height: 8),
-          ],
-          Expanded(
-            child: CustomScrollView(
-              slivers: <Widget>[
-                if (faved.isNotEmpty) ...<Widget>[
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.only(bottom: 6),
-                      child: Row(
-                        children: <Widget>[
-                          SolarIcon('star', size: 12.5, color: p.accent),
-                          const SizedBox(width: 5),
-                          Expanded(
-                            child: _SectionLabel(
-                              title: 'Favorites',
-                              palette: p,
-                              fontFamily: fontFamily,
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
+              Expanded(
+                child: CustomScrollView(
+                  controller: _stickerScrollController,
+                  slivers: <Widget>[
+                    if (faved.isNotEmpty) ...<Widget>[
+                      SliverToBoxAdapter(
+                        child: SizedBox(
+                          height: kStickerHeaderH,
+                          child: Padding(
+                            padding: const EdgeInsets.only(bottom: 6),
+                            child: Row(
+                              children: <Widget>[
+                                SolarIcon('star', size: 12.5, color: p.accent),
+                                const SizedBox(width: 5),
+                                Expanded(
+                                  child: _SectionLabel(
+                                    title: 'Favorites',
+                                    palette: p,
+                                    fontFamily: fontFamily,
+                                  ),
+                                ),
+                                Text(
+                                  '${faved.length}',
+                                  style: TextStyle(
+                                    color: p.textMuted,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w500,
+                                    fontFamily: fontFamily,
+                                    fontFamilyFallback:
+                                        ExteraTypography.fallbackChain,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
-                          Text(
-                            '${faved.length}',
-                            style: TextStyle(
-                              color: p.textMuted,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w500,
-                              fontFamily: fontFamily,
-                              fontFamilyFallback:
-                                  ExteraTypography.fallbackChain,
-                            ),
-                          ),
-                        ],
+                        ),
                       ),
-                    ),
-                  ),
-                  _buildStickerGridSliver(
-                    faved,
-                    favedIds,
-                    p,
-                    config,
-                    animatePanel,
-                  ),
-                  const SliverToBoxAdapter(child: SizedBox(height: 10)),
-                ],
-                if (recent.isNotEmpty) ...<Widget>[
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.only(bottom: 6),
-                      child: Row(
-                        children: <Widget>[
-                          SolarIcon(
-                            'history',
-                            size: 12.5,
-                            color: p.textSecondary,
-                          ),
-                          const SizedBox(width: 5),
-                          Expanded(
-                            child: _SectionLabel(
-                              title: 'Recent',
-                              palette: p,
-                              fontFamily: fontFamily,
-                            ),
-                          ),
-                          Text(
-                            '${recent.length}',
-                            style: TextStyle(
-                              color: p.textMuted,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w500,
-                              fontFamily: fontFamily,
-                              fontFamilyFallback:
-                                  ExteraTypography.fallbackChain,
-                            ),
-                          ),
-                        ],
+                      _buildStickerGridSliver(
+                        faved,
+                        favedIds,
+                        p,
+                        config,
+                        animatePanel,
                       ),
-                    ),
-                  ),
-                  _buildStickerGridSliver(
-                    recent,
-                    favedIds,
-                    p,
-                    config,
-                    animatePanel,
-                  ),
-                  const SliverToBoxAdapter(child: SizedBox(height: 10)),
-                ],
+                      const SliverToBoxAdapter(
+                        child: SizedBox(height: kStickerSectionGap),
+                      ),
+                    ],
+                    if (recent.isNotEmpty) ...<Widget>[
+                      SliverToBoxAdapter(
+                        child: SizedBox(
+                          height: kStickerHeaderH,
+                          child: Padding(
+                            padding: const EdgeInsets.only(bottom: 6),
+                            child: Row(
+                              children: <Widget>[
+                                SolarIcon(
+                                  'history',
+                                  size: 12.5,
+                                  color: p.textSecondary,
+                                ),
+                                const SizedBox(width: 5),
+                                Expanded(
+                                  child: _SectionLabel(
+                                    title: 'Recent',
+                                    palette: p,
+                                    fontFamily: fontFamily,
+                                  ),
+                                ),
+                                Text(
+                                  '${recent.length}',
+                                  style: TextStyle(
+                                    color: p.textMuted,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w500,
+                                    fontFamily: fontFamily,
+                                    fontFamilyFallback:
+                                        ExteraTypography.fallbackChain,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      _buildStickerGridSliver(
+                        recent,
+                        favedIds,
+                        p,
+                        config,
+                        animatePanel,
+                      ),
+                      const SliverToBoxAdapter(
+                        child: SizedBox(height: kStickerSectionGap),
+                      ),
+                    ],
                 if (activeSet != null) ...<Widget>[
                   SliverToBoxAdapter(
                     child: Padding(
@@ -1936,6 +2057,8 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker>
             ),
           ),
         ],
+      );
+      },
       );
     }
 

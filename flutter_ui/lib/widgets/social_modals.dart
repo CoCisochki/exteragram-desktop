@@ -6,6 +6,7 @@ import '../state/extera_config.dart';
 import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import 'peer_avatar.dart';
+import 'profile_modal.dart';
 import 'solar_icon.dart';
 
 Future<void> showContactsModal(BuildContext context, ChatStore store) {
@@ -486,19 +487,44 @@ class _ContactsDialogState extends State<_ContactsDialog> {
                                     horizontal: 14,
                                     vertical: 8,
                                   ),
-                                  leading: PeerAvatar(
-                                    size: 40,
-                                    colorIndex: c.colorIndex,
-                                    initials: c.initials,
-                                    store: store,
-                                    peerId: c.peerId,
-                                    hasAvatar: c.hasAvatar,
-                                    avatarCorners: config.avatarCorners,
+                                  leading: MouseRegion(
+                                    cursor: SystemMouseCursors.click,
+                                    child: GestureDetector(
+                                      behavior: HitTestBehavior.opaque,
+                                      onTap: c.peerId != 0
+                                          ? () => showPeerProfileModal(
+                                                context,
+                                                store,
+                                                peerId: c.peerId,
+                                              )
+                                          : null,
+                                      child: PeerAvatar(
+                                        size: 40,
+                                        colorIndex: c.colorIndex,
+                                        initials: c.initials,
+                                        store: store,
+                                        peerId: c.peerId,
+                                        hasAvatar: c.hasAvatar,
+                                        avatarCorners: config.avatarCorners,
+                                      ),
+                                    ),
                                   ),
                                   title: c.name,
                                   subtitle: subtitle,
                                   subtitleColor:
                                       c.isOnline ? p.accent : p.textSecondary,
+                                  trailing: c.peerId != 0
+                                      ? _ModalIconButton(
+                                          palette: p,
+                                          icon: 'profile',
+                                          tooltip: 'View Profile',
+                                          onTap: () => showPeerProfileModal(
+                                            context,
+                                            store,
+                                            peerId: c.peerId,
+                                          ),
+                                        )
+                                      : null,
                                   onTap: () {
                                     Navigator.of(context).pop();
                                     store.openChat(c.peerId);
@@ -996,19 +1022,39 @@ class _CallsDialogState extends State<_CallsDialog> {
                               horizontal: 14,
                               vertical: 8,
                             ),
-                            leading: PeerAvatar(
-                              size: 38,
-                              colorIndex: c.colorIndex,
-                              initials: c.initials,
-                              store: store,
-                              peerId: c.peerId,
-                              hasAvatar: c.hasAvatar,
-                              avatarCorners: config.avatarCorners,
+                            leading: MouseRegion(
+                              cursor: SystemMouseCursors.click,
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: c.peerId != 0
+                                    ? () => showPeerProfileModal(
+                                          context,
+                                          store,
+                                          peerId: c.peerId,
+                                        )
+                                    : null,
+                                child: PeerAvatar(
+                                  size: 38,
+                                  colorIndex: c.colorIndex,
+                                  initials: c.initials,
+                                  store: store,
+                                  peerId: c.peerId,
+                                  hasAvatar: c.hasAvatar,
+                                  avatarCorners: config.avatarCorners,
+                                ),
+                              ),
                             ),
                             title: c.name,
                             subtitle: subtitle,
                             subtitleColor:
                                 c.isOnline ? p.accent : p.textSecondary,
+                            onTap: c.peerId != 0
+                                ? () => showPeerProfileModal(
+                                      context,
+                                      store,
+                                      peerId: c.peerId,
+                                    )
+                                : null,
                             trailing: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: <Widget>[

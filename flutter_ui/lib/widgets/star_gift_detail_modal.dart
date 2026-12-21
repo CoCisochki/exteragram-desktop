@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../kit/extera_kit.dart';
 import '../models/chat_models.dart';
+import '../services/extera_badges_service.dart';
 import '../state/chat_store.dart';
 import '../state/extera_config.dart';
 import '../theme/extera_motion.dart';
@@ -15,6 +16,7 @@ import 'animated_media_frame.dart';
 import 'extera_m3_controls.dart';
 import 'glass_surface.dart';
 import 'peer_avatar.dart';
+import 'profile_modal.dart';
 import 'solar_icon.dart';
 
 const Color _kStarGold = Color(0xFFF5B73E);
@@ -219,6 +221,35 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
       return null;
     }
     return (val * 1000000000.0).round();
+  }
+
+  static String _formatExportCountdown(int exportAtSec) {
+    if (exportAtSec <= 0) {
+      return '';
+    }
+    final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final rem = exportAtSec - nowSec;
+    if (rem <= 0) {
+      return 'Available now';
+    }
+    final days = rem ~/ 86400;
+    final hours = (rem % 86400) ~/ 3600;
+    final mins = (rem % 3600) ~/ 60;
+    if (days > 0) {
+      return hours > 0 ? 'In ${days}d ${hours}h' : 'In ${days}d';
+    }
+    if (hours > 0) {
+      return mins > 0 ? 'In ${hours}h ${mins}m' : 'In ${hours}h';
+    }
+    return 'In ${math.max(1, mins)}m';
+  }
+
+  static String _shortAddress(String address) {
+    final trimmed = address.trim();
+    if (trimmed.length <= 14) {
+      return trimmed;
+    }
+    return '${trimmed.substring(0, 6)}...${trimmed.substring(trimmed.length - 5)}';
   }
 
   static String _formatDate(int unixSec) {
@@ -440,6 +471,16 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
           _panel = _DetailPanel.transfer;
         }),
       ));
+      heroActions.add((
+        icon: 'filter_money',
+        label: (gift.resaleStars > 0 || gift.resaleNanoTon > 0)
+            ? 'Resale'
+            : 'Sell',
+        onTap: () => setState(() {
+          _errorText = '';
+          _panel = _DetailPanel.resale;
+        }),
+      ));
       if (gift.uniqueId != 0) {
         heroActions.add((
           icon: 'emoji_custom',
@@ -450,17 +491,6 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
               gift.worn ? 'Emoji status cleared' : 'Applied as emoji status',
             );
           },
-        ));
-      } else {
-        heroActions.add((
-          icon: 'filter_money',
-          label: (gift.resaleStars > 0 || gift.resaleNanoTon > 0)
-              ? 'Resale'
-              : 'Sell',
-          onTap: () => setState(() {
-            _errorText = '';
-            _panel = _DetailPanel.resale;
-          }),
         ));
       }
       heroActions.add((
@@ -538,10 +568,15 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
       child: Stack(
         children: <Widget>[
           Positioned.fill(
-            child: CustomPaint(
-              painter: _BackdropPatternPainter(
-                color: fgColor.withValues(alpha: 0.09),
-              ),
+            child: GiftBackdropPatternOverlay(
+              store: store,
+              patternDocId: gift.patternDocId,
+              color: gift.backdropPattern != 0
+                  ? _resolveColor(gift.backdropPattern)
+                  : fgColor,
+              opacity: gift.patternDocId != 0 ? 0.28 : 0.09,
+              scatter: true,
+              fallbackSparkles: true,
             ),
           ),
           Padding(
@@ -554,6 +589,8 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
                   height: 118,
                   child: _GiftArtPreview(
                     store: store,
+                    streamKey:
+                        'gift_detail_hero:${gift.savedId.isNotEmpty ? gift.savedId : gift.slug}:${gift.docId}',
                     docId: gift.docId,
                     size: 110,
                     animate: animateGift,
@@ -685,22 +722,83 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
             ? gift.availabilityTotal - gift.limitedLeft
             : 0);
 
+    final modelRarity = giftRarityLabelText(
+      gift.modelRarityLabel,
+      gift.modelRarity,
+    );
+    final modelRarityColor = giftRarityColor(
+      gift.modelRarityLabel,
+      gift.modelRarity,
+    );
+    final backdropRarity = giftRarityLabelText(
+      gift.backdropRarityLabel,
+      gift.backdropRarity,
+    );
+    final backdropRarityColor = giftRarityColor(
+      gift.backdropRarityLabel,
+      gift.backdropRarity,
+    );
+    final patternRarity = giftRarityLabelText(
+      gift.patternRarityLabel,
+      gift.patternRarity,
+    );
+    final patternRarityColor = giftRarityColor(
+      gift.patternRarityLabel,
+      gift.patternRarity,
+    );
+    final ownerLabel = gift.ownerName.isNotEmpty
+        ? gift.ownerName
+        : (gift.ownerAddress.isNotEmpty
+            ? _shortAddress(gift.ownerAddress)
+            : (gift.ownerPeerId != 0
+                ? 'Peer ${ExteraBadgesService.peerIdToBareId(gift.ownerPeerId)}'
+                : ''));
+    final valueText = gift.valueAmount > 0
+        ? formatGiftCurrencyValue(gift.valueAmount, gift.valueCurrency)
+        : (gift.stars > 0 ? '${_formatCount(gift.stars)} Stars' : '');
+    final valueSubParts = <String>[
+      if (gift.valueFloorAmount > 0)
+        'Floor ${formatGiftCurrencyValue(gift.valueFloorAmount, gift.valueCurrency)}',
+      if (gift.valueAverageAmount > 0)
+        'Avg ${formatGiftCurrencyValue(gift.valueAverageAmount, gift.valueCurrency)}',
+    ];
+    final exportCountdown = _formatExportCountdown(gift.canExportAt);
+
     final attributeRows = <Widget>[
-      if (gift.ownerName.isNotEmpty)
+      if (ownerLabel.isNotEmpty)
         _TraitRow(
           palette: p,
           fontFamily: fontFamily,
           label: 'Owner',
-          value: gift.ownerName,
+          value: ownerLabel,
           ownerPeerId: gift.ownerPeerId,
           store: store,
+          onTap: gift.ownerPeerId != 0
+              ? () {
+                  final targetId = gift.ownerPeerId;
+                  Navigator.of(context).pop();
+                  showPeerProfileModal(context, store, peerId: targetId);
+                }
+              : (gift.ownerAddress.isNotEmpty
+                  ? () {
+                      Clipboard.setData(ClipboardData(text: gift.ownerAddress));
+                      store.showToast('Owner address copied');
+                    }
+                  : null),
         ),
-      if (sender.isNotEmpty && (!gift.isUnique || gift.ownerName.isEmpty))
+      if (sender.isNotEmpty && (!gift.isUnique || ownerLabel.isEmpty))
         _TraitRow(
           palette: p,
           fontFamily: fontFamily,
           label: 'From',
           value: sender,
+          onTap: !gift.anonymous && gift.fromPeerId != 0
+              ? () {
+                  final targetId = gift.fromPeerId;
+                  Navigator.of(context).pop();
+                  showPeerProfileModal(context, store, peerId: targetId);
+                }
+              : null,
         ),
       if (gift.modelName.isNotEmpty)
         _TraitRow(
@@ -708,7 +806,8 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
           fontFamily: fontFamily,
           label: 'Model',
           value: gift.modelName,
-          rarityText: _formatPermille(gift.modelRarity),
+          rarityText: modelRarity,
+          rarityColor: modelRarityColor,
         ),
       if (gift.backdropName.isNotEmpty)
         _TraitRow(
@@ -716,9 +815,13 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
           fontFamily: fontFamily,
           label: 'Backdrop',
           value: gift.backdropName,
+          rarityText: backdropRarity,
+          rarityColor: backdropRarityColor,
           swatchColor: gift.backdropCenterColor != 0
               ? _resolveColor(gift.backdropCenterColor)
-              : null,
+              : (gift.backdropCenter != 0
+                  ? _resolveColor(gift.backdropCenter)
+                  : null),
         ),
       if (gift.patternName.isNotEmpty)
         _TraitRow(
@@ -726,7 +829,8 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
           fontFamily: fontFamily,
           label: 'Symbol',
           value: gift.patternName,
-          rarityText: _formatPermille(gift.patternRarity),
+          rarityText: patternRarity,
+          rarityColor: patternRarityColor,
         ),
       if (gift.availabilityTotal > 0)
         _TraitRow(
@@ -751,12 +855,20 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
                   })
               : null,
         ),
-      if (gift.stars > 0)
+      if (valueText.isNotEmpty)
         _TraitRow(
           palette: p,
           fontFamily: fontFamily,
           label: 'Value',
-          value: '${_formatCount(gift.stars)} Stars',
+          value: valueText,
+          subtitle: valueSubParts.join(' · '),
+        ),
+      if (exportCountdown.isNotEmpty)
+        _TraitRow(
+          palette: p,
+          fontFamily: fontFamily,
+          label: 'Export',
+          value: exportCountdown,
         ),
       if (dateText.isNotEmpty)
         _TraitRow(
@@ -765,12 +877,15 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
           label: 'Date',
           value: dateText,
         ),
-      if (gift.pinned || gift.hidden)
+      if (gift.pinned || gift.hidden || gift.worn)
         _TraitRow(
           palette: p,
           fontFamily: fontFamily,
-          label: 'Visibility',
-          value: gift.hidden ? 'Hidden from Profile' : 'Pinned on Profile',
+          label: 'Status',
+          value: [
+            if (gift.worn) 'Worn',
+            if (gift.hidden) 'Hidden from Profile' else if (gift.pinned) 'Pinned on Profile',
+          ].join(' · '),
         ),
       if (gift.message.trim().isNotEmpty)
         ExteraSettingsRow(
@@ -779,6 +894,39 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
           title: 'Message',
           subtitle: gift.message.trim(),
           minHeight: 44,
+        ),
+    ];
+
+    final linkRows = <Widget>[
+      if (gift.slug.isNotEmpty) ...<Widget>[
+        _TraitRow(
+          palette: p,
+          fontFamily: fontFamily,
+          label: 'Telegram',
+          value: 't.me/nft/${gift.slug}',
+          onTap: () => unawaited(
+            openExternalUrl('https://t.me/nft/${gift.slug}'),
+          ),
+        ),
+        _TraitRow(
+          palette: p,
+          fontFamily: fontFamily,
+          label: 'Fragment',
+          value: 'fragment.com/gift/${gift.slug}',
+          onTap: () => unawaited(
+            openExternalUrl('https://fragment.com/gift/${gift.slug}'),
+          ),
+        ),
+      ],
+      if (gift.giftAddress.isNotEmpty)
+        _TraitRow(
+          palette: p,
+          fontFamily: fontFamily,
+          label: 'TON Explorer',
+          value: _shortAddress(gift.giftAddress),
+          onTap: () => unawaited(
+            openExternalUrl('https://tonviewer.com/${gift.giftAddress}'),
+          ),
         ),
     ];
 
@@ -810,6 +958,17 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
                     dividerIndent: 16,
                     children: attributeRows,
                   ),
+                if (linkRows.isNotEmpty) ...<Widget>[
+                  const SizedBox(height: 10),
+                  ExteraSectionCard(
+                    palette: p,
+                    margin: EdgeInsets.zero,
+                    radius: 20,
+                    showDividers: config.dividerStyle == DividerStyle.line,
+                    dividerIndent: 16,
+                    children: linkRows,
+                  ),
+                ],
                 if (_errorText.isNotEmpty) ...<Widget>[
                   const SizedBox(height: 10),
                   _ErrorBanner(
@@ -852,7 +1011,68 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
                   ),
                 ],
                 if (canManage && gift.isUnique) ...<Widget>[
-                  const SizedBox(height: 10),
+                  if (gift.uniqueId != 0) ...<Widget>[
+                    const SizedBox(height: 10),
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: ExteraTonalButton(
+                            palette: p,
+                            fontFamily: fontFamily,
+                            icon: 'emoji_custom',
+                            label: 'Status',
+                            onTap: () {
+                              store.wearStarGift(gift.uniqueId, 'status');
+                              store.showToast('Applied as emoji status');
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: ExteraTonalButton(
+                            palette: p,
+                            fontFamily: fontFamily,
+                            icon: 'palette',
+                            label: 'Color',
+                            onTap: () {
+                              store.wearStarGift(
+                                gift.uniqueId,
+                                'profile_color',
+                              );
+                              store.showToast('Applied as profile color');
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: ExteraTonalButton(
+                            palette: p,
+                            fontFamily: fontFamily,
+                            icon: 'check_circle',
+                            label: 'Both',
+                            onTap: () {
+                              store.wearStarGift(gift.uniqueId, 'both');
+                              store.showToast('Applied status & color');
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (gift.worn) ...<Widget>[
+                      const SizedBox(height: 8),
+                      ExteraTonalButton(
+                        palette: p,
+                        fontFamily: fontFamily,
+                        icon: 'close',
+                        label: 'Unwear Gift',
+                        onTap: () {
+                          store.wearStarGift(0, 'status');
+                          store.showToast('Emoji status cleared');
+                        },
+                      ),
+                    ],
+                  ],
+                  const SizedBox(height: 8),
                   Row(
                     children: <Widget>[
                       Expanded(
@@ -870,24 +1090,19 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
                           }),
                         ),
                       ),
-                      if (gift.uniqueId != 0) ...<Widget>[
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: ExteraTonalButton(
-                            palette: p,
-                            fontFamily: fontFamily,
-                            icon: 'palette',
-                            label: 'Profile Color',
-                            onTap: () {
-                              store.wearStarGift(
-                                gift.uniqueId,
-                                'profile_color',
-                              );
-                              store.showToast('Applied as profile color');
-                            },
-                          ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: ExteraTonalButton(
+                          palette: p,
+                          fontFamily: fontFamily,
+                          icon: 'forward',
+                          label: 'Transfer',
+                          onTap: () => setState(() {
+                            _errorText = '';
+                            _panel = _DetailPanel.transfer;
+                          }),
                         ),
-                      ],
+                      ),
                     ],
                   ),
                 ],
@@ -1064,6 +1279,7 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
                           Expanded(
                             child: _GiftArtPreview(
                               store: store,
+                              streamKey: 'gift_upgrade_model:$idx:${m.docId}',
                               docId: m.docId,
                               size: 40,
                               animate: animateGift,
@@ -1625,9 +1841,10 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
   }
 }
 
-class _GiftArtPreview extends StatelessWidget {
+class _GiftArtPreview extends StatefulWidget {
   const _GiftArtPreview({
     required this.store,
+    required this.streamKey,
     required this.docId,
     required this.size,
     required this.animate,
@@ -1635,41 +1852,72 @@ class _GiftArtPreview extends StatelessWidget {
   });
 
   final ChatStore store;
+  final String streamKey;
   final int docId;
   final double size;
   final bool animate;
   final Color fallbackColor;
 
   @override
+  State<_GiftArtPreview> createState() => _GiftArtPreviewState();
+}
+
+class _GiftArtPreviewState extends State<_GiftArtPreview> {
+  @override
+  void initState() {
+    super.initState();
+    if (widget.docId != 0) {
+      widget.store.ensureDocThumbById(widget.docId);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _GiftArtPreview oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.docId != 0 &&
+        (oldWidget.store != widget.store || oldWidget.docId != widget.docId)) {
+      widget.store.ensureDocThumbById(widget.docId);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    if (docId == 0) {
-      return SolarIcon('gift', size: size * 0.5, color: fallbackColor);
+    if (widget.docId == 0) {
+      return SolarIcon(
+        'gift',
+        size: widget.size * 0.5,
+        color: widget.fallbackColor,
+      );
     }
     return ValueListenableBuilder<int>(
-      valueListenable: store.docThumbByIdNotifier(docId),
+      valueListenable: widget.store.docThumbByIdNotifier(widget.docId),
       builder: (context, _, __) {
-        final thumb = store.docThumbById(docId);
+        final thumb = widget.store.docThumbById(widget.docId);
         final fallback = thumb != null
             ? Image.memory(
                 thumb,
-                width: size,
-                height: size,
-                cacheWidth: (size * 2).round(),
-                cacheHeight: (size * 2).round(),
+                width: widget.size,
+                height: widget.size,
+                cacheWidth: (widget.size * 2).round(),
+                cacheHeight: (widget.size * 2).round(),
                 fit: BoxFit.contain,
                 gaplessPlayback: true,
               )
-            : SolarIcon('gift', size: size * 0.5, color: fallbackColor);
-        if (!animate) {
+            : SolarIcon(
+                'gift',
+                size: widget.size * 0.5,
+                color: widget.fallbackColor,
+              );
+        if (!widget.animate) {
           return fallback;
         }
         return AnimatedMediaFrame(
-          store: store,
-          streamKey: 'gift_detail:$docId',
-          docId: docId,
-          targetSize: (size * 2).round(),
-          width: size,
-          height: size,
+          store: widget.store,
+          streamKey: widget.streamKey,
+          docId: widget.docId,
+          targetSize: (widget.size * 2).round(),
+          width: widget.size,
+          height: widget.size,
           fit: BoxFit.contain,
           fallbackBytes: thumb,
           placeholder: fallback,
@@ -1685,7 +1933,9 @@ class _TraitRow extends StatelessWidget {
     required this.fontFamily,
     required this.label,
     required this.value,
+    this.subtitle = '',
     this.rarityText = '',
+    this.rarityColor,
     this.swatchColor,
     this.ownerPeerId = 0,
     this.store,
@@ -1696,7 +1946,9 @@ class _TraitRow extends StatelessWidget {
   final String fontFamily;
   final String label;
   final String value;
+  final String subtitle;
   final String rarityText;
+  final Color? rarityColor;
   final Color? swatchColor;
   final int ownerPeerId;
   final ChatStore? store;
@@ -1705,6 +1957,7 @@ class _TraitRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = palette;
+    final pillColor = rarityColor ?? _kTonBlue;
     final row = Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
       child: Row(
@@ -1720,71 +1973,92 @@ class _TraitRow extends StatelessWidget {
           ),
           const SizedBox(width: 12),
           Expanded(
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.end,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              mainAxisSize: MainAxisSize.min,
               children: <Widget>[
-                if (ownerPeerId != 0 && store != null) ...<Widget>[
-                  ValueListenableBuilder<int>(
-                    valueListenable: store!.avatarNotifier(ownerPeerId),
-                    builder: (context, _, __) {
-                      return PeerAvatar(
-                        size: 20,
-                        colorIndex: ownerPeerId % 7,
-                        initials: value.isNotEmpty
-                            ? value.characters.first.toUpperCase()
-                            : '?',
-                        imageBytes: store!.avatarFor(ownerPeerId),
-                        avatarCorners: 10,
-                      );
-                    },
-                  ),
-                  const SizedBox(width: 6),
-                ],
-                if (swatchColor != null) ...<Widget>[
-                  Container(
-                    width: 13,
-                    height: 13,
-                    decoration: BoxDecoration(
-                      color: swatchColor,
-                      shape: BoxShape.circle,
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: <Widget>[
+                    if (ownerPeerId != 0 && store != null) ...<Widget>[
+                      ValueListenableBuilder<int>(
+                        valueListenable: store!.avatarNotifier(ownerPeerId),
+                        builder: (context, _, __) {
+                          return PeerAvatar(
+                            size: 20,
+                            colorIndex: ownerPeerId % 7,
+                            initials: value.isNotEmpty
+                                ? value.characters.first.toUpperCase()
+                                : '?',
+                            imageBytes: store!.avatarFor(ownerPeerId),
+                            avatarCorners: 10,
+                          );
+                        },
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                    if (swatchColor != null) ...<Widget>[
+                      Container(
+                        width: 13,
+                        height: 13,
+                        decoration: BoxDecoration(
+                          color: swatchColor,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                    Flexible(
+                      child: Text(
+                        value,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.right,
+                        style: TextStyle(
+                          color: onTap != null ? p.accent : p.textPrimary,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w500,
+                          fontFamily: fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 6),
-                ],
-                Flexible(
-                  child: Text(
-                    value,
+                    if (rarityText.isNotEmpty) ...<Widget>[
+                      const SizedBox(width: 7),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: pillColor.withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          rarityText,
+                          style: TextStyle(
+                            color: pillColor,
+                            fontSize: 11.0,
+                            fontWeight: FontWeight.w600,
+                            fontFamily: fontFamily,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                if (subtitle.isNotEmpty) ...<Widget>[
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     textAlign: TextAlign.right,
                     style: TextStyle(
-                      color: onTap != null ? p.accent : p.textPrimary,
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w500,
+                      color: p.textSecondary,
+                      fontSize: 11.4,
                       fontFamily: fontFamily,
                       fontFamilyFallback: ExteraTypography.fallbackChain,
-                    ),
-                  ),
-                ),
-                if (rarityText.isNotEmpty) ...<Widget>[
-                  const SizedBox(width: 7),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 7,
-                      vertical: 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: _kTonBlue.withValues(alpha: 0.16),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      rarityText,
-                      style: TextStyle(
-                        color: _kTonBlue,
-                        fontSize: 11.0,
-                        fontWeight: FontWeight.w600,
-                        fontFamily: fontFamily,
-                      ),
                     ),
                   ),
                 ],
@@ -1922,6 +2196,231 @@ class _CircleFloatingBtnState extends State<_CircleFloatingBtn> {
             child: SolarIcon(widget.icon, size: 17, color: widget.fg),
           ),
         ),
+      ),
+    );
+  }
+}
+
+String giftRarityLabelText(String label, int permille) {
+  final clean = label.trim();
+  if (clean.isNotEmpty) {
+    if (permille > 0 && !clean.contains('%')) {
+      final pct = permille / 10.0;
+      final pctStr = pct == pct.roundToDouble()
+          ? '${pct.toInt()}%'
+          : '${pct.toStringAsFixed(1)}%';
+      return '$clean · $pctStr';
+    }
+    return clean;
+  }
+  if (permille > 0) {
+    final pct = permille / 10.0;
+    return pct == pct.roundToDouble()
+        ? '${pct.toInt()}%'
+        : '${pct.toStringAsFixed(1)}%';
+  }
+  return '';
+}
+
+Color giftRarityColor(String label, int permille) {
+  final lower = label.trim().toLowerCase();
+  if (lower.startsWith('legendary')) {
+    return const Color(0xFFE09B1F);
+  }
+  if (lower.startsWith('epic')) {
+    return const Color(0xFF8E5CD9);
+  }
+  if (lower.startsWith('rare')) {
+    return const Color(0xFF3390EC);
+  }
+  if (lower.startsWith('uncommon')) {
+    return const Color(0xFF2EA44F);
+  }
+  if (permille > 0) {
+    if (permille <= 5) return const Color(0xFFE09B1F);
+    if (permille <= 20) return const Color(0xFF8E5CD9);
+    if (permille <= 50) return const Color(0xFF3390EC);
+    if (permille <= 150) return const Color(0xFF2EA44F);
+  }
+  return _kTonBlue;
+}
+
+String formatGiftCurrencyValue(int amount, String currency) {
+  if (amount <= 0) {
+    return '';
+  }
+  final cur = currency.trim().toUpperCase();
+  if (cur.isEmpty || cur == 'XTR' || cur == 'STARS') {
+    return '${_StarGiftDetailDialogState._formatCount(amount)} Stars';
+  }
+  if (cur == 'TON') {
+    return '${_StarGiftDetailDialogState._formatTon(amount)} TON';
+  }
+  final major = amount / 100.0;
+  final formatted = major.truncateToDouble() == major
+      ? _StarGiftDetailDialogState._formatCount(major.toInt())
+      : major.toStringAsFixed(2);
+  return switch (cur) {
+    'USD' => '\$$formatted',
+    'EUR' => '€$formatted',
+    'GBP' => '£$formatted',
+    'RUB' => '$formatted ₽',
+    _ => '$formatted $cur',
+  };
+}
+
+class GiftBackdropPatternOverlay extends StatefulWidget {
+  const GiftBackdropPatternOverlay({
+    super.key,
+    required this.store,
+    required this.patternDocId,
+    required this.color,
+    this.opacity = 0.24,
+    this.scatter = true,
+    this.fallbackSparkles = true,
+  });
+
+  final ChatStore store;
+  final int patternDocId;
+  final Color color;
+  final double opacity;
+  final bool scatter;
+  final bool fallbackSparkles;
+
+  @override
+  State<GiftBackdropPatternOverlay> createState() =>
+      _GiftBackdropPatternOverlayState();
+}
+
+class _GiftBackdropPatternOverlayState
+    extends State<GiftBackdropPatternOverlay> {
+  static const List<({double fx, double fy, double size, double alpha, double angle})>
+      _scatterSlots = <({double fx, double fy, double size, double alpha, double angle})>[
+    (fx: 0.12, fy: 0.18, size: 18, alpha: 0.85, angle: -0.22),
+    (fx: 0.28, fy: 0.12, size: 15, alpha: 0.72, angle: 0.18),
+    (fx: 0.72, fy: 0.12, size: 15, alpha: 0.72, angle: -0.18),
+    (fx: 0.88, fy: 0.19, size: 18, alpha: 0.85, angle: 0.24),
+    (fx: 0.08, fy: 0.44, size: 17, alpha: 0.78, angle: 0.16),
+    (fx: 0.23, fy: 0.36, size: 14, alpha: 0.58, angle: -0.20),
+    (fx: 0.77, fy: 0.36, size: 14, alpha: 0.58, angle: 0.20),
+    (fx: 0.92, fy: 0.45, size: 17, alpha: 0.78, angle: -0.16),
+    (fx: 0.14, fy: 0.72, size: 16, alpha: 0.68, angle: 0.26),
+    (fx: 0.86, fy: 0.72, size: 16, alpha: 0.68, angle: -0.24),
+    (fx: 0.31, fy: 0.84, size: 13, alpha: 0.52, angle: -0.14),
+    (fx: 0.69, fy: 0.84, size: 13, alpha: 0.52, angle: 0.14),
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.patternDocId != 0) {
+      widget.store.ensureDocThumbById(widget.patternDocId);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant GiftBackdropPatternOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.patternDocId != 0 &&
+        (oldWidget.store != widget.store ||
+            oldWidget.patternDocId != widget.patternDocId)) {
+      widget.store.ensureDocThumbById(widget.patternDocId);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.patternDocId == 0) {
+      if (!widget.fallbackSparkles) {
+        return const SizedBox.shrink();
+      }
+      return IgnorePointer(
+        child: CustomPaint(
+          painter: _BackdropPatternPainter(
+            color: widget.color.withValues(alpha: widget.opacity),
+          ),
+        ),
+      );
+    }
+    return IgnorePointer(
+      child: ValueListenableBuilder<int>(
+        valueListenable: widget.store.docThumbByIdNotifier(widget.patternDocId),
+        builder: (context, _, __) {
+          final thumb = widget.store.docThumbById(widget.patternDocId);
+          if (thumb == null) {
+            return const SizedBox.shrink();
+          }
+          return LayoutBuilder(
+            builder: (context, constraints) {
+              final w = constraints.maxWidth;
+              final h = constraints.maxHeight;
+              if (!w.isFinite || !h.isFinite || w <= 0 || h <= 0) {
+                return const SizedBox.shrink();
+              }
+              if (widget.scatter) {
+                final scale = (math.min(w, h) / 140.0).clamp(0.55, 1.35);
+                return Stack(
+                  fit: StackFit.expand,
+                  clipBehavior: Clip.hardEdge,
+                  children: <Widget>[
+                    for (final slot in _scatterSlots)
+                      Positioned(
+                        left: (w * slot.fx) - (slot.size * scale / 2),
+                        top: (h * slot.fy) - (slot.size * scale / 2),
+                        child: Transform.rotate(
+                          angle: slot.angle,
+                          child: Image.memory(
+                            thumb,
+                            width: slot.size * scale,
+                            height: slot.size * scale,
+                            cacheWidth: 64,
+                            cacheHeight: 64,
+                            color: widget.color.withValues(
+                              alpha: (widget.opacity * slot.alpha).clamp(0.0, 1.0),
+                            ),
+                            colorBlendMode: BlendMode.srcIn,
+                            fit: BoxFit.contain,
+                            gaplessPlayback: true,
+                          ),
+                        ),
+                      ),
+                  ],
+                );
+              }
+              const step = 28.0;
+              const glyphSize = 15.0;
+              final cols = (w / step).ceil() + 1;
+              final rows = (h / step).ceil() + 1;
+              final tint = widget.color.withValues(alpha: widget.opacity);
+              return Stack(
+                fit: StackFit.expand,
+                clipBehavior: Clip.hardEdge,
+                children: <Widget>[
+                  for (var r = 0; r < rows; r++)
+                    for (var c = 0; c < cols; c++)
+                      Positioned(
+                        left: c * step + (r.isOdd ? step * 0.5 : 0.0) - 4.0,
+                        top: r * step - 4.0,
+                        child: Transform.rotate(
+                          angle: ((r + c).isEven ? -0.18 : 0.18),
+                          child: Image.memory(
+                            thumb,
+                            width: glyphSize,
+                            height: glyphSize,
+                            cacheWidth: 48,
+                            cacheHeight: 48,
+                            color: tint,
+                            colorBlendMode: BlendMode.srcIn,
+                            fit: BoxFit.contain,
+                            gaplessPlayback: true,
+                          ),
+                        ),
+                      ),
+                ],
+              );
+            },
+          );
+        },
       ),
     );
   }

@@ -95,6 +95,7 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog>
   int _quarterTurns = 0;
   int _slideDirection = 1;
   double _dismissDragY = 0.0;
+  bool _isZoomed = false;
   Size _viewportSize = Size.zero;
   bool _vviewOpen = false;
   double _lastNonZeroVolume = 1.0;
@@ -120,6 +121,7 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog>
   @override
   void initState() {
     super.initState();
+    _transformCtrl.addListener(_onTransformChanged);
     _zoomCtrl = AnimationController(
       vsync: this,
       duration: ExteraSprings.snappyDuration,
@@ -159,6 +161,7 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog>
     _closeVideoViewerIfNeeded();
     _zoomCtrl.dispose();
     _swipeReturnCtrl.dispose();
+    _transformCtrl.removeListener(_onTransformChanged);
     _transformCtrl.dispose();
     _focusNode.dispose();
     super.dispose();
@@ -277,12 +280,35 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog>
     }
   }
 
-  void _prefetchCurrent() {
-    final msg = _current;
+  void _onTransformChanged() {
+    final zoomed = _transformCtrl.value.getMaxScaleOnAxis() > 1.05;
+    if (zoomed != _isZoomed && mounted) {
+      setState(() => _isZoomed = zoomed);
+    }
+  }
+
+  void _prefetchItem(ChatMessage msg) {
     if (msg.mediaType == 'photo') {
       widget.store.photoFor(msg.peerId, msg.msgId, fullSize: true);
     } else {
       widget.store.docThumbFor(msg.peerId, msg.msgId);
+    }
+  }
+
+  void _prefetchCurrent() {
+    if (_items.isEmpty) {
+      return;
+    }
+    _prefetchItem(_current);
+    if (_items.length > 1) {
+      final prevIdx = (_index - 1 + _items.length) % _items.length;
+      final nextIdx = (_index + 1) % _items.length;
+      if (prevIdx != _index) {
+        _prefetchItem(_items[prevIdx]);
+      }
+      if (nextIdx != _index && nextIdx != prevIdx) {
+        _prefetchItem(_items[nextIdx]);
+      }
     }
   }
 
@@ -300,6 +326,7 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog>
     setState(() {
       _slideDirection = dir;
       _dismissDragY = 0.0;
+      _isZoomed = false;
       _index = clamped;
       _quarterTurns = 0;
       _transformCtrl.value = Matrix4.identity();
@@ -480,6 +507,7 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog>
           _index = _items.length - 1;
         }
         _quarterTurns = 0;
+        _isZoomed = false;
         _transformCtrl.value = Matrix4.identity();
       }
     });
@@ -608,6 +636,9 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog>
   }
 
   void _onVerticalSwipeEnd(DragEndDetails details) {
+    if (_isZoomed) {
+      return;
+    }
     final velocityY = details.velocity.pixelsPerSecond.dy;
     if (_dismissDragY.abs() >= 110.0 || velocityY.abs() >= 650.0) {
       Navigator.of(context).pop();
@@ -843,18 +874,23 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog>
                                           onDoubleTapDown: (d) =>
                                               _doubleTapPos = d.localPosition,
                                           onDoubleTap: _toggleDoubleTapZoom,
-                                          onVerticalDragStart: (_) =>
-                                              _onVerticalSwipeStart(),
-                                          onVerticalDragUpdate:
-                                              _onVerticalSwipeUpdate,
-                                          onVerticalDragEnd:
-                                              _onVerticalSwipeEnd,
-                                          onVerticalDragCancel: () {
-                                            if (mounted) {
-                                              setState(
-                                                  () => _dismissDragY = 0.0);
-                                            }
-                                          },
+                                          onVerticalDragStart: _isZoomed
+                                              ? null
+                                              : (_) => _onVerticalSwipeStart(),
+                                          onVerticalDragUpdate: _isZoomed
+                                              ? null
+                                              : _onVerticalSwipeUpdate,
+                                          onVerticalDragEnd: _isZoomed
+                                              ? null
+                                              : _onVerticalSwipeEnd,
+                                          onVerticalDragCancel: _isZoomed
+                                              ? null
+                                              : () {
+                                                  if (mounted) {
+                                                    setState(() =>
+                                                        _dismissDragY = 0.0);
+                                                  }
+                                                },
                                           child: AnimatedSwitcher(
                                             duration: ExteraMotion.duration(
                                               context,

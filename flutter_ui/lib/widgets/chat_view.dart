@@ -16,13 +16,17 @@ import '../state/chat_store.dart';
 import '../state/extera_config.dart';
 import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
+import '../utils/url_launcher.dart';
+import 'addlist_dialog.dart';
 import 'animated_custom_emoji.dart';
 import 'apple_emoji_atlas.dart';
 import 'attachment_preview_dialog.dart';
 import 'audio_player_bar.dart';
 import 'boosts_modal.dart';
 import 'bubbles/bubble_media.dart';
+import 'bubbles/bubble_meta.dart';
 import 'bubbles/bubble_rich_cards.dart';
+import 'bubbles/inline_meta_layout.dart';
 import 'chat_admin_modal.dart';
 import 'chat_export_modal.dart';
 import 'chat_wallpaper.dart';
@@ -34,12 +38,15 @@ import 'edit_history_modal.dart';
 import 'emoji_sticker_picker.dart';
 import 'extera_m3_controls.dart';
 import 'extera_settings_modal.dart';
+import 'forum_topics_pane.dart';
 import 'forward_picker_dialog.dart';
 import 'glass_surface.dart';
 import 'media_viewer_dialog.dart';
 import 'message_bubble.dart';
 import 'message_context_menu.dart';
+import 'mini_app_launcher.dart';
 import 'peer_avatar.dart';
+import 'peer_badges_row.dart';
 import 'pinned_messages_sheet.dart';
 import 'profile_modal.dart';
 import 'progressive_blur_bar.dart';
@@ -139,6 +146,12 @@ class _ChatViewState extends State<ChatView> {
   List<ChatMessage>? _memoServerPinnedRef;
   List<ChatMessage> _memoPinnedMessages = const <ChatMessage>[];
   Map<String, dynamic>? _lastClipboardPastePayload;
+  Map<String, dynamic>? _lastResolvedUsernamePayload;
+  int _lastResolvedUsernameSeq = -1;
+  bool _needsInitialUnreadScroll = false;
+  int _initialScrollPeerId = 0;
+  bool _didMarkReadOnCurrentChat = false;
+  int _jumpGeneration = 0;
   VoidCallback? _activeSavePickerListener;
   Timer? _activeSavePickerTimeout;
 
@@ -151,8 +164,49 @@ class _ChatViewState extends State<ChatView> {
     widget.store.closeEmojiPickerTick.addListener(_onCloseEmojiPickerTick);
     widget.store.jumpReadyNotifier.addListener(_onJumpReady);
     widget.store.clipboardPasteNotifier.addListener(_onClipboardPaste);
+    _lastResolvedUsernamePayload = widget.store.resolvedUsernameNotifier.value;
+    _lastResolvedUsernameSeq =
+        (_lastResolvedUsernamePayload?['seq'] as int?) ?? -1;
+    widget.store.resolvedUsernameNotifier.addListener(_onResolvedUsername);
     _lastObservedPeerId = widget.store.activePeerId;
     _syncEditingState(widget.store);
+  }
+
+  void _onResolvedUsername() {
+    if (!mounted) {
+      return;
+    }
+    final payload = widget.store.resolvedUsernameNotifier.value;
+    if (payload == null || identical(payload, _lastResolvedUsernamePayload)) {
+      return;
+    }
+    final seq = (payload['seq'] as int?) ?? -1;
+    if (seq >= 0 && seq == _lastResolvedUsernameSeq) {
+      return;
+    }
+    _lastResolvedUsernamePayload = payload;
+    _lastResolvedUsernameSeq = seq;
+    final peerId = parseUint64Id(payload['peerId']);
+    if (peerId == 0) {
+      final uname = (payload['username'] as String? ?? '').trim();
+      final err = (payload['error'] as String? ?? '').trim();
+      final errUpper = err.toUpperCase();
+      final isPlainNotFound = err.isEmpty ||
+          errUpper == 'PEER_NOT_FOUND' ||
+          errUpper == 'USERNAME_NOT_OCCUPIED';
+      widget.store.showToast(
+        isPlainNotFound
+            ? (uname.isNotEmpty ? '@$uname not found' : 'Username not found')
+            : err,
+      );
+      return;
+    }
+    final isUser = payload['isUser'] == true || payload['peerKind'] == 'user';
+    if (isUser) {
+      showPeerProfileModal(context, widget.store, peerId: peerId);
+    } else {
+      widget.store.openChat(peerId);
+    }
   }
 
   void _onClipboardPaste() {
@@ -171,10 +225,24 @@ class _ChatViewState extends State<ChatView> {
         .where((s) => s.trim().isNotEmpty)
         .toList(growable: false);
     if ((kind == 'files' || kind == 'image') && paths.isNotEmpty) {
+      final currentText = _composerController.text.trim();
+      if (currentText.isNotEmpty) {
+        final rawJoined = paths.join('\n').trim();
+        final uriJoined = paths.map((p) => Uri.file(p).toString()).join('\n');
+        final matchesPath = currentText == rawJoined ||
+            currentText == uriJoined ||
+            (paths.length == 1 &&
+                (currentText == paths.first.trim() ||
+                    currentText == Uri.file(paths.first).toString()));
+        if (matchesPath) {
+          _suppressEntitySync = true;
+          _composerController.clear();
+          _lastTrackedComposerText = '';
+          _suppressEntitySync = false;
+        }
+      }
       widget.store.addPendingAttachments(paths);
       setState(() => _attachmentPreviewOpen = true);
-    } else if (kind == 'none') {
-      widget.store.showToast('Clipboard has no files or images');
     }
   }
 
@@ -300,10 +368,17 @@ class _ChatViewState extends State<ChatView> {
       oldWidget.store.closeEmojiPickerTick.removeListener(_onCloseEmojiPickerTick);
       oldWidget.store.jumpReadyNotifier.removeListener(_onJumpReady);
       oldWidget.store.clipboardPasteNotifier.removeListener(_onClipboardPaste);
+      oldWidget.store.resolvedUsernameNotifier
+          .removeListener(_onResolvedUsername);
       widget.store.addListener(_onStoreChanged);
       widget.store.closeEmojiPickerTick.addListener(_onCloseEmojiPickerTick);
       widget.store.jumpReadyNotifier.addListener(_onJumpReady);
       widget.store.clipboardPasteNotifier.addListener(_onClipboardPaste);
+      _lastResolvedUsernamePayload =
+          widget.store.resolvedUsernameNotifier.value;
+      _lastResolvedUsernameSeq =
+          (_lastResolvedUsernamePayload?['seq'] as int?) ?? -1;
+      widget.store.resolvedUsernameNotifier.addListener(_onResolvedUsername);
       _lastObservedPeerId = widget.store.activePeerId;
       _syncEditingState(widget.store);
     }
@@ -316,6 +391,7 @@ class _ChatViewState extends State<ChatView> {
     widget.store.closeEmojiPickerTick.removeListener(_onCloseEmojiPickerTick);
     widget.store.jumpReadyNotifier.removeListener(_onJumpReady);
     widget.store.clipboardPasteNotifier.removeListener(_onClipboardPaste);
+    widget.store.resolvedUsernameNotifier.removeListener(_onResolvedUsername);
     _initialHistoryTimer?.cancel();
     _highlightTimer?.cancel();
     _flushPendingDraft();
@@ -553,6 +629,19 @@ class _ChatViewState extends State<ChatView> {
     });
   }
 
+  int _activeDialogUnreadCount(ChatStore store) {
+    final pid = store.activePeerId;
+    if (pid == 0) {
+      return 0;
+    }
+    for (final d in store.dialogs) {
+      if (d.peerId == pid) {
+        return d.unreadCount;
+      }
+    }
+    return 0;
+  }
+
   void _onScroll() {
     if (!_scrollController.hasClients) {
       return;
@@ -567,6 +656,15 @@ class _ChatViewState extends State<ChatView> {
         _lastLoadNewerAt = now;
         widget.store.loadNewerMessages();
       }
+    }
+    if (pos.pixels <= 48 &&
+        !widget.store.hasMoreNewer &&
+        !_didMarkReadOnCurrentChat &&
+        widget.store.activePeerId != 0 &&
+        (_activeDialogUnreadCount(widget.store) > 0 ||
+            widget.store.readInboxMaxId > 0)) {
+      _didMarkReadOnCurrentChat = true;
+      widget.store.markActiveChatRead();
     }
     final showBtn = pos.pixels > 200 || widget.store.hasMoreNewer;
     if (showBtn != _showScrollToBottom) {
@@ -1333,6 +1431,10 @@ class _ChatViewState extends State<ChatView> {
     if (widget.store.hasMoreNewer) {
       widget.store.jumpToLatest();
     }
+    if (!_didMarkReadOnCurrentChat && widget.store.activePeerId != 0) {
+      _didMarkReadOnCurrentChat = true;
+      widget.store.markActiveChatRead();
+    }
     if (!_scrollController.hasClients) {
       return;
     }
@@ -1450,20 +1552,30 @@ class _ChatViewState extends State<ChatView> {
     });
   }
 
-  void _jumpToMessageIndex(List<ChatMessage> messages, int msgIndex) {
+  void _jumpToMessageIndex(
+    List<ChatMessage> messages,
+    int msgIndex, {
+    bool highlight = true,
+    double alignment = 0.5,
+  }) {
     if (msgIndex < 0 || msgIndex >= messages.length) {
       return;
     }
     final targetId = messages[msgIndex].msgId;
-    _flashHighlightMsg(targetId);
-    final mountedCtx = _mountedMessageContexts[targetId];
+    final gen = ++_jumpGeneration;
+    if (highlight) {
+      _flashHighlightMsg(targetId);
+    }
     final effectsEnabled = widget.store.coreSettings
         .isAnimationEnabled(PowerSavingBits.chatEffects);
+    final animDur = Duration(milliseconds: (effectsEnabled && highlight) ? 160 : 0);
+
+    final mountedCtx = _mountedMessageContexts[targetId];
     if (mountedCtx != null && mountedCtx.mounted) {
       Scrollable.ensureVisible(
         mountedCtx,
-        alignment: 0.5,
-        duration: Duration(milliseconds: effectsEnabled ? 180 : 0),
+        alignment: alignment,
+        duration: animDur,
         curve: Curves.easeOutCubic,
       );
       return;
@@ -1471,26 +1583,91 @@ class _ChatViewState extends State<ChatView> {
     if (!_scrollController.hasClients) {
       return;
     }
-    final reverseIndex = messages.length - 1 - msgIndex;
-    final estimatedOffset = (reverseIndex * 68.0).clamp(
+
+    int entryIndexForMsgId(int id) {
+      final entries = _memoTimelineEntries;
+      for (var i = 0; i < entries.length; i++) {
+        if (entries[i].msgIds.contains(id)) {
+          return i;
+        }
+      }
+      return -1;
+    }
+
+    final entries = _memoTimelineEntries;
+    final targetEntryIdx = entryIndexForMsgId(targetId);
+    final fallbackReverseIdx = targetEntryIdx >= 0
+        ? (entries.length - 1 - targetEntryIdx)
+        : (messages.length - 1 - msgIndex);
+    final initialPos = _scrollController.position;
+    final initialEst = (fallbackReverseIdx * 84.0).clamp(
       0.0,
-      _scrollController.position.maxScrollExtent,
+      initialPos.maxScrollExtent,
     );
-    _scrollController.jumpTo(estimatedOffset);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) {
+    _scrollController.jumpTo(initialEst);
+
+    void converge(int step) {
+      if (!mounted || gen != _jumpGeneration || !_scrollController.hasClients) {
         return;
       }
       final retryCtx = _mountedMessageContexts[targetId];
       if (retryCtx != null && retryCtx.mounted) {
         Scrollable.ensureVisible(
           retryCtx,
-          alignment: 0.5,
-          duration: const Duration(milliseconds: 160),
+          alignment: alignment,
+          duration: animDur,
           curve: Curves.easeOutCubic,
         );
+        return;
       }
-    });
+      if (step >= 4 || targetEntryIdx < 0) {
+        return;
+      }
+      final pos = _scrollController.position;
+      var heightSum = 0.0;
+      var heightCount = 0;
+      int? closestEntryIdx;
+      BuildContext? closestCtx;
+      for (final entry in _mountedMessageContexts.entries) {
+        final ctx = entry.value;
+        if (!ctx.mounted) {
+          continue;
+        }
+        final ro = ctx.findRenderObject();
+        if (ro is! RenderBox || !ro.hasSize) {
+          continue;
+        }
+        heightSum += ro.size.height;
+        heightCount++;
+        final ei = entryIndexForMsgId(entry.key);
+        if (ei >= 0 &&
+            (closestEntryIdx == null ||
+                (ei - targetEntryIdx).abs() <
+                    (closestEntryIdx - targetEntryIdx).abs())) {
+          closestEntryIdx = ei;
+          closestCtx = ctx;
+        }
+      }
+      final avgHeight = heightCount > 0 ? (heightSum / heightCount) : 96.0;
+      if (closestEntryIdx != null && closestCtx != null) {
+        final ro = closestCtx.findRenderObject();
+        if (ro is RenderBox && ro.hasSize) {
+          final viewport = RenderAbstractViewport.maybeOf(ro);
+          if (viewport != null) {
+            final reveal = viewport.getOffsetToReveal(ro, alignment).offset;
+            // In reverse:true list, older entries (smaller index) sit at larger offsets.
+            final est = (reveal + (closestEntryIdx - targetEntryIdx) * avgHeight)
+                .clamp(0.0, pos.maxScrollExtent);
+            if ((est - pos.pixels).abs() > 1.0) {
+              _scrollController.jumpTo(est);
+            }
+          }
+        }
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) => converge(step + 1));
+    }
+
+    WidgetsBinding.instance.addPostFrameCallback((_) => converge(0));
   }
 
   void _stepSearchMatch(
@@ -1651,6 +1828,7 @@ class _ChatViewState extends State<ChatView> {
 
     if (store.activePeerId != _lastPeerId) {
       _lastPeerId = store.activePeerId;
+      _jumpGeneration++;
       _showScrollToBottom = false;
       _matchCursor = 0;
       _mountedMessageContexts.clear();
@@ -1663,9 +1841,14 @@ class _ChatViewState extends State<ChatView> {
       _searchMaxDate = 0;
       _searchDateLabel = '';
       _savedSublistsOpen = false;
+      _didMarkReadOnCurrentChat = false;
       if (store.activePeerId != 0) {
+        _needsInitialUnreadScroll = true;
+        _initialScrollPeerId = store.activePeerId;
         _startInitialHistoryWindow();
       } else {
+        _needsInitialUnreadScroll = false;
+        _initialScrollPeerId = 0;
         _initialHistoryTimer?.cancel();
         _awaitingInitialHistory = false;
       }
@@ -1675,9 +1858,6 @@ class _ChatViewState extends State<ChatView> {
         }
         if (_searchController.text.isNotEmpty) {
           _searchController.clear();
-        }
-        if (_scrollController.hasClients) {
-          _scrollController.jumpTo(0);
         }
       });
     }
@@ -1720,8 +1900,8 @@ class _ChatViewState extends State<ChatView> {
     final messages = store.visibleMessages;
     final hiddenCount = store.hiddenFilteredCount;
     final hasFilterPill = hiddenCount > 0;
-    final isGroup =
-        peerInfo?.peerKind == 'group' || peerInfo?.peerKind == 'channel';
+    final isGroup = peerInfo?.peerKind == 'group';
+    final isChannel = peerInfo?.peerKind == 'channel';
     final hasComposerStrip = !_selectionMode &&
         (store.replyingTo != null || store.editingMessage != null);
     final isHeaderSolid =
@@ -2047,6 +2227,40 @@ class _ChatViewState extends State<ChatView> {
     }
     final photoGallery = _memoPhotoGallery;
 
+    if (_needsInitialUnreadScroll &&
+        _initialScrollPeerId == store.activePeerId &&
+        displayMessages.isNotEmpty) {
+      _needsInitialUnreadScroll = false;
+      final capturedPeerId = _initialScrollPeerId;
+      final readInboxMaxId = store.readInboxMaxId;
+      int? firstUnreadMsgIdx;
+      if (readInboxMaxId > 0) {
+        for (var mi = 0; mi < displayMessages.length; mi++) {
+          final m = displayMessages[mi];
+          if (m.msgId > readInboxMaxId && !m.isOut && !m.isService) {
+            firstUnreadMsgIdx = mi;
+            break;
+          }
+        }
+      }
+      final targetIdx = firstUnreadMsgIdx;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || widget.store.activePeerId != capturedPeerId) {
+          return;
+        }
+        if (targetIdx != null) {
+          _jumpToMessageIndex(
+            displayMessages,
+            targetIdx,
+            highlight: false,
+            alignment: 0.72,
+          );
+        } else if (activeUnreadCount == 0 && _scrollController.hasClients) {
+          _scrollController.jumpTo(0);
+        }
+      });
+    }
+
     final Widget viewportContent;
     if (displayMessages.isEmpty) {
       if (_awaitingInitialHistory ||
@@ -2147,6 +2361,7 @@ class _ChatViewState extends State<ChatView> {
                 isFirstInGroup: isFirstInGroup,
                 isLastInGroup: isLastInGroup,
                 isGroup: isGroup,
+                isChannel: isChannel,
                 palette: p,
                 store: store,
                 searchHighlight:
@@ -2158,12 +2373,24 @@ class _ChatViewState extends State<ChatView> {
                   store.setReplyingTo(targetMsg);
                   _composerFocus.requestFocus();
                 },
+                onJumpToReply: (replyMsgId) {
+                  final idx =
+                      messages.indexWhere((m) => m.msgId == replyMsgId);
+                  if (idx >= 0) {
+                    _jumpToMessageIndex(messages, idx);
+                  } else {
+                    _pendingJumpMsgId = replyMsgId;
+                    store.jumpToMessage(store.activePeerId, replyMsgId);
+                  }
+                },
+                onSwitchInline: _handleSwitchInline,
                 onOpenTile: (tileMsg) {
                   showMediaViewerDialog(
                     context,
                     store,
                     initialMessage: tileMsg,
-                    galleryMessages: albumMsgs,
+                    galleryMessages:
+                        photoGallery.isNotEmpty ? photoGallery : albumMsgs,
                   );
                 },
               );
@@ -2174,6 +2401,7 @@ class _ChatViewState extends State<ChatView> {
                 isFirstInGroup: isFirstInGroup,
                 isLastInGroup: isLastInGroup,
                 isGroup: isGroup,
+                isChannel: isChannel,
                 palette: p,
                 store: store,
                 searchHighlight:
@@ -3039,6 +3267,13 @@ class _ChatHeaderChrome extends StatelessWidget {
             selected: false,
             icon: 'clear',
           ),
+        if (peerId != 0)
+          const (
+            value: 'view_profile',
+            label: 'View Profile',
+            selected: false,
+            icon: 'profile',
+          ),
         (
           value: 'peer_info',
           label: 'Peer Info',
@@ -3148,6 +3383,11 @@ class _ChatHeaderChrome extends StatelessWidget {
         break;
       case 'clear_search':
         onClearSearch();
+        break;
+      case 'view_profile':
+        if (peerId != 0) {
+          showPeerProfileModal(buttonContext, store, peerId: peerId);
+        }
         break;
       case 'peer_info':
         store.toggleInfoPanel();
@@ -3290,24 +3530,25 @@ class _ChatHeaderChrome extends StatelessWidget {
                       },
                     ),
                   ),
-                  if (info.isVerified) ...<Widget>[
-                    const SizedBox(width: 4),
-                    SolarIcon(
-                      'verified',
-                      size: 14,
-                      color: p.accent,
-                    ),
-                  ],
-                  if (info.emojiStatusDocId != 0) ...<Widget>[
-                    const SizedBox(width: 4),
-                    AnimatedCustomEmoji(
-                      store: store,
-                      docId: info.emojiStatusDocId,
-                      size: 16,
-                      animate: store.coreSettings
+                  Padding(
+                    padding: const EdgeInsets.only(left: 4),
+                    child: TickerMode(
+                      enabled: store.coreSettings
                           .isAnimationEnabled(PowerSavingBits.emojiStatus),
+                      child: PeerBadgesRow(
+                        store: store,
+                        peerId: info.peerId,
+                        size: 15,
+                        isVerified: info.isVerified,
+                        isPremium: info.isPremium,
+                        isScam: info.isScam,
+                        isFake: info.isFake,
+                        isChannel: info.peerKind == 'channel',
+                        emojiStatusDocId: info.emojiStatusDocId,
+                        color: p.accent,
+                      ),
                     ),
-                  ],
+                  ),
                   if (isMuted) ...<Widget>[
                     const SizedBox(width: 4),
                     SolarIcon(
@@ -3485,19 +3726,43 @@ class _ChatHeaderChrome extends StatelessWidget {
                               borderRadius: BorderRadius.circular(23),
                               height: ExteraTokens.floatingPillHeight,
                               padding: EdgeInsets.only(
-                                left: config.showChatHeaderAvatar ? 7 : 16,
+                                left: store.activeTopicRootId != 0
+                                    ? 4
+                                    : (config.showChatHeaderAvatar ? 7 : 16),
                                 right: 16,
                               ),
-                              child: _buildPeerIdentity(
-                                info: info,
-                                avatarSize: 32,
-                                compact: false,
-                                onTapAvatar: () => showPeerProfileModal(
-                                  context,
-                                  store,
-                                  peerId: info.peerId,
-                                ),
-                                onTapTitle: store.toggleInfoPanel,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  if (store.activeTopicRootId != 0) ...<Widget>[
+                                    _HeaderIconButton(
+                                      tooltip: 'Back',
+                                      icon: 'back',
+                                      active: false,
+                                      round: true,
+                                      palette: p,
+                                      onTap: store.navigateBack,
+                                    ),
+                                    const SizedBox(width: 2),
+                                  ],
+                                  Flexible(
+                                    child: _buildPeerIdentity(
+                                      info: info,
+                                      avatarSize: 32,
+                                      compact: false,
+                                      onTapAvatar: () => showPeerProfileModal(
+                                        context,
+                                        store,
+                                        peerId: info.peerId,
+                                      ),
+                                      onTapTitle: () => showPeerProfileModal(
+                                        context,
+                                        store,
+                                        peerId: info.peerId,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           ),
@@ -3653,19 +3918,43 @@ class _ChatHeaderChrome extends StatelessWidget {
                               borderRadius: BorderRadius.circular(22),
                               height: 44,
                               padding: EdgeInsets.only(
-                                left: config.showChatHeaderAvatar ? 7 : 16,
+                                left: store.activeTopicRootId != 0
+                                    ? 4
+                                    : (config.showChatHeaderAvatar ? 7 : 16),
                                 right: 16,
                               ),
-                              child: _buildPeerIdentity(
-                                info: info,
-                                avatarSize: 30,
-                                compact: true,
-                                onTapAvatar: () => showPeerProfileModal(
-                                  context,
-                                  store,
-                                  peerId: info.peerId,
-                                ),
-                                onTapTitle: store.toggleInfoPanel,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  if (store.activeTopicRootId != 0) ...<Widget>[
+                                    _HeaderIconButton(
+                                      tooltip: 'Back',
+                                      icon: 'back',
+                                      active: false,
+                                      round: true,
+                                      palette: p,
+                                      onTap: store.navigateBack,
+                                    ),
+                                    const SizedBox(width: 2),
+                                  ],
+                                  Flexible(
+                                    child: _buildPeerIdentity(
+                                      info: info,
+                                      avatarSize: 30,
+                                      compact: true,
+                                      onTapAvatar: () => showPeerProfileModal(
+                                        context,
+                                        store,
+                                        peerId: info.peerId,
+                                      ),
+                                      onTapTitle: () => showPeerProfileModal(
+                                        context,
+                                        store,
+                                        peerId: info.peerId,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           ),
@@ -3783,9 +4072,23 @@ class _ChatHeaderChrome extends StatelessWidget {
     final rowContent = WindowDragArea(
       bridge: store.bridge,
       child: Padding(
-        padding: const EdgeInsets.only(left: 17, right: 12),
+        padding: EdgeInsets.only(
+          left: store.activeTopicRootId != 0 ? 8 : 17,
+          right: 12,
+        ),
         child: Row(
           children: <Widget>[
+            if (store.activeTopicRootId != 0) ...<Widget>[
+              _HeaderIconButton(
+                tooltip: 'Back',
+                icon: 'back',
+                active: false,
+                round: false,
+                palette: p,
+                onTap: store.navigateBack,
+              ),
+              const SizedBox(width: 6),
+            ],
             Expanded(
               child: info == null
                   ? const SizedBox.expand()
@@ -3819,7 +4122,11 @@ class _ChatHeaderChrome extends StatelessWidget {
                             cursor: SystemMouseCursors.click,
                             child: GestureDetector(
                               behavior: HitTestBehavior.opaque,
-                              onTap: store.toggleInfoPanel,
+                              onTap: () => showPeerProfileModal(
+                                context,
+                                store,
+                                peerId: info.peerId,
+                              ),
                               child: Column(
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 crossAxisAlignment: config.centerTitle
@@ -3835,7 +4142,12 @@ class _ChatHeaderChrome extends StatelessWidget {
                                         child: Text.rich(
                                           TextSpan(
                                             children: buildAppleEmojiSpans(
-                                              info.title,
+                                              store.activeTopicRootId > 0
+                                                  ? (store.activeTopicTitle
+                                                          .isNotEmpty
+                                                      ? '${info.title}  ·  # ${store.activeTopicTitle}'
+                                                      : '${info.title}  ·  Comments')
+                                                  : info.title,
                                               style: TextStyle(
                                                 color: p.textPrimary,
                                                 fontSize: 14.5,
@@ -3851,25 +4163,29 @@ class _ChatHeaderChrome extends StatelessWidget {
                                           overflow: TextOverflow.ellipsis,
                                         ),
                                       ),
-                                      if (info.isVerified) ...<Widget>[
-                                        const SizedBox(width: 4),
-                                        SolarIcon(
-                                          'verified',
-                                          size: 14,
-                                          color: p.accent,
-                                        ),
-                                      ],
-                                      if (info.emojiStatusDocId != 0) ...<Widget>[
-                                        const SizedBox(width: 4),
-                                        AnimatedCustomEmoji(
-                                          store: store,
-                                          docId: info.emojiStatusDocId,
-                                          size: 16,
-                                          animate: store.coreSettings
+                                      Padding(
+                                        padding: const EdgeInsets.only(left: 4),
+                                        child: TickerMode(
+                                          enabled: store.coreSettings
                                               .isAnimationEnabled(
-                                                  PowerSavingBits.emojiStatus),
+                                                PowerSavingBits.emojiStatus,
+                                              ),
+                                          child: PeerBadgesRow(
+                                            store: store,
+                                            peerId: info.peerId,
+                                            size: 15,
+                                            isVerified: info.isVerified,
+                                            isPremium: info.isPremium,
+                                            isScam: info.isScam,
+                                            isFake: info.isFake,
+                                            isChannel:
+                                                info.peerKind == 'channel',
+                                            emojiStatusDocId:
+                                                info.emojiStatusDocId,
+                                            color: p.accent,
+                                          ),
                                         ),
-                                      ],
+                                      ),
                                       if (isMuted) ...<Widget>[
                                         const SizedBox(width: 4),
                                         SolarIcon(
@@ -4265,21 +4581,49 @@ class _PinnedMessageBarState extends State<_PinnedMessageBar> {
                       fontFamilyFallback: ExteraTypography.fallbackChain,
                     ),
                   ),
-                  Text.rich(
-                    TextSpan(
-                      children: buildAppleEmojiSpans(
-                        snippet,
-                        style: TextStyle(
-                          color: _hovered ? p.textPrimary : p.textSecondary,
-                          fontSize: 11.5,
-                          height: 1.15,
-                          fontFamily: fontFamily,
-                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                  Builder(
+                    builder: (context) {
+                      final rawSingle = widget.message.text.replaceAll('\n', ' ');
+                      final trimmedLeft = rawSingle.trimLeft();
+                      final leadingTrim = rawSingle.length - trimmedLeft.length;
+                      final snippetEntities = widget.message.text
+                              .replaceAll('\n', ' ')
+                              .trim()
+                              .isNotEmpty
+                          ? widget.message.entities
+                              .map(
+                                (e) => MessageEntity(
+                                  type: e.type,
+                                  offset: e.offset - leadingTrim,
+                                  length: e.length,
+                                  data: e.data,
+                                ),
+                              )
+                              .where((e) => e.offset >= 0 && e.length > 0)
+                              .toList(growable: false)
+                          : const <MessageEntity>[];
+                      final snippetStyle = TextStyle(
+                        color: _hovered ? p.textPrimary : p.textSecondary,
+                        fontSize: 11.5,
+                        height: 1.15,
+                        fontFamily: fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      );
+                      return Text.rich(
+                        TextSpan(
+                          children: buildRichPreviewSpans(
+                            store: widget.store,
+                            text: snippet,
+                            entities: snippetEntities,
+                            style: snippetStyle,
+                            animate: widget.store.coreSettings
+                                .isAnimationEnabled(PowerSavingBits.emojiChat),
+                          ),
                         ),
-                      ),
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      );
+                    },
                   ),
                 ],
               ),
@@ -5269,6 +5613,7 @@ class _AlbumBubble extends StatelessWidget {
     required this.isFirstInGroup,
     required this.isLastInGroup,
     required this.isGroup,
+    this.isChannel = false,
     required this.palette,
     required this.store,
     required this.searchHighlight,
@@ -5277,12 +5622,15 @@ class _AlbumBubble extends StatelessWidget {
     required this.onToggleSelectItem,
     required this.onReply,
     required this.onOpenTile,
+    this.onJumpToReply,
+    this.onSwitchInline,
   });
 
   final List<ChatMessage> album;
   final bool isFirstInGroup;
   final bool isLastInGroup;
   final bool isGroup;
+  final bool isChannel;
   final ExteraPalette palette;
   final ChatStore store;
   final String searchHighlight;
@@ -5291,6 +5639,8 @@ class _AlbumBubble extends StatelessWidget {
   final ValueChanged<int> onToggleSelectItem;
   final ValueChanged<ChatMessage> onReply;
   final ValueChanged<ChatMessage> onOpenTile;
+  final ValueChanged<int>? onJumpToReply;
+  final ValueChanged<String>? onSwitchInline;
 
   static const double _kAlbumMaxWidth = 344.0;
   static const double _kAlbumGutter = 2.0;
@@ -5442,59 +5792,6 @@ class _AlbumBubble extends StatelessWidget {
     return natural.clamp(92.0, 142.0);
   }
 
-  Widget _buildCaptionSpan(
-    String caption,
-    ExteraPalette p,
-    ExteraConfig config,
-    Color textColor,
-  ) {
-    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
-    final query = searchHighlight.trim();
-    if (query.isEmpty) {
-      return Text(
-        caption,
-        style: TextStyle(
-          color: textColor,
-          fontSize: config.messageFontSize,
-          height: 1.26,
-          fontFamily: fontFamily,
-          fontFamilyFallback: ExteraTypography.fallbackChain,
-        ),
-      );
-    }
-    final lower = caption.toLowerCase();
-    final lowerQ = query.toLowerCase();
-    final spans = <InlineSpan>[];
-    var cursor = 0;
-    while (cursor < caption.length) {
-      final idx = lower.indexOf(lowerQ, cursor);
-      if (idx < 0) {
-        spans.add(TextSpan(text: caption.substring(cursor)));
-        break;
-      }
-      if (idx > cursor) {
-        spans.add(TextSpan(text: caption.substring(cursor, idx)));
-      }
-      spans.add(
-        TextSpan(
-          text: caption.substring(idx, idx + lowerQ.length),
-          style: TextStyle(backgroundColor: p.accent.withValues(alpha: 0.35)),
-        ),
-      );
-      cursor = idx + lowerQ.length;
-    }
-    return Text.rich(
-      TextSpan(children: spans),
-      style: TextStyle(
-        color: textColor,
-        fontSize: config.messageFontSize,
-        height: 1.26,
-        fontFamily: fontFamily,
-        fontFamilyFallback: ExteraTypography.fallbackChain,
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final p = palette;
@@ -5504,12 +5801,40 @@ class _AlbumBubble extends StatelessWidget {
     final isOut = first.isOut;
     final textColor = isOut ? p.outText : p.textPrimary;
     final fontFamily = ExteraTypography.fontFamily(config.fontMode);
-    final captions = album
+    final captionMessages = album
         .where((m) => m.text.isNotEmpty)
-        .map((m) => m.text)
         .toList(growable: false);
-    final caption = captions.join('\n');
-    final hasCaption = caption.isNotEmpty;
+    final hasCaption = captionMessages.isNotEmpty;
+    ChatMessage? fwdMsg;
+    ChatMessage? replyMsg;
+    ChatMessage? buttonsMsg;
+    ChatMessage? commentMsg;
+    ChatMessage? deletedMsg;
+    ChatMessage? metaCandidate;
+    for (final m in album) {
+      if (fwdMsg == null && m.fwdFromName.isNotEmpty) {
+        fwdMsg = m;
+      }
+      if (replyMsg == null && m.replyToMsgId > 0) {
+        replyMsg = m;
+      }
+      if (buttonsMsg == null && m.inlineButtons.isNotEmpty) {
+        buttonsMsg = m;
+      }
+      if (commentMsg == null && m.hasComments && store.activeTopicRootId == 0) {
+        commentMsg = m;
+      }
+      if (deletedMsg == null && m.isDeletedLocally) {
+        deletedMsg = m;
+      }
+      if (metaCandidate == null &&
+          (m.viewsCount > 0 ||
+              m.editHistoryCount > 0 ||
+              m.postAuthor.isNotEmpty)) {
+        metaCandidate = m;
+      }
+    }
+    final metaMsg = deletedMsg ?? metaCandidate ?? last;
     final reactionSource = album.firstWhere(
       (m) =>
           m.reactions.isNotEmpty ||
@@ -5524,19 +5849,22 @@ class _AlbumBubble extends StatelessWidget {
     final hasAnyReactions = hasReactions || hasPaidReactions;
 
     final showSenderName = isGroup &&
+        !isChannel &&
         !isOut &&
         isFirstInGroup &&
         first.fromName.isNotEmpty;
-    final hasFooterBelow = hasCaption || hasAnyReactions;
+    final hasHeaderAbove =
+        showSenderName || fwdMsg != null || replyMsg != null;
+    final hasFooterBelow = hasCaption || hasAnyReactions || commentMsg != null;
     final tailsEnabled = !config.removeMessageTail;
     final hasTail = tailsEnabled && isLastInGroup && hasFooterBelow;
     final bubbleRadius = _bubbleCornerRadius(config, isOut, hasTail);
     final mediaRadius = _mediaOuterRadius(
       bubbleRadius,
-      hasHeaderAbove: showSenderName,
+      hasHeaderAbove: hasHeaderAbove,
       hasFooterBelow: hasFooterBelow,
     );
-    final timeStr = _formatTime(last.date, config.formatTimeWithSeconds);
+    final timeStr = _formatTime(metaMsg.date, config.formatTimeWithSeconds);
 
     Widget buildTile(ChatMessage item, {required bool showOverlayTime}) {
       return _AlbumPhotoTile(
@@ -5548,8 +5876,11 @@ class _AlbumBubble extends StatelessWidget {
         showOverlayTime: showOverlayTime,
         timeText: timeStr,
         isOut: isOut,
-        isEdited: last.editDate > 0,
-        isRead: last.isRead,
+        isEdited: metaMsg.editDate > 0,
+        isRead: metaMsg.isRead,
+        viewsCount: metaMsg.viewsCount,
+        isDeleted: metaMsg.isDeletedLocally,
+        disableNumberRounding: config.disableNumberRounding,
         replaceEditedWithIcon: config.replaceEditedWithIcon,
         fontFamily: fontFamily,
         selectionMode: selectionMode,
@@ -5632,7 +5963,7 @@ class _AlbumBubble extends StatelessWidget {
       child: collageBody,
     );
 
-    final showBubbleBox = showSenderName || hasFooterBelow;
+    final showBubbleBox = hasHeaderAbove || hasFooterBelow;
     final lightIncomingBorder = !isOut && !p.isDark && showBubbleBox;
     final bubbleContent = Container(
       constraints: const BoxConstraints(maxWidth: _kAlbumMaxWidth),
@@ -5658,37 +5989,174 @@ class _AlbumBubble extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          if (showSenderName)
-            SelectionContainer.disabled(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(10, 7, 10, 5),
-                child: MouseRegion(
-                  cursor: first.fromId != 0
-                      ? SystemMouseCursors.click
-                      : MouseCursor.defer,
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: first.fromId != 0
-                        ? () => showPeerProfileModal(
-                              context,
-                              store,
-                              peerId: first.fromId,
-                            )
-                        : null,
-                    child: Text(
-                      first.fromName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: ExteraTokens.peerColor(first.fromColorIndex),
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w500,
-                        fontFamily: fontFamily,
-                        fontFamilyFallback: ExteraTypography.fallbackChain,
+          if (hasHeaderAbove)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 7, 10, 5),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  if (showSenderName)
+                    SelectionContainer.disabled(
+                      child: Padding(
+                        padding: EdgeInsets.only(
+                          bottom: (fwdMsg != null || replyMsg != null) ? 4 : 0,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: <Widget>[
+                            Flexible(
+                              child: MouseRegion(
+                                cursor: first.fromId != 0
+                                    ? SystemMouseCursors.click
+                                    : MouseCursor.defer,
+                                child: GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: first.fromId != 0
+                                      ? () => showPeerProfileModal(
+                                            context,
+                                            store,
+                                            peerId: first.fromId,
+                                          )
+                                      : null,
+                                  child: Text.rich(
+                                    TextSpan(
+                                      children: buildAppleEmojiSpans(
+                                        first.fromName,
+                                        style: TextStyle(
+                                          color: ExteraTokens.peerColor(
+                                            first.fromColorIndex,
+                                          ),
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w500,
+                                          fontFamily: fontFamily,
+                                          fontFamilyFallback:
+                                              ExteraTypography.fallbackChain,
+                                        ),
+                                      ),
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            Builder(
+                              builder: (_) {
+                                final senderColor = ExteraTokens.peerColor(
+                                  first.fromColorIndex,
+                                );
+                                final cached = first.fromId != 0
+                                    ? store.profileFor(first.fromId)
+                                    : null;
+                                final statusDocId =
+                                    first.senderEmojiStatusDocId != 0
+                                        ? first.senderEmojiStatusDocId
+                                        : (cached?.emojiStatusDocId ?? 0);
+                                return Padding(
+                                  padding: const EdgeInsets.only(left: 4),
+                                  child: PeerBadgesRow(
+                                    store: store,
+                                    peerId: first.fromId,
+                                    size: 14,
+                                    isVerified: cached?.isVerified ?? false,
+                                    isPremium: cached?.isPremium ?? false,
+                                    isScam: cached?.isScam ?? false,
+                                    isFake: cached?.isFake ?? false,
+                                    isChannel: cached?.peerKind == 'channel',
+                                    emojiStatusDocId: statusDocId,
+                                    color: senderColor,
+                                  ),
+                                );
+                              },
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-                ),
+                  if (fwdMsg != null)
+                    Builder(
+                      builder: (_) {
+                        final resolvedFwd = fwdMsg!;
+                        return SelectionContainer.disabled(
+                          child: Padding(
+                            padding: EdgeInsets.only(
+                              bottom: replyMsg != null ? 4 : 0,
+                            ),
+                            child: MouseRegion(
+                              cursor: SystemMouseCursors.click,
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: () {
+                                  if (resolvedFwd.fwdFromPeerId != 0) {
+                                    showPeerProfileModal(
+                                      context,
+                                      store,
+                                      peerId: resolvedFwd.fwdFromPeerId,
+                                    );
+                                  } else {
+                                    store.showToast(
+                                      'Sender profile is hidden by privacy settings',
+                                    );
+                                  }
+                                },
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: <Widget>[
+                                    SolarIcon(
+                                      'forward',
+                                      size: 12,
+                                      color: isOut
+                                          ? Colors.white.withValues(alpha: 0.85)
+                                          : p.accent,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Flexible(
+                                      child: Text.rich(
+                                        TextSpan(
+                                          children: buildAppleEmojiSpans(
+                                            'Forwarded from ${resolvedFwd.fwdFromName}',
+                                            style: TextStyle(
+                                              color: isOut
+                                                  ? Colors.white
+                                                      .withValues(alpha: 0.9)
+                                                  : p.accent,
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w500,
+                                              fontFamily: fontFamily,
+                                              fontFamilyFallback:
+                                                  ExteraTypography
+                                                      .fallbackChain,
+                                            ),
+                                          ),
+                                        ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  if (replyMsg != null)
+                    BubbleReplyQuote(
+                      message: replyMsg,
+                      palette: p,
+                      config: config,
+                      store: store,
+                      textColor: textColor,
+                      isOut: isOut,
+                      forPreview: false,
+                      onTap: onJumpToReply != null
+                          ? () => onJumpToReply!(replyMsg!.replyToMsgId)
+                          : null,
+                    ),
+                ],
               ),
             ),
           mosaic,
@@ -5698,7 +6166,7 @@ class _AlbumBubble extends StatelessWidget {
                 10,
                 6,
                 10,
-                hasAnyReactions ? 4 : 6,
+                (hasAnyReactions || commentMsg != null) ? 4 : 6,
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -5707,91 +6175,55 @@ class _AlbumBubble extends StatelessWidget {
                   SelectionArea(
                     contextMenuBuilder: (context, selectableRegionState) =>
                         const SizedBox.shrink(),
-                    child: _buildCaptionSpan(caption, p, config, textColor),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        for (var ci = 0; ci < captionMessages.length; ci++) ...<Widget>[
+                          if (ci > 0) const SizedBox(height: 3),
+                          _AlbumCaptionRichText(
+                            message: captionMessages[ci],
+                            palette: p,
+                            config: config,
+                            store: store,
+                            textColor: textColor,
+                            isOut: isOut,
+                            searchHighlight: searchHighlight,
+                          ),
+                        ],
+                      ],
+                    ),
                   ),
                   const SizedBox(height: 2),
                   Align(
                     alignment: Alignment.centerRight,
-                    child: SelectionContainer.disabled(
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          if (last.editDate > 0) ...<Widget>[
-                            if (config.replaceEditedWithIcon)
-                              SolarIcon(
-                                'edit',
-                                size: 11,
-                                color: isOut ? p.outTime : p.inTime,
-                              )
-                            else
-                              Text(
-                                'edited',
-                                style: TextStyle(
-                                  color: isOut ? p.outTime : p.inTime,
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w500,
-                                  fontFamily: fontFamily,
-                                  fontFamilyFallback:
-                                      ExteraTypography.fallbackChain,
-                                ),
-                              ),
-                            const SizedBox(width: 4),
-                          ],
-                          Text(
-                            timeStr,
-                            style: TextStyle(
-                              color: isOut ? p.outTime : p.inTime,
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w500,
-                              fontFamily: fontFamily,
-                              fontFamilyFallback:
-                                  ExteraTypography.fallbackChain,
-                            ),
-                          ),
-                          if (isOut) ...<Widget>[
-                            const SizedBox(width: 4),
-                            SolarIcon(
-                              last.isRead ? 'check_double' : 'check_single',
-                              size: 13,
-                              color: p.outCheck,
-                            ),
-                          ],
-                        ],
-                      ),
+                    child: BubbleInlineMeta(
+                      message: metaMsg,
+                      palette: p,
+                      config: config,
+                      store: store,
+                      forPreview: false,
                     ),
                   ),
                 ],
               ),
             ),
-          if (!hasCaption && hasAnyReactions)
+          if (!hasCaption && (hasAnyReactions || commentMsg != null))
             Padding(
-              padding: const EdgeInsets.fromLTRB(10, 5, 10, 0),
+              padding: EdgeInsets.fromLTRB(
+                10,
+                5,
+                10,
+                hasAnyReactions ? 0 : 5,
+              ),
               child: Align(
                 alignment: Alignment.centerRight,
-                child: SelectionContainer.disabled(
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      Text(
-                        timeStr,
-                        style: TextStyle(
-                          color: isOut ? p.outTime : p.inTime,
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w500,
-                          fontFamily: fontFamily,
-                          fontFamilyFallback: ExteraTypography.fallbackChain,
-                        ),
-                      ),
-                      if (isOut) ...<Widget>[
-                        const SizedBox(width: 4),
-                        SolarIcon(
-                          last.isRead ? 'check_double' : 'check_single',
-                          size: 13,
-                          color: p.outCheck,
-                        ),
-                      ],
-                    ],
-                  ),
+                child: BubbleInlineMeta(
+                  message: metaMsg,
+                  palette: p,
+                  config: config,
+                  store: store,
+                  forPreview: false,
                 ),
               ),
             ),
@@ -5829,9 +6261,111 @@ class _AlbumBubble extends StatelessWidget {
                 ),
               ),
             ),
+          if (commentMsg != null)
+            Builder(
+              builder: (_) {
+                final resolvedComment = commentMsg!;
+                return SelectionContainer.disabled(
+                  child: MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => store.openDiscussion(resolvedComment),
+                      child: Container(
+                        padding: const EdgeInsets.fromLTRB(10, 7, 10, 8),
+                        decoration: BoxDecoration(
+                          border: Border(
+                            top: BorderSide(
+                              color: (isOut ? Colors.white : p.divider)
+                                  .withValues(alpha: isOut ? 0.16 : 0.7),
+                              width: 0.75,
+                            ),
+                          ),
+                        ),
+                        child: Row(
+                          children: <Widget>[
+                            SolarIcon(
+                              'chat_bubble',
+                              size: 14,
+                              color: isOut
+                                  ? Colors.white.withValues(alpha: 0.9)
+                                  : p.accent,
+                            ),
+                            const SizedBox(width: 7),
+                            Expanded(
+                              child: Text(
+                                resolvedComment.repliesCount > 0
+                                    ? '${resolvedComment.repliesCount} Comments'
+                                    : 'Leave a comment',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: isOut
+                                      ? Colors.white.withValues(alpha: 0.95)
+                                      : p.accent,
+                                  fontSize: 12.8,
+                                  fontWeight: FontWeight.w500,
+                                  fontFamily: fontFamily,
+                                  fontFamilyFallback:
+                                      ExteraTypography.fallbackChain,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            SolarIcon(
+                              'chevron_right',
+                              size: 14,
+                              color: isOut
+                                  ? Colors.white.withValues(alpha: 0.7)
+                                  : p.accent,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
         ],
       ),
     );
+
+    final Widget bubbleWithButtons;
+    if (buttonsMsg != null) {
+      final resolvedButtons = buttonsMsg;
+      bubbleWithButtons = ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: _kAlbumMaxWidth),
+        child: IntrinsicWidth(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              bubbleContent,
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: InlineButtonsStrip(
+                  rows: resolvedButtons.inlineButtons,
+                  store: store,
+                  chatPeerId: resolvedButtons.peerId,
+                  botPeerId: resolvedButtons.viaBotId != 0
+                      ? resolvedButtons.viaBotId
+                      : (resolvedButtons.fromId != 0
+                          ? resolvedButtons.fromId
+                          : resolvedButtons.peerId),
+                  msgId: resolvedButtons.msgId,
+                  palette: p,
+                  fontFamily: fontFamily,
+                  onSwitchInline: onSwitchInline,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    } else {
+      bubbleWithButtons = bubbleContent;
+    }
 
     final topPadding = isFirstInGroup ? 4.0 : 1.25;
     final bottomPadding = isLastInGroup ? 4.0 : 1.25;
@@ -5840,7 +6374,7 @@ class _AlbumBubble extends StatelessWidget {
       padding: EdgeInsets.only(top: topPadding, bottom: bottomPadding),
       child: Align(
         alignment: isOut ? Alignment.centerRight : Alignment.centerLeft,
-        child: isGroup && !isOut
+        child: isGroup && !isChannel && !isOut
             ? Row(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.end,
@@ -5879,10 +6413,418 @@ class _AlbumBubble extends StatelessWidget {
                           : null,
                     ),
                   ),
-                  Flexible(child: bubbleContent),
+                  Flexible(child: bubbleWithButtons),
                 ],
               )
-            : bubbleContent,
+            : bubbleWithButtons,
+      ),
+    );
+  }
+}
+
+class _AlbumCaptionRichText extends StatefulWidget {
+  const _AlbumCaptionRichText({
+    required this.message,
+    required this.palette,
+    required this.config,
+    required this.store,
+    required this.textColor,
+    required this.isOut,
+    required this.searchHighlight,
+  });
+
+  final ChatMessage message;
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final ChatStore store;
+  final Color textColor;
+  final bool isOut;
+  final String searchHighlight;
+
+  @override
+  State<_AlbumCaptionRichText> createState() => _AlbumCaptionRichTextState();
+}
+
+class _AlbumCaptionRichTextState extends State<_AlbumCaptionRichText> {
+  final Set<int> _revealedSpoilers = <int>{};
+  final List<TapGestureRecognizer> _recognizers = <TapGestureRecognizer>[];
+
+  void _disposeRecognizers() {
+    for (final r in _recognizers) {
+      r.dispose();
+    }
+    _recognizers.clear();
+  }
+
+  @override
+  void dispose() {
+    _disposeRecognizers();
+    super.dispose();
+  }
+
+  void _handleUrlTap(String rawUrl) {
+    final trimmed = rawUrl.trim();
+    if (trimmed.isEmpty) {
+      return;
+    }
+    final uri = Uri.tryParse(trimmed);
+    if (uri != null) {
+      if (uri.scheme == 'tg' && uri.host == 'resolve') {
+        final domain = uri.queryParameters['domain']?.trim() ?? '';
+        if (domain.isNotEmpty && uri.queryParameters['post'] == null) {
+          widget.store.resolveUsernameInfo('@$domain');
+          return;
+        }
+      }
+      if (uri.scheme == 'tg' && uri.host == 'addlist') {
+        final slug = uri.queryParameters['slug']?.trim() ?? '';
+        if (slug.isNotEmpty) {
+          showAddlistFolderDialog(context, widget.store, slug);
+          return;
+        }
+      }
+      final host = uri.host.toLowerCase();
+      if (host == 't.me' || host == 'telegram.me') {
+        final segs = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+        if (segs.length >= 2 && segs.first.toLowerCase() == 'addlist') {
+          showAddlistFolderDialog(context, widget.store, segs[1]);
+          return;
+        }
+        const reserved = <String>{
+          'joinchat',
+          'addstickers',
+          'addemoji',
+          'addtheme',
+          'addlist',
+          's',
+          'c',
+          'iv',
+          'share',
+          'proxy',
+          'socks',
+          'bg',
+          'login',
+          'contact',
+        };
+        if (segs.length == 1 &&
+            !segs.first.startsWith('+') &&
+            !reserved.contains(segs.first.toLowerCase())) {
+          widget.store.resolveUsernameInfo('@${segs.first}');
+          return;
+        }
+      }
+    }
+    unawaited(
+      openExternalUrl(trimmed).then((ok) {
+        if (!ok) {
+          Clipboard.setData(ClipboardData(text: trimmed));
+          widget.store.showToast('Link copied');
+        }
+      }),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    _disposeRecognizers();
+    final msg = widget.message;
+    final text = msg.text;
+    final p = widget.palette;
+    final config = widget.config;
+    final baseColor = widget.textColor;
+    final isOut = widget.isOut;
+    final defaultFamily = ExteraTypography.fontFamily(config.fontMode);
+
+    final cuts = <int>{0, text.length};
+    final customEmojiRanges = <({int start, int end})>[];
+    for (final e in msg.entities) {
+      if (e.type == 'custom_emoji' && parseUint64Id(e.data) != 0) {
+        final start = e.offset.clamp(0, text.length);
+        final end = (e.offset + e.length).clamp(start, text.length);
+        if (end > start) {
+          customEmojiRanges.add((start: start, end: end));
+          cuts.add(start);
+          cuts.add(end);
+        }
+      }
+    }
+    bool insideCustomEmoji(int pos) {
+      for (final ce in customEmojiRanges) {
+        if (pos > ce.start && pos < ce.end) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    for (final e in msg.entities) {
+      final start = e.offset.clamp(0, text.length);
+      final end = (e.offset + e.length).clamp(start, text.length);
+      if (end > start) {
+        if (!insideCustomEmoji(start)) {
+          cuts.add(start);
+        }
+        if (!insideCustomEmoji(end)) {
+          cuts.add(end);
+        }
+      }
+    }
+
+    final highlightRanges = <({int start, int end})>[];
+    final query = widget.searchHighlight.trim();
+    if (query.isNotEmpty) {
+      final lower = text.toLowerCase();
+      final lowerQ = query.toLowerCase();
+      var from = 0;
+      while (from < lower.length) {
+        final idx = lower.indexOf(lowerQ, from);
+        if (idx < 0) {
+          break;
+        }
+        final end = idx + lowerQ.length;
+        highlightRanges.add((start: idx, end: end));
+        if (!insideCustomEmoji(idx)) {
+          cuts.add(idx);
+        }
+        if (!insideCustomEmoji(end)) {
+          cuts.add(end);
+        }
+        from = end;
+      }
+    }
+
+    final sortedCuts = cuts.toList()..sort();
+    final spans = <InlineSpan>[];
+    final animateCe = widget.store.coreSettings
+        .isAnimationEnabled(PowerSavingBits.emojiChat);
+
+    for (var i = 0; i < sortedCuts.length - 1; i++) {
+      final start = sortedCuts[i];
+      final end = sortedCuts[i + 1];
+      if (end <= start) {
+        continue;
+      }
+      var weight = FontWeight.normal;
+      var fontStyle = FontStyle.normal;
+      final decorations = <TextDecoration>[];
+      var color = baseColor;
+      String? fontFamily;
+      double? fontSize;
+      double? height;
+      Color? bgColor;
+      int? spoilerId;
+      var hiddenSpoiler = false;
+      int? customEmojiDocId;
+      String linkTarget = '';
+      String interactiveKind = '';
+      String interactiveToken = '';
+
+      for (var ei = 0; ei < msg.entities.length; ei++) {
+        final e = msg.entities[ei];
+        if (e.offset <= start && (e.offset + e.length) >= end) {
+          switch (e.type) {
+            case 'custom_emoji':
+              customEmojiDocId = parseUint64Id(e.data);
+              break;
+            case 'bold':
+              weight = FontWeight.w700;
+              break;
+            case 'italic':
+              fontStyle = FontStyle.italic;
+              break;
+            case 'underline':
+              decorations.add(TextDecoration.underline);
+              break;
+            case 'strike':
+              decorations.add(TextDecoration.lineThrough);
+              break;
+            case 'code':
+              fontFamily = ExteraTypography.monoFamily;
+              fontSize = (config.messageFontSize - 0.8).clamp(11.0, 18.0);
+              bgColor = baseColor.withValues(alpha: 0.12);
+              interactiveKind = 'code';
+              final es = e.offset.clamp(0, text.length);
+              final ee = (e.offset + e.length).clamp(es, text.length);
+              interactiveToken = text.substring(es, ee);
+              break;
+            case 'pre':
+              fontFamily = ExteraTypography.monoFamily;
+              fontSize = (config.messageFontSize - 1.0).clamp(11.0, 18.0);
+              height = 1.42;
+              bgColor = baseColor.withValues(alpha: 0.14);
+              break;
+            case 'url':
+            case 'custom_url':
+            case 'text_url':
+              color = isOut ? const Color(0xFFBFE6FF) : p.accent;
+              final es = e.offset.clamp(0, text.length);
+              final ee = (e.offset + e.length).clamp(es, text.length);
+              linkTarget = e.data.isNotEmpty ? e.data : text.substring(es, ee);
+              break;
+            case 'mention_name':
+              color = isOut ? const Color(0xFFBFE6FF) : p.accent;
+              interactiveKind = 'mention_name';
+              interactiveToken = e.data.trim();
+              break;
+            case 'mention':
+            case 'hashtag':
+            case 'bot_command':
+            case 'cashtag':
+            case 'email':
+            case 'phone':
+              color = isOut ? const Color(0xFFBFE6FF) : p.accent;
+              interactiveKind = e.type;
+              final es = e.offset.clamp(0, text.length);
+              final ee = (e.offset + e.length).clamp(es, text.length);
+              interactiveToken = text.substring(es, ee).trim();
+              break;
+            case 'spoiler':
+              spoilerId = ei;
+              if (!_revealedSpoilers.contains(ei)) {
+                hiddenSpoiler = true;
+              }
+              break;
+          }
+        }
+      }
+
+      if (!hiddenSpoiler && highlightRanges.isNotEmpty) {
+        for (final r in highlightRanges) {
+          if (r.start <= start && r.end >= end) {
+            bgColor = p.accent.withValues(alpha: 0.35);
+            break;
+          }
+        }
+      }
+
+      if (customEmojiDocId != null && customEmojiDocId != 0 && !hiddenSpoiler) {
+        final ceSize = (config.messageFontSize * 1.18).clamp(14.0, 24.0);
+        spans.add(
+          WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: AnimatedCustomEmoji(
+              store: widget.store,
+              docId: customEmojiDocId,
+              fallbackEmoji: text.substring(start, end),
+              size: ceSize,
+              animate: animateCe,
+              color: color,
+              fallbackStyle: TextStyle(
+                fontSize: fontSize ?? config.messageFontSize,
+                fontFamily: fontFamily ?? defaultFamily,
+                fontFamilyFallback: ExteraTypography.fallbackChain,
+                color: color,
+              ),
+            ),
+          ),
+        );
+        continue;
+      }
+
+      if (hiddenSpoiler && spoilerId != null) {
+        final capturedId = spoilerId;
+        spans.add(
+          WidgetSpan(
+            alignment: PlaceholderAlignment.baseline,
+            baseline: TextBaseline.alphabetic,
+            child: BubbleSpoilerParticlesBox(
+              text: text.substring(start, end),
+              style: TextStyle(
+                fontWeight: weight,
+                fontStyle: fontStyle,
+                color: baseColor,
+                fontSize: fontSize ?? config.messageFontSize,
+                height: height ?? 1.26,
+                fontFamily: fontFamily ?? defaultFamily,
+                fontFamilyFallback: ExteraTypography.fallbackChain,
+              ),
+              particleColor: baseColor.withValues(alpha: 0.76),
+              animate: widget.store.coreSettings.isAnimationEnabled(
+                PowerSavingBits.chatSpoiler,
+              ),
+              onReveal: () => setState(() => _revealedSpoilers.add(capturedId)),
+            ),
+          ),
+        );
+        continue;
+      }
+
+      TapGestureRecognizer? recognizer;
+      if (interactiveKind.isNotEmpty) {
+        final kind = interactiveKind;
+        final token = interactiveToken;
+        recognizer = TapGestureRecognizer()
+          ..onTap = () {
+            if (token.isEmpty) {
+              return;
+            }
+            if (kind == 'mention_name') {
+              final uid = parseUint64Id(token);
+              if (uid != 0) {
+                showPeerProfileModal(context, widget.store, peerId: uid);
+              }
+            } else if (kind == 'mention') {
+              widget.store.resolveUsernameInfo(token);
+            } else if (kind == 'hashtag' || kind == 'cashtag') {
+              widget.store.openSearchWithQuery(token);
+            } else if (kind == 'bot_command') {
+              widget.store.sendText(token);
+            } else if (kind == 'email') {
+              unawaited(openExternalUrl('mailto:$token'));
+            } else if (kind == 'phone') {
+              Clipboard.setData(ClipboardData(text: token));
+              widget.store.showToast('Phone number copied');
+            } else if (kind == 'code') {
+              Clipboard.setData(ClipboardData(text: token));
+              widget.store.showToast('Copied code to clipboard');
+            }
+          };
+        _recognizers.add(recognizer);
+      } else if (linkTarget.isNotEmpty) {
+        final capturedUrl = linkTarget;
+        recognizer = TapGestureRecognizer()
+          ..onTap = () => _handleUrlTap(capturedUrl);
+        _recognizers.add(recognizer);
+      } else if (spoilerId != null) {
+        final capturedId = spoilerId;
+        recognizer = TapGestureRecognizer()
+          ..onTap = () => setState(() => _revealedSpoilers.remove(capturedId));
+        _recognizers.add(recognizer);
+      }
+
+      final spanStyle = TextStyle(
+        fontWeight: weight,
+        fontStyle: fontStyle,
+        decoration:
+            decorations.isEmpty ? null : TextDecoration.combine(decorations),
+        color: color,
+        fontSize: fontSize ?? config.messageFontSize,
+        height: height ?? 1.26,
+        fontFamily: fontFamily ?? defaultFamily,
+        fontFamilyFallback: ExteraTypography.fallbackChain,
+        backgroundColor: bgColor,
+      );
+      spans.addAll(
+        buildAppleEmojiSpans(
+          text.substring(start, end),
+          style: spanStyle,
+          emojiSize: (fontSize ?? config.messageFontSize) * 1.15,
+          recognizer: recognizer,
+          mouseCursor: (interactiveKind.isNotEmpty || linkTarget.isNotEmpty)
+              ? SystemMouseCursors.click
+              : null,
+        ),
+      );
+    }
+
+    return Text.rich(
+      TextSpan(children: spans),
+      style: TextStyle(
+        color: baseColor,
+        fontSize: config.messageFontSize,
+        height: 1.26,
+        fontFamily: defaultFamily,
+        fontFamilyFallback: ExteraTypography.fallbackChain,
       ),
     );
   }
@@ -5900,6 +6842,9 @@ class _AlbumPhotoTile extends StatefulWidget {
     required this.isOut,
     required this.isEdited,
     required this.isRead,
+    this.viewsCount = 0,
+    this.isDeleted = false,
+    this.disableNumberRounding = false,
     required this.replaceEditedWithIcon,
     required this.fontFamily,
     required this.selectionMode,
@@ -5918,6 +6863,9 @@ class _AlbumPhotoTile extends StatefulWidget {
   final bool isOut;
   final bool isEdited;
   final bool isRead;
+  final int viewsCount;
+  final bool isDeleted;
+  final bool disableNumberRounding;
   final bool replaceEditedWithIcon;
   final String fontFamily;
   final bool selectionMode;
@@ -6142,6 +7090,37 @@ class _AlbumPhotoTileState extends State<_AlbumPhotoTile> {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: <Widget>[
+                        if (widget.isDeleted) ...<Widget>[
+                          const SolarIcon(
+                            'deleted',
+                            size: 11,
+                            color: Color(0xFFFF8A80),
+                          ),
+                          const SizedBox(width: 4),
+                        ],
+                        if (widget.viewsCount > 0) ...<Widget>[
+                          const SolarIcon(
+                            'eye',
+                            size: 11,
+                            color: Colors.white,
+                          ),
+                          const SizedBox(width: 3),
+                          Text(
+                            formatCompactViews(
+                              widget.viewsCount,
+                              widget.disableNumberRounding,
+                            ),
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w500,
+                              fontFamily: widget.fontFamily,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                          const SizedBox(width: 5),
+                        ],
                         if (widget.isEdited) ...<Widget>[
                           if (widget.replaceEditedWithIcon)
                             const SolarIcon(

@@ -51,21 +51,34 @@ extension ChatStoreMedia on ChatStore {
     _requestDocThumbIfNeeded(docId);
   }
 
-  ui.Image? customEmojiFrameFor(int docId, {int sizePx = 28}) {
+  ui.Image? customEmojiFrameFor(int docId, {int sizePx = 64}) {
     if (docId == 0) {
       return null;
     }
-    final cached = _customEmojiFrames[docId];
+    final cached = _customEmojiFrames.remove(docId);
     if (cached != null) {
+      _customEmojiFrames[docId] = cached;
       return cached;
     }
     if (!_decodingCustomEmojiFrames.contains(docId)) {
       final lastRequested = _requestedCustomEmojiAt[docId];
       final now = DateTime.now();
       if (lastRequested == null ||
-          now.difference(lastRequested) > const Duration(seconds: 8)) {
+          now.difference(lastRequested) >= const Duration(seconds: 3)) {
         _requestedCustomEmojiAt[docId] = now;
         bridge.requestCustomEmoji(docId, sizePx: sizePx);
+      }
+      final attempts = _customEmojiRetryCounts[docId] ?? 0;
+      if (attempts < 3 && !_customEmojiRetryTimers.containsKey(docId)) {
+        _customEmojiRetryCounts[docId] = attempts + 1;
+        _customEmojiRetryTimers[docId] = Timer(const Duration(seconds: 3), () {
+          _customEmojiRetryTimers.remove(docId);
+          if (_disposed || _customEmojiFrames.containsKey(docId)) {
+            return;
+          }
+          _requestedCustomEmojiAt.remove(docId);
+          _customEmojiImageNotifiers[docId]?.value++;
+        });
       }
     }
     return null;

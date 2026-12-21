@@ -8,9 +8,9 @@ import '../state/chat_store.dart';
 import '../state/extera_config.dart';
 import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
-import 'apple_emoji_atlas.dart';
 import 'bubbles/bubble_meta.dart';
 import 'extera_m3_controls.dart';
+import 'forum_topics_pane.dart';
 import 'glass_surface.dart';
 import 'settings/settings_routes.dart';
 import 'solar_icon.dart';
@@ -57,6 +57,34 @@ class _PinnedMessagesSheet extends StatelessWidget {
   final ValueChanged<ChatMessage>? onJumpToMessage;
   final ValueChanged<ChatMessage>? onUnpinMessage;
   final VoidCallback? onUnpinAll;
+
+  ({String text, List<MessageEntity> entities}) _previewDataFor(
+    ChatMessage msg,
+  ) {
+    final raw = msg.text;
+    if (raw.trim().isNotEmpty) {
+      final leading = raw.length - raw.trimLeft().length;
+      final trimmed = raw.trimRight().substring(leading);
+      final singleLine = trimmed.replaceAll(RegExp(r'[\r\n\t]'), ' ');
+      final adjusted = leading == 0
+          ? msg.entities
+          : msg.entities
+              .map(
+                (e) => MessageEntity(
+                  type: e.type,
+                  offset: e.offset - leading,
+                  length: e.length,
+                  data: e.data,
+                ),
+              )
+              .where(
+                (e) => e.offset >= 0 && e.offset + e.length <= singleLine.length,
+              )
+              .toList(growable: false);
+      return (text: singleLine, entities: adjusted);
+    }
+    return (text: _previewFor(msg), entities: const <MessageEntity>[]);
+  }
 
   String _previewFor(ChatMessage msg) {
     final trimmed = msg.text.replaceAll(RegExp(r'\s+'), ' ').trim();
@@ -281,11 +309,13 @@ class _PinnedMessagesSheet extends StatelessWidget {
                                       )
                                     : m.fromName)
                                 : (m.isOut ? 'You' : 'Message');
+                            final previewData = _previewDataFor(m);
                             return _PinnedMessageRow(
                               store: store,
                               message: m,
                               sender: sender,
-                              preview: _previewFor(m),
+                              preview: previewData.text,
+                              previewEntities: previewData.entities,
                               timeLabel: formatBubbleTime(
                                 m.date,
                                 config.formatTimeWithSeconds,
@@ -323,6 +353,7 @@ class _PinnedMessageRow extends StatelessWidget {
     required this.message,
     required this.sender,
     required this.preview,
+    required this.previewEntities,
     required this.timeLabel,
     required this.palette,
     required this.fontFamily,
@@ -334,6 +365,7 @@ class _PinnedMessageRow extends StatelessWidget {
   final ChatMessage message;
   final String sender;
   final String preview;
+  final List<MessageEntity> previewEntities;
   final String timeLabel;
   final ExteraPalette palette;
   final String fontFamily;
@@ -402,12 +434,16 @@ class _PinnedMessageRow extends StatelessWidget {
                   const SizedBox(height: 3),
                   Text.rich(
                     TextSpan(
-                      children: buildAppleEmojiSpans(
-                        preview,
+                      children: buildRichPreviewSpans(
+                        store: store,
+                        text: preview,
+                        entities: previewEntities,
+                        animate: store.coreSettings
+                            .isAnimationEnabled(PowerSavingBits.emojiChat),
                         style: TextStyle(
                           color: p.textPrimary,
                           fontSize: 13.0,
-                          height: 1.28,
+                          height: 1.2,
                           fontFamily: fontFamily,
                           fontFamilyFallback: ExteraTypography.fallbackChain,
                         ),

@@ -18,6 +18,7 @@ import 'extera_settings_modal.dart';
 import 'forum_topics_pane.dart';
 import 'glass_surface.dart';
 import 'peer_avatar.dart';
+import 'peer_badges_row.dart';
 import 'profile_modal.dart';
 import 'settings/settings_routes.dart';
 import 'solar_icon.dart';
@@ -53,6 +54,7 @@ class _DialogsColumnState extends State<DialogsColumn> {
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
   final ScrollController _scrollController = ScrollController();
+  final ScrollController _searchScrollController = ScrollController();
   DateTime _lastLoadMoreAt = DateTime.fromMillisecondsSinceEpoch(0);
   Timer? _tabSearchTimer;
   bool _searchActive = false;
@@ -93,6 +95,7 @@ class _DialogsColumnState extends State<DialogsColumn> {
     _tabSearchTimer?.cancel();
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
+    _searchScrollController.dispose();
     _searchFocus.removeListener(_onSearchFocusChanged);
     _searchFocus.dispose();
     _searchController.dispose();
@@ -797,7 +800,7 @@ class _DialogsColumnState extends State<DialogsColumn> {
         ),
         Expanded(
           child: CustomScrollView(
-            controller: _scrollController,
+            controller: _searchScrollController,
             slivers: <Widget>[
               if (query.isEmpty && recentPeers.isNotEmpty) ...<Widget>[
                 SliverToBoxAdapter(
@@ -901,8 +904,17 @@ class _DialogsColumnState extends State<DialogsColumn> {
                     ),
                   ),
                 ),
-                SliverFixedExtentList(
-                  itemExtent: rowHeight,
+                SliverVariedExtentList(
+                  itemExtentBuilder: (index, _) {
+                    if (index < 0 || index >= store.dialogs.length) {
+                      return null;
+                    }
+                    final d = store.dialogs[index];
+                    if (d.isForum && d.recentTopics.isNotEmpty) {
+                      return 94.0;
+                    }
+                    return rowHeight;
+                  },
                   delegate: SliverChildBuilderDelegate(
                     (context, index) {
                       final dialog = store.dialogs[index];
@@ -1909,6 +1921,14 @@ class _DialogRowState extends State<_DialogRow> {
   bool _swipeDragging = false;
   bool _swipeThresholdHit = false;
 
+  static final RegExp _invisibleSenderChars = RegExp(
+    r'[\p{Z}\p{Cf}\p{Cc}\u2800\u3164\u115F\u1160\u034F\uFE00-\uFE0F\uFFA0]+',
+    unicode: true,
+  );
+
+  bool _hasVisibleSenderName(String name) =>
+      name.replaceAll(_invisibleSenderChars, '').isNotEmpty;
+
   String _initialsFor(String name) {
     final trimmed = name.trim();
     if (trimmed.isEmpty) {
@@ -2105,7 +2125,15 @@ class _DialogRowState extends State<_DialogRow> {
     final isThreeLineForum = d.isForum && d.recentTopics.isNotEmpty;
     final previewMaxLines =
         isThreeLineForum ? 1 : (c.useThreeLinesLayout ? 2 : 1);
-    final hasSender = d.lastSenderName.isNotEmpty;
+    final isGroup =
+        d.peerKind == 'group' && d.peerId != widget.store.session.selfId;
+    final hasSender = isGroup && _hasVisibleSenderName(d.lastSenderName);
+    final showYouPrefix = isGroup && d.lastOut;
+    final showPeerSender = hasSender && !d.lastOut;
+    final senderPrefixText = showYouPrefix
+        ? 'You: '
+        : (showPeerSender ? '${d.lastSenderName}: ' : '');
+    final showMiniAvatar = showPeerSender && c.senderMiniAvatars;
     final animateCe = widget.store.coreSettings
         .isAnimationEnabled(PowerSavingBits.emojiChat);
     final showMediaThumb = !c.ayuStreamerMode && d.lastMediaKind.isNotEmpty;
@@ -2184,7 +2212,7 @@ class _DialogRowState extends State<_DialogRow> {
               ),
             )
           : null;
-      if (hasSender && c.senderMiniAvatars) {
+      if (showMiniAvatar) {
         final miniSize = isThreeLineForum ? 16.0 : 18.0;
         return Row(
           crossAxisAlignment: isThreeLineForum
@@ -2210,7 +2238,7 @@ class _DialogRowState extends State<_DialogRow> {
                 TextSpan(
                   children: <InlineSpan>[
                     ...buildAppleEmojiSpans(
-                      '${d.lastSenderName}: ',
+                      senderPrefixText,
                       style: senderPrefixStyle,
                     ),
                     ...richPreviewSpans,
@@ -2222,7 +2250,7 @@ class _DialogRowState extends State<_DialogRow> {
             ),
           ],
         );
-      } else if (hasSender) {
+      } else if (senderPrefixText.isNotEmpty) {
         return Row(
           crossAxisAlignment: isThreeLineForum
               ? CrossAxisAlignment.center
@@ -2234,7 +2262,7 @@ class _DialogRowState extends State<_DialogRow> {
                 TextSpan(
                   children: <InlineSpan>[
                     ...buildAppleEmojiSpans(
-                      '${d.lastSenderName}: ',
+                      senderPrefixText,
                       style: senderPrefixStyle,
                     ),
                     ...richPreviewSpans,
@@ -2465,26 +2493,41 @@ class _DialogRowState extends State<_DialogRow> {
                                   color: kindIconColor,
                                 ),
                               ],
-                              if (d.isVerified) ...<Widget>[
-                                const SizedBox(width: 4),
-                                SolarIcon(
-                                  'verified',
-                                  size: 14,
-                                  color:
-                                      selectedSolid ? Colors.white : p.accent,
-                                ),
-                              ],
-                              if (d.emojiStatusDocId != 0) ...<Widget>[
-                                const SizedBox(width: 4),
-                                AnimatedCustomEmoji(
-                                  store: widget.store,
-                                  docId: d.emojiStatusDocId,
-                                  size: 15,
-                                  animate: widget.store.coreSettings
-                                      .isAnimationEnabled(
-                                          PowerSavingBits.emojiStatus),
-                                ),
-                              ],
+                              ValueListenableBuilder<int>(
+                                valueListenable: widget.store.badgesTick,
+                                builder: (_, __, ___) {
+                                  final hasAny = d.isVerified ||
+                                      d.isPremium ||
+                                      d.isScam ||
+                                      d.isFake ||
+                                      d.emojiStatusDocId != 0 ||
+                                      widget.store.exteraBadges.badgeForPeer(
+                                            d.peerId,
+                                            isChannel: d.peerKind == 'channel',
+                                          ) !=
+                                          null;
+                                  if (!hasAny) {
+                                    return const SizedBox.shrink();
+                                  }
+                                  return Padding(
+                                    padding: const EdgeInsets.only(left: 4),
+                                    child: PeerBadgesRow(
+                                      store: widget.store,
+                                      peerId: d.peerId,
+                                      size: 14,
+                                      isVerified: d.isVerified,
+                                      isPremium: d.isPremium,
+                                      isScam: d.isScam,
+                                      isFake: d.isFake,
+                                      isChannel: d.peerKind == 'channel',
+                                      emojiStatusDocId: d.emojiStatusDocId,
+                                      color:
+                                          selectedSolid ? Colors.white : p.accent,
+                                      interactive: false,
+                                    ),
+                                  );
+                                },
+                              ),
                               if (d.isMuted) ...<Widget>[
                                 const SizedBox(width: 4),
                                 SolarIcon(
@@ -3050,14 +3093,32 @@ class _GlobalSearchRowState extends State<_GlobalSearchRow> {
                             color: kindIconColor,
                           ),
                         ],
-                        if (peer.isVerified) ...<Widget>[
-                          const SizedBox(width: 4),
-                          SolarIcon(
-                            'verified',
-                            size: 14,
-                            color: selectedSolid ? Colors.white : p.accent,
-                          ),
-                        ],
+                        ValueListenableBuilder<int>(
+                          valueListenable: widget.store.badgesTick,
+                          builder: (_, __, ___) {
+                            final hasAny = peer.isVerified ||
+                                widget.store.exteraBadges.badgeForPeer(
+                                      peer.peerId,
+                                      isChannel: peer.peerKind == 'channel',
+                                    ) !=
+                                    null;
+                            if (!hasAny) {
+                              return const SizedBox.shrink();
+                            }
+                            return Padding(
+                              padding: const EdgeInsets.only(left: 4),
+                              child: PeerBadgesRow(
+                                store: widget.store,
+                                peerId: peer.peerId,
+                                size: 14,
+                                isVerified: peer.isVerified,
+                                isChannel: peer.peerKind == 'channel',
+                                color: selectedSolid ? Colors.white : p.accent,
+                                interactive: false,
+                              ),
+                            );
+                          },
+                        ),
                       ],
                     ),
                     const SizedBox(height: 5),

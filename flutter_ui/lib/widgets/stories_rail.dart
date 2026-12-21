@@ -39,6 +39,9 @@ class _StoriesRailState extends State<StoriesRail> {
       builder: (context, _) {
         final store = widget.store;
         final sources = store.storySources;
+        if (sources.isEmpty) {
+          return const SizedBox.shrink();
+        }
         final p = store.palette;
         final config = store.config;
         final fontFamily = ExteraTypography.fontFamily(config.fontMode);

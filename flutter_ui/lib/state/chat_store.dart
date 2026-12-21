@@ -12,6 +12,7 @@ import 'package:flutter/services.dart';
 import '../bridge/native_bridge.dart';
 import '../kit/extera_kit.dart';
 import '../models/chat_models.dart';
+import '../services/extera_badges_service.dart';
 import '../theme/extera_theme.dart';
 import '../utils/url_launcher.dart';
 import 'extera_config.dart';
@@ -47,6 +48,7 @@ class ChatStore extends ChangeNotifier {
     bridge.setDownloadBoost(_config.downloadBoostLevel);
     bridge.requestInitialState();
     bridge.getAyuStats();
+    exteraBadges.init();
   }
 
   static const int _maxAvatarCache = 300;
@@ -135,6 +137,12 @@ class ChatStore extends ChangeNotifier {
       ValueNotifier<Map<String, dynamic>?>(null);
   final ValueNotifier<String> groupCallInviteNotifier =
       ValueNotifier<String>('');
+  final ValueNotifier<Map<String, dynamic>?> resolvedUsernameNotifier =
+      ValueNotifier<Map<String, dynamic>?>(null);
+  int _resolvedUsernameSeq = 0;
+
+  final ExteraBadgesService exteraBadges = ExteraBadgesService();
+  ValueNotifier<int> get badgesTick => exteraBadges.badgesTick;
 
   final Map<int, ValueNotifier<int>> _avatarNotifiers =
       <int, ValueNotifier<int>>{};
@@ -374,6 +382,10 @@ class ChatStore extends ChangeNotifier {
       LinkedHashMap<int, ui.Image>();
   final Set<int> _decodingCustomEmojiFrames = <int>{};
   final Map<int, DateTime> _requestedCustomEmojiAt = <int, DateTime>{};
+  final Map<int, bool> _customEmojiColored = <int, bool>{};
+  final Map<int, Timer> _customEmojiRetryTimers = <int, Timer>{};
+  final Map<int, int> _customEmojiRetryCounts = <int, int>{};
+  bool customEmojiIsColored(int docId) => _customEmojiColored[docId] ?? false;
   bool _disposed = false;
 
   final Map<String, ui.Image> _streamFrames = <String, ui.Image>{};
@@ -563,8 +575,27 @@ class ChatStore extends ChangeNotifier {
   PremiumStarsState get premiumStars => _premiumStars;
 
   final Map<int, List<StarGiftItem>> _starGifts = <int, List<StarGiftItem>>{};
+  final Map<int, String> _starGiftsNextOffset = <int, String>{};
+  final Map<int, int> _starGiftsTotalCount = <int, int>{};
+  final Set<int> _starGiftsLoadingMore = <int>{};
+  final Set<int> _starGiftsAppendPending = <int>{};
   List<StarGiftItem> starGiftsFor(int peerId) =>
       _starGifts[peerId] ?? const <StarGiftItem>[];
+  String starGiftsNextOffsetFor(int peerId) =>
+      _starGiftsNextOffset[peerId] ?? '';
+  bool hasMoreStarGiftsFor(int peerId) =>
+      starGiftsNextOffsetFor(peerId).isNotEmpty;
+  int starGiftsTotalCountFor(int peerId) =>
+      _starGiftsTotalCount[peerId] ?? (_starGifts[peerId]?.length ?? 0);
+  bool starGiftsLoadingMoreFor(int peerId) =>
+      _starGiftsLoadingMore.contains(peerId);
+
+  static String _starGiftDedupKey(StarGiftItem g) {
+    if (g.savedId.isNotEmpty) return 's:${g.savedId}';
+    if (g.uniqueId != 0) return 'u:${formatUint64Id(g.uniqueId)}';
+    if (g.id != 0) return 'g:${formatUint64Id(g.id)}:${g.date}:${g.number}';
+    return 'r:${g.slug}:${g.title}:${g.date}';
+  }
 
   List<StarGiftCatalogItem> _starGiftCatalog = const <StarGiftCatalogItem>[];
   List<StarGiftCatalogItem> get starGiftCatalog => _starGiftCatalog;
@@ -1283,6 +1314,12 @@ class ChatStore extends ChangeNotifier {
             _deferImageDispose(img);
           }
           _requestedCustomEmojiAt.clear();
+          _customEmojiColored.clear();
+          for (final t in _customEmojiRetryTimers.values) {
+            t.cancel();
+          }
+          _customEmojiRetryTimers.clear();
+          _customEmojiRetryCounts.clear();
           _requestedDocIds.clear();
           _requestedDocIdAt.clear();
           _decodingCustomEmojiFrames.clear();
@@ -1296,6 +1333,11 @@ class ChatStore extends ChangeNotifier {
           _gifSearchResults = const <InlineGifResultItem>[];
           _premiumStars = const PremiumStarsState.empty();
           _starGifts.clear();
+          _starGiftsNextOffset.clear();
+          _starGiftsTotalCount.clear();
+          _starGiftsLoadingMore.clear();
+          _starGiftsAppendPending.clear();
+          resolvedUsernameNotifier.value = null;
           _starGiftCatalog = const <StarGiftCatalogItem>[];
           _lastGiftSendResult = null;
           starGiftSendResultNotifier.value = null;
@@ -1773,6 +1815,48 @@ class ChatStore extends ChangeNotifier {
                       event.payload.containsKey('profileBackgroundEmojiId')
                           ? parsed.profileBackgroundEmojiId
                           : existing.profileBackgroundEmojiId,
+                  wornCollectibleId:
+                      event.payload.containsKey('wornCollectibleId')
+                          ? parsed.wornCollectibleId
+                          : existing.wornCollectibleId,
+                  wornCollectibleSlug:
+                      event.payload.containsKey('wornCollectibleSlug')
+                          ? parsed.wornCollectibleSlug
+                          : existing.wornCollectibleSlug,
+                  wornCollectibleTitle:
+                      event.payload.containsKey('wornCollectibleTitle')
+                          ? parsed.wornCollectibleTitle
+                          : existing.wornCollectibleTitle,
+                  wornCollectibleDocId:
+                      event.payload.containsKey('wornCollectibleDocId')
+                          ? parsed.wornCollectibleDocId
+                          : existing.wornCollectibleDocId,
+                  wornCollectiblePatternDocId:
+                      event.payload.containsKey('wornCollectiblePatternDocId')
+                          ? parsed.wornCollectiblePatternDocId
+                          : existing.wornCollectiblePatternDocId,
+                  wornCollectibleCenterColor:
+                      event.payload.containsKey('wornCollectibleCenterColor')
+                          ? parsed.wornCollectibleCenterColor
+                          : existing.wornCollectibleCenterColor,
+                  wornCollectibleEdgeColor:
+                      event.payload.containsKey('wornCollectibleEdgeColor')
+                          ? parsed.wornCollectibleEdgeColor
+                          : existing.wornCollectibleEdgeColor,
+                  wornCollectiblePatternColor:
+                      event.payload.containsKey('wornCollectiblePatternColor')
+                          ? parsed.wornCollectiblePatternColor
+                          : existing.wornCollectiblePatternColor,
+                  wornCollectibleTextColor:
+                      event.payload.containsKey('wornCollectibleTextColor')
+                          ? parsed.wornCollectibleTextColor
+                          : existing.wornCollectibleTextColor,
+                  isScam: event.payload.containsKey('isScam')
+                      ? parsed.isScam
+                      : existing.isScam,
+                  isFake: event.payload.containsKey('isFake')
+                      ? parsed.isFake
+                      : existing.isFake,
                 );
           _profileCache[peerId] = merged;
           _peerOnline[peerId] = parsed.isOnline;
@@ -2320,13 +2404,42 @@ class ChatStore extends ChangeNotifier {
         notifyListeners();
         break;
       case 'star_gifts':
-        final pid =
-            parseUint64Id(event.payload['peerId']);
+        final pid = parseUint64Id(event.payload['peerId']);
         final raw = event.payload['gifts'] as List<dynamic>? ?? const [];
-        _starGifts[pid] = raw
+        final parsedGifts = raw
             .whereType<Map<String, dynamic>>()
             .map(StarGiftItem.fromJson)
             .toList(growable: false);
+        final wasAppendPending = _starGiftsAppendPending.remove(pid);
+        _starGiftsLoadingMore.remove(pid);
+        final append = event.payload['append'] as bool? ?? wasAppendPending;
+        final nextOffset = event.payload['nextOffset'] as String? ?? '';
+        final err = event.payload['error'] as String? ?? '';
+        final count = (event.payload['count'] as num?)?.toInt() ?? 0;
+        if (append) {
+          if (err.isEmpty || parsedGifts.isNotEmpty) {
+            final existing = _starGifts[pid] ?? const <StarGiftItem>[];
+            final seen = <String>{
+              for (final g in existing) _starGiftDedupKey(g),
+            };
+            final merged = <StarGiftItem>[...existing];
+            for (final g in parsedGifts) {
+              if (seen.add(_starGiftDedupKey(g))) {
+                merged.add(g);
+              }
+            }
+            _starGifts[pid] = List<StarGiftItem>.unmodifiable(merged);
+          }
+          if (err.isEmpty) {
+            _starGiftsNextOffset[pid] = nextOffset;
+          }
+        } else {
+          _starGifts[pid] = parsedGifts;
+          _starGiftsNextOffset[pid] = nextOffset;
+        }
+        if (count > 0 || !append) {
+          _starGiftsTotalCount[pid] = count;
+        }
         notifyListeners();
         break;
       case 'boosts_state':
@@ -3298,6 +3411,28 @@ class ChatStore extends ChangeNotifier {
             Map<String, dynamic>.unmodifiable(event.payload);
         notifyListeners();
         break;
+      case 'username_resolved':
+        final payload = <String, dynamic>{
+          ...event.payload,
+          'seq': ++_resolvedUsernameSeq,
+        };
+        final rawPeer = event.payload['peer'];
+        if (rawPeer is Map) {
+          final info = PeerInfo.fromJson(Map<String, dynamic>.from(rawPeer));
+          if (info.peerId != 0) {
+            _profileCache[info.peerId] = info;
+          }
+        } else if (event.payload['peerId'] != null &&
+            event.payload.containsKey('title')) {
+          final info = PeerInfo.fromJson(event.payload);
+          if (info.peerId != 0) {
+            _profileCache[info.peerId] = info;
+          }
+        }
+        resolvedUsernameNotifier.value =
+            Map<String, dynamic>.unmodifiable(payload);
+        notifyListeners();
+        break;
       case 'proxy_ping':
         final rawResults = event.payload['results'];
         if (rawResults is List) {
@@ -3823,11 +3958,19 @@ class ChatStore extends ChangeNotifier {
       _docIdThumbs[docId] = event.bytes;
       _docThumbByIdNotifiers[docId]?.value++;
     } else if (event.key.startsWith('cemoji_frame:')) {
-      final docId = parseUint64Id(event.key.substring(13));
+      final rest = event.key.substring(13);
+      final colonIdx = rest.indexOf(':');
+      final docIdStr = colonIdx >= 0 ? rest.substring(0, colonIdx) : rest;
+      final coloredFlag = colonIdx >= 0 ? rest.substring(colonIdx + 1) : '';
+      final docId = parseUint64Id(docIdStr);
       if (docId == 0 ||
           _decodingCustomEmojiFrames.contains(docId) ||
           event.bytes.lengthInBytes <= 8) {
         return;
+      }
+      if (colonIdx >= 0) {
+        _customEmojiColored[docId] =
+            coloredFlag == '1' || coloredFlag == 'true' || coloredFlag == 'colored';
       }
       final bd = ByteData.sublistView(event.bytes, 0, 8);
       final w = bd.getUint32(0, Endian.host);
@@ -3853,11 +3996,16 @@ class ChatStore extends ChangeNotifier {
             return;
           }
           _requestedCustomEmojiAt.remove(docId);
+          _customEmojiRetryTimers.remove(docId)?.cancel();
+          _customEmojiRetryCounts.remove(docId);
           final prev = _customEmojiFrames.remove(docId);
-          while (_customEmojiFrames.length >= 256) {
+          while (_customEmojiFrames.length >= 512) {
             final evictedId = _customEmojiFrames.keys.first;
             final evictedImg = _customEmojiFrames.remove(evictedId);
             _requestedCustomEmojiAt.remove(evictedId);
+            _customEmojiColored.remove(evictedId);
+            _customEmojiRetryTimers.remove(evictedId)?.cancel();
+            _customEmojiRetryCounts.remove(evictedId);
             _customEmojiImageNotifiers[evictedId]?.value++;
             _deferImageDispose(evictedImg);
           }
@@ -3943,6 +4091,12 @@ class ChatStore extends ChangeNotifier {
       img.dispose();
     }
     _customEmojiFrames.clear();
+    for (final t in _customEmojiRetryTimers.values) {
+      t.cancel();
+    }
+    _customEmojiRetryTimers.clear();
+    _customEmojiRetryCounts.clear();
+    _customEmojiColored.clear();
     for (final n in _avatarNotifiers.values) {
       n.dispose();
     }
@@ -4017,6 +4171,8 @@ class ChatStore extends ChangeNotifier {
     accountProfileResultNotifier.dispose();
     peerNotifyResultNotifier.dispose();
     groupCallInviteNotifier.dispose();
+    resolvedUsernameNotifier.dispose();
+    exteraBadges.dispose();
     _config.saveSync();
     _jsonSub?.cancel();
     _mediaSub?.cancel();

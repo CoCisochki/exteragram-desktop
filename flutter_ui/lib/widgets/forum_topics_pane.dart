@@ -54,6 +54,7 @@ List<InlineSpan> buildRichPreviewSpans({
   required TextStyle style,
   double? emojiSize,
   bool animate = true,
+  Color? color,
 }) {
   if (text.isEmpty) {
     return const <InlineSpan>[];
@@ -106,6 +107,7 @@ List<InlineSpan> buildRichPreviewSpans({
             size: resolvedSize,
             animate: animate,
             fallbackStyle: style,
+            color: color ?? style.color,
           ),
         ),
       ),
@@ -1026,6 +1028,7 @@ class _TopicRowState extends State<_TopicRow> {
         size: 24,
         animate: widget.store.coreSettings
             .isAnimationEnabled(PowerSavingBits.emojiChat),
+        color: solidSelected ? Colors.white : widget.color,
       );
     }
     return SizedBox(
@@ -1211,6 +1214,7 @@ class _TopicRowState extends State<_TopicRow> {
                                   style: TextStyle(
                                     color: subColor,
                                     fontSize: 12.6,
+                                    height: 1.2,
                                     fontFamily: widget.fontFamily,
                                     fontFamilyFallback:
                                         ExteraTypography.fallbackChain,

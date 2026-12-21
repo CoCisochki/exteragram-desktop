@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
@@ -102,6 +103,10 @@ class _WalletModalState extends State<_WalletModal> {
   bool _sending = false;
   bool _actionBusy = false;
   bool _confirmingReset = false;
+  bool _stakingLoading = false;
+  bool _stakingFailed = false;
+  String _stakingError = '';
+  Timer? _stakingTimeoutTimer;
   int _lastSeenFeeSeq = 0;
   int _lastSeenSendSeq = 0;
   int _lastActionSeq = 0;
@@ -118,11 +123,12 @@ class _WalletModalState extends State<_WalletModal> {
     widget.store.walletActionResultNotifier.addListener(_onWalletActionResult);
     widget.store.loadWalletState();
     widget.store.walletAction(const <String, dynamic>{'action': 'refresh'});
-    widget.store.walletAction(const <String, dynamic>{'action': 'load_staking'});
+    _requestStaking(notify: false);
   }
 
   @override
   void dispose() {
+    _stakingTimeoutTimer?.cancel();
     widget.store.removeListener(_onStoreChanged);
     widget.store.walletActionResultNotifier
         .removeListener(_onWalletActionResult);
@@ -144,9 +150,43 @@ class _WalletModalState extends State<_WalletModal> {
     super.dispose();
   }
 
+  void _requestStaking({bool notify = true}) {
+    _stakingTimeoutTimer?.cancel();
+    void begin() {
+      _stakingLoading = true;
+      _stakingFailed = false;
+      _stakingError = '';
+    }
+
+    if (notify) {
+      setState(begin);
+    } else {
+      begin();
+    }
+    widget.store.walletAction(const <String, dynamic>{'action': 'load_staking'});
+    _stakingTimeoutTimer = Timer(const Duration(seconds: 10), () {
+      if (mounted && widget.store.walletStakingInfo == null && _stakingLoading) {
+        setState(() {
+          _stakingLoading = false;
+          _stakingFailed = true;
+          _stakingError = 'Timed out loading staking info';
+        });
+      }
+    });
+  }
+
   void _onStoreChanged() {
     if (!mounted) {
       return;
+    }
+    if (widget.store.walletStakingInfo != null &&
+        (_stakingLoading || _stakingFailed)) {
+      _stakingTimeoutTimer?.cancel();
+      setState(() {
+        _stakingLoading = false;
+        _stakingFailed = false;
+        _stakingError = '';
+      });
     }
     final fee = widget.store.walletFeeEstimate;
     if (fee != null && fee.seq > _lastSeenFeeSeq) {
@@ -217,10 +257,14 @@ class _WalletModalState extends State<_WalletModal> {
         } else if (action == 'stake' || action == 'unstake') {
           _stakeAmountCtrl.clear();
           _stakingAll = false;
-          widget.store.walletAction(
-            const <String, dynamic>{'action': 'load_staking'},
-          );
+          _requestStaking(notify: false);
         }
+      } else if (action == 'load_staking') {
+        _stakingTimeoutTimer?.cancel();
+        _stakingLoading = false;
+        _stakingFailed = true;
+        _stakingError =
+            err.isNotEmpty ? err : 'Failed to load staking info';
       } else if (err.isNotEmpty) {
         _formError = err;
       }
@@ -915,9 +959,7 @@ class _WalletModalState extends State<_WalletModal> {
               widget.store.walletAction(
                 const <String, dynamic>{'action': 'refresh'},
               );
-              widget.store.walletAction(
-                const <String, dynamic>{'action': 'load_staking'},
-              );
+              _requestStaking();
             },
           ),
           _MenuActionRow(
@@ -1467,9 +1509,7 @@ class _WalletModalState extends State<_WalletModal> {
               _subView = _WalletSubView.staking;
               _formError = '';
             });
-            widget.store.walletAction(
-              const <String, dynamic>{'action': 'load_staking'},
-            );
+            _requestStaking();
           },
         ),
         const SizedBox(height: 14),
@@ -1895,6 +1935,41 @@ class _WalletModalState extends State<_WalletModal> {
   }) {
     final staking = widget.store.walletStakingInfo;
     if (staking == null) {
+      if (_stakingFailed || !_stakingLoading) {
+        return Center(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 28),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                SolarIcon('info', size: 32, color: p.danger),
+                const SizedBox(height: 12),
+                Text(
+                  _stakingError.isNotEmpty
+                      ? _stakingError
+                      : 'Failed to load staking info',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: p.textSecondary,
+                    fontSize: 13.5,
+                    height: 1.35,
+                    fontFamily: fontFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                ExteraPrimaryButton(
+                  palette: p,
+                  fontFamily: fontFamily,
+                  label: 'Retry',
+                  height: 40,
+                  onTap: _requestStaking,
+                ),
+              ],
+            ),
+          ),
+        );
+      }
       return Center(
         child: ExteraM3Loader(
           color: _kActionBlue,

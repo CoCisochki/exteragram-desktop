@@ -477,6 +477,7 @@ class SettingsRootPage extends StatelessWidget {
               color: const Color(0xFFF5A623),
               title: 'Ask a Question',
               onTap: () {
+                Navigator.of(context).pop();
                 store.resolveUsername('Telegram');
                 store.showToast('Opening @Telegram');
               },
@@ -496,6 +497,7 @@ class SettingsRootPage extends StatelessWidget {
               color: const Color(0xFF9C5BFF),
               title: 'Telegram Features',
               onTap: () {
+                Navigator.of(context).pop();
                 store.resolveUsername('TelegramTips');
                 store.showToast('Opening @TelegramTips');
               },

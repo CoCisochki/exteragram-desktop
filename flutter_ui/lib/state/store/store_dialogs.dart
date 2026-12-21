@@ -95,8 +95,15 @@ extension ChatStoreDialogs on ChatStore {
     }
     final suppressRead =
         _config.ayuGhostEnabled && _config.ayuDontReadMessages;
+    var hasUnread = false;
+    for (final d in _dialogs) {
+      if (d.peerId == peerId) {
+        hasUnread = d.unreadCount > 0;
+        break;
+      }
+    }
     if (_activePeerId == peerId && _activeTopicRootId == 0) {
-      if (!suppressRead) {
+      if (!suppressRead && !hasUnread) {
         bridge.markChatRead(peerId);
       }
       return;
@@ -126,13 +133,25 @@ extension ChatStoreDialogs on ChatStore {
     bridge.openChat(peerId);
     bridge.loadPinnedMessages(peerId);
     bridge.loadAvailableReactions(peerId);
-    if (!suppressRead) {
+    if (!suppressRead && !hasUnread) {
       bridge.markChatRead(peerId);
     }
     if (_infoPanelOpen) {
       loadSharedMedia(peerId, 'photos');
     }
     _notify();
+  }
+
+  void markActiveChatRead() {
+    if (_activePeerId == 0) {
+      return;
+    }
+    final suppressRead =
+        _config.ayuGhostEnabled && _config.ayuDontReadMessages;
+    if (suppressRead) {
+      return;
+    }
+    bridge.markChatRead(_activePeerId);
   }
 
   void openForumPane(int peerId) {
@@ -444,6 +463,12 @@ extension ChatStoreDialogs on ChatStore {
     final cleaned = username.trim();
     if (cleaned.isEmpty) return;
     bridge.resolveUsername(cleaned);
+  }
+
+  void resolveUsernameInfo(String username) {
+    final cleaned = username.trim();
+    if (cleaned.isEmpty) return;
+    bridge.resolveUsernameInfo(cleaned);
   }
 
   void loadAvailableReactions(int peerId) {

@@ -210,9 +210,10 @@ struct DocEntry {
 	std::shared_ptr<Data::DocumentMedia> media;
 };
 struct CustomEmojiEntry {
-	int32_t sizePx = 28;
+	int32_t sizePx = 64;
 	Data::CustomEmojiManager::SizeTag sizeTag =
 		Data::CustomEmojiManager::SizeTag::Normal;
+	bool forceFirstFrame = true;
 	std::unique_ptr<Ui::Text::CustomEmoji> emoji;
 };
 struct MediaStreamEntry {
@@ -277,6 +278,7 @@ public:
 	void DeleteOrLeaveChat(int64_t peerIdRaw, bool revoke);
 	void JoinPeer(int64_t peerIdRaw);
 	void ResolveUsername(const std::string &usernameUtf8);
+	void ResolveUsernameInfo(const std::string &usernameUtf8);
 	void SendAlbum(
 			int64_t peerIdRaw,
 			const std::string &pathsJsonUtf8,
@@ -549,6 +551,11 @@ public:
 	void EmitSendAsPeers(PeerData *peer);
 	void MessageExtraAction(const std::string &jsonUtf8);
 	void LoadStarGifts(int64_t peerIdRaw);
+	void LoadStarGiftsPaged(
+			uint64_t peerIdRaw,
+			const std::string &offsetUtf8,
+			int32_t collectionId,
+			int32_t sortFlags);
 	void LoadStarGiftCatalog();
 	void SendStarGift(
 			uint64_t peerIdRaw,
@@ -617,6 +624,7 @@ public:
 			not_null<DocumentData*> doc);
 	void TickMediaStream(const std::string &streamKey);
 	void PaintCustomEmoji(DocumentId docId);
+	void DrainCustomEmojiResumeQueue();
 	void EmitStickerSets();
 	void EmitSavedGifs();
 	AvatarEntry &TouchAvatarEntry(uint64 rawId, not_null<PeerData*> peer);
@@ -957,6 +965,8 @@ private:
 	std::unordered_map<DocumentId, std::unique_ptr<CustomEmojiEntry>>
 		_customEmojiEntries;
 	std::deque<DocumentId> _customEmojiOrder;
+	std::deque<DocumentId> _customEmojiResumeQueue;
+	std::unique_ptr<base::Timer> _customEmojiResumeTimer;
 	std::unordered_map<std::string, std::unique_ptr<MediaStreamEntry>>
 		_mediaStreams;
 	std::deque<std::string> _mediaStreamOrder;

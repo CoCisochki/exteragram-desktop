@@ -243,6 +243,11 @@ void DispatchGroupCallAction(std::string jsonUtf8);
 // Wave 5 dispatches (Premium/Stars/Gifts/Boosts, tabbed global search, export, Mini Apps).
 void DispatchLoadPremiumStars();
 void DispatchLoadStarGifts(int64_t peerIdRaw);
+void DispatchLoadStarGiftsPaged(
+	uint64_t peerIdRaw,
+	std::string offsetUtf8,
+	int32_t collectionId,
+	int32_t sortFlags);
 void DispatchLoadBoosts(int64_t peerIdRaw);
 void DispatchApplyBoost(int64_t peerIdRaw, std::string slotsJsonUtf8);
 void DispatchGlobalSearchTabbed(
@@ -279,6 +284,7 @@ void DispatchClearChatHistory(int64_t peerIdRaw, bool revoke);
 void DispatchDeleteOrLeaveChat(int64_t peerIdRaw, bool revoke);
 void DispatchJoinPeer(int64_t peerIdRaw);
 void DispatchResolveUsername(std::string usernameUtf8);
+void DispatchResolveUsernameInfo(std::string usernameUtf8);
 void DispatchPressCallbackButton(
 	int64_t peerIdRaw,
 	int64_t msgId,
