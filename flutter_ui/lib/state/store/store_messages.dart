@@ -578,4 +578,173 @@ extension ChatStoreMessages on ChatStore {
     bridge.translateChat(peerId, toLang, enabled);
     _notifyMessages();
   }
+
+  void loadMessageReactionsList(
+    int peerId,
+    int msgId, {
+    String reactionEmoji = '',
+    int reactionDocId = 0,
+    String offset = '',
+  }) {
+    if (peerId == 0 || msgId == 0) {
+      return;
+    }
+    _reactionsListAppend = offset.isNotEmpty;
+    if (!_reactionsListAppend) {
+      _reactionsList = MessageReactionsListState(
+        peerId: peerId,
+        msgId: msgId,
+        reactionEmoji: reactionEmoji,
+        reactionDocId: reactionDocId,
+      );
+    }
+    _reactionsListLoading = true;
+    _notifyMessages();
+    bridge.loadMessageReactionsList(
+      peerId,
+      msgId,
+      reactionEmoji: reactionEmoji,
+      reactionDocId: reactionDocId,
+      offset: offset,
+    );
+  }
+
+  void clearMessageReactionsList() {
+    if (_reactionsList.items.isEmpty &&
+        !_reactionsListLoading &&
+        _reactionsList.msgId == 0) {
+      return;
+    }
+    _reactionsListLoading = false;
+    _reactionsListAppend = false;
+    _reactionsList = const MessageReactionsListState.empty();
+    _notifyMessages();
+  }
+
+  void loadAvailableEffects() {
+    bridge.loadAvailableEffects();
+  }
+
+  void sendMessageWithEffect(
+    int peerId,
+    String text, {
+    int replyToMsgId = 0,
+    required int effectId,
+  }) {
+    if (peerId == 0 || text.trim().isEmpty) {
+      return;
+    }
+    final resolvedReply =
+        replyToMsgId != 0 ? replyToMsgId : (_replyingTo?.msgId ?? 0);
+    bridge.sendMessageWithEffect(
+      peerId,
+      text,
+      replyToMsgId: resolvedReply,
+      effectId: effectId,
+    );
+    if (_replyingTo != null) {
+      _replyingTo = null;
+      _notify();
+    }
+  }
+
+  void loadSavedReactionTags({int sublistPeerId = 0}) {
+    bridge.loadSavedReactionTags(sublistPeerId: sublistPeerId);
+  }
+
+  void searchSavedByTag({
+    int sublistPeerId = 0,
+    String reactionEmoji = '',
+    int reactionDocId = 0,
+    int offsetId = 0,
+    int limit = 40,
+  }) {
+    _savedTagSearchAppend = offsetId != 0;
+    _savedTagQuerySublistPeerId = sublistPeerId;
+    _savedTagQueryEmoji = reactionEmoji;
+    _savedTagQueryDocId = reactionDocId;
+    if (!_savedTagSearchAppend) {
+      _savedTagSearchMessages = const <ChatMessage>[];
+      _savedTagHasMore = false;
+      _savedTagNextOffsetId = 0;
+    }
+    _savedTagSearchLoading = true;
+    _notifyMessages();
+    bridge.searchSavedByTag(
+      sublistPeerId: sublistPeerId,
+      reactionEmoji: reactionEmoji,
+      reactionDocId: reactionDocId,
+      offsetId: offsetId,
+      limit: limit,
+    );
+  }
+
+  void clearSavedTagSearch() {
+    if (_savedTagSearchMessages.isEmpty &&
+        !_savedTagSearchLoading &&
+        !_savedTagHasMore) {
+      return;
+    }
+    _savedTagSearchLoading = false;
+    _savedTagSearchAppend = false;
+    _savedTagHasMore = false;
+    _savedTagNextOffsetId = 0;
+    _savedTagSearchMessages = const <ChatMessage>[];
+    _notifyMessages();
+  }
+
+  void handleReplyKeyboardButton(ReplyKeyboardButtonModel btn) {
+    switch (btn.type) {
+      case 'url':
+        if (btn.url.isNotEmpty) {
+          openExternalUrl(btn.url);
+        }
+        break;
+      case 'webview':
+      case 'simple_webview':
+      case 'web_app':
+        final targetUrl = btn.webAppUrl.isNotEmpty ? btn.webAppUrl : btn.url;
+        if (targetUrl.isNotEmpty && _activePeerId != 0) {
+          bridge.openWebApp(_activePeerId, _activePeerId, targetUrl, '', '{}');
+        } else if (targetUrl.isNotEmpty) {
+          openExternalUrl(targetUrl);
+        }
+        break;
+      case 'copy':
+      case 'copy_text':
+        if (btn.copyText.isNotEmpty) {
+          Clipboard.setData(ClipboardData(text: btn.copyText));
+          showToast('Copied to clipboard');
+        }
+        break;
+      case 'request_location':
+        showToast('Location sharing is not available on desktop');
+        break;
+      case 'request_phone':
+        showToast('Contact phone sharing from bot keyboard is not supported');
+        break;
+      case 'request_poll':
+        showToast('Use the attachment menu to create a poll');
+        break;
+      case 'request_peer':
+        showToast('Peer selection from bot keyboard is not yet supported');
+        break;
+      case 'switch_inline':
+      case 'switch_inline_same':
+        if (btn.switchInline.isNotEmpty) {
+          sendText(btn.switchInline);
+        }
+        break;
+      case 'callback':
+        if (btn.text.isNotEmpty) {
+          sendText(btn.text);
+        }
+        break;
+      default:
+        if (btn.text.isNotEmpty) {
+          sendText(btn.text);
+        }
+        break;
+    }
+  }
 }

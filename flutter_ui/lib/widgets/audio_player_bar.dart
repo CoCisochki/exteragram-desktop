@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/chat_models.dart';
 import '../state/chat_store.dart';
 import '../state/extera_config.dart';
+import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import 'bubbles/bubble_media.dart';
 import 'bubbles/bubble_meta.dart';
@@ -42,6 +43,212 @@ class _AudioPlayerBarState extends State<AudioPlayerBar> {
     if ((speed - 1.5).abs() < 0.1) return '1.5x';
     if ((speed - 2.0).abs() < 0.1) return '2x';
     return '1x';
+  }
+
+  Future<void> _openQueuePopover(BuildContext anchorContext) async {
+    final p = widget.palette;
+    final config = widget.config;
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final surfaceStyle = config.glassSurfaceStyle == GlassSurfaceStyle.solid
+        ? GlassSurfaceStyle.frosted
+        : config.glassSurfaceStyle;
+    final outlineStyle = config.glassOutlineStyle == GlassOutlineStyle.hidden
+        ? GlassOutlineStyle.glare
+        : config.glassOutlineStyle;
+
+    final box = anchorContext.findRenderObject() as RenderBox?;
+    final overlayBox =
+        Overlay.of(anchorContext).context.findRenderObject() as RenderBox?;
+    if (box == null || overlayBox == null) {
+      return;
+    }
+
+    const popoverWidth = 316.0;
+    const popoverMaxHeight = 320.0;
+    final bottomRight = box.localToGlobal(
+      Offset(box.size.width, box.size.height + 8),
+      ancestor: overlayBox,
+    );
+    final maxLeft =
+        (overlayBox.size.width - popoverWidth - 12.0).clamp(12.0, double.infinity);
+    final left = (bottomRight.dx - popoverWidth).clamp(12.0, maxLeft);
+    final maxTop =
+        (overlayBox.size.height - popoverMaxHeight - 12.0).clamp(12.0, double.infinity);
+    final top = bottomRight.dy.clamp(12.0, maxTop);
+    final enabledMotion = ExteraMotion.animationsEnabled(anchorContext);
+
+    await showExteraDialog<void>(
+      context: anchorContext,
+      barrierDismissible: true,
+      barrierLabel: 'Close audio playlist queue',
+      barrierColor: Colors.transparent,
+      transitionDuration: enabledMotion
+          ? ExteraSprings.snappyDuration
+          : Duration.zero,
+      reverseTransitionDuration: enabledMotion
+          ? ExteraSprings.dismissDuration
+          : Duration.zero,
+      transitionBuilder: (_, animation, __, child) {
+        if (!enabledMotion) {
+          return child;
+        }
+        final isClosing = animation.status == AnimationStatus.reverse;
+        final curved = CurvedAnimation(
+          parent: animation,
+          curve: isClosing ? Curves.easeIn : ExteraSprings.snappy,
+        );
+        return FadeTransition(
+          opacity: CurvedAnimation(
+            parent: animation,
+            curve: isClosing ? Curves.easeIn : Curves.easeOutCubic,
+          ),
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.92, end: 1.0).animate(curved),
+            alignment: Alignment.topRight,
+            child: child,
+          ),
+        );
+      },
+      builder: (dialogCtx) {
+        return Stack(
+          children: <Widget>[
+            Positioned.fill(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => Navigator.of(dialogCtx).pop(),
+                onSecondaryTap: () => Navigator.of(dialogCtx).pop(),
+              ),
+            ),
+            Positioned(
+              left: left,
+              top: top,
+              width: popoverWidth,
+              child: Material(
+                type: MaterialType.transparency,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: popoverMaxHeight),
+                  child: GlassSurface(
+                    palette: p,
+                    baseColor: p.elevatedBg,
+                    surfaceStyle: surfaceStyle,
+                    outlineStyle: outlineStyle,
+                    borderRadius: BorderRadius.circular(18),
+                    padding: const EdgeInsets.fromLTRB(10, 10, 10, 8),
+                    shadows: <BoxShadow>[
+                      BoxShadow(
+                        color: p.isDark
+                            ? const Color(0x48000000)
+                            : const Color(0x20000000),
+                        blurRadius: 18,
+                        offset: const Offset(0, 6),
+                      ),
+                    ],
+                    child: ListenableBuilder(
+                      listenable: Listenable.merge(<Listenable>[
+                        widget.store,
+                        widget.store.audioPlayerStateNotifier,
+                      ]),
+                      builder: (context, _) {
+                        final playlist = widget.store.audioPlaylistMessages;
+                        final activeIdx = widget.store.activeAudioPlaylistIndex;
+                        final curState =
+                            widget.store.audioPlayerStateNotifier.value;
+                        final isPlaying = curState.playing && !curState.paused;
+
+                        return Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: <Widget>[
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 4,
+                              ),
+                              child: Row(
+                                children: <Widget>[
+                                  SolarIcon(
+                                    'voice',
+                                    size: 15,
+                                    color: p.accent,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text(
+                                      'Playlist Queue (${playlist.length})',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: p.textPrimary,
+                                        fontSize: 13.0,
+                                        fontWeight: FontWeight.w600,
+                                        fontFamily: fontFamily,
+                                        fontFamilyFallback:
+                                            ExteraTypography.fallbackChain,
+                                      ),
+                                    ),
+                                  ),
+                                  _BarIconButton(
+                                    palette: p,
+                                    icon: 'close',
+                                    tooltip: 'Close',
+                                    enabled: true,
+                                    size: 24,
+                                    iconSize: 13,
+                                    onTap: () => Navigator.of(dialogCtx).pop(),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            if (playlist.isEmpty)
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 20,
+                                ),
+                                child: Text(
+                                  'No audio tracks in this chat',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    color: p.textSecondary,
+                                    fontSize: 12.2,
+                                    fontFamily: fontFamily,
+                                    fontFamilyFallback:
+                                        ExteraTypography.fallbackChain,
+                                  ),
+                                ),
+                              )
+                            else
+                              Flexible(
+                                child: ListView.builder(
+                                  shrinkWrap: true,
+                                  padding: EdgeInsets.zero,
+                                  itemCount: playlist.length,
+                                  itemBuilder: (context, index) {
+                                    final item = playlist[index];
+                                    final selected = index == activeIdx;
+                                    return _AudioQueueRow(
+                                      palette: p,
+                                      fontFamily: fontFamily,
+                                      message: item,
+                                      selected: selected,
+                                      isPlaying: selected && isPlaying,
+                                      onTap: () => widget.store
+                                          .playAudioFromPlaylist(item),
+                                    );
+                                  },
+                                ),
+                              ),
+                          ],
+                        );
+                      },
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
   }
 
   @override
@@ -224,6 +431,19 @@ class _AudioPlayerBarState extends State<AudioPlayerBar> {
                             ),
                           ),
                           const SizedBox(width: 8),
+                          Builder(
+                            builder: (btnCtx) => _BarIconButton(
+                              palette: p,
+                              icon: 'menu',
+                              tooltip: 'Playlist queue',
+                              enabled:
+                                  widget.store.audioPlaylistMessages.isNotEmpty,
+                              size: 28,
+                              iconSize: 15,
+                              onTap: () => _openQueuePopover(btnCtx),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
                           _SpeedChip(
                             palette: p,
                             label: _speedLabel(st.speed),
@@ -281,6 +501,133 @@ class _AudioPlayerBarState extends State<AudioPlayerBar> {
           ),
         );
       },
+    );
+  }
+}
+
+class _AudioQueueRow extends StatefulWidget {
+  const _AudioQueueRow({
+    required this.palette,
+    required this.fontFamily,
+    required this.message,
+    required this.selected,
+    required this.isPlaying,
+    required this.onTap,
+  });
+
+  final ExteraPalette palette;
+  final String? fontFamily;
+  final ChatMessage message;
+  final bool selected;
+  final bool isPlaying;
+  final VoidCallback onTap;
+
+  @override
+  State<_AudioQueueRow> createState() => _AudioQueueRowState();
+}
+
+class _AudioQueueRowState extends State<_AudioQueueRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final msg = widget.message;
+    final trackTitle = msg.audioTitle.trim().isNotEmpty
+        ? msg.audioTitle.trim()
+        : (msg.mediaType == 'voice'
+            ? 'Voice message'
+            : (msg.fileName.trim().isNotEmpty
+                ? msg.fileName.trim()
+                : 'Audio track'));
+    final senderOrPerformer = msg.audioPerformer.trim().isNotEmpty
+        ? msg.audioPerformer.trim()
+        : (msg.fromName.trim().isNotEmpty ? msg.fromName.trim() : '');
+    final durationLabel =
+        msg.durationMs > 0 ? formatMediaDurationMs(msg.durationMs) : '';
+
+    return ExteraSpringTap(
+      pressScale: 0.985,
+      onTap: widget.onTap,
+      onHoverChanged: (h) => setState(() => _hovered = h),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 100),
+        margin: const EdgeInsets.symmetric(vertical: 1.5),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        decoration: BoxDecoration(
+          color: widget.selected
+              ? p.accentSoft
+              : (_hovered ? p.hoverRow : Colors.transparent),
+          borderRadius: BorderRadius.circular(11),
+        ),
+        child: Row(
+          children: <Widget>[
+            Container(
+              width: 26,
+              height: 26,
+              decoration: BoxDecoration(
+                color: widget.selected ? p.accent : p.searchBg,
+                shape: BoxShape.circle,
+              ),
+              alignment: Alignment.center,
+              child: SolarIcon(
+                widget.isPlaying ? 'pause' : 'play',
+                size: 12,
+                color: widget.selected ? p.onAccent : p.textSecondary,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    trackTitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: widget.selected ? p.accent : p.textPrimary,
+                      fontSize: 12.4,
+                      fontWeight:
+                          widget.selected ? FontWeight.w600 : FontWeight.w500,
+                      fontFamily: widget.fontFamily,
+                      fontFamilyFallback: ExteraTypography.fallbackChain,
+                    ),
+                  ),
+                  if (senderOrPerformer.isNotEmpty)
+                    Text(
+                      senderOrPerformer,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: p.textSecondary,
+                        fontSize: 11.0,
+                        fontFamily: widget.fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            if (durationLabel.isNotEmpty) ...<Widget>[
+              const SizedBox(width: 6),
+              Text(
+                durationLabel,
+                style: TextStyle(
+                  color: widget.selected ? p.accent : p.textMuted,
+                  fontSize: 11.0,
+                  fontFeatures: const <FontFeature>[
+                    FontFeature.tabularFigures(),
+                  ],
+                  fontFamily: widget.fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }

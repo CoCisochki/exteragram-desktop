@@ -8,6 +8,7 @@ import '../models/chat_models.dart';
 import '../state/chat_store.dart';
 import '../theme/extera_theme.dart';
 import '../utils/url_launcher.dart';
+import 'apple_emoji_atlas.dart';
 import 'solar_icon.dart';
 
 String _toHexRgb(Color color) {
@@ -361,19 +362,23 @@ class _InlineButtonTileState extends State<_InlineButtonTile> {
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
                   Flexible(
-                    child: Text(
-                      btn.text,
+                    child: Text.rich(
+                      TextSpan(
+                        children: buildAppleEmojiSpans(
+                          btn.text,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w500,
+                            height: 1.1,
+                            color: p.textPrimary,
+                            fontFamily: widget.fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                      ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w500,
-                        height: 1.1,
-                        color: p.textPrimary,
-                        fontFamily: widget.fontFamily,
-                        fontFamilyFallback: ExteraTypography.fallbackChain,
-                      ),
                     ),
                   ),
                   if (trailingIcon != null) ...<Widget>[

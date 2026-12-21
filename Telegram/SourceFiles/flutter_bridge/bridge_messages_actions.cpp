@@ -4,6 +4,7 @@
 #include "chat_helpers/stickers_dice_pack.h"
 #include "chat_helpers/stickers_gift_box_pack.h"
 #include "data/data_message_reactions.h"
+#include "data/data_saved_messages.h"
 #include "data/data_statistics.h"
 #include "data/data_statistics_chart.h"
 #include "data/data_todo_list.h"
@@ -140,7 +141,7 @@ void CoreBridgeController::LoadPinnedMessages(int64_t peerIdRaw) {
 		MTP_int(0),
 		MTP_int(0),
 		MTP_int(0),
-		MTP_int(30),
+		MTP_int(50),
 		MTP_int(0),
 		MTP_int(0),
 		MTP_long(0));
@@ -170,6 +171,7 @@ void CoreBridgeController::LoadPinnedMessages(int64_t peerIdRaw) {
 			}
 			QJsonObject out;
 			out[u"peerId"_q] = QString::number(static_cast<qulonglong>(peerIdRaw));
+			out[u"totalCount"_q] = parsed.fullCount;
 			out[u"messages"_q] = arr;
 			PostJsonEvent("pinned_messages", ToUtf8Json(out));
 		}).send();
@@ -1119,8 +1121,17 @@ QJsonObject CoreBridgeController::SerializeMessage(
 	QString transcribedText;
 	bool transcribePending = false;
 	bool mediaSpoiler = false;
+	int dcId = 0;
+	QString stickerSetId;
+	QString stickerSetAccessHash;
+	QString stickerSetShortName;
+	QString contactUserId;
+	QString contactFirstName;
+	QString contactLastName;
 	QString contactName;
 	QString contactPhone;
+	std::optional<double> locationLat;
+	std::optional<double> locationLon;
 	QString venueTitle;
 	QString venueAddress;
 	int callDuration = 0;
@@ -1188,9 +1199,15 @@ QJsonObject CoreBridgeController::SerializeMessage(
 			mediaType = u"photo"_q;
 			mediaW = photo->width();
 			mediaH = photo->height();
+			const auto rawDc = static_cast<int32_t>(
+				static_cast<uint32_t>(photo->mediaKey().first & 0xFFFFFFFFULL));
+			dcId = rawDc ? rawDc : _session->mainDcId();
 		} else if (auto *doc = media->document()) {
 			RegisterDoc(doc);
 			docIdStr = QString::number(doc->id);
+			const auto rawDc = static_cast<int32_t>(
+				static_cast<uint32_t>(doc->mediaKey().first & 0xFFFFFFFFULL));
+			dcId = rawDc ? rawDc : _session->mainDcId();
 			fileName = doc->filename();
 			fileSize = static_cast<qint64>(doc->size);
 			mimeType = doc->mimeString();
@@ -1211,6 +1228,13 @@ QJsonObject CoreBridgeController::SerializeMessage(
 				mediaLabel = sticker->alt.isEmpty()
 					? u"Sticker"_q
 					: u"Sticker "_q + sticker->alt;
+				if (sticker->set.id != 0 || !sticker->set.shortName.isEmpty()) {
+					stickerSetId = QString::number(
+						static_cast<qulonglong>(sticker->set.id));
+					stickerSetAccessHash = QString::number(
+						static_cast<qulonglong>(sticker->set.accessHash));
+					stickerSetShortName = sticker->set.shortName;
+				}
 			} else if (doc->isGifv()) {
 				mediaType = u"gif"_q;
 				mediaLabel = u"GIF"_q;
@@ -1428,14 +1452,23 @@ QJsonObject CoreBridgeController::SerializeMessage(
 			if (mediaType == u"none"_q) {
 				mediaType = u"contact"_q;
 			}
+			contactUserId = QString::number(
+				static_cast<qulonglong>(contact->userId.bare));
+			contactFirstName = contact->firstName;
+			contactLastName = contact->lastName;
 			contactName = (contact->firstName + u" "_q + contact->lastName).trimmed();
 			contactPhone = contact->phoneNumber;
 			if (mediaLabel.isEmpty()) {
 				mediaLabel = contactName.isEmpty() ? u"Contact"_q : contactName;
 			}
-		} else if (media->location()) {
+		} else if (const auto *loc = media->location()) {
 			if (mediaType == u"none"_q) {
 				mediaType = u"location"_q;
+			}
+			if (const auto *geo = std::get_if<GeoPointLocation>(
+					&loc->location().file().data)) {
+				locationLat = geo->lat;
+				locationLon = geo->lon;
 			}
 			venueTitle = media->notificationText().text.left(120);
 			venueAddress = media->clipboardText().rich.text.left(240);
@@ -1729,6 +1762,26 @@ QJsonObject CoreBridgeController::SerializeMessage(
 			(item->reactionsLocalShownPeer() == PeerId());
 		mObj[u"topPaidReactors"_q] = topPaidArr;
 	}
+	if (const auto eid = item->effectId(); eid != 0) {
+		mObj[u"effectId"_q] = QString::number(static_cast<qulonglong>(eid));
+	}
+	if (dcId != 0) {
+		mObj[u"dcId"_q] = dcId;
+	}
+	if (!stickerSetId.isEmpty() || !stickerSetShortName.isEmpty()) {
+		mObj[u"stickerSetId"_q] = stickerSetId;
+		mObj[u"stickerSetAccessHash"_q] = stickerSetAccessHash;
+		mObj[u"stickerSetShortName"_q] = stickerSetShortName;
+	}
+	if (!contactUserId.isEmpty()) {
+		mObj[u"contactUserId"_q] = contactUserId;
+		mObj[u"contactFirstName"_q] = contactFirstName;
+		mObj[u"contactLastName"_q] = contactLastName;
+	}
+	if (locationLat && locationLon) {
+		mObj[u"locationLat"_q] = *locationLat;
+		mObj[u"locationLon"_q] = *locationLon;
+	}
 	mObj[u"contactName"_q] = contactName;
 	mObj[u"contactPhone"_q] = contactPhone;
 	mObj[u"venueTitle"_q] = venueTitle;
@@ -1760,6 +1813,7 @@ QJsonObject CoreBridgeController::SerializeMessage(
 	mObj[u"audioPerformer"_q] = audioPerformer;
 	mObj[u"duration"_q] = audioDuration;
 	mObj[u"mediaSpoiler"_q] = mediaSpoiler;
+	mObj[u"hasSpoiler"_q] = mediaSpoiler;
 	mObj[u"transcribedText"_q] = transcribedText;
 	mObj[u"transcribePending"_q] = transcribePending;
 	if (const auto *fc = item->Get<HistoryMessageFactcheck>();
@@ -1843,6 +1897,7 @@ void CoreBridgeController::EmitHistorySlice() {
 		? QString::number(_activeHistory->inboxReadTillId().bare)
 		: u"0"_q;
 	QJsonArray rkRows;
+	std::optional<QJsonObject> rkRich;
 	if (_session && _activeHistory && _activeHistory->lastKeyboardId > 0) {
 		if (auto *kbItem = _session->data().message(
 				_activeHistory->peer->id,
@@ -1850,22 +1905,113 @@ void CoreBridgeController::EmitHistorySlice() {
 			if (const auto *kb = kbItem->Get<HistoryMessageReplyMarkup>()) {
 				if (!(kb->data.flags & ReplyMarkupFlag::Inline)
 					&& !(kb->data.flags & ReplyMarkupFlag::None)) {
+					QJsonArray richRows;
 					for (const auto &row : kb->data.rows) {
 						QJsonArray rArr;
+						QJsonArray richRow;
 						for (const auto &btn : row) {
 							if (!btn.text.isEmpty()) {
 								rArr.append(btn.text);
+							}
+							using BT = HistoryMessageMarkupButton::Type;
+							QString bType = u"other"_q;
+							QString bData;
+							switch (btn.type) {
+							case BT::Default: bType = u"default"_q; break;
+							case BT::Url:
+								bType = u"url"_q;
+								bData = QString::fromUtf8(btn.data);
+								break;
+							case BT::Callback:
+								bType = u"callback"_q;
+								bData = QString::fromLatin1(
+									btn.data.toBase64());
+								break;
+							case BT::CallbackWithPassword:
+								bType = u"callback_password"_q;
+								bData = QString::fromLatin1(
+									btn.data.toBase64());
+								break;
+							case BT::RequestPhone: bType = u"request_phone"_q; break;
+							case BT::RequestLocation: bType = u"request_location"_q; break;
+							case BT::RequestPoll:
+								bType = u"request_poll"_q;
+								bData = QString::fromUtf8(btn.data);
+								break;
+							case BT::RequestPeer:
+								bType = u"request_peer"_q;
+								bData = QString::number(btn.buttonId);
+								break;
+							case BT::SwitchInline:
+								bType = u"switch_inline"_q;
+								bData = QString::fromUtf8(btn.data);
+								break;
+							case BT::SwitchInlineSame:
+								bType = u"switch_inline_same"_q;
+								bData = QString::fromUtf8(btn.data);
+								break;
+							case BT::Game: bType = u"game"_q; break;
+							case BT::Buy: bType = u"buy"_q; break;
+							case BT::Auth:
+								bType = u"auth"_q;
+								bData = QString::fromUtf8(btn.data);
+								break;
+							case BT::UserProfile:
+								bType = u"user_profile"_q;
+								bData = QString::fromUtf8(btn.data);
+								break;
+							case BT::WebView:
+								bType = u"webview"_q;
+								bData = QString::fromUtf8(btn.data);
+								break;
+							case BT::SimpleWebView:
+								bType = u"simple_webview"_q;
+								bData = QString::fromUtf8(btn.data);
+								break;
+							case BT::CopyText:
+								bType = u"copy_text"_q;
+								bData = QString::fromUtf8(btn.data);
+								break;
+							case BT::Disabled: bType = u"disabled"_q; break;
+							default: break;
+							}
+							if (!btn.text.isEmpty()) {
+								QJsonObject bObj;
+								bObj[u"text"_q] = btn.text;
+								bObj[u"type"_q] = bType;
+								bObj[u"data"_q] = bData;
+								richRow.append(bObj);
 							}
 						}
 						if (!rArr.isEmpty()) {
 							rkRows.append(rArr);
 						}
+						if (!richRow.isEmpty()) {
+							richRows.append(richRow);
+						}
+					}
+					if (!richRows.isEmpty()) {
+						QJsonObject richObj;
+						richObj[u"singleUse"_q] = bool(
+							kb->data.flags & ReplyMarkupFlag::SingleUse);
+						richObj[u"resize"_q] = bool(
+							kb->data.flags & ReplyMarkupFlag::Resize);
+						richObj[u"persistent"_q] = bool(
+							kb->data.flags & ReplyMarkupFlag::Persistent);
+						richObj[u"selective"_q] = bool(
+							kb->data.flags & ReplyMarkupFlag::Selective);
+						richObj[u"placeholder"_q] = kb->data.placeholder;
+						richObj[u"rows"_q] = richRows;
+						rkRich = std::move(richObj);
 					}
 				}
 			}
 		}
 	}
 	payload[u"replyKeyboard"_q] = rkRows;
+	if (rkRich) {
+		payload[u"replyKeyboardRich"_q] = *rkRich;
+	}
 	if (_activeHistory) {
 		const auto *draft = _activeHistory->localDraft(
 			_activeTopicRootId,
@@ -3884,6 +4030,397 @@ void CoreBridgeController::PaidReactionAction(const std::string &jsonUtf8) {
 	EmitEconomyActionResult(action, false, u"UNKNOWN_ACTION"_q);
 }
 
+void CoreBridgeController::LoadMessageReactionsList(
+		uint64_t peerIdRaw,
+		int64_t msgId,
+		const std::string &reactionEmojiUtf8,
+		uint64_t reactionDocId,
+		const std::string &offsetUtf8) {
+	if (!_session || peerIdRaw == 0 || msgId <= 0) {
+		return;
+	}
+	const auto peerId = PeerId(peerIdRaw);
+	auto *peer = _session->data().peerLoaded(peerId);
+	if (!peer) {
+		return;
+	}
+	Data::ReactionId reactionId;
+	if (reactionDocId != 0) {
+		reactionId = Data::ReactionId{ static_cast<DocumentId>(reactionDocId) };
+	} else if (!reactionEmojiUtf8.empty()) {
+		reactionId = Data::ReactionId{ QString::fromStdString(reactionEmojiUtf8) };
+	}
+	const auto offset = QString::fromStdString(offsetUtf8);
+	using Flag = MTPmessages_GetMessageReactionsList::Flag;
+	auto flags = MTPmessages_GetMessageReactionsList::Flags(0);
+	if (!reactionId.empty()) {
+		flags |= Flag::f_reaction;
+	}
+	if (!offset.isEmpty()) {
+		flags |= Flag::f_offset;
+	}
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+	const auto filterEmoji = reactionId.emoji();
+	const auto filterDocId = static_cast<qulonglong>(reactionId.custom());
+	_session->api().request(MTPmessages_GetMessageReactionsList(
+		MTP_flags(flags),
+		peer->input(),
+		MTP_int(MsgId(msgId)),
+		Data::ReactionToMTP(reactionId),
+		MTP_string(offset),
+		MTP_int(50)
+	)).done([this, alive, capturedSession, peerIdRaw, msgId,
+			filterEmoji, filterDocId](
+			const MTPmessages_MessageReactionsList &result) {
+		if (!*alive || _session != capturedSession || !_session) {
+			return;
+		}
+		result.match([&](const MTPDmessages_messageReactionsList &d) {
+			_session->data().processUsers(d.vusers());
+			_session->data().processChats(d.vchats());
+			QJsonArray arr;
+			for (const auto &entry : d.vreactions().v) {
+				entry.match([&](const MTPDmessagePeerReaction &r) {
+					const auto rPeerId = peerFromMTP(r.vpeer_id());
+					auto *rPeer = _session->data().peerLoaded(rPeerId);
+					const auto rid = Data::ReactionFromMTP(r.vreaction());
+					if (const auto cid = rid.custom()) {
+						if (auto *doc = _session->data().document(cid).get();
+								doc && !doc->isNull()) {
+							RegisterDoc(doc);
+						}
+					}
+					QJsonObject o;
+					o[u"peerId"_q] = QString::number(rPeerId.value);
+					o[u"name"_q] = rPeer ? rPeer->name() : QString();
+					o[u"username"_q] = rPeer ? rPeer->username() : QString();
+					o[u"reaction"_q] = rid.emoji();
+					o[u"customEmojiId"_q] = rid.custom()
+						? QString::number(static_cast<qulonglong>(rid.custom()))
+						: QString();
+					o[u"date"_q] = static_cast<qint64>(r.vdate().v);
+					o[u"isBig"_q] = r.is_big();
+					o[u"isUnread"_q] = r.is_unread();
+					o[u"isMy"_q] = r.is_my();
+					arr.append(o);
+				});
+			}
+			QJsonObject out;
+			out[u"peerId"_q] = QString::number(
+				static_cast<qulonglong>(peerIdRaw));
+			out[u"msgId"_q] = static_cast<qint64>(msgId);
+			out[u"reactionEmoji"_q] = filterEmoji;
+			out[u"reactionDocId"_q] = filterDocId != 0
+				? QJsonValue(QString::number(filterDocId))
+				: QJsonValue(0);
+			out[u"count"_q] = d.vcount().v;
+			out[u"nextOffset"_q] = qs(d.vnext_offset().value_or_empty());
+			out[u"reactions"_q] = arr;
+			PostJsonEvent("message_reactions_list", ToUtf8Json(out));
+		});
+	}).fail([this, alive, peerIdRaw, msgId, filterEmoji, filterDocId](
+			const MTP::Error &error) {
+		if (!*alive) {
+			return;
+		}
+		QJsonObject out;
+		out[u"peerId"_q] = QString::number(static_cast<qulonglong>(peerIdRaw));
+		out[u"msgId"_q] = static_cast<qint64>(msgId);
+		out[u"reactionEmoji"_q] = filterEmoji;
+		out[u"reactionDocId"_q] = filterDocId != 0
+			? QJsonValue(QString::number(filterDocId))
+			: QJsonValue(0);
+		out[u"count"_q] = 0;
+		out[u"nextOffset"_q] = QString();
+		out[u"reactions"_q] = QJsonArray();
+		out[u"error"_q] = error.type();
+		PostJsonEvent("message_reactions_list", ToUtf8Json(out));
+	}).send();
+}
+
+void CoreBridgeController::EmitAvailableEffects() {
+	if (!_session) {
+		return;
+	}
+	const auto &effects = _session->data().reactions().list(
+		Data::Reactions::Type::Effects);
+	QJsonArray arr;
+	for (const auto &r : effects) {
+		RegisterDoc(r.appearAnimation);
+		RegisterDoc(r.selectAnimation);
+		if (r.centerIcon && !r.centerIcon->isNull()) {
+			RegisterDoc(r.centerIcon);
+		}
+		if (r.aroundAnimation && !r.aroundAnimation->isNull()) {
+			RegisterDoc(r.aroundAnimation);
+		}
+		QJsonObject o;
+		o[u"effectId"_q] = QString::number(
+			static_cast<qulonglong>(r.id.custom()));
+		o[u"emoticon"_q] = r.title;
+		o[u"staticIconId"_q] = QString::number(
+			static_cast<qulonglong>(r.centerIcon ? r.centerIcon->id : 0));
+		o[u"effectStickerId"_q] = QString::number(
+			static_cast<qulonglong>(r.selectAnimation->id));
+		o[u"effectAnimationId"_q] = QString::number(
+			static_cast<qulonglong>(
+				r.aroundAnimation ? r.aroundAnimation->id : 0));
+		o[u"isPremium"_q] = r.premium;
+		arr.append(o);
+	}
+	QJsonObject out;
+	out[u"effects"_q] = arr;
+	PostJsonEvent("available_effects", ToUtf8Json(out));
+}
+
+void CoreBridgeController::LoadAvailableEffects() {
+	if (!_session) {
+		return;
+	}
+	auto &reactions = _session->data().reactions();
+	reactions.refreshEffects();
+	if (!_effectsSubscribed) {
+		_effectsSubscribed = true;
+		reactions.effectsUpdates(
+		) | rpl::on_next([this] {
+			EmitAvailableEffects();
+		}, _sessionLifetime);
+	}
+	EmitAvailableEffects();
+}
+
+void CoreBridgeController::SendMessageWithEffect(
+		uint64_t peerIdRaw,
+		const std::string &textUtf8,
+		int64_t replyToMsgId,
+		uint64_t effectId) {
+	if (!_session || peerIdRaw == 0) {
+		return;
+	}
+	const auto text = QString::fromStdString(textUtf8);
+	if (text.trimmed().isEmpty()) {
+		return;
+	}
+	const auto peerId = PeerId(peerIdRaw);
+	const auto history = _session->data().history(peerId);
+	Api::SendAction action(history);
+	action.clearDraft = true;
+	action.options.silent = Core::App().settings().sendSilentByDefault();
+	action.options.effectId = static_cast<EffectId>(effectId);
+	if (replyToMsgId > 0 || _activeTopicRootId > 0) {
+		action.replyTo = FullReplyTo{
+			.messageId = FullMsgId(
+				peerId,
+				replyToMsgId > 0 ? MsgId(replyToMsgId) : _activeTopicRootId),
+			.topicRootId = _activeTopicRootId,
+		};
+	}
+	Api::MessageToSend message(action);
+	message.textWithTags = { text, {} };
+	if (Api::SendDice(message)) {
+		return;
+	}
+	_session->api().sendMessage(std::move(message));
+}
+
+void CoreBridgeController::EmitSavedReactionTags(uint64_t sublistPeerIdRaw) {
+	if (!_session) {
+		return;
+	}
+	const auto &reactions = _session->data().reactions();
+	const auto &tags = reactions.list(Data::Reactions::Type::MyTags);
+	QJsonArray arr;
+	for (const auto &r : tags) {
+		if (const auto cid = r.id.custom()) {
+			if (auto *doc = _session->data().document(cid).get();
+					doc && !doc->isNull()) {
+				RegisterDoc(doc);
+			}
+		}
+		QJsonObject o;
+		o[u"reaction"_q] = r.id.emoji();
+		o[u"customEmojiId"_q] = r.id.custom()
+			? QString::number(static_cast<qulonglong>(r.id.custom()))
+			: QString();
+		o[u"title"_q] = reactions.myTagTitle(r.id);
+		o[u"count"_q] = r.count;
+		arr.append(o);
+	}
+	QJsonObject out;
+	out[u"sublistPeerId"_q] = QString::number(
+		static_cast<qulonglong>(sublistPeerIdRaw));
+	out[u"tags"_q] = arr;
+	PostJsonEvent("saved_reaction_tags", ToUtf8Json(out));
+}
+
+void CoreBridgeController::LoadSavedReactionTags(uint64_t sublistPeerIdRaw) {
+	if (!_session) {
+		return;
+	}
+	Data::SavedSublist *sublist = nullptr;
+	if (sublistPeerIdRaw != 0) {
+		if (auto *peer = _session->data().peerLoaded(PeerId(sublistPeerIdRaw))) {
+			sublist = _session->data().savedMessages().sublist(peer);
+		}
+	}
+	auto &reactions = _session->data().reactions();
+	if (sublist) {
+		_savedSublistTagsLifetime.destroy();
+		reactions.myTagsValue(
+			sublist
+		) | rpl::on_next([this, sublistPeerIdRaw](
+				const std::vector<Data::Reaction> &tags) {
+			if (!_session) {
+				return;
+			}
+			const auto &rx = _session->data().reactions();
+			QJsonArray arr;
+			for (const auto &r : tags) {
+				if (const auto cid = r.id.custom()) {
+					if (auto *doc = _session->data().document(cid).get();
+							doc && !doc->isNull()) {
+						RegisterDoc(doc);
+					}
+				}
+				QJsonObject o;
+				o[u"reaction"_q] = r.id.emoji();
+				o[u"customEmojiId"_q] = r.id.custom()
+					? QString::number(static_cast<qulonglong>(r.id.custom()))
+					: QString();
+				o[u"title"_q] = rx.myTagTitle(r.id);
+				o[u"count"_q] = r.count;
+				arr.append(o);
+			}
+			QJsonObject out;
+			out[u"sublistPeerId"_q] = QString::number(
+				static_cast<qulonglong>(sublistPeerIdRaw));
+			out[u"tags"_q] = arr;
+			PostJsonEvent("saved_reaction_tags", ToUtf8Json(out));
+		}, _savedSublistTagsLifetime);
+		return;
+	}
+	reactions.refreshMyTags(nullptr);
+	if (!_tagsSubscribed) {
+		_tagsSubscribed = true;
+		reactions.myTagsUpdates(
+		) | rpl::on_next([this] {
+			EmitSavedReactionTags(0);
+		}, _sessionLifetime);
+	}
+	EmitSavedReactionTags(0);
+}
+
+void CoreBridgeController::SearchSavedByTag(
+		uint64_t sublistPeerIdRaw,
+		const std::string &reactionEmojiUtf8,
+		uint64_t reactionDocId,
+		int64_t offsetId,
+		int32_t limit) {
+	if (!_session) {
+		return;
+	}
+	using Flag = MTPmessages_Search::Flag;
+	auto flags = MTPmessages_Search::Flags(0);
+	PeerData *savedPeer = nullptr;
+	if (sublistPeerIdRaw != 0) {
+		savedPeer = _session->data().peerLoaded(PeerId(sublistPeerIdRaw));
+		if (savedPeer) {
+			flags |= Flag::f_saved_peer_id;
+		}
+	}
+	Data::ReactionId reactionId;
+	if (reactionDocId != 0) {
+		reactionId = Data::ReactionId{ static_cast<DocumentId>(reactionDocId) };
+	} else if (!reactionEmojiUtf8.empty()) {
+		reactionId = Data::ReactionId{ QString::fromStdString(reactionEmojiUtf8) };
+	}
+	QVector<MTPReaction> savedReactions;
+	if (!reactionId.empty()) {
+		flags |= Flag::f_saved_reaction;
+		savedReactions.push_back(Data::ReactionToMTP(reactionId));
+	}
+	const auto clampedLimit = std::clamp<int>(limit > 0 ? limit : 50, 1, 100);
+	const auto mtpOffsetId = int(std::clamp<int64_t>(offsetId, 0, 0x3FFFFFFF));
+	auto req = MTPmessages_Search(
+		MTP_flags(flags),
+		_session->user()->input(),
+		MTP_string(),
+		MTP_inputPeerEmpty(),
+		savedPeer ? savedPeer->input() : MTP_inputPeerEmpty(),
+		MTP_vector<MTPReaction>(savedReactions),
+		MTP_int(0),
+		MTP_inputMessagesFilterEmpty(),
+		MTP_int(0),
+		MTP_int(0),
+		MTP_int(mtpOffsetId),
+		MTP_int(0),
+		MTP_int(clampedLimit),
+		MTP_int(0),
+		MTP_int(0),
+		MTP_long(0));
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+	const auto emojiStr = reactionId.emoji();
+	const auto docIdStr = reactionId.custom()
+		? QString::number(static_cast<qulonglong>(reactionId.custom()))
+		: QString();
+	_session->api().request(std::move(req)).done(
+		[this, alive, capturedSession, sublistPeerIdRaw, emojiStr, docIdStr,
+				offsetId, mtpOffsetId, clampedLimit](
+				const Api::SearchRequestResult &result) {
+			if (!*alive || _session != capturedSession || !_session) {
+				return;
+			}
+			const auto self = _session->user();
+			const auto parsed = Api::ParseSearchResult(
+				self,
+				Storage::SharedMediaType::kCount,
+				MsgId(mtpOffsetId),
+				Data::LoadDirection::Before,
+				result);
+			QJsonArray arr;
+			int64_t nextOffsetId = 0;
+			for (const auto &id : parsed.messageIds) {
+				if (auto *item = _session->data().message(_session->userPeerId(), id)) {
+					arr.append(SerializeMessage(item, _session->userPeerId()));
+					nextOffsetId = static_cast<int64_t>(item->id.bare);
+				}
+			}
+			const bool hasMore = !parsed.messageIds.empty()
+				&& ((offsetId == 0 && parsed.fullCount > static_cast<int>(parsed.messageIds.size()))
+					|| static_cast<int>(parsed.messageIds.size()) >= clampedLimit);
+			QJsonObject out;
+			out[u"sublistPeerId"_q] = QString::number(
+				static_cast<qulonglong>(sublistPeerIdRaw));
+			out[u"reaction"_q] = emojiStr;
+			out[u"customEmojiId"_q] = docIdStr;
+			out[u"offsetId"_q] = static_cast<qint64>(offsetId);
+			out[u"nextOffsetId"_q] = static_cast<qint64>(nextOffsetId);
+			out[u"total"_q] = parsed.fullCount;
+			out[u"hasMore"_q] = hasMore;
+			out[u"messages"_q] = arr;
+			PostJsonEvent("saved_tag_search_result", ToUtf8Json(out));
+		}).fail([this, alive, sublistPeerIdRaw, emojiStr, docIdStr, offsetId](
+				const MTP::Error &error) {
+			if (!*alive) {
+				return;
+			}
+			QJsonObject out;
+			out[u"sublistPeerId"_q] = QString::number(
+				static_cast<qulonglong>(sublistPeerIdRaw));
+			out[u"reaction"_q] = emojiStr;
+			out[u"customEmojiId"_q] = docIdStr;
+			out[u"offsetId"_q] = static_cast<qint64>(offsetId);
+			out[u"nextOffsetId"_q] = 0;
+			out[u"total"_q] = 0;
+			out[u"hasMore"_q] = false;
+			out[u"messages"_q] = QJsonArray();
+			out[u"error"_q] = error.type();
+			PostJsonEvent("saved_tag_search_result", ToUtf8Json(out));
+		}).send();
+}
+
 } // namespace FlutterBridge::detail
 
 
@@ -4337,6 +4874,85 @@ void DispatchPaidReactionAction(std::string jsonUtf8) {
 	DispatchOnQtMain([jsonUtf8 = std::move(jsonUtf8)] {
 		if (auto *c = TryController()) {
 			c->PaidReactionAction(jsonUtf8);
+		}
+	});
+}
+
+void DispatchLoadMessageReactionsList(
+		uint64_t peerIdRaw,
+		int64_t msgId,
+		std::string reactionEmojiUtf8,
+		uint64_t reactionDocId,
+		std::string offsetUtf8) {
+	DispatchOnQtMain([peerIdRaw,
+			msgId,
+			reactionEmojiUtf8 = std::move(reactionEmojiUtf8),
+			reactionDocId,
+			offsetUtf8 = std::move(offsetUtf8)] {
+		if (auto *c = TryController()) {
+			c->LoadMessageReactionsList(
+				peerIdRaw,
+				msgId,
+				reactionEmojiUtf8,
+				reactionDocId,
+				offsetUtf8);
+		}
+	});
+}
+
+void DispatchLoadAvailableEffects() {
+	DispatchOnQtMain([] {
+		if (auto *c = TryController()) {
+			c->LoadAvailableEffects();
+		}
+	});
+}
+
+void DispatchSendMessageWithEffect(
+		uint64_t peerIdRaw,
+		std::string textUtf8,
+		int64_t replyToMsgId,
+		uint64_t effectId) {
+	DispatchOnQtMain([peerIdRaw,
+			textUtf8 = std::move(textUtf8),
+			replyToMsgId,
+			effectId] {
+		if (auto *c = TryController()) {
+			c->SendMessageWithEffect(
+				peerIdRaw,
+				textUtf8,
+				replyToMsgId,
+				effectId);
+		}
+	});
+}
+
+void DispatchLoadSavedReactionTags(uint64_t sublistPeerIdRaw) {
+	DispatchOnQtMain([sublistPeerIdRaw] {
+		if (auto *c = TryController()) {
+			c->LoadSavedReactionTags(sublistPeerIdRaw);
+		}
+	});
+}
+
+void DispatchSearchSavedByTag(
+		uint64_t sublistPeerIdRaw,
+		std::string reactionEmojiUtf8,
+		uint64_t reactionDocId,
+		int64_t offsetId,
+		int32_t limit) {
+	DispatchOnQtMain([sublistPeerIdRaw,
+			reactionEmojiUtf8 = std::move(reactionEmojiUtf8),
+			reactionDocId,
+			offsetId,
+			limit] {
+		if (auto *c = TryController()) {
+			c->SearchSavedByTag(
+				sublistPeerIdRaw,
+				reactionEmojiUtf8,
+				reactionDocId,
+				offsetId,
+				limit);
 		}
 	});
 }

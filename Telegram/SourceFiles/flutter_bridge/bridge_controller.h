@@ -306,6 +306,41 @@ public:
 			int64_t msgId,
 			const std::string &emojiUtf8);
 	void LoadAvailableReactions(uint64_t peerIdRaw);
+	void LoadMessageReactionsList(
+			uint64_t peerIdRaw,
+			int64_t msgId,
+			const std::string &reactionEmojiUtf8,
+			uint64_t reactionDocId,
+			const std::string &offsetUtf8);
+	void LoadStickerSetPreview(
+			uint64_t setId,
+			uint64_t accessHash,
+			const std::string &shortNameUtf8);
+	void ToggleStickerSetInstalled(
+			uint64_t setId,
+			uint64_t accessHash,
+			bool install);
+	void SearchStickerSets(const std::string &queryUtf8);
+	void LoadAvailableEffects();
+	void EmitAvailableEffects();
+	void SendMessageWithEffect(
+			uint64_t peerIdRaw,
+			const std::string &textUtf8,
+			int64_t replyToMsgId,
+			uint64_t effectId);
+	void LoadSavedReactionTags(uint64_t sublistPeerIdRaw);
+	void EmitSavedReactionTags(uint64_t sublistPeerIdRaw);
+	void SearchSavedByTag(
+			uint64_t sublistPeerIdRaw,
+			const std::string &reactionEmojiUtf8,
+			uint64_t reactionDocId,
+			int64_t offsetId,
+			int32_t limit);
+	void ToggleFavedSticker(uint64_t docId, bool fave);
+	void SaveMediaBatch(
+			uint64_t peerIdRaw,
+			const std::string &msgIdsCsv,
+			const std::string &destDirUtf8);
 	void SetPeerMuted(int64_t peerIdRaw, bool muted);
 	void SendFile(
 			int64_t peerIdRaw,
@@ -1005,6 +1040,9 @@ private:
 	rpl::lifetime _exportLifetime;
 	rpl::lifetime _ivLifetime;
 	mtpRequestId _ivReqId = 0;
+	bool _effectsSubscribed = false;
+	bool _tagsSubscribed = false;
+	rpl::lifetime _savedSublistTagsLifetime;
 };
 
 CoreBridgeController *TryController();

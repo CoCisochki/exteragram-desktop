@@ -5,6 +5,7 @@ import '../state/chat_store.dart';
 import '../state/extera_config.dart';
 import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
+import 'animated_custom_emoji.dart';
 import 'csd_window_frame.dart';
 import 'extera_m3_controls.dart';
 import 'extera_settings_modal.dart';
@@ -529,6 +530,82 @@ class _FolderItemButtonState extends State<_FolderItemButton> {
     final badge = _resolveBadge(p);
     final fontFamily = ExteraTypography.fontFamily(config.fontMode);
 
+    Widget buildLabel(TextStyle labelStyle, double emojiSize) {
+      final title = widget.folder.title;
+      final entities = widget.folder.titleEntities
+          .where(
+            (e) =>
+                (e.type == 'custom_emoji' || e.type == 'customEmoji') &&
+                parseUint64Id(e.data) != 0 &&
+                e.length > 0 &&
+                e.offset >= 0 &&
+                e.offset < title.length,
+          )
+          .toList(growable: false)
+        ..sort((a, b) => a.offset.compareTo(b.offset));
+
+      if (entities.isEmpty) {
+        return Text(
+          title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.center,
+          style: labelStyle,
+        );
+      }
+
+      final animateCe = widget.store.coreSettings
+          .isAnimationEnabled(PowerSavingBits.emojiChat);
+      final spans = <InlineSpan>[];
+      var cursor = 0;
+      for (final entity in entities) {
+        final start = entity.offset.clamp(0, title.length);
+        final end = (entity.offset + entity.length).clamp(start, title.length);
+        if (start < cursor || end <= start) {
+          continue;
+        }
+        if (start > cursor) {
+          spans.add(TextSpan(text: title.substring(cursor, start)));
+        }
+        final docId = parseUint64Id(entity.data);
+        final fallback = title.substring(start, end);
+        spans.add(
+          WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 1),
+              child: AnimatedCustomEmoji(
+                store: widget.store,
+                docId: docId,
+                fallbackEmoji: fallback,
+                size: emojiSize,
+                animate: animateCe,
+              ),
+            ),
+          ),
+        );
+        cursor = end;
+      }
+      if (cursor < title.length) {
+        spans.add(TextSpan(text: title.substring(cursor)));
+      }
+      if (spans.isEmpty) {
+        return Text(
+          title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.center,
+          style: labelStyle,
+        );
+      }
+      return Text.rich(
+        TextSpan(style: labelStyle, children: spans),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        textAlign: TextAlign.center,
+      );
+    }
+
     Widget content;
     switch (tabMode) {
       case TabIconsMode.iconsAndTitles:
@@ -539,12 +616,8 @@ class _FolderItemButtonState extends State<_FolderItemButton> {
             const SizedBox(height: 4),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 4),
-              child: Text(
-                widget.folder.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
-                style: TextStyle(
+              child: buildLabel(
+                TextStyle(
                   color: fg,
                   fontSize: 11.0,
                   height: 1.15,
@@ -552,6 +625,7 @@ class _FolderItemButtonState extends State<_FolderItemButton> {
                   fontFamily: fontFamily,
                   fontFamilyFallback: ExteraTypography.fallbackChain,
                 ),
+                13.0,
               ),
             ),
           ],
@@ -566,12 +640,8 @@ class _FolderItemButtonState extends State<_FolderItemButton> {
             5,
             0,
           ),
-          child: Text(
-            widget.folder.title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.center,
-            style: TextStyle(
+          child: buildLabel(
+            TextStyle(
               color: fg,
               fontSize: 11.5,
               height: 1.15,
@@ -579,6 +649,7 @@ class _FolderItemButtonState extends State<_FolderItemButton> {
               fontFamily: fontFamily,
               fontFamilyFallback: ExteraTypography.fallbackChain,
             ),
+            13.5,
           ),
         );
     }

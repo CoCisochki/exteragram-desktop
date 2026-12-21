@@ -531,6 +531,41 @@ void DispatchOpenChatTarget(
 	int64_t topicRootId,
 	int64_t msgId);
 
+// Phase 2 dispatches.
+void DispatchLoadMessageReactionsList(
+	uint64_t peerIdRaw,
+	int64_t msgId,
+	std::string reactionEmojiUtf8,
+	uint64_t reactionDocId,
+	std::string offsetUtf8);
+void DispatchLoadStickerSetPreview(
+	uint64_t setId,
+	uint64_t accessHash,
+	std::string shortNameUtf8);
+void DispatchToggleStickerSetInstalled(
+	uint64_t setId,
+	uint64_t accessHash,
+	bool install);
+void DispatchSearchStickerSets(std::string queryUtf8);
+void DispatchLoadAvailableEffects();
+void DispatchSendMessageWithEffect(
+	uint64_t peerIdRaw,
+	std::string textUtf8,
+	int64_t replyToMsgId,
+	uint64_t effectId);
+void DispatchLoadSavedReactionTags(uint64_t sublistPeerIdRaw);
+void DispatchSearchSavedByTag(
+	uint64_t sublistPeerIdRaw,
+	std::string reactionEmojiUtf8,
+	uint64_t reactionDocId,
+	int64_t offsetId,
+	int32_t limit);
+void DispatchToggleFavedSticker(uint64_t docId, bool fave);
+void DispatchSaveMediaBatch(
+	uint64_t peerIdRaw,
+	std::string msgIdsCsvUtf8,
+	std::string destDirUtf8);
+
 // Host window activity tracking (for online/idle handling under -new-ui).
 void SetHostWindowActive(bool active);
 bool IsHostWindowActive();

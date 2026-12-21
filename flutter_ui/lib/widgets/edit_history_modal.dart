@@ -141,6 +141,8 @@ class _EditHistoryModal extends StatelessWidget {
                           message.editDate > 0 ? message.editDate : message.date,
                         ),
                         text: message.text,
+                        previousText:
+                            entries.isNotEmpty ? entries.first.prevText : null,
                         mediaLabel: message.mediaLabel,
                         highlighted: true,
                         onCopy: () {
@@ -168,6 +170,9 @@ class _EditHistoryModal extends StatelessWidget {
                             badge: 'Version ${entries.length - i}',
                             timestamp: _formatTs(entries[i].editedAt),
                             text: entries[i].prevText,
+                            previousText: (i + 1 < entries.length)
+                                ? entries[i + 1].prevText
+                                : null,
                             mediaLabel: entries[i].prevMediaLabel,
                             highlighted: false,
                             onCopy: () {
@@ -190,6 +195,74 @@ class _EditHistoryModal extends StatelessWidget {
   }
 }
 
+class _DiffOp {
+  const _DiffOp(this.kind, this.token);
+
+  final int kind; // -1 removed, 0 equal, 1 added
+  final String token;
+}
+
+List<_DiffOp> _computeWordDiff(String previous, String current) {
+  final tokenRegex = RegExp(r'\S+|\s+');
+  final a = tokenRegex.allMatches(previous).map((m) => m.group(0)!).toList();
+  final b = tokenRegex.allMatches(current).map((m) => m.group(0)!).toList();
+  if (a.isEmpty) {
+    return b.map((t) => _DiffOp(1, t)).toList(growable: false);
+  }
+  if (b.isEmpty) {
+    return a.map((t) => _DiffOp(-1, t)).toList(growable: false);
+  }
+  // Cap DP table size on very large edits to keep modal opening instant.
+  if (a.length * b.length > 60000) {
+    return <_DiffOp>[
+      _DiffOp(-1, previous),
+      const _DiffOp(0, ' '),
+      _DiffOp(1, current),
+    ];
+  }
+  final n = a.length;
+  final m = b.length;
+  final dp = List<List<int>>.generate(
+    n + 1,
+    (_) => List<int>.filled(m + 1, 0),
+    growable: false,
+  );
+  for (var i = n - 1; i >= 0; i--) {
+    for (var j = m - 1; j >= 0; j--) {
+      if (a[i] == b[j]) {
+        dp[i][j] = dp[i + 1][j + 1] + 1;
+      } else {
+        final down = dp[i + 1][j];
+        final right = dp[i][j + 1];
+        dp[i][j] = down >= right ? down : right;
+      }
+    }
+  }
+  final ops = <_DiffOp>[];
+  var i = 0;
+  var j = 0;
+  while (i < n && j < m) {
+    if (a[i] == b[j]) {
+      ops.add(_DiffOp(0, a[i]));
+      i++;
+      j++;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      ops.add(_DiffOp(-1, a[i]));
+      i++;
+    } else {
+      ops.add(_DiffOp(1, b[j]));
+      j++;
+    }
+  }
+  while (i < n) {
+    ops.add(_DiffOp(-1, a[i++]));
+  }
+  while (j < m) {
+    ops.add(_DiffOp(1, b[j++]));
+  }
+  return ops;
+}
+
 class _VersionCard extends StatelessWidget {
   const _VersionCard({
     required this.palette,
@@ -197,6 +270,7 @@ class _VersionCard extends StatelessWidget {
     required this.badge,
     required this.timestamp,
     required this.text,
+    required this.previousText,
     required this.mediaLabel,
     required this.highlighted,
     required this.onCopy,
@@ -207,9 +281,58 @@ class _VersionCard extends StatelessWidget {
   final String badge;
   final String timestamp;
   final String text;
+  final String? previousText;
   final String mediaLabel;
   final bool highlighted;
   final VoidCallback onCopy;
+
+  Widget _buildBodyText(ExteraPalette p) {
+    final baseStyle = TextStyle(
+      color: p.textPrimary,
+      fontSize: 13.5,
+      height: 1.32,
+      fontFamily: fontFamily,
+      fontFamilyFallback: ExteraTypography.fallbackChain,
+    );
+    if (previousText == null || previousText == text) {
+      return SelectableText(text, style: baseStyle);
+    }
+    final ops = _computeWordDiff(previousText!, text);
+    final addedBg = const Color(0xFF34C759).withValues(alpha: p.isDark ? 0.24 : 0.18);
+    final addedFg = p.isDark ? const Color(0xFF6EE787) : const Color(0xFF15803D);
+    final removedBg = const Color(0xFFFF3B30).withValues(alpha: p.isDark ? 0.22 : 0.15);
+    final removedFg = p.isDark ? const Color(0xFFFF7A70) : const Color(0xFFB91C1C);
+
+    final spans = <InlineSpan>[
+      for (final op in ops)
+        if (op.kind == 0)
+          TextSpan(text: op.token)
+        else if (op.kind == 1)
+          TextSpan(
+            text: op.token,
+            style: TextStyle(
+              color: op.token.trim().isEmpty ? null : addedFg,
+              backgroundColor: op.token.trim().isEmpty ? null : addedBg,
+              fontWeight: op.token.trim().isEmpty ? null : FontWeight.w600,
+            ),
+          )
+        else
+          TextSpan(
+            text: op.token,
+            style: TextStyle(
+              color: op.token.trim().isEmpty ? null : removedFg,
+              backgroundColor: op.token.trim().isEmpty ? null : removedBg,
+              decoration:
+                  op.token.trim().isEmpty ? null : TextDecoration.lineThrough,
+              decorationColor: removedFg,
+            ),
+          ),
+    ];
+
+    return SelectableText.rich(
+      TextSpan(style: baseStyle, children: spans),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -286,18 +409,9 @@ class _VersionCard extends StatelessWidget {
               ),
             ),
           ],
-          if (text.isNotEmpty) ...<Widget>[
+          if (text.isNotEmpty || (previousText != null && previousText!.isNotEmpty)) ...<Widget>[
             const SizedBox(height: 8),
-            SelectableText(
-              text,
-              style: TextStyle(
-                color: p.textPrimary,
-                fontSize: 13.5,
-                height: 1.32,
-                fontFamily: fontFamily,
-                fontFamilyFallback: ExteraTypography.fallbackChain,
-              ),
-            ),
+            _buildBodyText(p),
           ],
         ],
       ),

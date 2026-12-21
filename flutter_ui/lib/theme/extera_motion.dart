@@ -38,11 +38,10 @@ class ExteraSpringCurve extends Curve {
       return 1.0;
     }
     final x = _simulation.x(t * timeScale);
-    if (t <= 0.92) {
-      return x;
-    }
-    final blend = ((t - 0.92) / 0.08).clamp(0.0, 1.0);
-    return x + (1.0 - x) * blend;
+    final result = t <= 0.92
+        ? x
+        : x + (1.0 - x) * ((t - 0.92) / 0.08).clamp(0.0, 1.0);
+    return dampingRatio >= 1.0 ? result.clamp(0.0, 1.0) : result;
   }
 }
 
@@ -57,7 +56,7 @@ abstract final class ExteraSprings {
   );
   static final Curve smooth = ExteraSpringCurve(
     stiffness: 460.0,
-    dampingRatio: 0.96,
+    dampingRatio: 1.0,
   );
 
   static const Duration snappyDuration = Duration(milliseconds: 240);

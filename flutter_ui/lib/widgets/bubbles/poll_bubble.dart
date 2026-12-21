@@ -6,6 +6,7 @@ import '../../kit/extera_kit.dart';
 import '../../models/chat_models.dart';
 import '../../state/chat_store.dart';
 import '../../state/extera_config.dart';
+import '../../theme/extera_motion.dart';
 import '../../theme/extera_theme.dart';
 import '../extera_m3_controls.dart';
 import '../peer_avatar.dart';
@@ -301,7 +302,7 @@ class _PollBubbleState extends State<PollBubble> {
     final store = widget.store;
     final msg = widget.message;
     store.loadPollVoters(msg.peerId, msg.msgId, option.optionHex);
-    showDialog<void>(
+    showExteraDialog<void>(
       context: context,
       barrierColor: Colors.black54,
       builder: (dialogCtx) {

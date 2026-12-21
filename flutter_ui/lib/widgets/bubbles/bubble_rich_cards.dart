@@ -9,12 +9,14 @@ import 'package:flutter/services.dart';
 import '../../models/chat_models.dart';
 import '../../state/chat_store.dart';
 import '../../state/extera_config.dart';
+import '../../theme/extera_motion.dart';
 import '../../theme/extera_theme.dart';
 import '../../utils/url_launcher.dart';
 import '../apple_emoji_atlas.dart';
 import '../extera_m3_controls.dart';
 import '../invoice_checkout_modal.dart';
 import '../paid_reaction_sheet.dart';
+import '../peer_avatar.dart';
 import '../profile_modal.dart';
 import '../solar_icon.dart';
 import 'inline_meta_layout.dart';
@@ -925,6 +927,42 @@ class BubbleContactCard extends StatelessWidget {
   final bool isOut;
   final bool forPreview;
 
+  String _initialsFor(String name) {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) return '?';
+    final parts = trimmed.split(RegExp(r'\s+'));
+    final first = String.fromCharCode(parts.first.runes.first);
+    if (parts.length >= 2 && parts[1].isNotEmpty) {
+      final second = String.fromCharCode(parts[1].runes.first);
+      return '$first$second'.toUpperCase();
+    }
+    return first.toUpperCase();
+  }
+
+  String _formatPhone(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return '';
+    if (trimmed.contains(' ') || trimmed.contains('-')) return trimmed;
+    final hasPlus = trimmed.startsWith('+');
+    final digits = trimmed.replaceAll(RegExp(r'\D'), '');
+    if (digits.length < 7) return trimmed;
+    final prefix = hasPlus ? '+' : '+';
+    if (digits.length == 11) {
+      return '$prefix${digits[0]} (${digits.substring(1, 4)}) ${digits.substring(4, 7)}-${digits.substring(7, 9)}-${digits.substring(9)}';
+    }
+    if (digits.length == 10) {
+      return '(${digits.substring(0, 3)}) ${digits.substring(3, 6)}-${digits.substring(6)}';
+    }
+    final buf = StringBuffer(hasPlus ? '+' : '');
+    for (var i = 0; i < digits.length; i++) {
+      if (i > 0 && (digits.length - i) % 3 == 0 && i < digits.length - 1) {
+        buf.write(' ');
+      }
+      buf.write(digits[i]);
+    }
+    return buf.toString();
+  }
+
   @override
   Widget build(BuildContext context) {
     final fontFamily = ExteraTypography.fontFamily(config.fontMode);
@@ -932,6 +970,7 @@ class BubbleContactCard extends StatelessWidget {
         ? message.contactName
         : (message.mediaLabel.isNotEmpty ? message.mediaLabel : 'Contact');
     final phone = message.contactPhone;
+    final formattedPhone = _formatPhone(phone);
     final subColor = isOut
         ? textColor.withValues(alpha: 0.78)
         : palette.textSecondary;
@@ -939,9 +978,15 @@ class BubbleContactCard extends StatelessWidget {
         ? Colors.white.withValues(alpha: 0.18)
         : palette.accent.withValues(alpha: 0.14);
     final iconColor = isOut ? Colors.white : palette.accent;
-    final canInteract = !forPreview && (phone.isNotEmpty || name.isNotEmpty);
+    final pillBg = isOut
+        ? Colors.white.withValues(alpha: 0.18)
+        : palette.accentSoft;
+    final pillFg = isOut ? Colors.white : palette.accent;
 
     int resolveContactPeerId() {
+      if (message.contactUserId != 0) {
+        return message.contactUserId;
+      }
       final lower = name.trim().toLowerCase();
       if (lower.isEmpty) {
         return 0;
@@ -961,124 +1006,208 @@ class BubbleContactCard extends StatelessWidget {
       return 0;
     }
 
+    final contactPeerId = resolveContactPeerId();
+    final canInteract =
+        !forPreview && (contactPeerId != 0 || phone.isNotEmpty || name.isNotEmpty);
+
     return SelectionContainer.disabled(
-      child: MouseRegion(
-        cursor: canInteract ? SystemMouseCursors.click : MouseCursor.defer,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTapDown: canInteract
-              ? (details) async {
-                  final peerId = resolveContactPeerId();
-                  if (peerId != 0) {
-                    await showPeerProfileModal(
-                      context,
-                      store,
-                      peerId: peerId,
-                    );
-                    return;
-                  }
-                  if (phone.isEmpty) {
-                    return;
-                  }
-                  final choice = await showExteraGlassMenu<String>(
-                    context: context,
-                    anchorGlobal: Offset(
-                      details.globalPosition.dx + 100,
-                      details.globalPosition.dy,
-                    ),
-                    palette: palette,
-                    surfaceStyle: config.glassSurfaceStyle,
-                    outlineStyle: config.glassOutlineStyle,
-                    menuStyle: config.messageMenuStyle,
-                    fontFamily: fontFamily,
-                    width: 210.0,
-                    options: const <({
-                      String value,
-                      String label,
-                      bool selected,
-                      String? icon
-                    })>[
-                      (
-                        value: 'copy',
-                        label: 'Copy Phone Number',
-                        selected: false,
-                        icon: 'copy',
-                      ),
-                      (
-                        value: 'add',
-                        label: 'Add to Contacts',
-                        selected: false,
-                        icon: 'contacts',
-                      ),
-                    ],
-                  );
-                  if (choice == 'copy') {
-                    await Clipboard.setData(ClipboardData(text: phone));
-                    store.showToast('Phone number copied');
-                  } else if (choice == 'add') {
-                    final parts = name.trim().split(RegExp(r'\s+'));
-                    final first = parts.isNotEmpty ? parts.first : phone;
-                    final last =
-                        parts.length > 1 ? parts.sublist(1).join(' ') : '';
-                    store.addContact(
-                      phone: phone,
-                      firstName: first,
-                      lastName: last,
-                    );
-                    store.showToast('Added $first to contacts');
-                  }
-                }
-              : null,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Container(
-                width: 40,
-                height: 40,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: accentBg,
-                  shape: BoxShape.circle,
-                ),
-                child: SolarIcon('contacts', size: 19, color: iconColor),
-              ),
-              const SizedBox(width: 10),
-              Flexible(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text(
-                      name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: textColor,
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w600,
-                        fontFamily: fontFamily,
-                        fontFamilyFallback: ExteraTypography.fallbackChain,
-                      ),
-                    ),
-                    if (phone.isNotEmpty) ...<Widget>[
-                      const SizedBox(height: 1.5),
-                      Text(
-                        phone,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: subColor,
-                          fontSize: 12,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minWidth: 210, maxWidth: 276),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            MouseRegion(
+              cursor: canInteract ? SystemMouseCursors.click : MouseCursor.defer,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTapDown: canInteract
+                    ? (details) async {
+                        if (contactPeerId != 0) {
+                          await showPeerProfileModal(
+                            context,
+                            store,
+                            peerId: contactPeerId,
+                          );
+                          return;
+                        }
+                        if (phone.isEmpty) {
+                          return;
+                        }
+                        final choice = await showExteraGlassMenu<String>(
+                          context: context,
+                          anchorGlobal: Offset(
+                            details.globalPosition.dx + 100,
+                            details.globalPosition.dy,
+                          ),
+                          palette: palette,
+                          surfaceStyle: config.glassSurfaceStyle,
+                          outlineStyle: config.glassOutlineStyle,
+                          menuStyle: config.messageMenuStyle,
                           fontFamily: fontFamily,
-                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                          width: 210.0,
+                          options: const <({
+                            String value,
+                            String label,
+                            bool selected,
+                            String? icon
+                          })>[
+                            (
+                              value: 'copy',
+                              label: 'Copy Phone Number',
+                              selected: false,
+                              icon: 'copy',
+                            ),
+                            (
+                              value: 'add',
+                              label: 'Add to Contacts',
+                              selected: false,
+                              icon: 'contacts',
+                            ),
+                          ],
+                        );
+                        if (choice == 'copy') {
+                          await Clipboard.setData(ClipboardData(text: phone));
+                          store.showToast('Phone number copied');
+                        } else if (choice == 'add') {
+                          final parts = name.trim().split(RegExp(r'\s+'));
+                          final first = parts.isNotEmpty ? parts.first : phone;
+                          final last =
+                              parts.length > 1 ? parts.sublist(1).join(' ') : '';
+                          store.addContact(
+                            phone: phone,
+                            firstName: first,
+                            lastName: last,
+                          );
+                          store.showToast('Added $first to contacts');
+                        }
+                      }
+                    : null,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    if (contactPeerId != 0)
+                      PeerAvatar(
+                        size: 42,
+                        colorIndex: (contactPeerId & 0x7FFFFFFF) % 7,
+                        initials: _initialsFor(name),
+                        avatarCorners: config.avatarCorners,
+                        store: store,
+                        peerId: contactPeerId,
+                        hasAvatar: true,
+                      )
+                    else
+                      Container(
+                        width: 42,
+                        height: 42,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: accentBg,
+                          shape: BoxShape.circle,
                         ),
+                        child: SolarIcon('contacts', size: 19, color: iconColor),
                       ),
-                    ],
+                    const SizedBox(width: 10),
+                    Flexible(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: textColor,
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                              fontFamily: fontFamily,
+                              fontFamilyFallback: ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                          if (formattedPhone.isNotEmpty) ...<Widget>[
+                            const SizedBox(height: 1.5),
+                            Text(
+                              formattedPhone,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: subColor,
+                                fontSize: 12,
+                                fontFamily: fontFamily,
+                                fontFamilyFallback:
+                                    ExteraTypography.fallbackChain,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
                   ],
                 ),
               ),
+            ),
+            if (!forPreview && contactPeerId != 0) ...<Widget>[
+              const SizedBox(height: 8),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: ExteraSpringTap(
+                      pressScale: 0.96,
+                      onTap: () => store.openChat(contactPeerId),
+                      child: Container(
+                        height: 29,
+                        decoration: BoxDecoration(
+                          color: pillBg,
+                          borderRadius: BorderRadius.circular(9),
+                        ),
+                        alignment: Alignment.center,
+                        child: Text(
+                          'Message',
+                          style: TextStyle(
+                            color: pillFg,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            fontFamily: fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: ExteraSpringTap(
+                      pressScale: 0.96,
+                      onTap: () => showPeerProfileModal(
+                        context,
+                        store,
+                        peerId: contactPeerId,
+                      ),
+                      child: Container(
+                        height: 29,
+                        decoration: BoxDecoration(
+                          color: pillBg,
+                          borderRadius: BorderRadius.circular(9),
+                        ),
+                        alignment: Alignment.center,
+                        child: Text(
+                          'Profile',
+                          style: TextStyle(
+                            color: pillFg,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            fontFamily: fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ],
-          ),
+          ],
         ),
       ),
     );
@@ -1613,7 +1742,7 @@ class BubblePaidMediaCard extends StatelessWidget {
   }
 }
 
-class BubbleLocationCard extends StatelessWidget {
+class BubbleLocationCard extends StatefulWidget {
   const BubbleLocationCard({
     super.key,
     required this.message,
@@ -1634,104 +1763,404 @@ class BubbleLocationCard extends StatelessWidget {
   final bool forPreview;
 
   @override
-  Widget build(BuildContext context) {
-    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
-    final title = message.venueTitle.isNotEmpty
-        ? message.venueTitle
-        : (message.mediaLabel.isNotEmpty ? message.mediaLabel : 'Location');
-    final address = message.venueAddress;
-    final subColor = isOut
-        ? textColor.withValues(alpha: 0.78)
-        : palette.textSecondary;
-    final accentBg = isOut
-        ? Colors.white.withValues(alpha: 0.18)
-        : palette.accent.withValues(alpha: 0.14);
-    final iconColor = isOut ? Colors.white : palette.accent;
-    final target = address.isNotEmpty ? address : title;
+  State<BubbleLocationCard> createState() => _BubbleLocationCardState();
+}
+
+class _BubbleLocationCardState extends State<BubbleLocationCard>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulseCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _pulseCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2000),
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted &&
+          !widget.forPreview &&
+          ExteraMotion.animationsEnabled(context)) {
+        _pulseCtrl.repeat();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _pulseCtrl.dispose();
+    super.dispose();
+  }
+
+  ({double? lat, double? lon}) _resolveCoords() {
+    final msg = widget.message;
+    if (msg.locationLat != null && msg.locationLon != null) {
+      return (lat: msg.locationLat, lon: msg.locationLon);
+    }
     final coordMatch = RegExp(
       r'(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)',
-    ).firstMatch('$address\n$title');
+    ).firstMatch('${msg.venueAddress}\n${msg.venueTitle}');
+    if (coordMatch != null) {
+      return (
+        lat: double.tryParse(coordMatch.group(1)!),
+        lon: double.tryParse(coordMatch.group(2)!),
+      );
+    }
+    return (lat: null, lon: null);
+  }
+
+  void _openInMaps(({double? lat, double? lon}) coords) {
+    final msg = widget.message;
+    final target = msg.venueAddress.isNotEmpty
+        ? msg.venueAddress
+        : (msg.venueTitle.isNotEmpty ? msg.venueTitle : msg.mediaLabel);
+    if (target.startsWith('http://') || target.startsWith('https://')) {
+      unawaited(openExternalUrl(target));
+    } else if (coords.lat != null && coords.lon != null) {
+      unawaited(
+        openExternalUrl(
+          'https://maps.google.com/?q=${coords.lat},${coords.lon}',
+        ),
+      );
+    } else if (target.isNotEmpty) {
+      unawaited(
+        openExternalUrl(
+          'https://maps.google.com/?q=${Uri.encodeComponent(target)}',
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final msg = widget.message;
+    final p = widget.palette;
+    final fontFamily = ExteraTypography.fontFamily(widget.config.fontMode);
+    final coords = _resolveCoords();
+    final hasCoords = coords.lat != null && coords.lon != null;
+    final formattedCoords = hasCoords
+        ? '${coords.lat!.toStringAsFixed(5)}, ${coords.lon!.toStringAsFixed(5)}'
+        : '';
+    final title = msg.venueTitle.isNotEmpty
+        ? msg.venueTitle
+        : (msg.mediaLabel.isNotEmpty ? msg.mediaLabel : 'Location');
+    final subtitle = msg.venueAddress.isNotEmpty && msg.venueAddress != title
+        ? msg.venueAddress
+        : formattedCoords;
+    final subColor = widget.isOut
+        ? widget.textColor.withValues(alpha: 0.78)
+        : p.textSecondary;
+    final accentColor = widget.isOut ? Colors.white : p.accent;
+    final pillBg = widget.isOut
+        ? Colors.white.withValues(alpha: 0.18)
+        : p.accentSoft;
 
     return SelectionContainer.disabled(
-      child: MouseRegion(
-        cursor: !forPreview ? SystemMouseCursors.click : MouseCursor.defer,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: !forPreview
-              ? () {
-                  if (target.startsWith('http://') ||
-                      target.startsWith('https://')) {
-                    unawaited(openExternalUrl(target));
-                  } else if (coordMatch != null) {
-                    final lat = coordMatch.group(1)!;
-                    final lng = coordMatch.group(2)!;
-                    unawaited(
-                      openExternalUrl('https://maps.google.com/?q=$lat,$lng'),
-                    );
-                  } else if (target.isNotEmpty) {
-                    unawaited(
-                      openExternalUrl(
-                        'https://maps.google.com/?q=${Uri.encodeComponent(target)}',
+      child: SizedBox(
+        width: 244,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            ExteraSpringTap(
+              enabled: !widget.forPreview,
+              pressScale: 0.98,
+              onTap: widget.forPreview ? null : () => _openInMaps(coords),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: SizedBox(
+                  height: 112,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: <Widget>[
+                      CustomPaint(
+                        painter: _VectorMapGridPainter(
+                          isDark: p.isDark,
+                          accent: p.accent,
+                          seed: msg.msgId ^
+                              (coords.lat?.hashCode ?? 17) ^
+                              (coords.lon?.hashCode ?? 31),
+                        ),
                       ),
-                    );
-                  }
-                }
-              : null,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Container(
-                width: 40,
-                height: 40,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: accentBg,
-                  borderRadius: BorderRadius.circular(12),
+                      Center(
+                        child: AnimatedBuilder(
+                          animation: _pulseCtrl,
+                          builder: (context, _) {
+                            final t = _pulseCtrl.value;
+                            return Stack(
+                              alignment: Alignment.center,
+                              children: <Widget>[
+                                Container(
+                                  width: 24 + t * 24,
+                                  height: 24 + t * 24,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: p.accent.withValues(
+                                      alpha: (1.0 - t) * 0.35,
+                                    ),
+                                  ),
+                                ),
+                                Container(
+                                  width: 30,
+                                  height: 30,
+                                  decoration: BoxDecoration(
+                                    color: p.accent,
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: Colors.white,
+                                      width: 2.2,
+                                    ),
+                                    boxShadow: const <BoxShadow>[
+                                      BoxShadow(
+                                        color: Color(0x44000000),
+                                        blurRadius: 8,
+                                        offset: Offset(0, 3),
+                                      ),
+                                    ],
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: const SolarIcon(
+                                    'pin',
+                                    size: 15,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ],
+                            );
+                          },
+                        ),
+                      ),
+                      if (formattedCoords.isNotEmpty)
+                        Positioned(
+                          left: 8,
+                          bottom: 8,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.54),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              formattedCoords,
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                                fontFeatures: const <FontFeature>[
+                                  FontFeature.tabularFigures(),
+                                ],
+                                fontFamily: fontFamily,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
-                child: SolarIcon('pin', size: 19, color: iconColor),
               ),
-              const SizedBox(width: 10),
-              Flexible(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: textColor,
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w600,
-                        fontFamily: fontFamily,
-                        fontFamilyFallback: ExteraTypography.fallbackChain,
-                      ),
-                    ),
-                    if (address.isNotEmpty && address != title) ...<Widget>[
-                      const SizedBox(height: 1.5),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: <Widget>[
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
                       Text(
-                        address,
-                        maxLines: 2,
+                        title,
+                        maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          color: subColor,
-                          fontSize: 12,
-                          height: 1.25,
+                          color: widget.textColor,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
                           fontFamily: fontFamily,
                           fontFamilyFallback: ExteraTypography.fallbackChain,
                         ),
                       ),
+                      if (subtitle.isNotEmpty) ...<Widget>[
+                        const SizedBox(height: 1.5),
+                        Text(
+                          subtitle,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: subColor,
+                            fontSize: 12,
+                            height: 1.25,
+                            fontFamily: fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
-              ),
-            ],
-          ),
+                if (!widget.forPreview && formattedCoords.isNotEmpty) ...<Widget>[
+                  const SizedBox(width: 6),
+                  Tooltip(
+                    message: 'Copy coordinates',
+                    child: ExteraSpringTap(
+                      pressScale: 0.92,
+                      onTap: () {
+                        Clipboard.setData(
+                          ClipboardData(text: formattedCoords),
+                        );
+                        widget.store.showToast('Coordinates copied');
+                      },
+                      child: Container(
+                        width: 28,
+                        height: 28,
+                        decoration: BoxDecoration(
+                          color: pillBg,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        alignment: Alignment.center,
+                        child: SolarIcon(
+                          'copy',
+                          size: 13.5,
+                          color: accentColor,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+                if (!widget.forPreview) ...<Widget>[
+                  const SizedBox(width: 5),
+                  Tooltip(
+                    message: 'Open in Maps',
+                    child: ExteraSpringTap(
+                      pressScale: 0.92,
+                      onTap: () => _openInMaps(coords),
+                      child: Container(
+                        width: 28,
+                        height: 28,
+                        decoration: BoxDecoration(
+                          color: pillBg,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        alignment: Alignment.center,
+                        child: SolarIcon(
+                          'external',
+                          size: 13.5,
+                          color: accentColor,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ],
         ),
       ),
     );
   }
+}
+
+class _VectorMapGridPainter extends CustomPainter {
+  const _VectorMapGridPainter({
+    required this.isDark,
+    required this.accent,
+    required this.seed,
+  });
+
+  final bool isDark;
+  final Color accent;
+  final int seed;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final bg = isDark ? const Color(0xFF1A222C) : const Color(0xFFE7EEF4);
+    final blockFill =
+        isDark ? const Color(0xFF212B38) : const Color(0xFFD9E3EC);
+    final parkFill =
+        isDark ? const Color(0xFF1D332B) : const Color(0xFFCDE5D6);
+    final minorRoad =
+        isDark ? const Color(0xFF2E3A4A) : const Color(0xFFFFFFFF);
+    final majorRoad =
+        isDark ? const Color(0xFF3E4E63) : const Color(0xFFFDF8E6);
+
+    canvas.drawRect(Offset.zero & size, Paint()..color = bg);
+
+    final rng = math.Random(seed);
+    // City blocks & green park blocks
+    final blockPaint = Paint()..style = PaintingStyle.fill;
+    for (var row = 0; row < 4; row++) {
+      for (var col = 0; col < 6; col++) {
+        final bx = col * (size.width / 5.5) + (rng.nextDouble() * 4 - 2);
+        final by = row * (size.height / 3.5) + (rng.nextDouble() * 4 - 2);
+        final bw = size.width / 6.8;
+        final bh = size.height / 4.6;
+        blockPaint.color = (row + col + seed) % 5 == 0 ? parkFill : blockFill;
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(bx, by, bw, bh),
+            const Radius.circular(3),
+          ),
+          blockPaint,
+        );
+      }
+    }
+
+    // Secondary street grid
+    final streetPaint = Paint()
+      ..color = minorRoad
+      ..strokeWidth = 2.0
+      ..style = PaintingStyle.stroke;
+    for (var i = 1; i < 6; i++) {
+      final x = size.width * (i / 6.0);
+      canvas.drawLine(Offset(x, 0), Offset(x + 8, size.height), streetPaint);
+    }
+    for (var j = 1; j < 4; j++) {
+      final y = size.height * (j / 4.0);
+      canvas.drawLine(Offset(0, y), Offset(size.width, y - 6), streetPaint);
+    }
+
+    // Diagonal arterial avenue
+    final avenuePaint = Paint()
+      ..color = majorRoad
+      ..strokeWidth = 4.2
+      ..strokeCap = StrokeCap.round
+      ..style = PaintingStyle.stroke;
+    canvas.drawLine(
+      Offset(-8, size.height * 0.78),
+      Offset(size.width + 8, size.height * 0.22),
+      avenuePaint,
+    );
+    canvas.drawLine(
+      Offset(size.width * 0.25, -8),
+      Offset(size.width * 0.68, size.height + 8),
+      avenuePaint..strokeWidth = 3.2,
+    );
+
+    // Subtle accent radial glow near center pin
+    final glowPaint = Paint()
+      ..shader = ui.Gradient.radial(
+        Offset(size.width * 0.5, size.height * 0.5),
+        size.width * 0.3,
+        <Color>[
+          accent.withValues(alpha: isDark ? 0.16 : 0.14),
+          accent.withValues(alpha: 0.0),
+        ],
+      );
+    canvas.drawCircle(
+      Offset(size.width * 0.5, size.height * 0.5),
+      size.width * 0.3,
+      glowPaint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _VectorMapGridPainter oldDelegate) =>
+      oldDelegate.isDark != isDark ||
+      oldDelegate.accent != accent ||
+      oldDelegate.seed != seed;
 }
 
 class BubbleCallCard extends StatelessWidget {

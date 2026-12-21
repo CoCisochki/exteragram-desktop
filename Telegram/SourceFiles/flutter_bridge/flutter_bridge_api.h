@@ -649,6 +649,45 @@ TG_BRIDGE_EXPORT void tg_bridge_write_text_file(
 	const char *path,
 	const char *content);
 
+// Phase 2 (G01-G11): Reaction list, sticker previews/install/search/fave,
+// message effects, saved reaction tags, and batch media saving.
+TG_BRIDGE_EXPORT void tg_bridge_load_message_reactions_list(
+	uint64_t peer_id_raw,
+	int64_t msg_id,
+	const char *reaction_emoji_utf8,
+	uint64_t reaction_doc_id,
+	const char *offset_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_load_sticker_set_preview(
+	uint64_t set_id,
+	uint64_t access_hash,
+	const char *short_name_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_toggle_sticker_set_installed(
+	uint64_t set_id,
+	uint64_t access_hash,
+	int32_t install);
+TG_BRIDGE_EXPORT void tg_bridge_search_sticker_sets(const char *query_utf8);
+TG_BRIDGE_EXPORT void tg_bridge_load_available_effects(void);
+TG_BRIDGE_EXPORT void tg_bridge_send_message_with_effect(
+	uint64_t peer_id_raw,
+	const char *text_utf8,
+	int64_t reply_to_msg_id,
+	uint64_t effect_id);
+TG_BRIDGE_EXPORT void tg_bridge_load_saved_reaction_tags(
+	uint64_t sublist_peer_id_raw);
+TG_BRIDGE_EXPORT void tg_bridge_search_saved_by_tag(
+	uint64_t sublist_peer_id_raw,
+	const char *reaction_emoji_utf8,
+	uint64_t reaction_doc_id,
+	int64_t offset_id,
+	int32_t limit);
+TG_BRIDGE_EXPORT void tg_bridge_toggle_faved_sticker(
+	uint64_t doc_id,
+	int32_t fave);
+TG_BRIDGE_EXPORT void tg_bridge_save_media_batch(
+	uint64_t peer_id_raw,
+	const char *msg_ids_csv,
+	const char *dest_dir_utf8);
+
 #ifdef __cplusplus
 } // extern "C"
 #endif

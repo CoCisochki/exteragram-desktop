@@ -1746,4 +1746,91 @@ void tg_bridge_write_text_file(
 		std::string(content ? content : ""));
 }
 
+void tg_bridge_load_message_reactions_list(
+		uint64_t peer_id_raw,
+		int64_t msg_id,
+		const char *reaction_emoji_utf8,
+		uint64_t reaction_doc_id,
+		const char *offset_utf8) {
+	FlutterBridge::DispatchLoadMessageReactionsList(
+		peer_id_raw,
+		msg_id,
+		std::string(reaction_emoji_utf8 ? reaction_emoji_utf8 : ""),
+		reaction_doc_id,
+		std::string(offset_utf8 ? offset_utf8 : ""));
+}
+
+void tg_bridge_load_sticker_set_preview(
+		uint64_t set_id,
+		uint64_t access_hash,
+		const char *short_name_utf8) {
+	FlutterBridge::DispatchLoadStickerSetPreview(
+		set_id,
+		access_hash,
+		std::string(short_name_utf8 ? short_name_utf8 : ""));
+}
+
+void tg_bridge_toggle_sticker_set_installed(
+		uint64_t set_id,
+		uint64_t access_hash,
+		int32_t install) {
+	FlutterBridge::DispatchToggleStickerSetInstalled(
+		set_id,
+		access_hash,
+		install != 0);
+}
+
+void tg_bridge_search_sticker_sets(const char *query_utf8) {
+	FlutterBridge::DispatchSearchStickerSets(
+		std::string(query_utf8 ? query_utf8 : ""));
+}
+
+void tg_bridge_load_available_effects(void) {
+	FlutterBridge::DispatchLoadAvailableEffects();
+}
+
+void tg_bridge_send_message_with_effect(
+		uint64_t peer_id_raw,
+		const char *text_utf8,
+		int64_t reply_to_msg_id,
+		uint64_t effect_id) {
+	FlutterBridge::DispatchSendMessageWithEffect(
+		peer_id_raw,
+		std::string(text_utf8 ? text_utf8 : ""),
+		reply_to_msg_id,
+		effect_id);
+}
+
+void tg_bridge_load_saved_reaction_tags(uint64_t sublist_peer_id_raw) {
+	FlutterBridge::DispatchLoadSavedReactionTags(sublist_peer_id_raw);
+}
+
+void tg_bridge_search_saved_by_tag(
+		uint64_t sublist_peer_id_raw,
+		const char *reaction_emoji_utf8,
+		uint64_t reaction_doc_id,
+		int64_t offset_id,
+		int32_t limit) {
+	FlutterBridge::DispatchSearchSavedByTag(
+		sublist_peer_id_raw,
+		std::string(reaction_emoji_utf8 ? reaction_emoji_utf8 : ""),
+		reaction_doc_id,
+		offset_id,
+		limit);
+}
+
+void tg_bridge_toggle_faved_sticker(uint64_t doc_id, int32_t fave) {
+	FlutterBridge::DispatchToggleFavedSticker(doc_id, fave != 0);
+}
+
+void tg_bridge_save_media_batch(
+		uint64_t peer_id_raw,
+		const char *msg_ids_csv,
+		const char *dest_dir_utf8) {
+	FlutterBridge::DispatchSaveMediaBatch(
+		peer_id_raw,
+		std::string(msg_ids_csv ? msg_ids_csv : ""),
+		std::string(dest_dir_utf8 ? dest_dir_utf8 : ""));
+}
+
 } // extern "C"

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -130,6 +131,15 @@ class _ComposerBarState extends State<ComposerBar> {
   String _dismissedSpellcheckWord = '';
   bool _spellcheckMisspelled = false;
 
+  MessageEffectItem? _selectedEffect;
+
+  int? _micPointerId;
+  Offset _micOrigin = Offset.zero;
+  Timer? _micHoldTimer;
+  bool _micHoldStarted = false;
+  bool _voiceLocked = false;
+  Offset _voiceDragOffset = Offset.zero;
+
   @override
   void initState() {
     super.initState();
@@ -166,7 +176,18 @@ class _ComposerBarState extends State<ComposerBar> {
       _spellcheckWord = '';
       _spellcheckSuggestions = const <String>[];
       _spellcheckMisspelled = false;
+      _selectedEffect = null;
       widget.store?.clearInlineBotResults();
+    }
+    if (widget.editingMessage != null && _selectedEffect != null) {
+      _selectedEffect = null;
+    }
+    if (oldWidget.voiceRecord.recording && !widget.voiceRecord.recording) {
+      _micHoldTimer?.cancel();
+      _micPointerId = null;
+      _micHoldStarted = false;
+      _voiceLocked = false;
+      _voiceDragOffset = Offset.zero;
     }
     _syncSlowmodeFromPeerInfo(
       force: nextPeerId != _lastSyncedSlowmodePeerId ||
@@ -183,6 +204,7 @@ class _ComposerBarState extends State<ComposerBar> {
     _slowmodeTimer?.cancel();
     _inlineDebounceTimer?.cancel();
     _spellcheckTimer?.cancel();
+    _micHoldTimer?.cancel();
     super.dispose();
   }
 
@@ -241,7 +263,27 @@ class _ComposerBarState extends State<ComposerBar> {
       );
       return;
     }
-    widget.onSend();
+    final effect = _selectedEffect;
+    final store = widget.store;
+    final peerId = widget.peerInfo?.peerId ?? store?.activePeerId ?? 0;
+    final rawText = widget.controller.text;
+    if (effect != null &&
+        widget.editingMessage == null &&
+        store != null &&
+        peerId != 0 &&
+        rawText.trim().isNotEmpty &&
+        widget.pendingAttachments.isEmpty) {
+      store.sendMessageWithEffect(
+        peerId,
+        rawText,
+        replyToMsgId: widget.replyingTo?.msgId ?? 0,
+        effectId: effect.effectId,
+      );
+      widget.controller.clear();
+      setState(() => _selectedEffect = null);
+    } else {
+      widget.onSend();
+    }
     final sm = widget.peerInfo?.slowmodeSeconds ?? 0;
     if (sm > 0 && widget.editingMessage == null) {
       setState(() => _slowmodeRemaining = sm);
@@ -947,6 +989,15 @@ class _ComposerBarState extends State<ComposerBar> {
       width: 214.0,
       options: <({String value, String label, bool selected, String? icon})>[
         const (value: 'send', label: 'Send', selected: false, icon: 'send'),
+        if (widget.store != null)
+          (
+            value: 'effects',
+            label: _selectedEffect != null
+                ? 'Message Effect (${_selectedEffect!.emoticon})'
+                : 'Send with Effect…',
+            selected: _selectedEffect != null,
+            icon: 'star',
+          ),
         const (
           value: 'silent',
           label: 'Send Without Sound',
@@ -1003,6 +1054,9 @@ class _ComposerBarState extends State<ComposerBar> {
       case 'send':
         _handleSend();
         break;
+      case 'effects':
+        await _openMessageEffectsPopup(context, globalPosition);
+        break;
       case 'silent':
         if (widget.onSendSilent != null) {
           widget.onSendSilent!();
@@ -1031,6 +1085,269 @@ class _ComposerBarState extends State<ComposerBar> {
         widget.onToast?.call('Copied draft to clipboard');
         break;
     }
+  }
+
+  Future<void> _openEffectsForAnchor(BuildContext anchorContext) async {
+    final box = anchorContext.findRenderObject() as RenderBox?;
+    if (box == null) {
+      return;
+    }
+    final center = box.localToGlobal(
+      Offset(box.size.width * 0.5, box.size.height * 0.5),
+    );
+    await _openMessageEffectsPopup(anchorContext, center);
+  }
+
+  Future<void> _openMessageEffectsPopup(
+    BuildContext context,
+    Offset globalPosition,
+  ) async {
+    final store = widget.store;
+    if (store == null || widget.editingMessage != null) {
+      return;
+    }
+    store.loadAvailableEffects();
+    final p = widget.palette;
+    final config = widget.config;
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final surfaceStyle = config.glassSurfaceStyle == GlassSurfaceStyle.solid
+        ? GlassSurfaceStyle.frosted
+        : config.glassSurfaceStyle;
+    final outlineStyle = config.glassOutlineStyle == GlassOutlineStyle.hidden
+        ? GlassOutlineStyle.glare
+        : config.glassOutlineStyle;
+
+    final overlayBox =
+        Overlay.of(context).context.findRenderObject() as RenderBox?;
+    if (overlayBox == null) {
+      return;
+    }
+    const popupWidth = 304.0;
+    const estHeight = 236.0;
+    final maxLeft =
+        (overlayBox.size.width - popupWidth - 12.0).clamp(12.0, double.infinity);
+    final left = (globalPosition.dx - popupWidth + 24.0).clamp(12.0, maxLeft);
+    final top = (globalPosition.dy - estHeight - 16.0)
+        .clamp(12.0, overlayBox.size.height - 160.0);
+    final enabledMotion = ExteraMotion.animationsEnabled(context);
+
+    await showExteraDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'Close message effects',
+      barrierColor: Colors.transparent,
+      transitionDuration:
+          enabledMotion ? ExteraSprings.snappyDuration : Duration.zero,
+      reverseTransitionDuration:
+          enabledMotion ? ExteraSprings.dismissDuration : Duration.zero,
+      transitionBuilder: (_, animation, __, child) {
+        if (!enabledMotion) {
+          return child;
+        }
+        final isClosing = animation.status == AnimationStatus.reverse;
+        final curved = CurvedAnimation(
+          parent: animation,
+          curve: isClosing ? Curves.easeIn : ExteraSprings.snappy,
+        );
+        return FadeTransition(
+          opacity: CurvedAnimation(
+            parent: animation,
+            curve: isClosing ? Curves.easeIn : Curves.easeOutCubic,
+          ),
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.90, end: 1.0).animate(curved),
+            alignment: Alignment.bottomRight,
+            child: child,
+          ),
+        );
+      },
+      builder: (dialogCtx) {
+        return Stack(
+          children: <Widget>[
+            Positioned.fill(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => Navigator.of(dialogCtx).pop(),
+                onSecondaryTap: () => Navigator.of(dialogCtx).pop(),
+              ),
+            ),
+            Positioned(
+              left: left,
+              top: top,
+              width: popupWidth,
+              child: Material(
+                type: MaterialType.transparency,
+                child: GlassSurface(
+                  palette: p,
+                  baseColor: p.elevatedBg,
+                  surfaceStyle: surfaceStyle,
+                  outlineStyle: outlineStyle,
+                  borderRadius: BorderRadius.circular(20),
+                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+                  shadows: <BoxShadow>[
+                    BoxShadow(
+                      color: p.isDark
+                          ? const Color(0x48000000)
+                          : const Color(0x20000000),
+                      blurRadius: 18,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
+                  child: ListenableBuilder(
+                    listenable: store,
+                    builder: (context, _) {
+                      final effects = store.availableEffects;
+                      final isSelfPremium = store.session.selfIsPremium;
+                      final hasText =
+                          widget.controller.text.trim().isNotEmpty;
+                      final peerId =
+                          widget.peerInfo?.peerId ?? store.activePeerId;
+
+                      return Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: <Widget>[
+                          Row(
+                            children: <Widget>[
+                              SolarIcon('star', size: 15, color: p.accent),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  'Message Effects',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: p.textPrimary,
+                                    fontSize: 13.0,
+                                    fontWeight: FontWeight.w600,
+                                    fontFamily: fontFamily,
+                                    fontFamilyFallback:
+                                        ExteraTypography.fallbackChain,
+                                  ),
+                                ),
+                              ),
+                              if (_selectedEffect != null)
+                                ExteraSpringTap(
+                                  pressScale: 0.94,
+                                  onTap: () {
+                                    setState(() => _selectedEffect = null);
+                                    Navigator.of(dialogCtx).pop();
+                                  },
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 2,
+                                    ),
+                                    child: Text(
+                                      'Clear',
+                                      style: TextStyle(
+                                        color: p.accent,
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w600,
+                                        fontFamily: fontFamily,
+                                        fontFamilyFallback:
+                                            ExteraTypography.fallbackChain,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          if (effects.isEmpty)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 18),
+                              child: Center(
+                                child: ExteraM3Loader(
+                                  color: p.accent,
+                                  size: 22,
+                                  enabled: config.newLoadingStyle,
+                                ),
+                              ),
+                            )
+                          else
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxHeight: 170),
+                              child: SingleChildScrollView(
+                                child: Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: <Widget>[
+                                    for (final eff in effects)
+                                      _MessageEffectTile(
+                                        palette: p,
+                                        effect: eff,
+                                        selected: _selectedEffect?.effectId ==
+                                            eff.effectId,
+                                        locked: eff.premiumRequired &&
+                                            !isSelfPremium,
+                                        onTap: () {
+                                          if (eff.premiumRequired &&
+                                              !isSelfPremium) {
+                                            widget.onToast?.call(
+                                              'Telegram Premium required for this effect',
+                                            );
+                                            return;
+                                          }
+                                          if (_slowmodeRemaining > 0) {
+                                            setState(
+                                                () => _selectedEffect = eff);
+                                            Navigator.of(dialogCtx).pop();
+                                            return;
+                                          }
+                                          if (hasText && peerId != 0) {
+                                            store.sendMessageWithEffect(
+                                              peerId,
+                                              widget.controller.text,
+                                              replyToMsgId:
+                                                  widget.replyingTo?.msgId ?? 0,
+                                              effectId: eff.effectId,
+                                            );
+                                            widget.controller.clear();
+                                            setState(
+                                                () => _selectedEffect = null);
+                                            final sm = widget
+                                                    .peerInfo?.slowmodeSeconds ??
+                                                0;
+                                            if (sm > 0) {
+                                              setState(
+                                                  () => _slowmodeRemaining = sm);
+                                              _startSlowmodeTimer();
+                                            }
+                                            Navigator.of(dialogCtx).pop();
+                                          } else {
+                                            setState(
+                                                () => _selectedEffect = eff);
+                                            Navigator.of(dialogCtx).pop();
+                                          }
+                                        },
+                                        onSecondaryTap: () {
+                                          if (eff.premiumRequired &&
+                                              !isSelfPremium) {
+                                            widget.onToast?.call(
+                                              'Telegram Premium required for this effect',
+                                            );
+                                            return;
+                                          }
+                                          setState(() => _selectedEffect = eff);
+                                          Navigator.of(dialogCtx).pop();
+                                        },
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
   }
 
   Border? _floatingBorder(ExteraPalette p) {
@@ -1067,12 +1384,15 @@ class _ComposerBarState extends State<ComposerBar> {
       onAutocompleteKeyEvent: _handleAutocompleteKey,
       sendWithCtrlEnter: widget.sendWithCtrlEnter,
       verticalPadding: verticalPadding,
+      hintPlaceholder: widget.store?.replyKeyboardRich.placeholder ?? '',
     );
   }
 
   Widget? _buildReplyKeyboardToggle(ExteraPalette p, {required double height}) {
-    final rows = widget.store?.replyKeyboard ?? const <List<String>>[];
-    if (rows.isEmpty) {
+    final store = widget.store;
+    final hasKb = (store?.replyKeyboardRich.isNotEmpty ?? false) ||
+        (store?.replyKeyboard.isNotEmpty ?? false);
+    if (!hasKb) {
       return null;
     }
     return _ComposerIconButton(
@@ -1165,6 +1485,336 @@ class _ComposerBarState extends State<ComposerBar> {
     );
   }
 
+  Widget? _buildBotCommandsButton(
+    ExteraPalette p, {
+    required double rowHeight,
+  }) {
+    final store = widget.store;
+    if (store == null || widget.editingMessage != null) {
+      return null;
+    }
+    final peerId = widget.peerInfo?.peerId ?? store.activePeerId;
+    final cmds = peerId != 0 ? store.botCommandsFor(peerId) : const <BotCommandItem>[];
+    if (cmds.isEmpty) {
+      return null;
+    }
+    final fontFamily = ExteraTypography.fontFamily(widget.config.fontMode);
+    return SizedBox(
+      height: rowHeight,
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.only(left: 4, right: 2),
+          child: Builder(
+            builder: (btnCtx) => Tooltip(
+              message: 'Bot commands (/)',
+              child: ExteraSpringTap(
+                pressScale: 0.92,
+                onTap: () => _openBotCommandsMenu(btnCtx, cmds),
+                child: SizedBox(
+                  width: 34,
+                  height: rowHeight < 36 ? rowHeight : 36,
+                  child: Center(
+                    child: Container(
+                      width: 30,
+                      height: 30,
+                      decoration: BoxDecoration(
+                        color: p.accentSoft,
+                        borderRadius: BorderRadius.circular(15),
+                      ),
+                      alignment: Alignment.center,
+                      child: Text(
+                        '/',
+                        style: TextStyle(
+                          color: p.accent,
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w700,
+                          height: 1.0,
+                          fontFamily: fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openBotCommandsMenu(
+    BuildContext anchorContext,
+    List<BotCommandItem> commands,
+  ) async {
+    final p = widget.palette;
+    final config = widget.config;
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final surfaceStyle = config.glassSurfaceStyle == GlassSurfaceStyle.solid
+        ? GlassSurfaceStyle.frosted
+        : config.glassSurfaceStyle;
+    final outlineStyle = config.glassOutlineStyle == GlassOutlineStyle.hidden
+        ? GlassOutlineStyle.glare
+        : config.glassOutlineStyle;
+
+    final box = anchorContext.findRenderObject() as RenderBox?;
+    final overlayBox = Overlay.of(anchorContext, rootOverlay: true)
+        .context
+        .findRenderObject() as RenderBox?;
+    if (box == null || overlayBox == null) {
+      return;
+    }
+
+    const menuWidth = 310.0;
+    const menuMaxHeight = 280.0;
+    final anchorTopLeft = box.localToGlobal(Offset.zero, ancestor: overlayBox);
+    final maxLeft =
+        (overlayBox.size.width - menuWidth - 12.0).clamp(12.0, double.infinity);
+    final left = anchorTopLeft.dx.clamp(12.0, maxLeft);
+    final maxBottom =
+        (overlayBox.size.height - 80.0) < 12.0 ? 12.0 : (overlayBox.size.height - 80.0);
+    final bottom = (overlayBox.size.height - anchorTopLeft.dy + 8.0)
+        .clamp(12.0, maxBottom);
+    final enabledMotion = ExteraMotion.animationsEnabled(anchorContext);
+
+    final picked = await showExteraDialog<BotCommandItem>(
+      context: anchorContext,
+      barrierDismissible: true,
+      barrierLabel: 'Close bot commands',
+      barrierColor: Colors.transparent,
+      transitionDuration:
+          enabledMotion ? ExteraSprings.snappyDuration : Duration.zero,
+      reverseTransitionDuration:
+          enabledMotion ? ExteraSprings.dismissDuration : Duration.zero,
+      transitionBuilder: (_, animation, __, child) {
+        if (!enabledMotion) {
+          return child;
+        }
+        final isClosing = animation.status == AnimationStatus.reverse;
+        final curved = CurvedAnimation(
+          parent: animation,
+          curve: isClosing ? Curves.easeIn : ExteraSprings.snappy,
+        );
+        return FadeTransition(
+          opacity: CurvedAnimation(
+            parent: animation,
+            curve: isClosing ? Curves.easeIn : Curves.easeOutCubic,
+          ),
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.92, end: 1.0).animate(curved),
+            alignment: Alignment.bottomLeft,
+            child: child,
+          ),
+        );
+      },
+      builder: (dialogCtx) {
+        return Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            Positioned(
+              left: left,
+              bottom: bottom,
+              width: menuWidth,
+              child: Material(
+                type: MaterialType.transparency,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: menuMaxHeight),
+                  child: GlassSurface(
+                    palette: p,
+                    baseColor: p.elevatedBg,
+                    surfaceStyle: surfaceStyle,
+                    outlineStyle: outlineStyle,
+                    borderRadius: BorderRadius.circular(18),
+                    padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
+                    shadows: <BoxShadow>[
+                      BoxShadow(
+                        color: p.isDark
+                            ? const Color(0x48000000)
+                            : const Color(0x20000000),
+                        blurRadius: 18,
+                        offset: const Offset(0, 6),
+                      ),
+                    ],
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(6, 2, 6, 6),
+                          child: Row(
+                            children: <Widget>[
+                              SolarIcon('bot', size: 15, color: p.accent),
+                              const SizedBox(width: 6),
+                              Text(
+                                'Bot Commands',
+                                style: TextStyle(
+                                  color: p.textSecondary,
+                                  fontSize: 12.0,
+                                  fontWeight: FontWeight.w600,
+                                  fontFamily: fontFamily,
+                                  fontFamilyFallback:
+                                      ExteraTypography.fallbackChain,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Flexible(
+                          child: ListView.builder(
+                            shrinkWrap: true,
+                            padding: EdgeInsets.zero,
+                            itemCount: commands.length,
+                            itemBuilder: (context, idx) {
+                              final cmd = commands[idx];
+                              return _BotCommandMenuRow(
+                                palette: p,
+                                fontFamily: fontFamily,
+                                command: cmd,
+                                onTap: () => Navigator.of(dialogCtx).pop(cmd),
+                              );
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+    if (!mounted || picked == null) {
+      return;
+    }
+    final cmdText = '/${picked.command}';
+    final store = widget.store;
+    if (widget.controller.text.trim().isEmpty && store != null) {
+      store.sendText(cmdText);
+    } else {
+      final insert = '$cmdText ';
+      widget.controller.value = TextEditingValue(
+        text: insert,
+        selection: TextSelection.collapsed(offset: insert.length),
+      );
+      widget.focusNode.requestFocus();
+    }
+  }
+
+  Widget _wrapMicGesture(Widget child) {
+    return Listener(
+      behavior: HitTestBehavior.opaque,
+      onPointerDown: (event) {
+        if (event.kind == PointerDeviceKind.mouse &&
+            (event.buttons & kPrimaryMouseButton) == 0) {
+          return;
+        }
+        if (widget.voiceRecord.recording) {
+          return;
+        }
+        _micHoldTimer?.cancel();
+        _micPointerId = event.pointer;
+        _micOrigin = event.position;
+        _micHoldStarted = false;
+        _voiceLocked = false;
+        _voiceDragOffset = Offset.zero;
+        _micHoldTimer = Timer(const Duration(milliseconds: 220), () {
+          if (!mounted || _micPointerId != event.pointer) {
+            return;
+          }
+          setState(() {
+            _micHoldStarted = true;
+            _voiceLocked = false;
+          });
+          widget.onStartVoiceRecord?.call();
+        });
+      },
+      child: child,
+    );
+  }
+
+  void _onGlobalVoicePointerMove(PointerMoveEvent event) {
+    if (_micPointerId != event.pointer) {
+      return;
+    }
+    final dx = event.position.dx - _micOrigin.dx;
+    final dy = event.position.dy - _micOrigin.dy;
+    if (!_micHoldStarted && (dx < -14.0 || dy < -14.0)) {
+      _micHoldTimer?.cancel();
+      setState(() {
+        _micHoldStarted = true;
+        _voiceLocked = false;
+      });
+      widget.onStartVoiceRecord?.call();
+    }
+    if (_micHoldStarted && !_voiceLocked) {
+      if (-dy > 44.0) {
+        setState(() {
+          _voiceLocked = true;
+          _micHoldStarted = false;
+          _micPointerId = null;
+          _voiceDragOffset = Offset.zero;
+        });
+        return;
+      }
+      if (-dx > 70.0) {
+        _micHoldTimer?.cancel();
+        setState(() {
+          _micHoldStarted = false;
+          _micPointerId = null;
+          _voiceDragOffset = Offset.zero;
+          _voiceLocked = false;
+        });
+        widget.onStopVoiceRecord?.call(false);
+        return;
+      }
+      setState(() {
+        _voiceDragOffset = Offset(
+          dx.clamp(-110.0, 0.0),
+          dy.clamp(-76.0, 0.0),
+        );
+      });
+    }
+  }
+
+  void _onGlobalVoicePointerUp(PointerUpEvent event) {
+    if (_micPointerId != event.pointer) {
+      return;
+    }
+    _micHoldTimer?.cancel();
+    _micPointerId = null;
+    if (_micHoldStarted && !_voiceLocked) {
+      setState(() {
+        _micHoldStarted = false;
+        _voiceDragOffset = Offset.zero;
+      });
+      widget.onStopVoiceRecord?.call(true);
+    } else if (!_micHoldStarted && !widget.voiceRecord.recording) {
+      setState(() {
+        _voiceLocked = true;
+        _voiceDragOffset = Offset.zero;
+      });
+      widget.onStartVoiceRecord?.call();
+    }
+  }
+
+  void _onGlobalVoicePointerCancel(PointerCancelEvent event) {
+    if (_micPointerId != event.pointer) {
+      return;
+    }
+    _micHoldTimer?.cancel();
+    _micPointerId = null;
+    if (_micHoldStarted && !_voiceLocked) {
+      setState(() {
+        _micHoldStarted = false;
+        _voiceDragOffset = Offset.zero;
+      });
+      widget.onStopVoiceRecord?.call(false);
+    }
+  }
+
   Widget? _buildBotMenuPill(ExteraPalette p, {required double rowHeight}) {
     final store = widget.store;
     final info = widget.peerInfo ?? store?.peerInfo;
@@ -1212,6 +1862,11 @@ class _ComposerBarState extends State<ComposerBar> {
   }
 
   Widget _buildSendMicMorphTransition(Widget child, Animation<double> animation) {
+    final spring = CurvedAnimation(
+      parent: animation,
+      curve: ExteraSprings.bouncy,
+      reverseCurve: Curves.easeIn,
+    );
     return FadeTransition(
       opacity: CurvedAnimation(
         parent: animation,
@@ -1219,9 +1874,9 @@ class _ComposerBarState extends State<ComposerBar> {
         reverseCurve: Curves.easeIn,
       ),
       child: ScaleTransition(
-        scale: Tween<double>(begin: 0.72, end: 1.0).animate(animation),
+        scale: Tween<double>(begin: 0.72, end: 1.0).animate(spring),
         child: RotationTransition(
-          turns: Tween<double>(begin: -0.25, end: 0.0).animate(animation),
+          turns: Tween<double>(begin: -0.25, end: 0.0).animate(spring),
           child: child,
         ),
       ),
@@ -1306,7 +1961,7 @@ class _ComposerBarState extends State<ComposerBar> {
                 context,
                 ExteraSprings.dismissDuration,
               ),
-              switchInCurve: ExteraSprings.smooth,
+              switchInCurve: Curves.easeOutCubic,
               switchOutCurve: Curves.easeIn,
               child: topStripChild,
             ),
@@ -1333,6 +1988,12 @@ class _ComposerBarState extends State<ComposerBar> {
                 )
                     case final botPill?)
                   botPill,
+                if (_buildBotCommandsButton(
+                  p,
+                  rowHeight: ExteraTokens.classicComposerHeight,
+                )
+                    case final cmdBtn?)
+                  cmdBtn,
                 _ComposerIconButton(
                   icon: 'attach',
                   tooltip: 'Attach media',
@@ -1388,8 +2049,8 @@ class _ComposerBarState extends State<ComposerBar> {
                             context,
                             const Duration(milliseconds: 180),
                           ),
-                          switchInCurve: ExteraSprings.bouncy,
-                          switchOutCurve: Curves.easeIn,
+                          switchInCurve: Curves.linear,
+                          switchOutCurve: Curves.linear,
                           transitionBuilder: _buildSendMicMorphTransition,
                           child: showSend
                               ? _ClassicSendButton(
@@ -1406,6 +2067,9 @@ class _ComposerBarState extends State<ComposerBar> {
                                   onTap: (_slowmodeRemaining > 0 && !isEditing)
                                       ? null
                                       : _handleSend,
+                                  onLongPress: hasText && !isEditing
+                                      ? () => _openEffectsForAnchor(ctx)
+                                      : null,
                                   onSecondaryTapUp: hasText && !isEditing
                                       ? (d) => _openSendOptionsMenu(
                                             ctx,
@@ -1413,13 +2077,15 @@ class _ComposerBarState extends State<ComposerBar> {
                                           )
                                       : null,
                                 )
-                              : _ComposerIconButton(
-                                  key: const ValueKey<String>('classic_mic'),
-                                  icon: 'mic',
-                                  tooltip: 'Record voice message',
-                                  palette: p,
-                                  height: ExteraTokens.classicComposerHeight,
-                                  onTap: widget.onStartVoiceRecord,
+                              : _wrapMicGesture(
+                                  _ComposerIconButton(
+                                    key: const ValueKey<String>('classic_mic'),
+                                    icon: 'mic',
+                                    tooltip:
+                                        'Tap or hold to record voice message',
+                                    palette: p,
+                                    height: ExteraTokens.classicComposerHeight,
+                                  ),
                                 ),
                         ),
                       ),
@@ -1481,7 +2147,7 @@ class _ComposerBarState extends State<ComposerBar> {
                   context,
                   ExteraSprings.dismissDuration,
                 ),
-                switchInCurve: ExteraSprings.smooth,
+                switchInCurve: Curves.easeOutCubic,
                 switchOutCurve: Curves.easeIn,
                 child: widget.replyingTo == null || isEditing
                     ? const SizedBox(
@@ -1539,7 +2205,7 @@ class _ComposerBarState extends State<ComposerBar> {
                                 context,
                                 ExteraSprings.dismissDuration,
                               ),
-                              switchInCurve: ExteraSprings.smooth,
+                              switchInCurve: Curves.easeOutCubic,
                               switchOutCurve: Curves.easeIn,
                               child: widget.editingMessage == null
                                   ? const SizedBox(
@@ -1571,6 +2237,13 @@ class _ComposerBarState extends State<ComposerBar> {
                                 )
                                     case final botPill?)
                                   botPill,
+                                if (_buildBotCommandsButton(
+                                  p,
+                                  rowHeight:
+                                      ExteraTokens.floatingComposerHeight,
+                                )
+                                    case final cmdBtn?)
+                                  cmdBtn,
                                 _ComposerIconButton(
                                   icon: 'attach',
                                   tooltip: 'Attach media',
@@ -1637,8 +2310,8 @@ class _ComposerBarState extends State<ComposerBar> {
                             context,
                             const Duration(milliseconds: 180),
                           ),
-                          switchInCurve: ExteraSprings.bouncy,
-                          switchOutCurve: Curves.easeIn,
+                          switchInCurve: Curves.linear,
+                          switchOutCurve: Curves.linear,
                           transitionBuilder: _buildSendMicMorphTransition,
                           child: showSend
                               ? _FloatingSendCircle(
@@ -1655,6 +2328,9 @@ class _ComposerBarState extends State<ComposerBar> {
                                   onTap: (_slowmodeRemaining > 0 && !isEditing)
                                       ? null
                                       : _handleSend,
+                                  onLongPress: hasText && !isEditing
+                                      ? () => _openEffectsForAnchor(ctx)
+                                      : null,
                                   onSecondaryTapUp: hasText && !isEditing
                                       ? (d) => _openSendOptionsMenu(
                                             ctx,
@@ -1662,12 +2338,13 @@ class _ComposerBarState extends State<ComposerBar> {
                                           )
                                       : null,
                                 )
-                              : _FloatingMicCircle(
-                                  key: const ValueKey<String>('float_mic'),
-                                  palette: p,
-                                  bgColor: pillBg,
-                                  border: pillBorder,
-                                  onTap: widget.onStartVoiceRecord,
+                              : _wrapMicGesture(
+                                  _FloatingMicCircle(
+                                    key: const ValueKey<String>('float_mic'),
+                                    palette: p,
+                                    bgColor: pillBg,
+                                    border: pillBorder,
+                                  ),
                                 ),
                         ),
                       );
@@ -1694,7 +2371,8 @@ class _ComposerBarState extends State<ComposerBar> {
     final fadeHeight = (hasTopStrip ? 120.0 : 76.0) +
         (widget.pendingAttachments.isNotEmpty ? 68.0 : 0.0) +
         (_formattingBarOpen ? 44.0 : 0.0) +
-        (((widget.store?.replyKeyboard.isNotEmpty ?? false) &&
+        ((((widget.store?.replyKeyboardRich.isNotEmpty ?? false) ||
+                    (widget.store?.replyKeyboard.isNotEmpty ?? false)) &&
                 _replyKeyboardExpanded)
             ? 148.0
             : 0.0);
@@ -1790,7 +2468,7 @@ class _ComposerBarState extends State<ComposerBar> {
                                     context,
                                     ExteraSprings.dismissDuration,
                                   ),
-                                  switchInCurve: ExteraSprings.smooth,
+                                  switchInCurve: Curves.easeOutCubic,
                                   switchOutCurve: Curves.easeIn,
                                   child: bannerChild,
                                 ),
@@ -1809,6 +2487,13 @@ class _ComposerBarState extends State<ComposerBar> {
                                     )
                                         case final botPill?)
                                       botPill,
+                                    if (_buildBotCommandsButton(
+                                      p,
+                                      rowHeight:
+                                          ExteraTokens.floatingComposerHeight,
+                                    )
+                                        case final cmdBtn?)
+                                      cmdBtn,
                                     _ComposerIconButton(
                                       icon: 'attach',
                                       tooltip: 'Attach media',
@@ -1878,8 +2563,8 @@ class _ComposerBarState extends State<ComposerBar> {
                                 context,
                                 const Duration(milliseconds: 180),
                               ),
-                              switchInCurve: ExteraSprings.bouncy,
-                              switchOutCurve: Curves.easeIn,
+                              switchInCurve: Curves.linear,
+                              switchOutCurve: Curves.linear,
                               transitionBuilder: _buildSendMicMorphTransition,
                               child: showSend
                                   ? _GlassActionCircle(
@@ -1901,6 +2586,9 @@ class _ComposerBarState extends State<ComposerBar> {
                                               !isEditing)
                                           ? null
                                           : _handleSend,
+                                      onLongPress: hasText && !isEditing
+                                          ? () => _openEffectsForAnchor(ctx)
+                                          : null,
                                       onSecondaryTapUp: hasText && !isEditing
                                           ? (d) => _openSendOptionsMenu(
                                                 ctx,
@@ -1908,14 +2596,17 @@ class _ComposerBarState extends State<ComposerBar> {
                                               )
                                           : null,
                                     )
-                                  : _GlassActionCircle(
-                                      key: const ValueKey<String>('glass_mic'),
-                                      palette: p,
-                                      config: config,
-                                      icon: 'mic',
-                                      tooltip: 'Record voice message',
-                                      accentTinted: false,
-                                      onTap: widget.onStartVoiceRecord,
+                                  : _wrapMicGesture(
+                                      _GlassActionCircle(
+                                        key: const ValueKey<String>('glass_mic'),
+                                        palette: p,
+                                        config: config,
+                                        icon: 'mic',
+                                        tooltip:
+                                            'Tap or hold to record voice message',
+                                        accentTinted: false,
+                                        onTap: null,
+                                      ),
                                     ),
                             ),
                           );
@@ -1943,15 +2634,24 @@ class _ComposerBarState extends State<ComposerBar> {
     );
     final animCurve = Material3Tokens.curveFor(config.transitionMode);
 
+    Widget body;
     if (widget.voiceRecord.recording) {
-      return _VoiceRecordingBar(
+      body = _VoiceRecordingBar(
         palette: p,
         config: config,
         voiceRecord: widget.voiceRecord,
         floating: config.composerStyle != ComposerStyle.classic,
         floatingBorder: _floatingBorder(p),
+        locked: _voiceLocked || !_micHoldStarted,
+        dragOffset: _voiceDragOffset,
         onCancel: () => widget.onStopVoiceRecord?.call(false),
         onSend: () => widget.onStopVoiceRecord?.call(true),
+      );
+      return Listener(
+        onPointerMove: _onGlobalVoicePointerMove,
+        onPointerUp: _onGlobalVoicePointerUp,
+        onPointerCancel: _onGlobalVoicePointerCancel,
+        child: body,
       );
     }
 
@@ -1968,8 +2668,21 @@ class _ComposerBarState extends State<ComposerBar> {
         break;
     }
 
-    final replyKbRows = widget.store?.replyKeyboard ?? const <List<String>>[];
-    final showReplyKb = replyKbRows.isNotEmpty && _replyKeyboardExpanded;
+    final richKb = widget.store?.replyKeyboardRich ??
+        const ReplyKeyboardRich.empty();
+    final legacyKbRows = widget.store?.replyKeyboard ?? const <List<String>>[];
+    final effectiveKb = richKb.isNotEmpty
+        ? richKb
+        : ReplyKeyboardRich(
+            rows: legacyKbRows
+                .map(
+                  (row) => row
+                      .map((label) => ReplyKeyboardButtonModel(text: label))
+                      .toList(growable: false),
+                )
+                .toList(growable: false),
+          );
+    final showReplyKb = effectiveKb.isNotEmpty && _replyKeyboardExpanded;
     final Widget withReplyKb = showReplyKb
         ? Column(
             mainAxisSize: MainAxisSize.min,
@@ -1978,9 +2691,14 @@ class _ComposerBarState extends State<ComposerBar> {
               _ReplyKeyboardPanel(
                 palette: p,
                 config: config,
-                rows: replyKbRows,
+                keyboard: effectiveKb,
                 floating: config.composerStyle != ComposerStyle.classic,
-                onPressKey: (label) => widget.store?.sendText(label),
+                onPressButton: (btn) {
+                  widget.store?.handleReplyKeyboardButton(btn);
+                  if (effectiveKb.singleUse) {
+                    setState(() => _replyKeyboardExpanded = false);
+                  }
+                },
               ),
             ],
           )
@@ -1998,9 +2716,11 @@ class _ComposerBarState extends State<ComposerBar> {
       ],
     );
 
-    final hasModifiers = (_slowmodeRemaining > 0 && widget.editingMessage == null) ||
-        widget.disableWebPreview ||
-        widget.invertMedia;
+    final hasModifiers =
+        (_slowmodeRemaining > 0 && widget.editingMessage == null) ||
+            widget.disableWebPreview ||
+            widget.invertMedia ||
+            _selectedEffect != null;
     final Widget withModifiers = hasModifiers
         ? Column(
             mainAxisSize: MainAxisSize.min,
@@ -2020,13 +2740,19 @@ class _ComposerBarState extends State<ComposerBar> {
                 onClearInvertMedia: widget.onToggleInvertMedia != null
                     ? () => widget.onToggleInvertMedia!(false)
                     : null,
+                selectedEffect: _selectedEffect,
+                onClearEffect: () => setState(() => _selectedEffect = null),
               ),
               withSpellcheck,
             ],
           )
         : withSpellcheck;
 
-    return ValueListenableBuilder<TextEditingValue>(
+    return Listener(
+      onPointerMove: _onGlobalVoicePointerMove,
+      onPointerUp: _onGlobalVoicePointerUp,
+      onPointerCancel: _onGlobalVoicePointerCancel,
+      child: ValueListenableBuilder<TextEditingValue>(
       valueListenable: widget.controller,
       builder: (context, value, child) {
         final store = widget.store;
@@ -2056,7 +2782,7 @@ class _ComposerBarState extends State<ComposerBar> {
                     context,
                     ExteraSprings.smoothDuration,
                   ),
-                  switchInCurve: ExteraSprings.smooth,
+                  switchInCurve: Curves.easeOutCubic,
                   switchOutCurve: Curves.easeIn,
                   child: _InlineBotPopup(
                     key: ValueKey<String>(
@@ -2150,6 +2876,7 @@ class _ComposerBarState extends State<ComposerBar> {
         );
       },
       child: withModifiers,
+    ),
     );
   }
 }
@@ -2175,6 +2902,7 @@ class _ComposerTextField extends StatefulWidget {
     this.onAutocompleteKeyEvent,
     required this.sendWithCtrlEnter,
     required this.verticalPadding,
+    this.hintPlaceholder = '',
   });
 
   final ExteraPalette palette;
@@ -2196,6 +2924,7 @@ class _ComposerTextField extends StatefulWidget {
   final KeyEventResult Function(KeyEvent)? onAutocompleteKeyEvent;
   final bool sendWithCtrlEnter;
   final double verticalPadding;
+  final String hintPlaceholder;
 
   @override
   State<_ComposerTextField> createState() => _ComposerTextFieldState();
@@ -2537,8 +3266,11 @@ class _ComposerTextFieldState extends State<_ComposerTextField> {
           decoration: InputDecoration(
             isCollapsed: true,
             border: InputBorder.none,
-            hintText:
-                widget.editingMessage != null ? 'Edit message' : 'Message',
+            hintText: widget.editingMessage != null
+                ? 'Edit message'
+                : (widget.hintPlaceholder.isNotEmpty
+                    ? widget.hintPlaceholder
+                    : 'Message'),
             hintStyle: TextStyle(
               color: p.textSecondary,
               fontSize: 14,
@@ -2793,6 +3525,175 @@ class _EditDockStrip extends StatelessWidget {
             onTap: onCancel,
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _MessageEffectTile extends StatefulWidget {
+  const _MessageEffectTile({
+    required this.palette,
+    required this.effect,
+    required this.selected,
+    required this.locked,
+    required this.onTap,
+    required this.onSecondaryTap,
+  });
+
+  final ExteraPalette palette;
+  final MessageEffectItem effect;
+  final bool selected;
+  final bool locked;
+  final VoidCallback onTap;
+  final VoidCallback onSecondaryTap;
+
+  @override
+  State<_MessageEffectTile> createState() => _MessageEffectTileState();
+}
+
+class _MessageEffectTileState extends State<_MessageEffectTile> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final emoji = widget.effect.emoticon;
+    return ExteraSpringTap(
+      pressScale: 0.92,
+      onTap: widget.onTap,
+      onSecondaryTapUp: (_) => widget.onSecondaryTap(),
+      onHoverChanged: (h) => setState(() => _hovered = h),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 110),
+        width: 42,
+        height: 42,
+        decoration: BoxDecoration(
+          color: widget.selected
+              ? p.accentSoft
+              : (_hovered ? p.hoverRow : p.searchBg.withValues(alpha: 0.55)),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: widget.selected
+                ? p.accent.withValues(alpha: 0.7)
+                : Colors.transparent,
+            width: 1.2,
+          ),
+        ),
+        child: Stack(
+          alignment: Alignment.center,
+          children: <Widget>[
+            Opacity(
+              opacity: widget.locked ? 0.55 : 1.0,
+              child: emoji.isNotEmpty
+                  ? AppleEmojiGlyph(emoji: emoji, size: 22)
+                  : SolarIcon(
+                      'star',
+                      size: 18,
+                      color: widget.selected ? p.accent : p.iconSecondary,
+                    ),
+            ),
+            if (widget.locked)
+              Positioned(
+                right: 3,
+                bottom: 3,
+                child: Container(
+                  width: 14,
+                  height: 14,
+                  decoration: BoxDecoration(
+                    color: p.elevatedBg,
+                    shape: BoxShape.circle,
+                  ),
+                  alignment: Alignment.center,
+                  child: SolarIcon('premium', size: 9.5, color: p.accent),
+                ),
+              )
+            else if (widget.selected)
+              Positioned(
+                right: 3,
+                top: 3,
+                child: Container(
+                  width: 12,
+                  height: 12,
+                  decoration: BoxDecoration(
+                    color: p.accent,
+                    shape: BoxShape.circle,
+                  ),
+                  alignment: Alignment.center,
+                  child: SolarIcon('check', size: 8, color: p.onAccent),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _BotCommandMenuRow extends StatefulWidget {
+  const _BotCommandMenuRow({
+    required this.palette,
+    required this.fontFamily,
+    required this.command,
+    required this.onTap,
+  });
+
+  final ExteraPalette palette;
+  final String? fontFamily;
+  final BotCommandItem command;
+  final VoidCallback onTap;
+
+  @override
+  State<_BotCommandMenuRow> createState() => _BotCommandMenuRowState();
+}
+
+class _BotCommandMenuRowState extends State<_BotCommandMenuRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    return ExteraSpringTap(
+      pressScale: 0.985,
+      onTap: widget.onTap,
+      onHoverChanged: (h) => setState(() => _hovered = h),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 100),
+        margin: const EdgeInsets.symmetric(vertical: 1),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+        decoration: BoxDecoration(
+          color: _hovered ? p.hoverRow : Colors.transparent,
+          borderRadius: BorderRadius.circular(11),
+        ),
+        child: Row(
+          children: <Widget>[
+            Text(
+              '/${widget.command.command}',
+              style: TextStyle(
+                color: p.accent,
+                fontSize: 12.6,
+                fontWeight: FontWeight.w600,
+                fontFamily: widget.fontFamily,
+                fontFamilyFallback: ExteraTypography.fallbackChain,
+              ),
+            ),
+            if (widget.command.description.isNotEmpty) ...<Widget>[
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  widget.command.description,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: p.textSecondary,
+                    fontSize: 12.0,
+                    fontFamily: widget.fontFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }
@@ -3177,6 +4078,7 @@ class _GlassActionCircle extends StatefulWidget {
     required this.tooltip,
     required this.accentTinted,
     required this.onTap,
+    this.onLongPress,
     this.onSecondaryTapUp,
   });
 
@@ -3186,6 +4088,7 @@ class _GlassActionCircle extends StatefulWidget {
   final String tooltip;
   final bool accentTinted;
   final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
   final GestureTapUpCallback? onSecondaryTapUp;
 
   @override
@@ -3214,6 +4117,7 @@ class _GlassActionCircleState extends State<_GlassActionCircle> {
       child: ExteraSpringTap(
         pressScale: 0.92,
         onTap: widget.onTap,
+        onLongPress: widget.onLongPress,
         onSecondaryTapUp: widget.onSecondaryTapUp,
         onHoverChanged: (hovered) => setState(() => _hovered = hovered),
         child: AnimatedScale(
@@ -3325,6 +4229,7 @@ class _ClassicSendButton extends StatefulWidget {
     super.key,
     required this.palette,
     required this.onTap,
+    this.onLongPress,
     this.onSecondaryTapUp,
     this.icon = 'send',
     this.tooltip = 'Send',
@@ -3332,6 +4237,7 @@ class _ClassicSendButton extends StatefulWidget {
 
   final ExteraPalette palette;
   final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
   final GestureTapUpCallback? onSecondaryTapUp;
   final String icon;
   final String tooltip;
@@ -3353,6 +4259,7 @@ class _ClassicSendButtonState extends State<_ClassicSendButton> {
         enabled: enabled,
         pressScale: 0.90,
         onTap: widget.onTap,
+        onLongPress: widget.onLongPress,
         onSecondaryTapUp: widget.onSecondaryTapUp,
         onHoverChanged: enabled
             ? (hovered) => setState(() => _hovered = hovered)
@@ -3458,6 +4365,7 @@ class _FloatingSendCircle extends StatefulWidget {
     super.key,
     required this.accentColor,
     required this.onTap,
+    this.onLongPress,
     this.onSecondaryTapUp,
     this.icon = 'send',
     this.tooltip = 'Send',
@@ -3465,6 +4373,7 @@ class _FloatingSendCircle extends StatefulWidget {
 
   final Color accentColor;
   final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
   final GestureTapUpCallback? onSecondaryTapUp;
   final String icon;
   final String tooltip;
@@ -3490,6 +4399,7 @@ class _FloatingSendCircleState extends State<_FloatingSendCircle> {
         enabled: enabled,
         pressScale: 0.92,
         onTap: widget.onTap,
+        onLongPress: widget.onLongPress,
         onSecondaryTapUp: widget.onSecondaryTapUp,
         onHoverChanged: enabled
             ? (hovered) => setState(() => _hovered = hovered)
@@ -3930,6 +4840,8 @@ class _VoiceRecordingBar extends StatefulWidget {
     required this.voiceRecord,
     required this.floating,
     this.floatingBorder,
+    required this.locked,
+    required this.dragOffset,
     required this.onCancel,
     required this.onSend,
   });
@@ -3939,6 +4851,8 @@ class _VoiceRecordingBar extends StatefulWidget {
   final VoiceRecordState voiceRecord;
   final bool floating;
   final Border? floatingBorder;
+  final bool locked;
+  final Offset dragOffset;
   final VoidCallback onCancel;
   final VoidCallback onSend;
 
@@ -3970,98 +4884,193 @@ class _VoiceRecordingBarState extends State<_VoiceRecordingBar> {
   Widget build(BuildContext context) {
     final p = widget.palette;
     final fontFamily = ExteraTypography.fontFamily(widget.config.fontMode);
-    final inner = Container(
-      height: ExteraTokens.floatingComposerHeight,
-      decoration: widget.floating
-          ? BoxDecoration(
-              color: p.composerBg.withValues(alpha: 0.92),
-              borderRadius: BorderRadius.circular(24),
-              border: widget.floatingBorder,
-            )
-          : BoxDecoration(
-              color: p.composerBg,
-              border: Border(top: BorderSide(color: p.divider, width: 1.0)),
-            ),
-      padding: const EdgeInsets.symmetric(horizontal: 14),
-      child: Row(
-        children: <Widget>[
-          Container(
-            width: 9,
-            height: 9,
-            decoration: const BoxDecoration(
-              color: Color(0xFFE5484D),
-              shape: BoxShape.circle,
-            ),
-          ),
-          const SizedBox(width: 9),
-          Text(
-            _formatElapsed(widget.voiceRecord.durationMs),
-            style: TextStyle(
-              color: p.textPrimary,
-              fontSize: 13.5,
-              fontWeight: FontWeight.w600,
-              fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
-              fontFamily: fontFamily,
-              fontFamilyFallback: ExteraTypography.fallbackChain,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: SizedBox(
-              height: 22,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: <Widget>[
-                  for (final lvl in _levels)
-                    AnimatedContainer(
-                      duration: const Duration(milliseconds: 90),
-                      width: 2.8,
-                      height: 4.0 + (lvl * 16.0),
-                      decoration: BoxDecoration(
-                        color: p.accent,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                ],
+    final slideCancel01 = (-widget.dragOffset.dx / 70.0).clamp(0.0, 1.0);
+    final lock01 = (-widget.dragOffset.dy / 44.0).clamp(0.0, 1.0);
+
+    final inner = Transform.translate(
+      offset: widget.locked
+          ? Offset.zero
+          : Offset(widget.dragOffset.dx * 0.45, 0),
+      child: Container(
+        height: ExteraTokens.floatingComposerHeight,
+        decoration: widget.floating
+            ? BoxDecoration(
+                color: p.composerBg.withValues(alpha: 0.92),
+                borderRadius: BorderRadius.circular(24),
+                border: widget.floatingBorder,
+              )
+            : BoxDecoration(
+                color: p.composerBg,
+                border: Border(top: BorderSide(color: p.divider, width: 1.0)),
+              ),
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        child: Row(
+          children: <Widget>[
+            Container(
+              width: 9,
+              height: 9,
+              decoration: const BoxDecoration(
+                color: Color(0xFFE5484D),
+                shape: BoxShape.circle,
               ),
             ),
-          ),
-          const SizedBox(width: 10),
-          MouseRegion(
-            cursor: SystemMouseCursors.click,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: widget.onCancel,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                child: Text(
-                  'Cancel',
-                  style: TextStyle(
-                    color: p.danger,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    fontFamily: fontFamily,
-                    fontFamilyFallback: ExteraTypography.fallbackChain,
+            const SizedBox(width: 9),
+            Text(
+              _formatElapsed(widget.voiceRecord.durationMs),
+              style: TextStyle(
+                color: p.textPrimary,
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+                fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+                fontFamily: fontFamily,
+                fontFamilyFallback: ExteraTypography.fallbackChain,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: widget.locked
+                  ? SizedBox(
+                      height: 22,
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: <Widget>[
+                          for (final lvl in _levels)
+                            AnimatedContainer(
+                              duration: const Duration(milliseconds: 90),
+                              width: 2.8,
+                              height: 4.0 + (lvl * 16.0),
+                              decoration: BoxDecoration(
+                                color: p.accent,
+                                borderRadius: BorderRadius.circular(2),
+                              ),
+                            ),
+                        ],
+                      ),
+                    )
+                  : Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: <Widget>[
+                        SolarIcon(
+                          'back',
+                          size: 13,
+                          color: Color.lerp(
+                            p.textSecondary,
+                            p.danger,
+                            slideCancel01,
+                          )!,
+                        ),
+                        const SizedBox(width: 4),
+                        Flexible(
+                          child: Text(
+                            'Slide left to cancel',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: Color.lerp(
+                                p.textSecondary,
+                                p.danger,
+                                slideCancel01,
+                              ),
+                              fontSize: 12.2,
+                              fontWeight: FontWeight.w500,
+                              fontFamily: fontFamily,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+            ),
+            const SizedBox(width: 10),
+            if (widget.locked)
+              ExteraSpringTap(
+                pressScale: 0.94,
+                onTap: widget.onCancel,
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      SolarIcon('delete', size: 15, color: p.danger),
+                      const SizedBox(width: 4),
+                      Text(
+                        'Cancel',
+                        style: TextStyle(
+                          color: p.danger,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          fontFamily: fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
 
+    final lockIndicator = widget.locked
+        ? const SizedBox.shrink()
+        : Transform.translate(
+            offset: Offset(0, widget.dragOffset.dy * 0.45 - 6),
+            child: GlassSurface(
+              palette: p,
+              baseColor: p.elevatedBg,
+              surfaceStyle: widget.config.glassSurfaceStyle,
+              outlineStyle: widget.config.glassOutlineStyle,
+              borderRadius: BorderRadius.circular(999),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  SolarIcon(
+                    'privacy',
+                    size: 13,
+                    color: Color.lerp(p.textSecondary, p.accent, lock01)!,
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    'Slide up to lock',
+                    style: TextStyle(
+                      color: Color.lerp(p.textSecondary, p.accent, lock01),
+                      fontSize: 11.2,
+                      fontWeight: FontWeight.w600,
+                      fontFamily: fontFamily,
+                      fontFamilyFallback: ExteraTypography.fallbackChain,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+
     if (!widget.floating) {
       return SelectionContainer.disabled(
-        child: Row(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.end,
           children: <Widget>[
-            Expanded(child: inner),
-            _ClassicSendButton(
-              palette: p,
-              icon: 'send',
-              tooltip: 'Send voice message',
-              onTap: widget.onSend,
+            if (!widget.locked)
+              Padding(
+                padding: const EdgeInsets.only(right: 10, bottom: 4),
+                child: lockIndicator,
+              ),
+            Row(
+              children: <Widget>[
+                Expanded(child: inner),
+                _ClassicSendButton(
+                  palette: p,
+                  icon: 'send',
+                  tooltip: 'Send voice message',
+                  onTap: widget.onSend,
+                ),
+              ],
             ),
           ],
         ),
@@ -4071,23 +5080,34 @@ class _VoiceRecordingBarState extends State<_VoiceRecordingBar> {
     return SelectionContainer.disabled(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(14, 8, 14, 14),
-        child: Row(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.end,
           children: <Widget>[
-            Expanded(
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(24),
-                child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-                  child: inner,
-                ),
+            if (!widget.locked)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: lockIndicator,
               ),
-            ),
-            const SizedBox(width: 8),
-            _FloatingSendCircle(
-              accentColor: p.accent,
-              icon: 'send',
-              tooltip: 'Send voice message',
-              onTap: widget.onSend,
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(24),
+                    child: BackdropFilter(
+                      filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+                      child: inner,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                _FloatingSendCircle(
+                  accentColor: p.accent,
+                  icon: 'send',
+                  tooltip: 'Send voice message',
+                  onTap: widget.onSend,
+                ),
+              ],
             ),
           ],
         ),
@@ -4242,21 +5262,22 @@ class _ReplyKeyboardPanel extends StatelessWidget {
   const _ReplyKeyboardPanel({
     required this.palette,
     required this.config,
-    required this.rows,
+    required this.keyboard,
     required this.floating,
-    required this.onPressKey,
+    required this.onPressButton,
   });
 
   final ExteraPalette palette;
   final ExteraConfig config;
-  final List<List<String>> rows;
+  final ReplyKeyboardRich keyboard;
   final bool floating;
-  final ValueChanged<String> onPressKey;
+  final ValueChanged<ReplyKeyboardButtonModel> onPressButton;
 
   @override
   Widget build(BuildContext context) {
     final p = palette;
     final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final rows = keyboard.rows;
     final panel = GlassSurface(
       palette: p,
       baseColor: p.composerBg,
@@ -4265,7 +5286,7 @@ class _ReplyKeyboardPanel extends StatelessWidget {
       borderRadius: BorderRadius.circular(floating ? 18 : 0),
       padding: const EdgeInsets.all(6),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxHeight: 160),
+        constraints: const BoxConstraints(maxHeight: 168),
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -4278,10 +5299,10 @@ class _ReplyKeyboardPanel extends StatelessWidget {
                       if (c > 0) const SizedBox(width: 5),
                       Expanded(
                         child: _ReplyKeyButton(
-                          label: rows[r][c],
+                          button: rows[r][c],
                           palette: p,
                           fontFamily: fontFamily,
-                          onTap: () => onPressKey(rows[r][c]),
+                          onTap: () => onPressButton(rows[r][c]),
                         ),
                       ),
                     ],
@@ -4307,13 +5328,13 @@ class _ReplyKeyboardPanel extends StatelessWidget {
 
 class _ReplyKeyButton extends StatefulWidget {
   const _ReplyKeyButton({
-    required this.label,
+    required this.button,
     required this.palette,
     required this.fontFamily,
     required this.onTap,
   });
 
-  final String label;
+  final ReplyKeyboardButtonModel button;
   final ExteraPalette palette;
   final String fontFamily;
   final VoidCallback onTap;
@@ -4325,37 +5346,71 @@ class _ReplyKeyButton extends StatefulWidget {
 class _ReplyKeyButtonState extends State<_ReplyKeyButton> {
   bool _hovered = false;
 
+  String? _trailingIconFor(String type) {
+    switch (type) {
+      case 'url':
+      case 'webview':
+      case 'simple_webview':
+        return 'external';
+      case 'copy':
+        return 'copy';
+      case 'request_phone':
+        return 'calls';
+      case 'request_location':
+        return 'info';
+      case 'request_poll':
+        return 'list_channel';
+      case 'switch_inline':
+        return 'share';
+      default:
+        return null;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 100),
-          height: 36,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          decoration: BoxDecoration(
-            color: _hovered ? p.hoverRow : p.searchBg,
-            borderRadius: BorderRadius.circular(10),
-          ),
-          alignment: Alignment.center,
-          child: Text(
-            widget.label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: p.textPrimary,
-              fontSize: 13.2,
-              fontWeight: FontWeight.w500,
-              fontFamily: widget.fontFamily,
-              fontFamilyFallback: ExteraTypography.fallbackChain,
+    final trailingIcon = _trailingIconFor(widget.button.type);
+    return ExteraSpringTap(
+      pressScale: 0.96,
+      onTap: widget.onTap,
+      onHoverChanged: (h) => setState(() => _hovered = h),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 100),
+        height: 36,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(
+          color: _hovered ? p.hoverRow : p.searchBg,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        alignment: Alignment.center,
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Flexible(
+              child: Text(
+                widget.button.text,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: p.textPrimary,
+                  fontSize: 13.2,
+                  fontWeight: FontWeight.w500,
+                  fontFamily: widget.fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
             ),
-          ),
+            if (trailingIcon != null) ...<Widget>[
+              const SizedBox(width: 5),
+              SolarIcon(
+                trailingIcon,
+                size: 12.5,
+                color: p.textSecondary,
+              ),
+            ],
+          ],
         ),
       ),
     );
@@ -4699,6 +5754,8 @@ class _ComposerStatusStrip extends StatelessWidget {
     this.onClearWebPreview,
     required this.invertMedia,
     this.onClearInvertMedia,
+    this.selectedEffect,
+    this.onClearEffect,
   });
 
   final ExteraPalette palette;
@@ -4708,6 +5765,8 @@ class _ComposerStatusStrip extends StatelessWidget {
   final VoidCallback? onClearWebPreview;
   final bool invertMedia;
   final VoidCallback? onClearInvertMedia;
+  final MessageEffectItem? selectedEffect;
+  final VoidCallback? onClearEffect;
 
   @override
   Widget build(BuildContext context) {
@@ -4753,6 +5812,47 @@ class _ComposerStatusStrip extends StatelessWidget {
                     ),
                   ),
                 ],
+              ),
+            ),
+          if (selectedEffect != null)
+            ExteraSpringTap(
+              pressScale: 0.94,
+              onTap: onClearEffect,
+              child: GlassSurface(
+                palette: p,
+                baseColor: p.elevatedBg,
+                surfaceStyle: surfaceStyle,
+                outlineStyle: outlineStyle,
+                borderRadius: BorderRadius.circular(999),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    if (selectedEffect!.emoticon.isNotEmpty)
+                      AppleEmojiGlyph(
+                        emoji: selectedEffect!.emoticon,
+                        size: 14,
+                      )
+                    else
+                      SolarIcon('star', size: 13, color: p.accent),
+                    const SizedBox(width: 5),
+                    Text(
+                      'Message effect',
+                      style: TextStyle(
+                        color: p.textPrimary,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w500,
+                        fontFamily: fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                    if (onClearEffect != null) ...<Widget>[
+                      const SizedBox(width: 5),
+                      SolarIcon('close', size: 11, color: p.textSecondary),
+                    ],
+                  ],
+                ),
               ),
             ),
           if (disableWebPreview)

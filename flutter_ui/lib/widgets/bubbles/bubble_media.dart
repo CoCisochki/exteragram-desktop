@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../../models/chat_models.dart';
 import '../../state/chat_store.dart';
 import '../../state/extera_config.dart';
+import '../../theme/extera_motion.dart';
 import '../../theme/extera_theme.dart';
 import '../animated_custom_emoji.dart';
 import '../animated_media_frame.dart';
@@ -383,49 +384,19 @@ class _BubbleVisualMediaFrameState extends State<BubbleVisualMediaFrame> {
                         forPreview: forPreview,
                       ),
                     ),
-                  if (showSpoiler)
+                  if (msg.mediaSpoiler)
                     Positioned.fill(
-                      child: ClipRect(
-                        child: BackdropFilter(
-                          filter: ui.ImageFilter.blur(sigmaX: 22, sigmaY: 22),
-                          child: Container(
-                            color: Colors.black.withValues(alpha: 0.28),
-                            child: CustomPaint(
-                              painter: _SpoilerSparklesPainter(
-                                seed: msg.msgId ^ msg.peerId,
-                              ),
-                              child: Center(
-                                child: BubbleFrostedBadge(
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: <Widget>[
-                                      const SolarIcon(
-                                        'eye',
-                                        size: 13,
-                                        color: Colors.white,
-                                      ),
-                                      const SizedBox(width: 5),
-                                      Text(
-                                        'Tap to reveal',
-                                        style: TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 11.5,
-                                          fontWeight: FontWeight.w600,
-                                          fontFamily: fontFamily,
-                                          fontFamilyFallback:
-                                              ExteraTypography.fallbackChain,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
+                      child: BubbleAnimatedSpoilerOverlay(
+                        revealed: _spoilerRevealed,
+                        animate: !forPreview &&
+                            store.coreSettings.isAnimationEnabled(
+                              PowerSavingBits.chatSpoiler,
                             ),
-                          ),
-                        ),
+                        seed: msg.msgId ^ msg.peerId,
+                        fontFamily: fontFamily,
                       ),
-                    )
-                  else if (msg.mediaSpoiler && !forPreview)
+                    ),
+                  if (msg.mediaSpoiler && _spoilerRevealed && !forPreview)
                     Positioned(
                       right: 7,
                       bottom: showTimePill ? 32 : 7,
@@ -1834,48 +1805,179 @@ class _CircularProgressRingPainter extends CustomPainter {
   }
 }
 
-class _SpoilerSparklesPainter extends CustomPainter {
-  const _SpoilerSparklesPainter({required this.seed});
+class BubbleAnimatedSpoilerOverlay extends StatefulWidget {
+  const BubbleAnimatedSpoilerOverlay({
+    super.key,
+    required this.revealed,
+    required this.animate,
+    required this.seed,
+    required this.fontFamily,
+    this.showLabel = true,
+  });
 
+  final bool revealed;
+  final bool animate;
+  final int seed;
+  final String fontFamily;
+  final bool showLabel;
+
+  @override
+  State<BubbleAnimatedSpoilerOverlay> createState() =>
+      _BubbleAnimatedSpoilerOverlayState();
+}
+
+class _BubbleAnimatedSpoilerOverlayState
+    extends State<BubbleAnimatedSpoilerOverlay>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2200),
+    );
+    _syncTicker();
+  }
+
+  @override
+  void didUpdateWidget(covariant BubbleAnimatedSpoilerOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.animate != widget.animate ||
+        oldWidget.revealed != widget.revealed) {
+      _syncTicker();
+    }
+  }
+
+  void _syncTicker() {
+    final shouldRun = widget.animate && !widget.revealed;
+    if (shouldRun && !_ctrl.isAnimating) {
+      _ctrl.repeat();
+    } else if (!shouldRun && _ctrl.isAnimating) {
+      _ctrl.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final fadeDuration = ExteraMotion.duration(
+      context,
+      ExteraSprings.smoothDuration,
+    );
+    return IgnorePointer(
+      ignoring: widget.revealed,
+      child: AnimatedOpacity(
+        opacity: widget.revealed ? 0.0 : 1.0,
+        duration: fadeDuration,
+        curve: Curves.easeOutCubic,
+        child: ClipRect(
+          child: BackdropFilter(
+            filter: ui.ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+            child: Container(
+              color: Colors.black.withValues(alpha: 0.30),
+              child: CustomPaint(
+                painter: _AnimatedSpoilerPainter(
+                  progress: _ctrl,
+                  seed: widget.seed,
+                ),
+                child: widget.showLabel
+                    ? Center(
+                        child: BubbleFrostedBadge(
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              const SolarIcon(
+                                'eye',
+                                size: 13,
+                                color: Colors.white,
+                              ),
+                              const SizedBox(width: 5),
+                              Text(
+                                'Tap to reveal',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                  fontFamily: widget.fontFamily,
+                                  fontFamilyFallback:
+                                      ExteraTypography.fallbackChain,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      )
+                    : const SizedBox.expand(),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AnimatedSpoilerPainter extends CustomPainter {
+  _AnimatedSpoilerPainter({
+    required this.progress,
+    required this.seed,
+  }) : super(repaint: progress);
+
+  final Animation<double> progress;
   final int seed;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final rng = math.Random(seed);
+    if (size.isEmpty) {
+      return;
+    }
     final dotPaint = Paint()..style = PaintingStyle.fill;
-    final count = ((size.width * size.height) / 900).round().clamp(28, 96);
+    final starPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.05
+      ..strokeCap = StrokeCap.round;
+    final count = ((size.width * size.height) / 520).round().clamp(36, 150);
+    final t = progress.value * math.pi * 2;
+    var state = seed == 0 ? 7919 : seed;
+
     for (var i = 0; i < count; i++) {
-      final x = rng.nextDouble() * size.width;
-      final y = rng.nextDouble() * size.height;
-      final r = 0.8 + rng.nextDouble() * 1.9;
-      final alpha = 0.28 + rng.nextDouble() * 0.55;
-      dotPaint.color = Colors.white.withValues(alpha: alpha);
-      if (i % 7 == 0) {
-        final arm = r * 2.1;
-        canvas.drawLine(
-          Offset(x - arm, y),
-          Offset(x + arm, y),
-          Paint()
-            ..color = Colors.white.withValues(alpha: alpha * 0.85)
-            ..strokeWidth = 1.1
-            ..strokeCap = StrokeCap.round,
-        );
-        canvas.drawLine(
-          Offset(x, y - arm),
-          Offset(x, y + arm),
-          Paint()
-            ..color = Colors.white.withValues(alpha: alpha * 0.85)
-            ..strokeWidth = 1.1
-            ..strokeCap = StrokeCap.round,
-        );
+      state = (state * 1664525 + 1013904223) & 0x7fffffff;
+      final fx = (state % 1000) / 1000.0;
+      state = (state * 1664525 + 1013904223) & 0x7fffffff;
+      final fy = (state % 1000) / 1000.0;
+      state = (state * 1664525 + 1013904223) & 0x7fffffff;
+      final speedMult = 1 + (state % 3);
+      final phase = (i * 0.6180339887) * math.pi * 2;
+
+      final twinkle = 0.5 + 0.5 * math.sin(t * speedMult + phase);
+      final alpha = (0.14 + 0.72 * twinkle * twinkle).clamp(0.0, 1.0);
+      final driftX = math.sin(t + phase * 0.7) * 3.5;
+      final driftY = math.cos(t + phase * 1.1) * 3.5;
+      final x = ((fx * size.width) + driftX).clamp(0.0, size.width);
+      final y = ((fy * size.height) + driftY).clamp(0.0, size.height);
+      final r = 0.75 + (i % 4) * 0.38;
+
+      if (i % 9 == 0) {
+        final arm = r * (1.8 + 0.9 * twinkle);
+        starPaint.color = Colors.white.withValues(alpha: alpha * 0.9);
+        canvas.drawLine(Offset(x - arm, y), Offset(x + arm, y), starPaint);
+        canvas.drawLine(Offset(x, y - arm), Offset(x, y + arm), starPaint);
       } else {
+        dotPaint.color = Colors.white.withValues(alpha: alpha);
         canvas.drawCircle(Offset(x, y), r, dotPaint);
       }
     }
   }
 
   @override
-  bool shouldRepaint(covariant _SpoilerSparklesPainter oldDelegate) =>
+  bool shouldRepaint(covariant _AnimatedSpoilerPainter oldDelegate) =>
       oldDelegate.seed != seed;
 }
 

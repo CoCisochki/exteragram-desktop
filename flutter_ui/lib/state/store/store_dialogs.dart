@@ -62,6 +62,7 @@ extension ChatStoreDialogs on ChatStore {
     _draftPendingForActiveThread = true;
     _hasMoreNewer = false;
     _replyKeyboard = const <List<String>>[];
+    _replyKeyboardRich = const ReplyKeyboardRich.empty();
     _pendingAttachments.clear();
     _lastTypingSent = null;
     _peerInfo = null;
@@ -123,6 +124,7 @@ extension ChatStoreDialogs on ChatStore {
     _draftPendingForActiveThread = true;
     _hasMoreNewer = false;
     _replyKeyboard = const <List<String>>[];
+    _replyKeyboardRich = const ReplyKeyboardRich.empty();
     _pendingAttachments.clear();
     _lastTypingSent = null;
     _inChatSearchOpen = false;
@@ -150,6 +152,7 @@ extension ChatStoreDialogs on ChatStore {
     _hasMoreOlder = false;
     _hasMoreNewer = false;
     _replyKeyboard = const <List<String>>[];
+    _replyKeyboardRich = const ReplyKeyboardRich.empty();
     _activeDraftText = '';
     _activeDraftReplyId = 0;
     _draftPendingForActiveThread = true;
@@ -176,6 +179,7 @@ extension ChatStoreDialogs on ChatStore {
     _hasMoreOlder = false;
     _hasMoreNewer = false;
     _replyKeyboard = const <List<String>>[];
+    _replyKeyboardRich = const ReplyKeyboardRich.empty();
     _replyingTo = null;
     _editingMessage = null;
     _activeDraftText = '';

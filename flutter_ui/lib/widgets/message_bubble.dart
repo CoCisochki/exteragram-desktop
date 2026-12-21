@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -35,6 +36,7 @@ import 'mini_app_launcher.dart';
 import 'peer_avatar.dart';
 import 'profile_modal.dart';
 import 'solar_icon.dart';
+import 'sticker_pack_preview_modal.dart';
 
 const Set<String> _kBubbleDownloadableTypes = <String>{
   'photo',
@@ -196,6 +198,9 @@ class _MessageBubbleState extends State<MessageBubble>
   static const int _kMaxTrackedPeers = 64;
   static final LinkedHashSet<String> _seenMessageKeys =
       LinkedHashSet<String>();
+  static final LinkedHashSet<String> _playedEffectKeys =
+      LinkedHashSet<String>();
+  static bool _requestedAvailableEffects = false;
   static final LinkedHashMap<int, int> _peerNewestMsgId =
       LinkedHashMap<int, int>();
 
@@ -208,6 +213,7 @@ class _MessageBubbleState extends State<MessageBubble>
       <TapGestureRecognizer>[];
   int? _hoveredLinkEntityIndex;
   int _spoilerGeneration = 0;
+  int _effectBurstSeq = 0;
   String _selectedText = '';
   double _swipeRawDx = 0.0;
   double _swipeOffset = 0.0;
@@ -275,6 +281,28 @@ class _MessageBubbleState extends State<MessageBubble>
     _recordSeenKey(key);
     _recordPeerNewest(msg.peerId, msg.msgId);
 
+    if (msg.effectId != 0) {
+      if (!_requestedAvailableEffects && widget.store.availableEffects.isEmpty) {
+        _requestedAvailableEffects = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            widget.store.loadAvailableEffects();
+          }
+        });
+      }
+      if (shouldAnimate && !_playedEffectKeys.contains(key)) {
+        while (_playedEffectKeys.length >= 1200) {
+          _playedEffectKeys.remove(_playedEffectKeys.first);
+        }
+        _playedEffectKeys.add(key);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            setState(() => _effectBurstSeq++);
+          }
+        });
+      }
+    }
+
     if (shouldAnimate) {
       _enterCtrl.value = 0.0;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -317,6 +345,7 @@ class _MessageBubbleState extends State<MessageBubble>
       _hoveredLinkEntityIndex = null;
       _revealedSpoilers.clear();
       _spoilerGeneration++;
+      _effectBurstSeq = 0;
       _expandedBlockquotes.clear();
       _copiedCodeBlocks.clear();
       _cancelCopyTimers();
@@ -477,6 +506,7 @@ class _MessageBubbleState extends State<MessageBubble>
       timeStr.length,
       msg.viewsCount,
       msg.postAuthor.length,
+      msg.effectId != 0,
     );
     final cached = _metaReserveCache[cacheKey];
     if (cached != null) {
@@ -539,6 +569,9 @@ class _MessageBubbleState extends State<MessageBubble>
         )..layout();
         width += editPainter.width + 4.0;
       }
+    }
+    if (msg.effectId != 0) {
+      width += 22.0;
     }
     final result = width.ceilToDouble();
     while (_metaReserveCache.length >= 128) {
@@ -1323,7 +1356,7 @@ class _MessageBubbleState extends State<MessageBubble>
     final lastSegmentIsText =
         segments.isNotEmpty && segments.last is _TextSegment;
 
-    final inlineMetaWidget = msg.isDeletedLocally
+    final baseInlineMeta = msg.isDeletedLocally
         ? _AyuDeletedInlineMeta(
             message: msg,
             palette: p,
@@ -1338,6 +1371,29 @@ class _MessageBubbleState extends State<MessageBubble>
             store: widget.store,
             forPreview: forPreview,
           );
+    final effectItem = _resolveMessageEffect(msg);
+    final inlineMetaWidget = msg.effectId != 0
+        ? Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: <Widget>[
+              _MessageEffectBadge(
+                emoji: effectItem?.emoticon ?? '',
+                isOut: isOut,
+                palette: p,
+                animate: !forPreview &&
+                    widget.store.coreSettings.isAnimationEnabled(
+                      PowerSavingBits.chatEffects,
+                    ),
+                onTap: forPreview
+                    ? null
+                    : () => setState(() => _effectBurstSeq++),
+              ),
+              const SizedBox(width: 4),
+              baseInlineMeta,
+            ],
+          )
+        : baseInlineMeta;
 
     // Inline meta inside BubbleTextWithMeta avoids orphan timestamp wrapping.
     final embedMetaInTranslation = showOverlayTimeInBubble &&
@@ -2054,8 +2110,15 @@ class _MessageBubbleState extends State<MessageBubble>
             ),
     );
 
+    final wrappedBubble = _wrapEffectOverlay(
+      msg: msg,
+      p: p,
+      forPreview: forPreview,
+      child: bubbleContainer,
+    );
+
     if (!tailsEnabled) {
-      return _wrapDeletedOpacity(msg, bubbleContainer);
+      return _wrapDeletedOpacity(msg, wrappedBubble);
     }
 
     return _wrapDeletedOpacity(
@@ -2069,7 +2132,7 @@ class _MessageBubbleState extends State<MessageBubble>
               left: isOut ? 0.0 : 8.0,
               right: isOut ? 8.0 : 0.0,
             ),
-            child: bubbleContainer,
+            child: wrappedBubble,
           ),
           if (hasTail)
             Positioned(
@@ -2088,6 +2151,40 @@ class _MessageBubbleState extends State<MessageBubble>
             ),
         ],
       ),
+    );
+  }
+
+  MessageEffectItem? _resolveMessageEffect(ChatMessage msg) {
+    if (msg.effectId == 0) {
+      return null;
+    }
+    for (final e in widget.store.availableEffects) {
+      if (e.effectId == msg.effectId) {
+        return e;
+      }
+    }
+    return null;
+  }
+
+  Widget _wrapEffectOverlay({
+    required ChatMessage msg,
+    required ExteraPalette p,
+    required bool forPreview,
+    required Widget child,
+  }) {
+    if (msg.effectId == 0 || forPreview) {
+      return child;
+    }
+    final effectItem = _resolveMessageEffect(msg);
+    final emoji = effectItem?.emoticon ?? '';
+    final animate = widget.store.coreSettings
+        .isAnimationEnabled(PowerSavingBits.chatEffects);
+    return _MessageEffectBurstOverlay(
+      burstSeq: _effectBurstSeq,
+      emoji: emoji,
+      accent: p.accent,
+      animate: animate,
+      child: child,
     );
   }
 
@@ -2665,12 +2762,26 @@ class _MessageBubbleState extends State<MessageBubble>
       );
     }
 
+    final hasStickerSet =
+        msg.stickerSetId != 0 || msg.stickerSetShortName.isNotEmpty;
     final interactiveStickerTile = (!forPreview && !widget.selectionMode)
         ? MouseRegion(
             cursor: SystemMouseCursors.click,
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTap: () => _showStickerInfoDialog(context, widget.store, msg),
+              onTap: () {
+                if (hasStickerSet) {
+                  showStickerPackPreviewModal(
+                    context,
+                    widget.store,
+                    setId: msg.stickerSetId,
+                    accessHash: msg.stickerSetAccessHash,
+                    shortName: msg.stickerSetShortName,
+                  );
+                } else {
+                  _showStickerInfoDialog(context, widget.store, msg);
+                }
+              },
               child: stickerTile,
             ),
           )
@@ -2710,7 +2821,27 @@ class _MessageBubbleState extends State<MessageBubble>
               maxWidth: stickerSize + 48,
               forPreview: forPreview,
             ),
-          content,
+          _wrapEffectOverlay(
+            msg: msg,
+            p: p,
+            forPreview: forPreview,
+            child: content,
+          ),
+          if (msg.effectId != 0) ...<Widget>[
+            const SizedBox(height: 3),
+            _MessageEffectBadge(
+              emoji: _resolveMessageEffect(msg)?.emoticon ?? '',
+              isOut: isOut,
+              palette: p,
+              animate: !forPreview &&
+                  widget.store.coreSettings.isAnimationEnabled(
+                    PowerSavingBits.chatEffects,
+                  ),
+              onTap: forPreview
+                  ? null
+                  : () => setState(() => _effectBurstSeq++),
+            ),
+          ],
           if (hasReactions)
             Padding(
               padding: const EdgeInsets.only(top: 4),
@@ -3171,7 +3302,7 @@ class _MessageBubbleState extends State<MessageBubble>
           WidgetSpan(
             alignment: PlaceholderAlignment.baseline,
             baseline: TextBaseline.alphabetic,
-            child: BubbleSpoilerParticlesBox(
+            child: _AnimatedSpoilerTextSpan(
               text: text.substring(start, end),
               style: TextStyle(
                 fontWeight: weight,
@@ -3182,7 +3313,7 @@ class _MessageBubbleState extends State<MessageBubble>
                 fontFamily: fontFamily ?? defaultFamily,
                 fontFamilyFallback: ExteraTypography.fallbackChain,
               ),
-              particleColor: baseColor.withValues(alpha: 0.72),
+              particleColor: baseColor.withValues(alpha: 0.76),
               animate: widget.store.coreSettings.isAnimationEnabled(
                 PowerSavingBits.chatSpoiler,
               ),
@@ -3841,14 +3972,28 @@ Future<void> _showStickerInfoDialog(
                     child: ExteraPrimaryButton(
                       palette: p,
                       fontFamily: ff,
-                      label: 'Sticker Packs',
+                      label: (msg.stickerSetId != 0 ||
+                              msg.stickerSetShortName.isNotEmpty)
+                          ? 'View Pack'
+                          : 'Sticker Packs',
                       onTap: () {
                         Navigator.of(dialogCtx).pop();
-                        showExteraSettingsModal(
-                          context,
-                          store,
-                          initialPage: 'stickers',
-                        );
+                        if (msg.stickerSetId != 0 ||
+                            msg.stickerSetShortName.isNotEmpty) {
+                          showStickerPackPreviewModal(
+                            context,
+                            store,
+                            setId: msg.stickerSetId,
+                            accessHash: msg.stickerSetAccessHash,
+                            shortName: msg.stickerSetShortName,
+                          );
+                        } else {
+                          showExteraSettingsModal(
+                            context,
+                            store,
+                            initialPage: 'stickers',
+                          );
+                        }
                       },
                     ),
                   ),
@@ -3921,6 +4066,24 @@ class _AnimatedBubbleReactionsRow extends StatelessWidget {
                       : () => store.toggleReaction(
                             message,
                             r.customId != 0 ? 'custom:${r.customId}' : r.emoji,
+                          ),
+                  onLongPress: forPreview || message.msgId <= 0
+                      ? null
+                      : () => showMessageReactionsModal(
+                            context,
+                            store,
+                            message,
+                            initialEmoji: r.customId != 0 ? '' : r.emoji,
+                            initialDocId: r.customId,
+                          ),
+                  onSecondaryTapUp: forPreview || message.msgId <= 0
+                      ? null
+                      : (_) => showMessageReactionsModal(
+                            context,
+                            store,
+                            message,
+                            initialEmoji: r.customId != 0 ? '' : r.emoji,
+                            initialDocId: r.customId,
                           ),
                   child: Container(
                     height: 26,
@@ -3999,4 +4162,456 @@ class _AnimatedBubbleReactionsRow extends StatelessWidget {
       ),
     );
   }
+}
+
+class _MessageEffectBadge extends StatefulWidget {
+  const _MessageEffectBadge({
+    required this.emoji,
+    required this.isOut,
+    required this.palette,
+    required this.animate,
+    this.onTap,
+  });
+
+  final String emoji;
+  final bool isOut;
+  final ExteraPalette palette;
+  final bool animate;
+  final VoidCallback? onTap;
+
+  @override
+  State<_MessageEffectBadge> createState() => _MessageEffectBadgeState();
+}
+
+class _MessageEffectBadgeState extends State<_MessageEffectBadge>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _shimmerCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _shimmerCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2400),
+    );
+    if (widget.animate) {
+      _shimmerCtrl.repeat(reverse: true);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _MessageEffectBadge oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.animate && !_shimmerCtrl.isAnimating) {
+      _shimmerCtrl.repeat(reverse: true);
+    } else if (!widget.animate && _shimmerCtrl.isAnimating) {
+      _shimmerCtrl.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _shimmerCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final bgBase = widget.isOut
+        ? Colors.white.withValues(alpha: 0.16)
+        : p.accentSoft;
+
+    return Tooltip(
+      message: 'Replay message effect',
+      child: ExteraSpringTap(
+        enabled: widget.onTap != null,
+        pressScale: 0.88,
+        onTap: widget.onTap,
+        child: AnimatedBuilder(
+          animation: _shimmerCtrl,
+          builder: (context, child) {
+            final glow = widget.animate
+                ? (0.12 + 0.16 * _shimmerCtrl.value)
+                : 0.14;
+            return Container(
+              height: 18,
+              padding: const EdgeInsets.symmetric(horizontal: 5),
+              decoration: BoxDecoration(
+                color: bgBase,
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(
+                  color: (widget.isOut ? Colors.white : p.accent)
+                      .withValues(alpha: glow),
+                  width: 0.75,
+                ),
+              ),
+              alignment: Alignment.center,
+              child: child,
+            );
+          },
+          child: widget.emoji.isNotEmpty
+              ? AppleEmojiGlyph(emoji: widget.emoji, size: 12)
+              : SolarIcon(
+                  'star',
+                  size: 11,
+                  color: widget.isOut ? Colors.white : p.accent,
+                ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MessageEffectBurstOverlay extends StatefulWidget {
+  const _MessageEffectBurstOverlay({
+    required this.burstSeq,
+    required this.emoji,
+    required this.accent,
+    required this.animate,
+    required this.child,
+  });
+
+  final int burstSeq;
+  final String emoji;
+  final Color accent;
+  final bool animate;
+  final Widget child;
+
+  @override
+  State<_MessageEffectBurstOverlay> createState() =>
+      _MessageEffectBurstOverlayState();
+}
+
+class _MessageEffectBurstOverlayState
+    extends State<_MessageEffectBurstOverlay>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  int _seed = 1;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 880),
+    );
+    if (widget.burstSeq > 0 && widget.animate) {
+      _playBurst();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _MessageEffectBurstOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.burstSeq != oldWidget.burstSeq &&
+        widget.burstSeq > 0 &&
+        widget.animate) {
+      _playBurst();
+    }
+  }
+
+  void _playBurst() {
+    _seed = widget.burstSeq * 7919 + widget.emoji.hashCode;
+    _ctrl.forward(from: 0.0);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      clipBehavior: Clip.none,
+      children: <Widget>[
+        widget.child,
+        Positioned.fill(
+          child: IgnorePointer(
+            child: AnimatedBuilder(
+              animation: _ctrl,
+              builder: (context, _) {
+                if (!_ctrl.isAnimating && _ctrl.value == 0.0) {
+                  return const SizedBox.shrink();
+                }
+                if (_ctrl.isCompleted) {
+                  return const SizedBox.shrink();
+                }
+                final t = Curves.easeOutCubic.transform(_ctrl.value);
+                final fade = (1.0 - ((_ctrl.value - 0.55) / 0.45).clamp(0.0, 1.0))
+                    .clamp(0.0, 1.0);
+                return Stack(
+                  clipBehavior: Clip.none,
+                  children: <Widget>[
+                    Positioned.fill(
+                      child: CustomPaint(
+                        painter: _EffectBurstPainter(
+                          t: t,
+                          opacity: fade,
+                          accent: widget.accent,
+                          seed: _seed,
+                        ),
+                      ),
+                    ),
+                    for (var i = 0; i < 6; i++)
+                      Positioned.fill(
+                        child: Align(
+                          alignment: Alignment(
+                            math.cos((i / 6.0) * math.pi * 2 + 0.3) *
+                                (0.35 + t * 0.85),
+                            math.sin((i / 6.0) * math.pi * 2 + 0.3) *
+                                (0.35 + t * 0.85),
+                          ),
+                          child: Opacity(
+                            opacity: fade,
+                            child: Transform.scale(
+                              scale: 0.6 + 0.65 * math.sin(t * math.pi),
+                              child: widget.emoji.isNotEmpty
+                                  ? AppleEmojiGlyph(
+                                      emoji: widget.emoji,
+                                      size: 15,
+                                    )
+                                  : SolarIcon(
+                                      'star',
+                                      size: 13,
+                                      color: widget.accent,
+                                    ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _EffectBurstPainter extends CustomPainter {
+  const _EffectBurstPainter({
+    required this.t,
+    required this.opacity,
+    required this.accent,
+    required this.seed,
+  });
+
+  final double t;
+  final double opacity;
+  final Color accent;
+  final int seed;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty || opacity <= 0.01) {
+      return;
+    }
+    final center = Offset(size.width * 0.5, size.height * 0.5);
+    final maxR = math.max(size.width, size.height) * 0.62;
+    final rng = math.Random(seed);
+    final paint = Paint()..style = PaintingStyle.fill;
+    const colors = <Color>[
+      Color(0xFFF5A623),
+      Color(0xFFFF5E7E),
+      Color(0xFF4CD964),
+      Color(0xFF5AC8FA),
+      Color(0xFFAF52DE),
+    ];
+
+    for (var i = 0; i < 20; i++) {
+      final angle = (i / 20.0) * math.pi * 2 + (rng.nextDouble() - 0.5) * 0.3;
+      final dist = maxR * (0.25 + 0.85 * rng.nextDouble()) * t;
+      final radius = (1.6 + rng.nextDouble() * 2.2) * (1.0 - t * 0.35);
+      final pos = Offset(
+        center.dx + math.cos(angle) * dist,
+        center.dy + math.sin(angle) * dist,
+      );
+      final c = i % 3 == 0 ? accent : colors[i % colors.length];
+      paint.color = c.withValues(alpha: opacity * 0.9);
+      canvas.drawCircle(pos, radius, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _EffectBurstPainter oldDelegate) =>
+      oldDelegate.t != t ||
+      oldDelegate.opacity != opacity ||
+      oldDelegate.seed != seed;
+}
+
+class _AnimatedSpoilerTextSpan extends StatefulWidget {
+  const _AnimatedSpoilerTextSpan({
+    required this.text,
+    required this.style,
+    required this.particleColor,
+    required this.animate,
+    required this.onReveal,
+  });
+
+  final String text;
+  final TextStyle style;
+  final Color particleColor;
+  final bool animate;
+  final VoidCallback onReveal;
+
+  @override
+  State<_AnimatedSpoilerTextSpan> createState() =>
+      _AnimatedSpoilerTextSpanState();
+}
+
+class _AnimatedSpoilerTextSpanState extends State<_AnimatedSpoilerTextSpan>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  bool _revealing = false;
+  Timer? _revealTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1600),
+    );
+    if (widget.animate) {
+      _ctrl.repeat();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _AnimatedSpoilerTextSpan oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.animate && !_revealing && !_ctrl.isAnimating) {
+      _ctrl.repeat();
+    } else if ((!widget.animate || _revealing) && _ctrl.isAnimating) {
+      _ctrl.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _revealTimer?.cancel();
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  void _triggerReveal() {
+    if (_revealing) {
+      return;
+    }
+    setState(() => _revealing = true);
+    final delay = ExteraMotion.animationsEnabled(context)
+        ? const Duration(milliseconds: 160)
+        : Duration.zero;
+    if (delay == Duration.zero) {
+      widget.onReveal();
+    } else {
+      _revealTimer = Timer(delay, () {
+        if (mounted) {
+          widget.onReveal();
+        }
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final fadeDuration = ExteraMotion.duration(
+      context,
+      const Duration(milliseconds: 160),
+    );
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _triggerReveal,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(4),
+          child: Stack(
+            alignment: Alignment.center,
+            children: <Widget>[
+              AnimatedOpacity(
+                opacity: _revealing ? 1.0 : 0.0,
+                duration: fadeDuration,
+                curve: Curves.easeOutCubic,
+                child: Text(widget.text, style: widget.style),
+              ),
+              AnimatedOpacity(
+                opacity: _revealing ? 0.0 : 1.0,
+                duration: fadeDuration,
+                curve: Curves.easeOutCubic,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: <Widget>[
+                    ImageFiltered(
+                      imageFilter: ui.ImageFilter.blur(sigmaX: 5.5, sigmaY: 5.5),
+                      child: Text(widget.text, style: widget.style),
+                    ),
+                    Positioned.fill(
+                      child: CustomPaint(
+                        painter: _SpoilerNoiseFieldPainter(
+                          progress: _ctrl,
+                          color: widget.particleColor,
+                          seed: widget.text.hashCode,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SpoilerNoiseFieldPainter extends CustomPainter {
+  _SpoilerNoiseFieldPainter({
+    required this.progress,
+    required this.color,
+    required this.seed,
+  }) : super(repaint: progress);
+
+  final Animation<double> progress;
+  final Color color;
+  final int seed;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) {
+      return;
+    }
+    final paint = Paint()..style = PaintingStyle.fill;
+    final count =
+        math.max(10, (size.width * size.height / 30).round().clamp(10, 84));
+    final t = progress.value * math.pi * 2;
+    var state = seed == 0 ? 1337 : seed;
+    for (var i = 0; i < count; i++) {
+      state = (state * 1664525 + 1013904223) & 0x7fffffff;
+      final fx = (state % 1000) / 1000.0;
+      state = (state * 1664525 + 1013904223) & 0x7fffffff;
+      final fy = (state % 1000) / 1000.0;
+      final phase = (i * 0.6180339887) * math.pi * 2;
+      final twinkle = 0.5 + 0.5 * math.sin(t * (1 + (i % 2)) + phase);
+      final alpha = 0.18 + 0.72 * twinkle * twinkle;
+      final dx = (fx * size.width) + math.sin(t * 0.7 + phase) * 2.0;
+      final dy = (fy * size.height) + math.cos(t * 0.7 + phase) * 2.0;
+      paint.color = color.withValues(alpha: alpha);
+      canvas.drawCircle(
+        Offset(dx.clamp(0, size.width), dy.clamp(0, size.height)),
+        0.95 + (i % 3) * 0.35,
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _SpoilerNoiseFieldPainter oldDelegate) =>
+      oldDelegate.color != color || oldDelegate.seed != seed;
 }

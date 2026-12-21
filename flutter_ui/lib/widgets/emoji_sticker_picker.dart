@@ -16,6 +16,7 @@ import 'apple_emoji_atlas.dart';
 import 'extera_m3_controls.dart';
 import 'glass_surface.dart';
 import 'solar_icon.dart';
+import 'sticker_pack_preview_modal.dart';
 
 enum _PickerTab {
   emoji,
@@ -209,6 +210,7 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker>
   int _selectedCustomSetIndex = 0;
   int _activeCategoryNavIndex = 0; // -2=recent, 0..7=apple, >=100=custom pack
   Timer? _gifDebounce;
+  Timer? _stickerSearchDebounce;
 
   GlobalKey _keyForCustomPack(int setId) =>
       _customPackSectionKeys.putIfAbsent(setId, GlobalKey.new);
@@ -257,6 +259,7 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker>
   void dispose() {
     _entryCtrl.dispose();
     _gifDebounce?.cancel();
+    _stickerSearchDebounce?.cancel();
     _searchController.dispose();
     _searchFocus.dispose();
     _emojiScrollController.dispose();
@@ -277,18 +280,28 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker>
           widget.store.searchGifs(_searchController.text);
         }
       });
+    } else if (_activeTab == _PickerTab.stickers) {
+      _stickerSearchDebounce?.cancel();
+      _stickerSearchDebounce = Timer(const Duration(milliseconds: 280), () {
+        if (mounted && _activeTab == _PickerTab.stickers) {
+          widget.store.searchStickerSets(_searchController.text);
+        }
+      });
     }
   }
 
   void _clearSearch() {
     _searchController.clear();
     _gifDebounce?.cancel();
+    _stickerSearchDebounce?.cancel();
     setState(() {
       _query = '';
       _toneMenuBaseEmoji = null;
     });
     if (_activeTab == _PickerTab.gif) {
       widget.store.searchGifs('');
+    } else if (_activeTab == _PickerTab.stickers) {
+      widget.store.searchStickerSets('');
     }
   }
 
@@ -297,6 +310,10 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker>
       return;
     }
     _gifDebounce?.cancel();
+    _stickerSearchDebounce?.cancel();
+    if (_activeTab == _PickerTab.stickers) {
+      widget.store.searchStickerSets('');
+    }
     if (tab == _PickerTab.stickers ||
         tab == _PickerTab.gif ||
         tab == _PickerTab.custom) {
@@ -604,13 +621,18 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker>
                           return AnimatedSwitcher(
                             duration: ExteraMotion.duration(
                               context,
-                              ExteraSprings.smoothDuration,
+                              const Duration(milliseconds: 140),
                             ),
-                            switchInCurve: ExteraSprings.smooth,
-                            switchOutCurve: Curves.easeIn,
+                            switchInCurve: Curves.easeOutCubic,
+                            switchOutCurve: Curves.easeOut,
                             child: KeyedSubtree(
                               key: ValueKey<_PickerTab>(_activeTab),
-                              child: tabBody,
+                              child: ClipRect(
+                                child: ColoredBox(
+                                  color: p.elevatedBg,
+                                  child: tabBody,
+                                ),
+                              ),
                             ),
                           );
                         },
@@ -1160,37 +1182,253 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker>
     );
   }
 
+  Future<void> _openStickerPackPreview(
+    BuildContext context,
+    StickerSetSearchResultItem item,
+  ) async {
+    await showStickerPackPreviewModal(
+      context,
+      widget.store,
+      setId: item.setId,
+      accessHash: item.accessHash,
+      shortName: item.shortName,
+    );
+  }
+
+  Widget _buildStickerGridSliver(
+    List<StickerEntry> stickers,
+    Set<int> favedIds,
+    ExteraPalette p,
+    ExteraConfig config,
+    bool animatePanel,
+  ) {
+    final validStickers = stickers
+        .where((s) => s.docId != 0)
+        .toList(growable: false);
+    return SliverGrid(
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 4,
+        mainAxisSpacing: 8,
+        crossAxisSpacing: 8,
+        childAspectRatio: 1.0,
+      ),
+      delegate: SliverChildBuilderDelegate(
+        (context, index) {
+          final st = validStickers[index];
+          final isAnimated = st.isLottie || st.isWebm;
+          final isFaved = st.docId != 0 && favedIds.contains(st.docId);
+          return ValueListenableBuilder<int>(
+            valueListenable: widget.store.docThumbByIdNotifier(st.docId),
+            builder: (context, _, __) {
+              final bytes = widget.store.docThumbById(st.docId);
+              return Tooltip(
+                message: st.emoji.isNotEmpty
+                    ? 'Send sticker ${st.emoji}'
+                    : 'Send sticker',
+                child: _StickerTile(
+                  palette: p,
+                  config: config,
+                  bytes: bytes,
+                  isFaved: isFaved,
+                  onToggleFaved: st.docId != 0
+                      ? () => widget.store.toggleFavedSticker(st.docId, !isFaved)
+                      : null,
+                  animatedChild: (animatePanel && isAnimated)
+                      ? AnimatedMediaFrame(
+                          store: widget.store,
+                          streamKey: 'pst:${st.docId}',
+                          docId: st.docId,
+                          targetSize: 128,
+                          loop: widget.store.coreSettings.loopAnimatedStickers,
+                          enabled: true,
+                          fallbackBytes: bytes,
+                          fit: BoxFit.contain,
+                          placeholder: Center(
+                            child: ExteraM3Loader(
+                              color: p.accent,
+                              size: 18,
+                              enabled: config.newLoadingStyle,
+                            ),
+                          ),
+                        )
+                      : null,
+                  onTap: () {
+                    widget.store.sendSticker(st.docId);
+                    widget.onClose();
+                  },
+                ),
+              );
+            },
+          );
+        },
+        childCount: validStickers.length,
+      ),
+    );
+  }
+
   Widget _buildStickersTab(
     ExteraPalette p,
     ExteraConfig config,
     String fontFamily,
   ) {
     final sets = widget.store.stickerSets;
+    final faved = widget.store.favedStickers;
+    final recent = widget.store.recentStickers;
+    final favedIds = <int>{
+      for (final s in faved)
+        if (s.docId != 0) s.docId,
+    };
     final observed = _observedStickers(widget.store.messages);
     final core = widget.store.coreSettings;
     final animatePanel =
         core.isAnimationEnabled(PowerSavingBits.stickersPanel);
     final normalized = _query.trim().toLowerCase();
 
-    if (sets.isNotEmpty) {
-      final safeIdx = _selectedSetIndex.clamp(0, sets.length - 1);
-      final activeSet = sets[safeIdx];
-      final matchingStickers = normalized.isEmpty
-          ? activeSet.stickers
-          : <StickerEntry>[
-              for (final s in sets)
-                for (final st in s.stickers)
-                  if (s.title.toLowerCase().contains(normalized) ||
-                      st.emoji.contains(normalized))
-                    st,
-            ];
+    if (normalized.isNotEmpty) {
+      final seenDocIds = <int>{};
+      final matchingStickers = <StickerEntry>[];
+      void collectFrom(Iterable<StickerEntry> list, {bool forceMatch = false}) {
+        for (final st in list) {
+          if (st.docId == 0) continue;
+          if ((forceMatch || st.emoji.contains(normalized)) &&
+              seenDocIds.add(st.docId)) {
+            matchingStickers.add(st);
+          }
+        }
+      }
+
+      collectFrom(faved);
+      collectFrom(recent);
+      for (final s in sets) {
+        final packHit = s.title.toLowerCase().contains(normalized);
+        collectFrom(s.stickers, forceMatch: packHit);
+      }
+
+      final remotePacks = widget.store.stickerSearchResults;
+      final remoteLoading = widget.store.stickerSearchLoading;
 
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          _buildSearchField(p, fontFamily, hintText: 'Search sticker packs'),
+          _buildSearchField(
+            p,
+            fontFamily,
+            hintText: 'Search stickers & remote packs',
+          ),
           const SizedBox(height: 8),
-          if (normalized.isEmpty) ...<Widget>[
+          Expanded(
+            child: CustomScrollView(
+              slivers: <Widget>[
+                if (matchingStickers.isNotEmpty) ...<Widget>[
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: _SectionLabel(
+                        title: 'Matches (${matchingStickers.length})',
+                        palette: p,
+                        fontFamily: fontFamily,
+                      ),
+                    ),
+                  ),
+                  _buildStickerGridSliver(
+                    matchingStickers,
+                    favedIds,
+                    p,
+                    config,
+                    animatePanel,
+                  ),
+                  const SliverToBoxAdapter(child: SizedBox(height: 10)),
+                ],
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: _SectionLabel(
+                            title: 'Remote Sticker Packs',
+                            palette: p,
+                            fontFamily: fontFamily,
+                          ),
+                        ),
+                        if (remoteLoading)
+                          ExteraM3Loader(
+                            color: p.accent,
+                            size: 14,
+                            enabled: config.newLoadingStyle,
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                if (remotePacks.isEmpty && !remoteLoading)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 16),
+                      child: Center(
+                        child: Text(
+                          matchingStickers.isEmpty
+                              ? 'No matching stickers or packs'
+                              : 'No remote packs found',
+                          style: TextStyle(
+                            color: p.textSecondary,
+                            fontSize: 12.5,
+                            fontFamily: fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  SliverList(
+                    delegate: SliverChildBuilderDelegate(
+                      (context, idx) {
+                        final pack = remotePacks[idx];
+                        return _StickerSearchResultRow(
+                          store: widget.store,
+                          item: pack,
+                          palette: p,
+                          fontFamily: fontFamily,
+                          onPreview: () =>
+                              _openStickerPackPreview(context, pack),
+                          onToggleInstall: () =>
+                              widget.store.toggleStickerSetInstalled(
+                            pack.setId,
+                            pack.accessHash,
+                            !pack.isInstalled,
+                          ),
+                        );
+                      },
+                      childCount: remotePacks.length,
+                    ),
+                  ),
+                const SliverToBoxAdapter(child: SizedBox(height: 6)),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+
+    final hasAnyGridContent =
+        sets.isNotEmpty || faved.isNotEmpty || recent.isNotEmpty;
+
+    if (hasAnyGridContent) {
+      final safeIdx =
+          sets.isNotEmpty ? _selectedSetIndex.clamp(0, sets.length - 1) : 0;
+      final activeSet = sets.isNotEmpty ? sets[safeIdx] : null;
+
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          _buildSearchField(
+            p,
+            fontFamily,
+            hintText: 'Search stickers & remote packs',
+          ),
+          const SizedBox(height: 8),
+          if (sets.isNotEmpty) ...<Widget>[
             SizedBox(
               height: 40,
               child: ListView.separated(
@@ -1200,11 +1438,14 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker>
                 separatorBuilder: (_, __) => const SizedBox(width: 6),
                 itemBuilder: (context, idx) {
                   final s = sets[idx];
+                  final thumbDocId = s.thumbDocId != 0
+                      ? s.thumbDocId
+                      : (s.stickers.isNotEmpty ? s.stickers.first.docId : 0);
                   return ValueListenableBuilder<int>(
                     valueListenable:
-                        widget.store.docThumbByIdNotifier(s.thumbDocId),
+                        widget.store.docThumbByIdNotifier(thumbDocId),
                     builder: (context, _, __) {
-                      final thumb = widget.store.docThumbById(s.thumbDocId);
+                      final thumb = widget.store.docThumbById(thumbDocId);
                       return _PackRailTile(
                         palette: p,
                         title: s.title,
@@ -1219,98 +1460,152 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker>
             ),
             const SizedBox(height: 8),
           ],
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: Text(
-                  normalized.isEmpty
-                      ? activeSet.title
-                      : 'Matches (${matchingStickers.length})',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: p.textSecondary,
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w600,
-                    fontFamily: fontFamily,
-                    fontFamilyFallback: ExteraTypography.fallbackChain,
-                  ),
-                ),
-              ),
-              if (normalized.isEmpty)
-                Text(
-                  '${activeSet.stickers.length}',
-                  style: TextStyle(
-                    color: p.textMuted,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w500,
-                    fontFamily: fontFamily,
-                    fontFamilyFallback: ExteraTypography.fallbackChain,
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 6),
           Expanded(
-            child: matchingStickers.isEmpty
-                ? Center(
-                    child: Text(
-                      'No matching stickers',
-                      style: TextStyle(
-                        color: p.textSecondary,
-                        fontSize: 12.5,
-                        fontFamily: fontFamily,
-                        fontFamilyFallback: ExteraTypography.fallbackChain,
+            child: CustomScrollView(
+              slivers: <Widget>[
+                if (faved.isNotEmpty) ...<Widget>[
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Row(
+                        children: <Widget>[
+                          SolarIcon('star', size: 12.5, color: p.accent),
+                          const SizedBox(width: 5),
+                          Expanded(
+                            child: _SectionLabel(
+                              title: 'Favorites',
+                              palette: p,
+                              fontFamily: fontFamily,
+                            ),
+                          ),
+                          Text(
+                            '${faved.length}',
+                            style: TextStyle(
+                              color: p.textMuted,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w500,
+                              fontFamily: fontFamily,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                  )
-                : GridView.builder(
-                    padding: const EdgeInsets.only(bottom: 4),
-                    itemCount: matchingStickers.length,
-                    gridDelegate:
-                        const SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: 4,
-                      mainAxisSpacing: 8,
-                      crossAxisSpacing: 8,
-                    ),
-                    itemBuilder: (context, index) {
-                      final st = matchingStickers[index];
-                      final isAnimated = st.isLottie || st.isWebm;
-                      return ValueListenableBuilder<int>(
-                        valueListenable:
-                            widget.store.docThumbByIdNotifier(st.docId),
-                        builder: (context, _, __) {
-                          final bytes = widget.store.docThumbById(st.docId);
-                          return Tooltip(
-                            message: st.emoji.isNotEmpty
-                                ? 'Send sticker ${st.emoji}'
-                                : 'Send sticker',
-                            child: _StickerTile(
-                              palette: p,
-                              config: config,
-                              bytes: bytes,
-                              animatedChild: (animatePanel && isAnimated)
-                                  ? AnimatedMediaFrame(
-                                      store: widget.store,
-                                      streamKey: 'pst:${st.docId}',
-                                      docId: st.docId,
-                                      targetSize: 128,
-                                      loop: core.loopAnimatedStickers,
-                                      enabled: true,
-                                      fallbackBytes: bytes,
-                                      fit: BoxFit.contain,
-                                    )
-                                  : null,
-                              onTap: () {
-                                widget.store.sendSticker(st.docId);
-                                widget.onClose();
-                              },
-                            ),
-                          );
-                        },
-                      );
-                    },
                   ),
+                  _buildStickerGridSliver(
+                    faved,
+                    favedIds,
+                    p,
+                    config,
+                    animatePanel,
+                  ),
+                  const SliverToBoxAdapter(child: SizedBox(height: 10)),
+                ],
+                if (recent.isNotEmpty) ...<Widget>[
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Row(
+                        children: <Widget>[
+                          SolarIcon(
+                            'history',
+                            size: 12.5,
+                            color: p.textSecondary,
+                          ),
+                          const SizedBox(width: 5),
+                          Expanded(
+                            child: _SectionLabel(
+                              title: 'Recent',
+                              palette: p,
+                              fontFamily: fontFamily,
+                            ),
+                          ),
+                          Text(
+                            '${recent.length}',
+                            style: TextStyle(
+                              color: p.textMuted,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w500,
+                              fontFamily: fontFamily,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  _buildStickerGridSliver(
+                    recent,
+                    favedIds,
+                    p,
+                    config,
+                    animatePanel,
+                  ),
+                  const SliverToBoxAdapter(child: SizedBox(height: 10)),
+                ],
+                if (activeSet != null) ...<Widget>[
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: Text(
+                              activeSet.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: p.textSecondary,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                fontFamily: fontFamily,
+                                fontFamilyFallback:
+                                    ExteraTypography.fallbackChain,
+                              ),
+                            ),
+                          ),
+                          Text(
+                            '${activeSet.stickers.length}',
+                            style: TextStyle(
+                              color: p.textMuted,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w500,
+                              fontFamily: fontFamily,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (activeSet.stickers.isNotEmpty)
+                    _buildStickerGridSliver(
+                      activeSet.stickers,
+                      favedIds,
+                      p,
+                      config,
+                      animatePanel,
+                    )
+                  else
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 28),
+                        child: Center(
+                          child: ExteraM3Loader(
+                            color: p.accent,
+                            size: 20,
+                            enabled: config.newLoadingStyle,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+                const SliverToBoxAdapter(child: SizedBox(height: 4)),
+              ],
+            ),
           ),
         ],
       );
@@ -1319,6 +1614,12 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
+        _buildSearchField(
+          p,
+          fontFamily,
+          hintText: 'Search stickers & remote packs',
+        ),
+        const SizedBox(height: 8),
         Text(
           observed.isEmpty
               ? 'Installed Packs'
@@ -2024,6 +2325,8 @@ class _StickerTile extends StatefulWidget {
     required this.bytes,
     required this.onTap,
     this.animatedChild,
+    this.isFaved = false,
+    this.onToggleFaved,
   });
 
   final ExteraPalette palette;
@@ -2031,6 +2334,8 @@ class _StickerTile extends StatefulWidget {
   final Uint8List? bytes;
   final VoidCallback onTap;
   final Widget? animatedChild;
+  final bool isFaved;
+  final VoidCallback? onToggleFaved;
 
   @override
   State<_StickerTile> createState() => _StickerTileState();
@@ -2042,9 +2347,13 @@ class _StickerTileState extends State<_StickerTile> {
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
+    final showBadge =
+        widget.onToggleFaved != null && (_hovered || widget.isFaved);
     return ExteraSpringTap(
       pressScale: 0.94,
       onTap: widget.onTap,
+      onSecondaryTapUp:
+          widget.onToggleFaved != null ? (_) => widget.onToggleFaved!() : null,
       onHoverChanged: (hovered) => setState(() => _hovered = hovered),
       child: Container(
         padding: const EdgeInsets.all(4),
@@ -2054,22 +2363,217 @@ class _StickerTileState extends State<_StickerTile> {
               : p.searchBg.withValues(alpha: 0.42),
           borderRadius: BorderRadius.circular(12),
         ),
-        child: widget.animatedChild != null
-            ? widget.animatedChild!
-            : (widget.bytes != null
-                ? Image.memory(
-                    widget.bytes!,
-                    fit: BoxFit.contain,
-                    filterQuality: FilterQuality.medium,
-                    gaplessPlayback: true,
-                  )
-                : Center(
-                    child: ExteraM3Loader(
-                      color: p.accent,
-                      size: 18,
-                      enabled: widget.config.newLoadingStyle,
+        child: Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            widget.animatedChild != null
+                ? widget.animatedChild!
+                : (widget.bytes != null
+                    ? Image.memory(
+                        widget.bytes!,
+                        fit: BoxFit.contain,
+                        filterQuality: FilterQuality.medium,
+                        gaplessPlayback: true,
+                      )
+                    : Center(
+                        child: ExteraM3Loader(
+                          color: p.accent,
+                          size: 18,
+                          enabled: widget.config.newLoadingStyle,
+                        ),
+                      )),
+            if (showBadge)
+              Positioned(
+                top: 1,
+                right: 1,
+                child: Tooltip(
+                  message: widget.isFaved
+                      ? 'Remove from Favorites'
+                      : 'Add to Favorites',
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: widget.onToggleFaved,
+                    child: Container(
+                      width: 20,
+                      height: 20,
+                      decoration: BoxDecoration(
+                        color: p.elevatedBg.withValues(alpha: 0.9),
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: widget.isFaved
+                              ? p.accent.withValues(alpha: 0.45)
+                              : p.divider,
+                          width: 0.8,
+                        ),
+                      ),
+                      alignment: Alignment.center,
+                      child: SolarIcon(
+                        'star',
+                        size: 11,
+                        color: widget.isFaved ? p.accent : p.textSecondary,
+                      ),
                     ),
-                  )),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _StickerSearchResultRow extends StatefulWidget {
+  const _StickerSearchResultRow({
+    required this.store,
+    required this.item,
+    required this.palette,
+    required this.fontFamily,
+    required this.onPreview,
+    required this.onToggleInstall,
+  });
+
+  final ChatStore store;
+  final StickerSetSearchResultItem item;
+  final ExteraPalette palette;
+  final String fontFamily;
+  final VoidCallback onPreview;
+  final VoidCallback onToggleInstall;
+
+  @override
+  State<_StickerSearchResultRow> createState() =>
+      _StickerSearchResultRowState();
+}
+
+class _StickerSearchResultRowState extends State<_StickerSearchResultRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final item = widget.item;
+    final thumbDocId = item.covers.isNotEmpty
+        ? item.covers.first.docId
+        : item.thumbDocId;
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: ExteraSpringTap(
+        pressScale: 0.985,
+        onTap: widget.onPreview,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 110),
+          margin: const EdgeInsets.only(bottom: 5),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+          decoration: BoxDecoration(
+            color: _hovered
+                ? p.hoverRow
+                : p.searchBg.withValues(alpha: 0.45),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Row(
+            children: <Widget>[
+              Container(
+                width: 38,
+                height: 38,
+                padding: const EdgeInsets.all(3),
+                decoration: BoxDecoration(
+                  color: p.searchBg,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: thumbDocId != 0
+                    ? ValueListenableBuilder<int>(
+                        valueListenable:
+                            widget.store.docThumbByIdNotifier(thumbDocId),
+                        builder: (context, _, __) {
+                          final bytes = widget.store.docThumbById(thumbDocId);
+                          if (bytes != null) {
+                            return Image.memory(
+                              bytes,
+                              fit: BoxFit.contain,
+                              gaplessPlayback: true,
+                            );
+                          }
+                          return Center(
+                            child: SolarIcon(
+                              'sticker',
+                              size: 18,
+                              color: p.iconSecondary,
+                            ),
+                          );
+                        },
+                      )
+                    : Center(
+                        child: SolarIcon(
+                          'sticker',
+                          size: 18,
+                          color: p.iconSecondary,
+                        ),
+                      ),
+              ),
+              const SizedBox(width: 9),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      item.title.isNotEmpty ? item.title : item.shortName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: p.textPrimary,
+                        fontSize: 12.6,
+                        fontWeight: FontWeight.w600,
+                        fontFamily: widget.fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      '${item.count} ${item.isEmoji ? 'emojis' : 'stickers'}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: p.textSecondary,
+                        fontSize: 11.0,
+                        fontFamily: widget.fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              ExteraSpringTap(
+                pressScale: 0.94,
+                onTap: widget.onToggleInstall,
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 110),
+                  height: 26,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  decoration: BoxDecoration(
+                    color: item.isInstalled ? p.searchBg : p.accentSoft,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  alignment: Alignment.center,
+                  child: Text(
+                    item.isInstalled ? 'Added' : 'Add',
+                    style: TextStyle(
+                      color: item.isInstalled ? p.textSecondary : p.accent,
+                      fontSize: 11.4,
+                      fontWeight: FontWeight.w600,
+                      fontFamily: widget.fontFamily,
+                      fontFamilyFallback: ExteraTypography.fallbackChain,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

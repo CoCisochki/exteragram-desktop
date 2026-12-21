@@ -549,6 +549,12 @@ void CoreBridgeController::Shutdown() {
 	_cloudPasswordStateLifetime.destroy();
 	_cloudPasswordActionLifetime.destroy();
 	_stickerManagerLifetime.destroy();
+	_privacyCache.clear();
+	_archivedStickerSetsCache = QJsonArray();
+	_featuredStickerSetsCache = QJsonArray();
+	_effectsSubscribed = false;
+	_tagsSubscribed = false;
+	_savedSublistTagsLifetime.destroy();
 	_scheduledLifetime.destroy();
 	_storiesLifetime.destroy();
 	_storiesSubscribed = false;
@@ -711,6 +717,12 @@ void CoreBridgeController::OnSessionChanged(Main::Session *session) {
 	_cloudPasswordStateLifetime.destroy();
 	_cloudPasswordActionLifetime.destroy();
 	_stickerManagerLifetime.destroy();
+	_privacyCache.clear();
+	_archivedStickerSetsCache = QJsonArray();
+	_featuredStickerSetsCache = QJsonArray();
+	_effectsSubscribed = false;
+	_tagsSubscribed = false;
+	_savedSublistTagsLifetime.destroy();
 	_scheduledLifetime.destroy();
 	_storiesLifetime.destroy();
 	_storiesSubscribed = false;
@@ -722,6 +734,9 @@ void CoreBridgeController::OnSessionChanged(Main::Session *session) {
 	_privacyCache.clear();
 	_archivedStickerSetsCache = QJsonArray();
 	_featuredStickerSetsCache = QJsonArray();
+	_effectsSubscribed = false;
+	_tagsSubscribed = false;
+	_savedSublistTagsLifetime.destroy();
 	if (_session && _gifSearchReqId) {
 		_session->api().request(base::take(_gifSearchReqId)).cancel();
 	}

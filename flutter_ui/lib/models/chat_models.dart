@@ -137,9 +137,12 @@ class FolderItem {
     required this.unmutedUnreadCount,
     required this.mutedUnreadCount,
     this.colorIndex = -1,
+    this.titleEntities = const <MessageEntity>[],
+    this.titleStatic = true,
   });
 
   factory FolderItem.fromJson(Map<String, dynamic> json) {
+    final rawTitleEntities = _parseList(json['titleEntities']);
     return FolderItem(
       kind: _parseInt(json['kind']),
       filterId: _parseInt(json['filterId']),
@@ -149,6 +152,12 @@ class FolderItem {
       unmutedUnreadCount: _parseInt(json['unmutedUnreadCount']),
       mutedUnreadCount: _parseInt(json['mutedUnreadCount']),
       colorIndex: _parseInt(json['colorIndex'], -1),
+      titleEntities: rawTitleEntities
+          .map(_parseMap)
+          .whereType<Map<String, dynamic>>()
+          .map(MessageEntity.fromJson)
+          .toList(growable: false),
+      titleStatic: _parseBool(json['titleStatic'], true),
     );
   }
 
@@ -160,6 +169,8 @@ class FolderItem {
   final int unmutedUnreadCount;
   final int mutedUnreadCount;
   final int colorIndex;
+  final List<MessageEntity> titleEntities;
+  final bool titleStatic;
 }
 
 class DialogItem {
@@ -269,6 +280,28 @@ class MessageEntity {
   final int offset;
   final int length;
   final String data;
+}
+
+typedef TextEntity = MessageEntity;
+
+class BotCommandItem {
+  const BotCommandItem({
+    required this.command,
+    this.description = '',
+    this.botUserId = 0,
+  });
+
+  factory BotCommandItem.fromJson(Map<String, dynamic> json) {
+    return BotCommandItem(
+      command: _parseString(json['command']),
+      description: _parseString(json['description']),
+      botUserId: parseUint64Id(json['botUserId']),
+    );
+  }
+
+  final String command;
+  final String description;
+  final int botUserId;
 }
 
 class MessageReaction {
@@ -407,6 +440,15 @@ class ChatMessage {
     this.paidReactionsAnonymous = false,
     this.topPaidReactors = const <PaidReactionReactorItem>[],
     this.webPageHasIv = false,
+    this.effectId = 0,
+    this.dcId = 0,
+    this.contactUserId = 0,
+    this.locationLat,
+    this.locationLon,
+    this.stickerSetId = 0,
+    this.stickerSetAccessHash = 0,
+    this.stickerSetShortName = '',
+    this.docId = 0,
   });
 
   factory ChatMessage.fromJson(Map<String, dynamic> json) {
@@ -530,7 +572,7 @@ class ChatMessage {
       gift: rawGift != null ? MessageGiftData.fromJson(rawGift) : null,
       audioTitle: _parseString(json['audioTitle']),
       audioPerformer: _parseString(json['audioPerformer']),
-      mediaSpoiler: _parseBool(json['mediaSpoiler']),
+      mediaSpoiler: _parseBool(json['mediaSpoiler'] ?? json['hasSpoiler']),
       replyQuote: _parseString(json['replyQuote']),
       webPageThumbDocId: parseUint64Id(
           json['webPageThumbDocId'] ?? json['webpageThumbDocId']),
@@ -616,6 +658,19 @@ class ChatMessage {
           .whereType<Map<String, dynamic>>()
           .map(PaidReactionReactorItem.fromJson)
           .toList(growable: false),
+      effectId: parseUint64Id(json['effectId']),
+      dcId: _parseInt(json['dcId']),
+      contactUserId: parseUint64Id(json['contactUserId']),
+      locationLat: json['locationLat'] != null
+          ? _parseDouble(json['locationLat'])
+          : null,
+      locationLon: json['locationLon'] != null
+          ? _parseDouble(json['locationLon'])
+          : null,
+      stickerSetId: parseUint64Id(json['stickerSetId']),
+      stickerSetAccessHash: parseUint64Id(json['stickerSetAccessHash']),
+      stickerSetShortName: _parseString(json['stickerSetShortName']),
+      docId: parseUint64Id(json['docId']),
     );
   }
 
@@ -730,6 +785,17 @@ class ChatMessage {
   final bool paidReactionsAnonymous;
   final List<PaidReactionReactorItem> topPaidReactors;
   final bool webPageHasIv;
+  final int effectId;
+  final int dcId;
+  final int contactUserId;
+  final double? locationLat;
+  final double? locationLon;
+  final int stickerSetId;
+  final int stickerSetAccessHash;
+  final String stickerSetShortName;
+  final int docId;
+
+  bool get hasSpoiler => mediaSpoiler;
 
   ChatMessage copyWith({
     String? transcribedText,
@@ -745,6 +811,15 @@ class ChatMessage {
     bool? paidReactionsAnonymous,
     List<PaidReactionReactorItem>? topPaidReactors,
     bool? webPageHasIv,
+    int? effectId,
+    int? dcId,
+    int? contactUserId,
+    double? locationLat,
+    double? locationLon,
+    int? stickerSetId,
+    int? stickerSetAccessHash,
+    String? stickerSetShortName,
+    int? docId,
   }) {
     return ChatMessage(
       msgId: msgId,
@@ -859,6 +934,15 @@ class ChatMessage {
           paidReactionsAnonymous ?? this.paidReactionsAnonymous,
       topPaidReactors: topPaidReactors ?? this.topPaidReactors,
       webPageHasIv: webPageHasIv ?? this.webPageHasIv,
+      effectId: effectId ?? this.effectId,
+      dcId: dcId ?? this.dcId,
+      contactUserId: contactUserId ?? this.contactUserId,
+      locationLat: locationLat ?? this.locationLat,
+      locationLon: locationLon ?? this.locationLon,
+      stickerSetId: stickerSetId ?? this.stickerSetId,
+      stickerSetAccessHash: stickerSetAccessHash ?? this.stickerSetAccessHash,
+      stickerSetShortName: stickerSetShortName ?? this.stickerSetShortName,
+      docId: docId ?? this.docId,
     );
   }
 
@@ -892,7 +976,7 @@ class PeerInfo {
     this.emojiStatusDocId = 0,
     this.canJoin = false,
     this.isArchived = false,
-    this.botCommands = const <({String command, String description})>[],
+    this.botCommands = const <BotCommandItem>[],
     this.isSelf = false,
     this.membersCount = 0,
     this.phone = '',
@@ -910,10 +994,7 @@ class PeerInfo {
     final botCommands = rawBotCmds
         .map(_parseMap)
         .whereType<Map<String, dynamic>>()
-        .map((c) => (
-              command: _parseString(c['command']),
-              description: _parseString(c['description']),
-            ))
+        .map(BotCommandItem.fromJson)
         .where((c) => c.command.isNotEmpty)
         .toList(growable: false);
     return PeerInfo(
@@ -972,7 +1053,7 @@ class PeerInfo {
   final int emojiStatusDocId;
   final bool canJoin;
   final bool isArchived;
-  final List<({String command, String description})> botCommands;
+  final List<BotCommandItem> botCommands;
   final bool isSelf;
   final int membersCount;
   final String phone;
@@ -1228,16 +1309,22 @@ class StickerEntry {
     required this.height,
     required this.isLottie,
     required this.isWebm,
+    this.setId = 0,
+    this.accessHash = 0,
+    this.shortName = '',
   });
 
   factory StickerEntry.fromJson(Map<String, dynamic> json) {
     return StickerEntry(
       docId: parseUint64Id(json['docId']),
-      emoji: json['emoji'] as String? ?? '',
-      width: json['w'] as int? ?? 512,
-      height: json['h'] as int? ?? 512,
-      isLottie: json['isLottie'] as bool? ?? false,
-      isWebm: json['isWebm'] as bool? ?? false,
+      emoji: _parseString(json['emoji']),
+      width: _parseInt(json['w'] ?? json['width'], 512),
+      height: _parseInt(json['h'] ?? json['height'], 512),
+      isLottie: _parseBool(json['isLottie'] ?? json['isAnimated']),
+      isWebm: _parseBool(json['isWebm'] ?? json['isVideo']),
+      setId: parseUint64Id(json['setId']),
+      accessHash: parseUint64Id(json['accessHash']),
+      shortName: _parseString(json['shortName']),
     );
   }
 
@@ -1247,6 +1334,9 @@ class StickerEntry {
   final int height;
   final bool isLottie;
   final bool isWebm;
+  final int setId;
+  final int accessHash;
+  final String shortName;
 }
 
 class StickerSetItem {
@@ -1256,19 +1346,32 @@ class StickerSetItem {
     required this.shortName,
     required this.thumbDocId,
     required this.stickers,
+    this.accessHash = 0,
+    this.isInstalled = false,
+    this.isOfficial = false,
+    this.isEmoji = false,
+    this.isMasks = false,
+    this.count = 0,
   });
 
   factory StickerSetItem.fromJson(Map<String, dynamic> json) {
     final raw = json['stickers'] as List<dynamic>? ?? const [];
+    final stickers = raw
+        .whereType<Map<String, dynamic>>()
+        .map(StickerEntry.fromJson)
+        .toList(growable: false);
     return StickerSetItem(
-      id: parseUint64Id(json['id']),
-      title: json['title'] as String? ?? '',
-      shortName: json['shortName'] as String? ?? '',
+      id: parseUint64Id(json['id'] ?? json['setId']),
+      title: _parseString(json['title']),
+      shortName: _parseString(json['shortName']),
       thumbDocId: parseUint64Id(json['thumbDocId']),
-      stickers: raw
-          .whereType<Map<String, dynamic>>()
-          .map(StickerEntry.fromJson)
-          .toList(growable: false),
+      stickers: stickers,
+      accessHash: parseUint64Id(json['accessHash']),
+      isInstalled: _parseBool(json['isInstalled']),
+      isOfficial: _parseBool(json['isOfficial']),
+      isEmoji: _parseBool(json['isEmoji']),
+      isMasks: _parseBool(json['isMasks']),
+      count: _parseInt(json['count'], stickers.length),
     );
   }
 
@@ -1277,6 +1380,53 @@ class StickerSetItem {
   final String shortName;
   final int thumbDocId;
   final List<StickerEntry> stickers;
+  final int accessHash;
+  final bool isInstalled;
+  final bool isOfficial;
+  final bool isEmoji;
+  final bool isMasks;
+  final int count;
+
+  int get setId => id;
+}
+
+class StickerSetsState {
+  const StickerSetsState({
+    this.sets = const <StickerSetItem>[],
+    this.favedStickers = const <StickerEntry>[],
+    this.recentStickers = const <StickerEntry>[],
+  });
+
+  const StickerSetsState.empty() : this();
+
+  factory StickerSetsState.fromJson(Map<String, dynamic> json) {
+    final rawSets = _parseList(json['sets']);
+    final rawFaved = _parseList(json['favedStickers']);
+    final rawRecent = _parseList(json['recentStickers']);
+    return StickerSetsState(
+      sets: rawSets
+          .map(_parseMap)
+          .whereType<Map<String, dynamic>>()
+          .map(StickerSetItem.fromJson)
+          .toList(growable: false),
+      favedStickers: rawFaved
+          .map(_parseMap)
+          .whereType<Map<String, dynamic>>()
+          .map(StickerEntry.fromJson)
+          .where((e) => e.docId != 0)
+          .toList(growable: false),
+      recentStickers: rawRecent
+          .map(_parseMap)
+          .whereType<Map<String, dynamic>>()
+          .map(StickerEntry.fromJson)
+          .where((e) => e.docId != 0)
+          .toList(growable: false),
+    );
+  }
+
+  final List<StickerSetItem> sets;
+  final List<StickerEntry> favedStickers;
+  final List<StickerEntry> recentStickers;
 }
 
 class SavedGifItem {
@@ -1426,11 +1576,14 @@ class ChatFolderDetail {
     this.includePeerIds = const <int>[],
     this.excludePeerIds = const <int>[],
     this.colorIndex = -1,
+    this.titleEntities = const <MessageEntity>[],
+    this.titleStatic = true,
   });
 
   factory ChatFolderDetail.fromJson(Map<String, dynamic> json) {
     final incRaw = json['includePeerIds'] as List<dynamic>? ?? const [];
     final excRaw = json['excludePeerIds'] as List<dynamic>? ?? const [];
+    final rawTitleEntities = _parseList(json['titleEntities']);
     return ChatFolderDetail(
       id: json['id'] as int? ?? 0,
       title: json['title'] as String? ?? '',
@@ -1455,6 +1608,12 @@ class ChatFolderDetail {
           .where((id) => id != 0)
           .toList(growable: false),
       colorIndex: (json['colorIndex'] as num?)?.toInt() ?? -1,
+      titleEntities: rawTitleEntities
+          .map(_parseMap)
+          .whereType<Map<String, dynamic>>()
+          .map(MessageEntity.fromJson)
+          .toList(growable: false),
+      titleStatic: _parseBool(json['titleStatic'], true),
     );
   }
 
@@ -1475,6 +1634,8 @@ class ChatFolderDetail {
   final List<int> includePeerIds;
   final List<int> excludePeerIds;
   final int colorIndex;
+  final List<MessageEntity> titleEntities;
+  final bool titleStatic;
 }
 
 class ContactPeerItem {
@@ -7587,4 +7748,539 @@ class AyuPeerOverrideItem {
     }
     return '';
   }
+}
+
+class MessagePeerReactionItem {
+  const MessagePeerReactionItem({
+    required this.peerId,
+    required this.title,
+    this.username = '',
+    this.colorIndex = 0,
+    this.initials = '?',
+    this.hasAvatar = false,
+    this.reactionEmoji = '',
+    this.reactionDocId = 0,
+    this.date = 0,
+    this.isBig = false,
+    this.isUnread = false,
+  });
+
+  factory MessagePeerReactionItem.fromJson(Map<String, dynamic> json) {
+    return MessagePeerReactionItem(
+      peerId: parseUint64Id(json['peerId']),
+      title: _parseString(json['title'] ?? json['name']),
+      username: _parseString(json['username']),
+      colorIndex: _parseInt(json['colorIndex']),
+      initials: _parseString(json['initials'], '?'),
+      hasAvatar: _parseBool(json['hasAvatar']),
+      reactionEmoji: _parseString(
+          json['reactionEmoji'] ?? json['emoji'] ?? json['reaction']),
+      reactionDocId: parseUint64Id(
+          json['reactionDocId'] ?? json['customId'] ?? json['customEmojiId']),
+      date: _parseInt(json['date']),
+      isBig: _parseBool(json['isBig']),
+      isUnread: _parseBool(json['isUnread']),
+    );
+  }
+
+  final int peerId;
+  final String title;
+  final String username;
+  final int colorIndex;
+  final String initials;
+  final bool hasAvatar;
+  final String reactionEmoji;
+  final int reactionDocId;
+  final int date;
+  final bool isBig;
+  final bool isUnread;
+}
+
+class MessageReactionsListState {
+  const MessageReactionsListState({
+    this.peerId = 0,
+    this.msgId = 0,
+    this.reactionEmoji = '',
+    this.reactionDocId = 0,
+    this.totalCount = 0,
+    this.nextOffset = '',
+    this.hasMore = false,
+    this.items = const <MessagePeerReactionItem>[],
+    this.error = '',
+  });
+
+  const MessageReactionsListState.empty() : this();
+
+  factory MessageReactionsListState.fromJson(Map<String, dynamic> json) {
+    final rawItems =
+        _parseList(json['items'] ?? json['reactions'] ?? json['reactors']);
+    final nextOffset = _parseString(json['nextOffset']);
+    return MessageReactionsListState(
+      peerId: parseUint64Id(json['peerId']),
+      msgId: parseUint64Id(json['msgId']),
+      reactionEmoji: _parseString(
+          json['reactionEmoji'] ?? json['emoji'] ?? json['reaction']),
+      reactionDocId: parseUint64Id(
+          json['reactionDocId'] ?? json['customId'] ?? json['customEmojiId']),
+      totalCount: _parseInt(json['totalCount'] ?? json['count']),
+      nextOffset: nextOffset,
+      hasMore: _parseBool(json['hasMore'], nextOffset.isNotEmpty),
+      items: rawItems
+          .map(_parseMap)
+          .whereType<Map<String, dynamic>>()
+          .map(MessagePeerReactionItem.fromJson)
+          .where((item) => item.peerId != 0)
+          .toList(growable: false),
+      error: _parseString(json['error']),
+    );
+  }
+
+  final int peerId;
+  final int msgId;
+  final String reactionEmoji;
+  final int reactionDocId;
+  final int totalCount;
+  final String nextOffset;
+  final bool hasMore;
+  final List<MessagePeerReactionItem> items;
+  final String error;
+
+  MessageReactionsListState copyWith({
+    String? reactionEmoji,
+    int? reactionDocId,
+    int? totalCount,
+    String? nextOffset,
+    bool? hasMore,
+    List<MessagePeerReactionItem>? items,
+    String? error,
+  }) {
+    return MessageReactionsListState(
+      peerId: peerId,
+      msgId: msgId,
+      reactionEmoji: reactionEmoji ?? this.reactionEmoji,
+      reactionDocId: reactionDocId ?? this.reactionDocId,
+      totalCount: totalCount ?? this.totalCount,
+      nextOffset: nextOffset ?? this.nextOffset,
+      hasMore: hasMore ?? this.hasMore,
+      items: items ?? this.items,
+      error: error ?? this.error,
+    );
+  }
+}
+
+class StickerSetPreviewState {
+  const StickerSetPreviewState({
+    this.setId = 0,
+    this.accessHash = 0,
+    this.title = '',
+    this.shortName = '',
+    this.thumbDocId = 0,
+    this.count = 0,
+    this.isInstalled = false,
+    this.isArchived = false,
+    this.isOfficial = false,
+    this.isEmoji = false,
+    this.isMasks = false,
+    this.stickers = const <StickerEntry>[],
+    this.error = '',
+  });
+
+  const StickerSetPreviewState.empty() : this();
+
+  factory StickerSetPreviewState.fromJson(Map<String, dynamic> json) {
+    final rawStickers = _parseList(json['stickers'] ?? json['items']);
+    final stickers = rawStickers
+        .map(_parseMap)
+        .whereType<Map<String, dynamic>>()
+        .map(StickerEntry.fromJson)
+        .where((s) => s.docId != 0)
+        .toList(growable: false);
+    return StickerSetPreviewState(
+      setId: parseUint64Id(json['setId'] ?? json['id']),
+      accessHash: parseUint64Id(json['accessHash']),
+      title: _parseString(json['title']),
+      shortName: _parseString(json['shortName']),
+      thumbDocId: parseUint64Id(json['thumbDocId']),
+      count: _parseInt(json['count'], stickers.length),
+      isInstalled: _parseBool(json['isInstalled'] ?? json['installed']),
+      isArchived: _parseBool(json['isArchived'] ?? json['archived']),
+      isOfficial: _parseBool(json['isOfficial'] ?? json['official']),
+      isEmoji: _parseBool(json['isEmoji']),
+      isMasks: _parseBool(json['isMasks']),
+      stickers: stickers,
+      error: _parseString(json['error']),
+    );
+  }
+
+  final int setId;
+  final int accessHash;
+  final String title;
+  final String shortName;
+  final int thumbDocId;
+  final int count;
+  final bool isInstalled;
+  final bool isArchived;
+  final bool isOfficial;
+  final bool isEmoji;
+  final bool isMasks;
+  final List<StickerEntry> stickers;
+  final String error;
+
+  StickerSetPreviewState copyWith({
+    bool? isInstalled,
+    bool? isArchived,
+    String? error,
+  }) {
+    return StickerSetPreviewState(
+      setId: setId,
+      accessHash: accessHash,
+      title: title,
+      shortName: shortName,
+      thumbDocId: thumbDocId,
+      count: count,
+      isInstalled: isInstalled ?? this.isInstalled,
+      isArchived: isArchived ?? this.isArchived,
+      isOfficial: isOfficial,
+      isEmoji: isEmoji,
+      isMasks: isMasks,
+      stickers: stickers,
+      error: error ?? this.error,
+    );
+  }
+}
+
+class StickerSetSearchResultItem {
+  const StickerSetSearchResultItem({
+    required this.setId,
+    this.accessHash = 0,
+    required this.title,
+    this.shortName = '',
+    this.thumbDocId = 0,
+    this.count = 0,
+    this.isInstalled = false,
+    this.isOfficial = false,
+    this.isEmoji = false,
+    this.covers = const <StickerEntry>[],
+  });
+
+  factory StickerSetSearchResultItem.fromJson(Map<String, dynamic> json) {
+    final rawCovers = _parseList(json['covers'] ?? json['stickers']);
+    final covers = rawCovers
+        .map(_parseMap)
+        .whereType<Map<String, dynamic>>()
+        .map(StickerEntry.fromJson)
+        .where((s) => s.docId != 0)
+        .toList(growable: false);
+    return StickerSetSearchResultItem(
+      setId: parseUint64Id(json['setId'] ?? json['id']),
+      accessHash: parseUint64Id(json['accessHash']),
+      title: _parseString(json['title']),
+      shortName: _parseString(json['shortName']),
+      thumbDocId: parseUint64Id(json['thumbDocId']),
+      count: _parseInt(json['count'], covers.length),
+      isInstalled: _parseBool(json['isInstalled'] ?? json['installed']),
+      isOfficial: _parseBool(json['isOfficial']),
+      isEmoji: _parseBool(json['isEmoji']),
+      covers: covers,
+    );
+  }
+
+  final int setId;
+  final int accessHash;
+  final String title;
+  final String shortName;
+  final int thumbDocId;
+  final int count;
+  final bool isInstalled;
+  final bool isOfficial;
+  final bool isEmoji;
+  final List<StickerEntry> covers;
+
+  StickerSetSearchResultItem copyWith({bool? isInstalled}) {
+    return StickerSetSearchResultItem(
+      setId: setId,
+      accessHash: accessHash,
+      title: title,
+      shortName: shortName,
+      thumbDocId: thumbDocId,
+      count: count,
+      isInstalled: isInstalled ?? this.isInstalled,
+      isOfficial: isOfficial,
+      isEmoji: isEmoji,
+      covers: covers,
+    );
+  }
+}
+
+class MessageEffectItem {
+  const MessageEffectItem({
+    required this.effectId,
+    this.emoticon = '',
+    this.staticIconId = 0,
+    this.effectStickerId = 0,
+    this.effectAnimationId = 0,
+    this.premiumRequired = false,
+  });
+
+  factory MessageEffectItem.fromJson(Map<String, dynamic> json) {
+    return MessageEffectItem(
+      effectId: parseUint64Id(json['effectId'] ?? json['id']),
+      emoticon: _parseString(json['emoticon'] ?? json['emoji']),
+      staticIconId: parseUint64Id(json['staticIconId']),
+      effectStickerId: parseUint64Id(json['effectStickerId'] ?? json['docId']),
+      effectAnimationId: parseUint64Id(json['effectAnimationId']),
+      premiumRequired: _parseBool(json['premiumRequired'] ?? json['isPremium']),
+    );
+  }
+
+  final int effectId;
+  final String emoticon;
+  final int staticIconId;
+  final int effectStickerId;
+  final int effectAnimationId;
+  final bool premiumRequired;
+}
+
+class SavedReactionTagItem {
+  const SavedReactionTagItem({
+    this.reactionEmoji = '',
+    this.reactionDocId = 0,
+    this.title = '',
+    this.count = 0,
+  });
+
+  factory SavedReactionTagItem.fromJson(Map<String, dynamic> json) {
+    return SavedReactionTagItem(
+      reactionEmoji: _parseString(
+          json['reactionEmoji'] ?? json['emoji'] ?? json['reaction']),
+      reactionDocId: parseUint64Id(
+        json['reactionDocId'] ??
+            json['customId'] ??
+            json['customEmojiId'] ??
+            json['docId'],
+      ),
+      title: _parseString(json['title']),
+      count: _parseInt(json['count']),
+    );
+  }
+
+  final String reactionEmoji;
+  final int reactionDocId;
+  final String title;
+  final int count;
+
+  bool get isCustomEmoji => reactionDocId != 0;
+}
+
+class SavedTagSearchResult {
+  const SavedTagSearchResult({
+    this.sublistPeerId = 0,
+    this.reactionEmoji = '',
+    this.reactionDocId = 0,
+    this.totalCount = 0,
+    this.nextOffsetId = 0,
+    this.hasMore = false,
+    this.messages = const <ChatMessage>[],
+    this.error = '',
+  });
+
+  const SavedTagSearchResult.empty() : this();
+
+  factory SavedTagSearchResult.fromJson(Map<String, dynamic> json) {
+    final rawMsgs = _parseList(json['messages'] ?? json['items']);
+    final messages = rawMsgs
+        .map(_parseMap)
+        .whereType<Map<String, dynamic>>()
+        .map(ChatMessage.fromJson)
+        .toList(growable: false);
+    final rawNextOffset = parseUint64Id(json['nextOffsetId']);
+    final nextOffsetId = rawNextOffset != 0
+        ? rawNextOffset
+        : (messages.isNotEmpty ? messages.last.msgId : 0);
+    return SavedTagSearchResult(
+      sublistPeerId: parseUint64Id(json['sublistPeerId']),
+      reactionEmoji: _parseString(
+          json['reactionEmoji'] ?? json['emoji'] ?? json['reaction']),
+      reactionDocId: parseUint64Id(
+          json['reactionDocId'] ??
+              json['customId'] ??
+              json['customEmojiId']),
+      totalCount: _parseInt(
+          json['totalCount'] ?? json['count'] ?? json['total']),
+      nextOffsetId: nextOffsetId,
+      hasMore: _parseBool(json['hasMore']),
+      messages: messages,
+      error: _parseString(json['error']),
+    );
+  }
+
+  final int sublistPeerId;
+  final String reactionEmoji;
+  final int reactionDocId;
+  final int totalCount;
+  final int nextOffsetId;
+  final bool hasMore;
+  final List<ChatMessage> messages;
+  final String error;
+}
+
+class ReplyKeyboardButtonModel {
+  const ReplyKeyboardButtonModel({
+    required this.text,
+    this.type = 'text',
+    this.url = '',
+    this.webAppUrl = '',
+    this.callbackData = '',
+    this.copyText = '',
+    this.switchInline = '',
+    this.requestPeerType = '',
+    this.buttonId = 0,
+    this.isQuiz = false,
+  });
+
+  factory ReplyKeyboardButtonModel.fromDynamic(dynamic raw) {
+    if (raw is String) {
+      return ReplyKeyboardButtonModel(text: raw);
+    }
+    final map = _parseMap(raw);
+    if (map == null) {
+      return const ReplyKeyboardButtonModel(text: '');
+    }
+    final type = _parseString(map['type'], 'text');
+    final data = _parseString(map['data']);
+    String nonEmptyOr(dynamic primary, String fallback) {
+      final s = _parseString(primary);
+      return s.isNotEmpty ? s : fallback;
+    }
+
+    final isUrlType =
+        type == 'url' || type == 'auth' || type == 'user_profile';
+    final isWebAppType =
+        type == 'webview' || type == 'simple_webview' || type == 'web_app';
+    final isCallbackType =
+        type == 'callback' || type == 'callback_password';
+    final isCopyType = type == 'copy_text' || type == 'copy';
+    final isSwitchInlineType =
+        type == 'switch_inline' || type == 'switch_inline_same';
+    final resolvedUrl =
+        nonEmptyOr(map['url'], (isUrlType || isWebAppType) ? data : '');
+    final resolvedWebAppUrl = nonEmptyOr(
+        map['webAppUrl'], isWebAppType ? resolvedUrl : '');
+    return ReplyKeyboardButtonModel(
+      text: _parseString(map['text']),
+      type: type,
+      url: resolvedUrl,
+      webAppUrl: resolvedWebAppUrl,
+      callbackData: nonEmptyOr(map['callbackData'], isCallbackType ? data : ''),
+      copyText: nonEmptyOr(map['copyText'], isCopyType ? data : ''),
+      switchInline:
+          nonEmptyOr(map['switchInline'], isSwitchInlineType ? data : ''),
+      requestPeerType: _parseString(map['requestPeerType']),
+      buttonId: _parseInt(
+          map['buttonId'], type == 'request_peer' ? _parseInt(data) : 0),
+      isQuiz: _parseBool(map['isQuiz']),
+    );
+  }
+
+  final String text;
+  final String type;
+  final String url;
+  final String webAppUrl;
+  final String callbackData;
+  final String copyText;
+  final String switchInline;
+  final String requestPeerType;
+  final int buttonId;
+  final bool isQuiz;
+}
+
+class ReplyKeyboardRich {
+  const ReplyKeyboardRich({
+    this.rows = const <List<ReplyKeyboardButtonModel>>[],
+    this.resize = true,
+    this.singleUse = false,
+    this.selective = false,
+    this.isPersistent = false,
+    this.placeholder = '',
+  });
+
+  const ReplyKeyboardRich.empty() : this();
+
+  factory ReplyKeyboardRich.fromDynamic(dynamic raw) {
+    if (raw == null) {
+      return const ReplyKeyboardRich.empty();
+    }
+    final map = _parseMap(raw);
+    final rawRows = map != null ? _parseList(map['rows']) : _parseList(raw);
+    final rows = rawRows
+        .map(_parseList)
+        .map(
+          (row) => row
+              .map(ReplyKeyboardButtonModel.fromDynamic)
+              .where((b) => b.text.isNotEmpty)
+              .toList(growable: false),
+        )
+        .where((row) => row.isNotEmpty)
+        .toList(growable: false);
+    if (rows.isEmpty) {
+      return const ReplyKeyboardRich.empty();
+    }
+    return ReplyKeyboardRich(
+      rows: rows,
+      resize: map != null ? _parseBool(map['resize'], true) : true,
+      singleUse: map != null ? _parseBool(map['singleUse']) : false,
+      selective: map != null ? _parseBool(map['selective']) : false,
+      isPersistent: map != null
+          ? _parseBool(map['isPersistent'] ?? map['persistent'])
+          : false,
+      placeholder: map != null ? _parseString(map['placeholder']) : '',
+    );
+  }
+
+  final List<List<ReplyKeyboardButtonModel>> rows;
+  final bool resize;
+  final bool singleUse;
+  final bool selective;
+  final bool isPersistent;
+  final String placeholder;
+
+  bool get isEmpty => rows.isEmpty;
+  bool get isNotEmpty => rows.isNotEmpty;
+}
+
+class SaveMediaBatchResult {
+  const SaveMediaBatchResult({
+    this.peerId = 0,
+    this.destDir = '',
+    this.savedCount = 0,
+    this.failedCount = 0,
+    this.totalCount = 0,
+    this.ok = false,
+    this.savedPaths = const <String>[],
+    this.error = '',
+  });
+
+  factory SaveMediaBatchResult.fromJson(Map<String, dynamic> json) {
+    final savedCount = _parseInt(json['savedCount'] ?? json['saved']);
+    final failedCount = _parseInt(json['failedCount'] ?? json['failed']);
+    return SaveMediaBatchResult(
+      peerId: parseUint64Id(json['peerId']),
+      destDir: _parseString(json['destDir']),
+      savedCount: savedCount,
+      failedCount: failedCount,
+      totalCount: _parseInt(json['totalCount'], savedCount + failedCount),
+      ok: _parseBool(json['ok'], failedCount == 0 && savedCount > 0),
+      savedPaths: _parseStringList(json['savedPaths'] ?? json['paths']),
+      error: _parseString(json['error']),
+    );
+  }
+
+  final int peerId;
+  final String destDir;
+  final int savedCount;
+  final int failedCount;
+  final int totalCount;
+  final bool ok;
+  final List<String> savedPaths;
+  final String error;
 }

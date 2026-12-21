@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -98,6 +99,8 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog>
   bool _vviewOpen = false;
   double _lastNonZeroVolume = 1.0;
   Offset? _doubleTapPos;
+  VoidCallback? _activeSavePickerListener;
+  Timer? _activeSavePickerTimeout;
 
   static const List<String> _months = <String>[
     'Jan',
@@ -152,12 +155,69 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog>
 
   @override
   void dispose() {
+    _cancelSavePicker();
     _closeVideoViewerIfNeeded();
     _zoomCtrl.dispose();
     _swipeReturnCtrl.dispose();
     _transformCtrl.dispose();
     _focusNode.dispose();
     super.dispose();
+  }
+
+  void _cancelSavePicker() {
+    final listener = _activeSavePickerListener;
+    if (listener != null) {
+      widget.store.savePathPickedNotifier.removeListener(listener);
+      _activeSavePickerListener = null;
+    }
+    _activeSavePickerTimeout?.cancel();
+    _activeSavePickerTimeout = null;
+  }
+
+  void _saveAllMedia() {
+    if (_items.isEmpty) {
+      return;
+    }
+    _cancelSavePicker();
+    final store = widget.store;
+    final reqId = DateTime.now().microsecondsSinceEpoch & 0x7FFFFFFF;
+    late final VoidCallback listener;
+    listener = () {
+      final payload = store.savePathPickedNotifier.value;
+      if (payload == null) {
+        return;
+      }
+      final pickedId = (payload['requestId'] as num?)?.toInt() ?? -1;
+      if (pickedId != reqId) {
+        return;
+      }
+      _cancelSavePicker();
+      final destPath = (payload['path'] as String? ?? '').trim();
+      if (destPath.isEmpty) {
+        return;
+      }
+      final destDir = Directory(destPath).existsSync()
+          ? destPath
+          : File(destPath).parent.path;
+      if (destDir.isEmpty) {
+        return;
+      }
+      final byPeer = <int, List<int>>{};
+      for (final item in _items) {
+        if (item.peerId != 0 && item.msgId != 0) {
+          byPeer.putIfAbsent(item.peerId, () => <int>[]).add(item.msgId);
+        }
+      }
+      for (final entry in byPeer.entries) {
+        store.saveMediaBatch(entry.key, entry.value, destDir);
+      }
+    };
+    _activeSavePickerListener = listener;
+    _activeSavePickerTimeout = Timer(const Duration(minutes: 5), () {
+      _cancelSavePicker();
+    });
+    store.savePathPickedNotifier.addListener(listener);
+    store.pickSavePath(reqId, suggestedName: 'album_media');
   }
 
   static bool _isStreamingVideo(ChatMessage msg) =>
@@ -458,10 +518,30 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog>
     if (_viewportSize.isEmpty) {
       return;
     }
-    _zoomAt(
-      factor,
-      Offset(_viewportSize.width * 0.5, _viewportSize.height * 0.5),
+    final focalPoint =
+        Offset(_viewportSize.width * 0.5, _viewportSize.height * 0.5);
+    final currentScale = _transformCtrl.value.getMaxScaleOnAxis();
+    final targetScale = (currentScale * factor).clamp(1.0, 5.0);
+    final appliedFactor = targetScale / currentScale;
+    if ((appliedFactor - 1.0).abs() < 0.001) {
+      return;
+    }
+    if ((targetScale - 1.0).abs() < 0.02) {
+      _animateTransformTo(Matrix4.identity());
+      return;
+    }
+    final toFocal = Matrix4.translationValues(
+      focalPoint.dx,
+      focalPoint.dy,
+      0.0,
     );
+    final scaleMat = Matrix4.diagonal3Values(appliedFactor, appliedFactor, 1.0);
+    final fromFocal = Matrix4.translationValues(
+      -focalPoint.dx,
+      -focalPoint.dy,
+      0.0,
+    );
+    _animateTransformTo(toFocal * scaleMat * fromFocal * _transformCtrl.value);
   }
 
   void _animateTransformTo(Matrix4 target) {
@@ -724,6 +804,11 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog>
                           maxScale: 5.0,
                           scaleEnabled: true,
                           boundaryMargin: const EdgeInsets.all(240),
+                          onInteractionEnd: (_) {
+                            if (_transformCtrl.value.getMaxScaleOnAxis() < 0.99) {
+                              _animateTransformTo(Matrix4.identity());
+                            }
+                          },
                           child: SizedBox(
                             width: constraints.maxWidth,
                             height: constraints.maxHeight,
@@ -775,8 +860,8 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog>
                                               context,
                                               ExteraSprings.snappyDuration,
                                             ),
-                                            switchInCurve: ExteraSprings.snappy,
-                                            switchOutCurve: Curves.easeIn,
+                                            switchInCurve: Curves.linear,
+                                            switchOutCurve: Curves.linear,
                                             transitionBuilder:
                                                 (child, animation) {
                                               final isIncoming = child.key ==
@@ -792,13 +877,23 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog>
                                                       -0.16 * _slideDirection,
                                                       0,
                                                     );
+                                              final slideCurve =
+                                                  CurvedAnimation(
+                                                parent: animation,
+                                                curve: ExteraSprings.snappy,
+                                                reverseCurve: Curves.easeIn,
+                                              );
                                               return FadeTransition(
-                                                opacity: animation,
+                                                opacity: CurvedAnimation(
+                                                  parent: animation,
+                                                  curve: Curves.easeOutCubic,
+                                                  reverseCurve: Curves.easeIn,
+                                                ),
                                                 child: SlideTransition(
                                                   position: Tween<Offset>(
                                                     begin: offsetBegin,
                                                     end: Offset.zero,
-                                                  ).animate(animation),
+                                                  ).animate(slideCurve),
                                                   child: child,
                                                 ),
                                               );
@@ -1146,96 +1241,120 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog>
                                   ),
                                 ),
                                 const SizedBox(width: 8),
-                                _ViewerIconButton(
-                                  palette: p,
-                                  icon: 'zoom_out',
-                                  tooltip: 'Zoom out (-)',
-                                  onTap: () => _zoomBy(0.8),
-                                ),
-                                const SizedBox(width: 4),
-                                _ViewerIconButton(
-                                  palette: p,
-                                  icon: 'zoom_in',
-                                  tooltip: 'Zoom in (+)',
-                                  onTap: () => _zoomBy(1.25),
-                                ),
-                                const SizedBox(width: 4),
-                                _ViewerIconButton(
-                                  palette: p,
-                                  customIcon: _RotateIcon(
-                                    size: 18,
-                                    color: p.textSecondary,
+                                Flexible(
+                                  flex: 0,
+                                  child: SingleChildScrollView(
+                                    scrollDirection: Axis.horizontal,
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: <Widget>[
+                                        _ViewerIconButton(
+                                          palette: p,
+                                          icon: 'zoom_out',
+                                          tooltip: 'Zoom out (-)',
+                                          onTap: () => _zoomBy(0.8),
+                                        ),
+                                        const SizedBox(width: 4),
+                                        _ViewerIconButton(
+                                          palette: p,
+                                          icon: 'zoom_in',
+                                          tooltip: 'Zoom in (+)',
+                                          onTap: () => _zoomBy(1.25),
+                                        ),
+                                        const SizedBox(width: 4),
+                                        _ViewerIconButton(
+                                          palette: p,
+                                          customIcon: _RotateIcon(
+                                            size: 18,
+                                            color: p.textSecondary,
+                                          ),
+                                          hoverCustomIcon: _RotateIcon(
+                                            size: 18,
+                                            color: p.textPrimary,
+                                          ),
+                                          tooltip: 'Rotate 90° (R)',
+                                          onTap: _rotate90,
+                                        ),
+                                        const SizedBox(width: 4),
+                                        _ViewerIconButton(
+                                          palette: p,
+                                          icon: 'chat_bubble',
+                                          tooltip: 'Show in chat',
+                                          onTap: () {
+                                            Navigator.of(context).pop();
+                                            if (msg.peerId != 0 &&
+                                                msg.msgId != 0) {
+                                              store.jumpToMessage(
+                                                msg.peerId,
+                                                msg.msgId,
+                                              );
+                                            }
+                                          },
+                                        ),
+                                        const SizedBox(width: 4),
+                                        _ViewerIconButton(
+                                          palette: p,
+                                          icon: 'copy',
+                                          tooltip: 'Copy image (Ctrl+C)',
+                                          onTap: _copyCurrentImage,
+                                        ),
+                                        const SizedBox(width: 4),
+                                        _ViewerIconButton(
+                                          palette: p,
+                                          icon: 'forward',
+                                          tooltip: 'Forward',
+                                          onTap: () => showForwardPickerDialog(
+                                            context,
+                                            store,
+                                            msg,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 4),
+                                        _ViewerIconButton(
+                                          palette: p,
+                                          icon: 'save',
+                                          tooltip: 'Save to Downloads',
+                                          onTap: () =>
+                                              store.saveMediaToDownloads(msg),
+                                        ),
+                                        if (_items.length > 1) ...<Widget>[
+                                          const SizedBox(width: 4),
+                                          _SaveAllPillButton(
+                                            palette: p,
+                                            fontFamily: fontFamily,
+                                            count: _items.length,
+                                            onTap: _saveAllMedia,
+                                          ),
+                                        ],
+                                        const SizedBox(width: 4),
+                                        _ViewerIconButton(
+                                          palette: p,
+                                          icon: 'download',
+                                          tooltip: 'Download media',
+                                          onTap: () => store.downloadMedia(msg),
+                                        ),
+                                        const SizedBox(width: 4),
+                                        Builder(
+                                          key: _deleteBtnKey,
+                                          builder: (btnCtx) => _ViewerIconButton(
+                                            palette: p,
+                                            icon: 'delete',
+                                            tooltip: 'Delete',
+                                            onTap: () =>
+                                                _confirmDeleteCurrent(btnCtx),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 4),
+                                        _ViewerIconButton(
+                                          palette: p,
+                                          icon: 'close',
+                                          tooltip: 'Close (Esc)',
+                                          onTap: () =>
+                                              Navigator.of(context).pop(),
+                                        ),
+                                      ],
+                                    ),
                                   ),
-                                  hoverCustomIcon: _RotateIcon(
-                                    size: 18,
-                                    color: p.textPrimary,
-                                  ),
-                                  tooltip: 'Rotate 90° (R)',
-                                  onTap: _rotate90,
-                                ),
-                                const SizedBox(width: 4),
-                                _ViewerIconButton(
-                                  palette: p,
-                                  icon: 'chat_bubble',
-                                  tooltip: 'Show in chat',
-                                  onTap: () {
-                                    Navigator.of(context).pop();
-                                    if (msg.peerId != 0 && msg.msgId != 0) {
-                                      store.jumpToMessage(
-                                        msg.peerId,
-                                        msg.msgId,
-                                      );
-                                    }
-                                  },
-                                ),
-                                const SizedBox(width: 4),
-                                _ViewerIconButton(
-                                  palette: p,
-                                  icon: 'copy',
-                                  tooltip: 'Copy image (Ctrl+C)',
-                                  onTap: _copyCurrentImage,
-                                ),
-                                const SizedBox(width: 4),
-                                _ViewerIconButton(
-                                  palette: p,
-                                  icon: 'forward',
-                                  tooltip: 'Forward',
-                                  onTap: () => showForwardPickerDialog(
-                                    context,
-                                    store,
-                                    msg,
-                                  ),
-                                ),
-                                const SizedBox(width: 4),
-                                _ViewerIconButton(
-                                  palette: p,
-                                  icon: 'save',
-                                  tooltip: 'Save to Downloads',
-                                  onTap: () => store.saveMediaToDownloads(msg),
-                                ),
-                                const SizedBox(width: 4),
-                                _ViewerIconButton(
-                                  palette: p,
-                                  icon: 'download',
-                                  tooltip: 'Download media',
-                                  onTap: () => store.downloadMedia(msg),
-                                ),
-                                const SizedBox(width: 4),
-                                Builder(
-                                  key: _deleteBtnKey,
-                                  builder: (btnCtx) => _ViewerIconButton(
-                                    palette: p,
-                                    icon: 'delete',
-                                    tooltip: 'Delete',
-                                    onTap: () => _confirmDeleteCurrent(btnCtx),
-                                  ),
-                                ),
-                                const SizedBox(width: 4),
-                                _ViewerIconButton(
-                                  palette: p,
-                                  icon: 'close',
-                                  tooltip: 'Close (Esc)',
-                                  onTap: () => Navigator.of(context).pop(),
                                 ),
                               ],
                             ),
@@ -1397,6 +1516,66 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog>
               },
             );
           },
+        ),
+      ),
+    );
+  }
+}
+
+class _SaveAllPillButton extends StatefulWidget {
+  const _SaveAllPillButton({
+    required this.palette,
+    required this.fontFamily,
+    required this.count,
+    required this.onTap,
+  });
+
+  final ExteraPalette palette;
+  final String fontFamily;
+  final int count;
+  final VoidCallback onTap;
+
+  @override
+  State<_SaveAllPillButton> createState() => _SaveAllPillButtonState();
+}
+
+class _SaveAllPillButtonState extends State<_SaveAllPillButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    return Tooltip(
+      message: 'Save all ${widget.count} items to folder',
+      child: ExteraSpringTap(
+        pressScale: 0.94,
+        onTap: widget.onTap,
+        onHoverChanged: (h) => setState(() => _hovered = h),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 110),
+          height: 30,
+          padding: const EdgeInsets.symmetric(horizontal: 9),
+          decoration: BoxDecoration(
+            color: _hovered ? p.accent.withValues(alpha: 0.22) : p.accentSoft,
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              SolarIcon('save', size: 14, color: p.accent),
+              const SizedBox(width: 5),
+              Text(
+                'Save All',
+                style: TextStyle(
+                  color: p.accent,
+                  fontSize: 11.8,
+                  fontWeight: FontWeight.w600,
+                  fontFamily: widget.fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -1927,3 +2106,4 @@ class _ViewerThumbStrip extends StatelessWidget {
     );
   }
 }
+

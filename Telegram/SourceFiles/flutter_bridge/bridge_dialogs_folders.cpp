@@ -718,7 +718,9 @@ void CoreBridgeController::EmitFoldersAndDialogs() {
 			if (!fid) {
 				continue;
 			}
-			const auto title = filter.title().text.text.trimmed();
+			const auto filterTitle = filter.title();
+			const auto &titleTw = filterTitle.text;
+			const auto title = titleTw.text.trimmed();
 			if (title.isEmpty()) {
 				continue;
 			}
@@ -727,6 +729,31 @@ void CoreBridgeController::EmitFoldersAndDialogs() {
 			fObj[u"kind"_q] = 2;
 			fObj[u"filterId"_q] = static_cast<int>(fid);
 			fObj[u"title"_q] = title;
+			fObj[u"titleStatic"_q] = filterTitle.isStatic;
+			QJsonArray titleEntities;
+			for (const auto &entity : titleTw.entities) {
+				const auto typeStr = EntityTypeString(entity.type());
+				if (typeStr.isEmpty()) {
+					continue;
+				}
+				QJsonObject eObj;
+				eObj[u"offset"_q] = entity.offset();
+				eObj[u"length"_q] = entity.length();
+				eObj[u"type"_q] = typeStr;
+				if (entity.type() == EntityType::CustomEmoji) {
+					const auto docId = Data::ParseCustomEmojiData(entity.data());
+					eObj[u"documentId"_q] = QString::number(
+						static_cast<qulonglong>(docId));
+					if (auto *doc = _session->data().document(docId).get();
+							doc && !doc->isNull()) {
+						RegisterDoc(doc);
+					}
+				} else {
+					eObj[u"documentId"_q] = QString();
+				}
+				titleEntities.append(eObj);
+			}
+			fObj[u"titleEntities"_q] = titleEntities;
 			fObj[u"icon"_q] = FilterIconKey(filter);
 			fObj[u"colorIndex"_q] = filter.colorIndex()
 				? static_cast<int>(*filter.colorIndex())
@@ -949,6 +976,26 @@ QJsonObject CoreBridgeController::BuildPeerInfoObject(
 				QJsonObject cObj;
 				cObj[u"command"_q] = cmd.command;
 				cObj[u"description"_q] = cmd.description;
+				cObj[u"botUserId"_q] = QString::number(user->id.value);
+				cmdsArr.append(cObj);
+			}
+		}
+		obj[u"botCommands"_q] = cmdsArr;
+	} else if (chat || (channel && channel->mgInfo)) {
+		const auto &botCmds = chat
+			? chat->botCommands()
+			: channel->mgInfo->botCommands();
+		QJsonArray cmdsArr;
+		for (const auto &[botUserId, commands] : botCmds) {
+			for (const auto &cmd : commands) {
+				if (cmd.command.isEmpty()) {
+					continue;
+				}
+				QJsonObject cObj;
+				cObj[u"command"_q] = cmd.command;
+				cObj[u"description"_q] = cmd.description;
+				cObj[u"botUserId"_q] = QString::number(
+					static_cast<qulonglong>(botUserId.bare));
 				cmdsArr.append(cObj);
 			}
 		}

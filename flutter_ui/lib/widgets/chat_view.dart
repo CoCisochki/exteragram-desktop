@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui';
@@ -19,6 +20,8 @@ import 'apple_emoji_atlas.dart';
 import 'attachment_preview_dialog.dart';
 import 'audio_player_bar.dart';
 import 'boosts_modal.dart';
+import 'bubbles/bubble_media.dart';
+import 'bubbles/bubble_rich_cards.dart';
 import 'chat_admin_modal.dart';
 import 'chat_export_modal.dart';
 import 'chat_wallpaper.dart';
@@ -36,6 +39,7 @@ import 'media_viewer_dialog.dart';
 import 'message_bubble.dart';
 import 'message_context_menu.dart';
 import 'peer_avatar.dart';
+import 'pinned_messages_sheet.dart';
 import 'profile_modal.dart';
 import 'progressive_blur_bar.dart';
 import 'saved_sublists_pane.dart';
@@ -134,6 +138,8 @@ class _ChatViewState extends State<ChatView> {
   List<ChatMessage>? _memoServerPinnedRef;
   List<ChatMessage> _memoPinnedMessages = const <ChatMessage>[];
   Map<String, dynamic>? _lastClipboardPastePayload;
+  VoidCallback? _activeSavePickerListener;
+  Timer? _activeSavePickerTimeout;
 
   @override
   void initState() {
@@ -304,6 +310,7 @@ class _ChatViewState extends State<ChatView> {
 
   @override
   void dispose() {
+    _cancelSavePicker();
     widget.store.removeListener(_onStoreChanged);
     widget.store.closeEmojiPickerTick.removeListener(_onCloseEmojiPickerTick);
     widget.store.jumpReadyNotifier.removeListener(_onJumpReady);
@@ -1136,6 +1143,89 @@ class _ChatViewState extends State<ChatView> {
         .toList(growable: false);
   }
 
+  static bool _isSavableMedia(ChatMessage msg) {
+    if (msg.isService || msg.msgId == 0) {
+      return false;
+    }
+    return msg.mediaType == 'photo' ||
+        msg.mediaType == 'video' ||
+        msg.mediaType == 'gif' ||
+        msg.mediaType == 'voice' ||
+        msg.mediaType == 'audio' ||
+        msg.mediaType == 'document';
+  }
+
+  void _cancelSavePicker() {
+    final listener = _activeSavePickerListener;
+    if (listener != null) {
+      widget.store.savePathPickedNotifier.removeListener(listener);
+      _activeSavePickerListener = null;
+    }
+    _activeSavePickerTimeout?.cancel();
+    _activeSavePickerTimeout = null;
+  }
+
+  void _saveSelectedMedia(List<ChatMessage> messages) {
+    final store = widget.store;
+    final peerId = store.activePeerId;
+    if (peerId == 0) {
+      return;
+    }
+    final mediaMsgIds = _selectedMessagesInOrder(messages)
+        .where(_isSavableMedia)
+        .map((m) => m.msgId)
+        .toList(growable: false);
+    if (mediaMsgIds.isEmpty) {
+      return;
+    }
+    _cancelSavePicker();
+    final reqId = DateTime.now().microsecondsSinceEpoch & 0x7FFFFFFF;
+    late final VoidCallback listener;
+    listener = () {
+      final payload = store.savePathPickedNotifier.value;
+      if (payload == null) {
+        return;
+      }
+      final pickedId = (payload['requestId'] as num?)?.toInt() ?? -1;
+      if (pickedId != reqId) {
+        return;
+      }
+      _cancelSavePicker();
+      final destPath = (payload['path'] as String? ?? '').trim();
+      if (destPath.isEmpty) {
+        return;
+      }
+      final destDir = Directory(destPath).existsSync()
+          ? destPath
+          : (File(destPath).parent.path.isNotEmpty
+              ? File(destPath).parent.path
+              : (Platform.environment['HOME'] ?? '/tmp'));
+      if (destDir.isEmpty) {
+        return;
+      }
+      store.saveMediaBatch(peerId, mediaMsgIds, destDir);
+      store.showToast(
+        mediaMsgIds.length == 1
+            ? 'Saving 1 media file…'
+            : 'Saving ${mediaMsgIds.length} media files…',
+      );
+      if (mounted) {
+        _exitSelectionMode();
+      }
+    };
+    _activeSavePickerListener = listener;
+    _activeSavePickerTimeout = Timer(const Duration(minutes: 5), () {
+      _cancelSavePicker();
+    });
+    store.savePathPickedNotifier.addListener(listener);
+    store.pickSavePath(
+      reqId,
+      suggestedName: mediaMsgIds.length == 1
+          ? 'media_${mediaMsgIds.first}'
+          : 'selected_media',
+    );
+  }
+
   void _copySelectedMessages(List<ChatMessage> messages) {
     final selected = _selectedMessagesInOrder(messages);
     final parts = selected
@@ -1690,7 +1780,7 @@ class _ChatViewState extends State<ChatView> {
             ? 0.0
             : (config.chatHeaderStyle == ChatHeaderStyle.classicBar
                 ? 38.0
-                : 48.0))
+                : 56.0))
         : 0.0;
     final double searchExtra = store.inChatSearchOpen
         ? (isHeaderSolid
@@ -1702,6 +1792,11 @@ class _ChatViewState extends State<ChatView> {
     final double barsBottom = headerBarBottom + pinnedExtra + searchExtra;
     final isSavedMessages = store.activePeerId != 0 &&
         store.activePeerId == store.session.selfId;
+    final savedTagActive = isSavedMessages &&
+        (store.savedTagSearchMessages.isNotEmpty ||
+            store.savedTagSearchLoading);
+    final displayMessages =
+        savedTagActive ? store.savedTagSearchMessages : messages;
     final translationEnabled =
         store.chatTranslationEnabledFor(store.activePeerId);
     final showTranslationBar = store.activePeerId != 0 &&
@@ -1709,11 +1804,12 @@ class _ChatViewState extends State<ChatView> {
             (store.coreSettings.translateChatEnabled &&
                 !_translationBarDismissedPeers.contains(store.activePeerId) &&
                 messages.any((m) => !m.isOut && m.text.isNotEmpty)));
+    final double savedTagExtra = savedTagActive ? 44.0 : 0.0;
     final double translationExtra = showTranslationBar ? 44.0 : 0.0;
     final double audioExtra = store.audioPlayerState.active ? 56.0 : 0.0;
     final double baseTopOffset = isHeaderSolid
-        ? (10.0 + translationExtra + audioExtra)
-        : (barsBottom + 8.0 + translationExtra + audioExtra);
+        ? (10.0 + savedTagExtra + translationExtra + audioExtra)
+        : (barsBottom + 8.0 + savedTagExtra + translationExtra + audioExtra);
     final double streamTopPadding =
         baseTopOffset + (hasFilterPill ? 38.0 : 0.0);
     final double streamBottomPadding = switch (config.composerStyle) {
@@ -1744,6 +1840,41 @@ class _ChatViewState extends State<ChatView> {
         pinnedTotal: pinnedMessages.length,
         pinnedThumb: pinnedThumb,
         onTapPinned: () => _jumpToPinned(messages, pinnedMessages),
+        onOpenPinnedSheet: () {
+          final peerId = store.activePeerId;
+          if (peerId == 0) {
+            return;
+          }
+          showPinnedMessagesSheet(
+            context,
+            store,
+            peerId: peerId,
+            fallbackPinned: pinnedMessages,
+            onJumpToMessage: (m) {
+              final localIdx =
+                  messages.indexWhere((x) => x.msgId == m.msgId);
+              if (localIdx >= 0) {
+                _jumpToMessageIndex(messages, localIdx);
+              } else {
+                _pendingJumpMsgId = m.msgId;
+                store.jumpToMessage(peerId, m.msgId);
+              }
+            },
+            onUnpinMessage: _unregisterPinnedMessage,
+            onUnpinAll: () {
+              setState(() {
+                for (final m in pinnedMessages) {
+                  _unpinnedMsgIdsByPeer
+                      .putIfAbsent(m.peerId, () => <int>{})
+                      .add(m.msgId);
+                }
+                _pinnedByPeer[peerId]?.clear();
+                _activePinIndex = 0;
+                _pinCacheVersion++;
+              });
+            },
+          );
+        },
         onUnpinPinned: activePinnedMessage == null
             ? null
             : () => _unpinMessage(activePinnedMessage),
@@ -1814,6 +1945,8 @@ class _ChatViewState extends State<ChatView> {
           )
         : null;
 
+    final hasSavableMedia = _selectionMode &&
+        _selectedMessagesInOrder(messages).any(_isSavableMedia);
     final mustJoinFirst = !_selectionMode && (peerInfo?.canJoin ?? false);
     final Widget bottomBarWidget = _selectionMode
         ? _SelectionActionBar(
@@ -1822,6 +1955,8 @@ class _ChatViewState extends State<ChatView> {
             selectedCount: _selectedMsgIds.length,
             floating: isComposerFloating,
             onCopy: () => _copySelectedMessages(messages),
+            onSaveMedia:
+                hasSavableMedia ? () => _saveSelectedMedia(messages) : null,
             onForward: () => _forwardSelectedMessages(context, messages),
             onDelete: (btnCtx) => _deleteSelectedMessages(btnCtx, messages),
             onCancel: _exitSelectionMode,
@@ -1902,18 +2037,20 @@ class _ChatViewState extends State<ChatView> {
             ),
           ));
 
-    if (!identical(_memoMessagesRef, messages)) {
-      _memoMessagesRef = messages;
-      _memoTimelineEntries = _buildTimelineEntries(messages);
-      _memoPhotoGallery = messages
+    if (!identical(_memoMessagesRef, displayMessages)) {
+      _memoMessagesRef = displayMessages;
+      _memoTimelineEntries = _buildTimelineEntries(displayMessages);
+      _memoPhotoGallery = displayMessages
           .where((m) => !m.isService && m.mediaType == 'photo')
           .toList(growable: false);
     }
     final photoGallery = _memoPhotoGallery;
 
     final Widget viewportContent;
-    if (messages.isEmpty) {
-      if (_awaitingInitialHistory || peerInfo == null) {
+    if (displayMessages.isEmpty) {
+      if (_awaitingInitialHistory ||
+          peerInfo == null ||
+          (savedTagActive && store.savedTagSearchLoading)) {
         viewportContent = Center(
           child: ExteraM3Loader(
             color: p.accent,
@@ -2013,6 +2150,9 @@ class _ChatViewState extends State<ChatView> {
                 store: store,
                 searchHighlight:
                     store.inChatSearchOpen ? store.inChatSearchQuery : '',
+                selectionMode: _selectionMode,
+                selectedMsgIds: _selectedMsgIds,
+                onToggleSelectItem: (id) => _toggleEntrySelection(<int>[id]),
                 onReply: (targetMsg) {
                   store.setReplyingTo(targetMsg);
                   _composerFocus.requestFocus();
@@ -2140,9 +2280,14 @@ class _ChatViewState extends State<ChatView> {
             context,
             ExteraSprings.dismissDuration,
           ),
-          switchInCurve: ExteraSprings.snappy,
-          switchOutCurve: Curves.easeIn,
+          switchInCurve: Curves.linear,
+          switchOutCurve: Curves.linear,
           transitionBuilder: (child, animation) {
+            final spring = CurvedAnimation(
+              parent: animation,
+              curve: ExteraSprings.snappy,
+              reverseCurve: Curves.easeIn,
+            );
             return FadeTransition(
               opacity: CurvedAnimation(
                 parent: animation,
@@ -2150,7 +2295,7 @@ class _ChatViewState extends State<ChatView> {
                 reverseCurve: Curves.easeIn,
               ),
               child: ScaleTransition(
-                scale: Tween<double>(begin: 0.72, end: 1.0).animate(animation),
+                scale: Tween<double>(begin: 0.72, end: 1.0).animate(spring),
                 child: child,
               ),
             );
@@ -2177,7 +2322,7 @@ class _ChatViewState extends State<ChatView> {
         ? 8.0
         : (barsBottom + 8.0);
     final double filterPillTopOffset =
-        topStackOffset + translationExtra + audioExtra;
+        topStackOffset + savedTagExtra + translationExtra + audioExtra;
     final double toastTopOffset =
         filterPillTopOffset + (hasFilterPill ? 38.0 : 0.0);
     final double jumpListTopOffset =
@@ -2245,12 +2390,25 @@ class _ChatViewState extends State<ChatView> {
                         left: 0,
                         right: 0,
                         child: IgnorePointer(
-                          ignoring: !showTranslationBar &&
+                          ignoring: !savedTagActive &&
+                              !showTranslationBar &&
                               !store.audioPlayerState.active,
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: <Widget>[
+                              if (savedTagActive) ...<Widget>[
+                                _SavedTagFilterBanner(
+                                  palette: p,
+                                  config: config,
+                                  count: store.savedTagSearchMessages.length,
+                                  loading: store.savedTagSearchLoading,
+                                  onClear: store.clearSavedTagSearch,
+                                ),
+                                if (showTranslationBar ||
+                                    store.audioPlayerState.active)
+                                  const SizedBox(height: 6),
+                              ],
                               AnimatedSize(
                                 duration: ExteraMotion.duration(
                                   context,
@@ -2267,7 +2425,7 @@ class _ChatViewState extends State<ChatView> {
                                     context,
                                     ExteraSprings.dismissDuration,
                                   ),
-                                  switchInCurve: ExteraSprings.smooth,
+                                  switchInCurve: Curves.easeOutCubic,
                                   switchOutCurve: Curves.easeIn,
                                   transitionBuilder: (child, animation) {
                                     return FadeTransition(
@@ -2360,7 +2518,7 @@ class _ChatViewState extends State<ChatView> {
                                     context,
                                     ExteraSprings.dismissDuration,
                                   ),
-                                  switchInCurve: ExteraSprings.smooth,
+                                  switchInCurve: Curves.easeOutCubic,
                                   switchOutCurve: Curves.easeIn,
                                   transitionBuilder: (child, animation) {
                                     return FadeTransition(
@@ -2725,6 +2883,7 @@ class _ChatHeaderChrome extends StatelessWidget {
     required this.pinnedTotal,
     required this.pinnedThumb,
     required this.onTapPinned,
+    required this.onOpenPinnedSheet,
     required this.onUnpinPinned,
     required this.searchController,
     required this.searchFocus,
@@ -2762,6 +2921,7 @@ class _ChatHeaderChrome extends StatelessWidget {
   final int pinnedTotal;
   final Uint8List? pinnedThumb;
   final VoidCallback onTapPinned;
+  final VoidCallback onOpenPinnedSheet;
   final VoidCallback? onUnpinPinned;
   final TextEditingController searchController;
   final FocusNode searchFocus;
@@ -3266,7 +3426,7 @@ class _ChatHeaderChrome extends StatelessWidget {
     final info = peerInfo;
     final hasPin = pinnedMessage != null;
     final fadeHeight =
-        76.0 + (hasPin ? 48.0 : 0.0) + (store.inChatSearchOpen ? 50.0 : 0.0);
+        76.0 + (hasPin ? 56.0 : 0.0) + (store.inChatSearchOpen ? 50.0 : 0.0);
 
     return Stack(
       children: <Widget>[
@@ -3360,7 +3520,7 @@ class _ChatHeaderChrome extends StatelessWidget {
                   context,
                   ExteraSprings.dismissDuration,
                 ),
-                switchInCurve: ExteraSprings.smooth,
+                switchInCurve: Curves.easeOutCubic,
                 switchOutCurve: Curves.easeIn,
                 transitionBuilder: (child, animation) {
                   return FadeTransition(
@@ -3389,6 +3549,7 @@ class _ChatHeaderChrome extends StatelessWidget {
                           floating: true,
                           borderless: false,
                           onTap: onTapPinned,
+                          onOpenSheet: onOpenPinnedSheet,
                           onUnpin: onUnpinPinned,
                         ),
                       )
@@ -3438,7 +3599,7 @@ class _ChatHeaderChrome extends StatelessWidget {
     final info = peerInfo;
     final hasPin = pinnedMessage != null;
     final fadeHeight =
-        76.0 + (hasPin ? 48.0 : 0.0) + (store.inChatSearchOpen ? 50.0 : 0.0);
+        76.0 + (hasPin ? 56.0 : 0.0) + (store.inChatSearchOpen ? 50.0 : 0.0);
 
     return Stack(
       children: <Widget>[
@@ -3533,7 +3694,7 @@ class _ChatHeaderChrome extends StatelessWidget {
                   context,
                   ExteraSprings.dismissDuration,
                 ),
-                switchInCurve: ExteraSprings.smooth,
+                switchInCurve: Curves.easeOutCubic,
                 switchOutCurve: Curves.easeIn,
                 transitionBuilder: (child, animation) {
                   return FadeTransition(
@@ -3562,6 +3723,7 @@ class _ChatHeaderChrome extends StatelessWidget {
                           floating: true,
                           borderless: true,
                           onTap: onTapPinned,
+                          onOpenSheet: onOpenPinnedSheet,
                           onUnpin: onUnpinPinned,
                         ),
                       )
@@ -3815,7 +3977,7 @@ class _ChatHeaderChrome extends StatelessWidget {
               context,
               ExteraSprings.dismissDuration,
             ),
-            switchInCurve: ExteraSprings.smooth,
+            switchInCurve: Curves.easeOutCubic,
             switchOutCurve: Curves.easeIn,
             transitionBuilder: (child, animation) {
               return FadeTransition(
@@ -3842,6 +4004,7 @@ class _ChatHeaderChrome extends StatelessWidget {
                     floating: false,
                     borderless: false,
                     onTap: onTapPinned,
+                    onOpenSheet: onOpenPinnedSheet,
                     onUnpin: onUnpinPinned,
                   )
                 : const SizedBox(
@@ -3973,6 +4136,7 @@ class _PinnedMessageBar extends StatefulWidget {
     required this.floating,
     required this.borderless,
     required this.onTap,
+    required this.onOpenSheet,
     this.onUnpin,
   });
 
@@ -3986,6 +4150,7 @@ class _PinnedMessageBar extends StatefulWidget {
   final bool floating;
   final bool borderless;
   final VoidCallback onTap;
+  final VoidCallback onOpenSheet;
   final VoidCallback? onUnpin;
 
   @override
@@ -4105,17 +4270,15 @@ class _PinnedMessageBarState extends State<_PinnedMessageBar> {
                 ],
               ),
             ),
-            if (widget.totalCount > 1) ...<Widget>[
-              const SizedBox(width: 4),
-              _HeaderIconButton(
-                tooltip: 'Next pinned message',
-                icon: 'pin',
-                active: false,
-                round: widget.floating,
-                palette: p,
-                onTap: widget.onTap,
-              ),
-            ],
+            const SizedBox(width: 4),
+            _HeaderIconButton(
+              tooltip: 'Pinned messages (${widget.totalCount})',
+              icon: 'list_pin',
+              active: false,
+              round: widget.floating,
+              palette: p,
+              onTap: widget.onOpenSheet,
+            ),
             if (widget.onUnpin != null) ...<Widget>[
               const SizedBox(width: 2),
               _HeaderIconButton(
@@ -5095,6 +5258,9 @@ class _AlbumBubble extends StatelessWidget {
     required this.palette,
     required this.store,
     required this.searchHighlight,
+    required this.selectionMode,
+    required this.selectedMsgIds,
+    required this.onToggleSelectItem,
     required this.onReply,
     required this.onOpenTile,
   });
@@ -5106,8 +5272,64 @@ class _AlbumBubble extends StatelessWidget {
   final ExteraPalette palette;
   final ChatStore store;
   final String searchHighlight;
+  final bool selectionMode;
+  final Set<int> selectedMsgIds;
+  final ValueChanged<int> onToggleSelectItem;
   final ValueChanged<ChatMessage> onReply;
   final ValueChanged<ChatMessage> onOpenTile;
+
+  static const double _kAlbumMaxWidth = 344.0;
+  static const double _kAlbumGutter = 2.0;
+
+  double _aspectRatio(ChatMessage m) {
+    if (m.mediaWidth > 0 && m.mediaHeight > 0) {
+      return (m.mediaWidth / m.mediaHeight).clamp(0.45, 2.2);
+    }
+    return 1.15;
+  }
+
+  int _flexFor(ChatMessage m) => (_aspectRatio(m) * 100).round().clamp(45, 220);
+
+  BorderRadius _bubbleCornerRadius(
+    ExteraConfig config,
+    bool isOut,
+    bool hasTail,
+  ) {
+    final outerValue = config.bubbleRadius;
+    final joinedValue = math.min(5.0, outerValue);
+    final outer = Radius.circular(outerValue);
+    final joined = Radius.circular(joinedValue);
+    final senderBottom = hasTail
+        ? Radius.zero
+        : (isLastInGroup ? outer : joined);
+    if (isOut) {
+      return BorderRadius.only(
+        topLeft: outer,
+        bottomLeft: outer,
+        topRight: isFirstInGroup ? outer : joined,
+        bottomRight: senderBottom,
+      );
+    }
+    return BorderRadius.only(
+      topRight: outer,
+      bottomRight: outer,
+      topLeft: isFirstInGroup ? outer : joined,
+      bottomLeft: senderBottom,
+    );
+  }
+
+  BorderRadius _mediaOuterRadius(
+    BorderRadius bubbleRadius, {
+    required bool hasHeaderAbove,
+    required bool hasFooterBelow,
+  }) {
+    return BorderRadius.only(
+      topLeft: hasHeaderAbove ? Radius.zero : bubbleRadius.topLeft,
+      topRight: hasHeaderAbove ? Radius.zero : bubbleRadius.topRight,
+      bottomLeft: hasFooterBelow ? Radius.zero : bubbleRadius.bottomLeft,
+      bottomRight: hasFooterBelow ? Radius.zero : bubbleRadius.bottomRight,
+    );
+  }
 
   String _initialsFor(String name) {
     final trimmed = name.trim();
@@ -5137,26 +5359,73 @@ class _AlbumBubble extends StatelessWidget {
     return '$hh:$mm:$ss';
   }
 
-  List<List<ChatMessage>> _partitionRows() {
+  List<List<ChatMessage>> _partitionMosaicRows() {
+    final n = album.length;
+    if (n <= 2) {
+      final r0 = _aspectRatio(album[0]);
+      final r1 = n == 2 ? _aspectRatio(album[1]) : 1.0;
+      if (n == 2 && r0 >= 1.25 && r1 >= 1.25) {
+        return <List<ChatMessage>>[
+          <ChatMessage>[album[0]],
+          <ChatMessage>[album[1]],
+        ];
+      }
+      return <List<ChatMessage>>[album];
+    }
+    if (n == 3) {
+      return <List<ChatMessage>>[
+        <ChatMessage>[album[0]],
+        <ChatMessage>[album[1], album[2]],
+      ];
+    }
+    if (n == 4) {
+      if (_aspectRatio(album[0]) >= 1.45) {
+        return <List<ChatMessage>>[
+          <ChatMessage>[album[0]],
+          <ChatMessage>[album[1], album[2], album[3]],
+        ];
+      }
+      return <List<ChatMessage>>[
+        <ChatMessage>[album[0], album[1]],
+        <ChatMessage>[album[2], album[3]],
+      ];
+    }
     final rows = <List<ChatMessage>>[];
-    if (album.length == 2) {
-      rows.add(<ChatMessage>[album[0], album[1]]);
-    } else if (album.length == 3) {
-      rows.add(<ChatMessage>[album[0], album[1]]);
-      rows.add(<ChatMessage>[album[2]]);
-    } else {
-      var i = 0;
-      while (i < album.length) {
-        if (i + 2 <= album.length) {
-          rows.add(<ChatMessage>[album[i], album[i + 1]]);
-          i += 2;
-        } else {
-          rows.add(<ChatMessage>[album[i]]);
-          i += 1;
-        }
+    var i = 0;
+    if (_aspectRatio(album[0]) >= 1.45) {
+      rows.add(<ChatMessage>[album[0]]);
+      i = 1;
+    }
+    while (i < n) {
+      final rem = n - i;
+      if (rem == 3 || rem == 5 || rem >= 6) {
+        rows.add(<ChatMessage>[album[i], album[i + 1], album[i + 2]]);
+        i += 3;
+      } else if (rem >= 2) {
+        rows.add(<ChatMessage>[album[i], album[i + 1]]);
+        i += 2;
+      } else {
+        rows.add(<ChatMessage>[album[i]]);
+        i += 1;
       }
     }
     return rows;
+  }
+
+  double _rowHeightFor(List<ChatMessage> row, int totalRows) {
+    final sumRatio = row.fold<double>(0.0, (s, m) => s + _aspectRatio(m));
+    final natural = (_kAlbumMaxWidth - (_kAlbumGutter * (row.length - 1))) /
+        math.max(0.5, sumRatio);
+    if (totalRows == 1) {
+      return natural.clamp(144.0, 260.0);
+    }
+    if (row.length == 1) {
+      return natural.clamp(130.0, 210.0);
+    }
+    if (row.length == 2) {
+      return natural.clamp(112.0, 178.0);
+    }
+    return natural.clamp(92.0, 142.0);
   }
 
   Widget _buildCaptionSpan(
@@ -5227,48 +5496,112 @@ class _AlbumBubble extends StatelessWidget {
         .toList(growable: false);
     final caption = captions.join('\n');
     final hasCaption = caption.isNotEmpty;
+    final reactionSource = album.firstWhere(
+      (m) =>
+          m.reactions.isNotEmpty ||
+          m.paidReactionsCount > 0 ||
+          m.myPaidReactions > 0,
+      orElse: () => last,
+    );
+    final hasReactions = reactionSource.reactions.isNotEmpty;
+    final hasPaidReactions = reactionSource.paidReactionsCount > 0 ||
+        reactionSource.myPaidReactions > 0 ||
+        reactionSource.topPaidReactors.isNotEmpty;
+    final hasAnyReactions = hasReactions || hasPaidReactions;
+
     final showSenderName = isGroup &&
         !isOut &&
         isFirstInGroup &&
         first.fromName.isNotEmpty;
-    final photoPad = config.photoBorder ? 2.0 : 0.0;
-    final radius = BorderRadius.circular(config.bubbleRadius);
-    final rows = _partitionRows();
+    final hasFooterBelow = hasCaption || hasAnyReactions;
+    final tailsEnabled = !config.removeMessageTail;
+    final hasTail = tailsEnabled && isLastInGroup && hasFooterBelow;
+    final bubbleRadius = _bubbleCornerRadius(config, isOut, hasTail);
+    final mediaRadius = _mediaOuterRadius(
+      bubbleRadius,
+      hasHeaderAbove: showSenderName,
+      hasFooterBelow: hasFooterBelow,
+    );
     final timeStr = _formatTime(last.date, config.formatTimeWithSeconds);
 
-    final mosaic = ClipRRect(
-      borderRadius: radius,
-      child: Column(
+    Widget buildTile(ChatMessage item, {required bool showOverlayTime}) {
+      return _AlbumPhotoTile(
+        message: item,
+        palette: p,
+        config: config,
+        store: store,
+        textColor: textColor,
+        showOverlayTime: showOverlayTime,
+        timeText: timeStr,
+        isOut: isOut,
+        isEdited: last.editDate > 0,
+        isRead: last.isRead,
+        replaceEditedWithIcon: config.replaceEditedWithIcon,
+        fontFamily: fontFamily,
+        selectionMode: selectionMode,
+        selected: selectedMsgIds.contains(item.msgId),
+        onTap: selectionMode
+            ? () => onToggleSelectItem(item.msgId)
+            : () => onOpenTile(item),
+        onReply: () => onReply(item),
+      );
+    }
+
+    final Widget collageBody;
+    if (album.length == 3 && _aspectRatio(album[0]) < 0.95) {
+      final heroFlex = _flexFor(album[0]).clamp(55, 130);
+      collageBody = SizedBox(
+        height: 248.0,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Expanded(
+              flex: heroFlex,
+              child: buildTile(album[0], showOverlayTime: false),
+            ),
+            const SizedBox(width: _kAlbumGutter),
+            Expanded(
+              flex: 100,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Expanded(
+                    child: buildTile(album[1], showOverlayTime: false),
+                  ),
+                  const SizedBox(height: _kAlbumGutter),
+                  Expanded(
+                    child: buildTile(
+                      album[2],
+                      showOverlayTime: !hasFooterBelow,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    } else {
+      final rows = _partitionMosaicRows();
+      collageBody = Column(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
           for (var r = 0; r < rows.length; r++) ...<Widget>[
-            if (r > 0) const SizedBox(height: 2),
+            if (r > 0) const SizedBox(height: _kAlbumGutter),
             SizedBox(
-              height: rows.length == 1
-                  ? 196.0
-                  : (rows[r].length == 1 ? 168.0 : 142.0),
+              height: _rowHeightFor(rows[r], rows.length),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
                   for (var c = 0; c < rows[r].length; c++) ...<Widget>[
-                    if (c > 0) const SizedBox(width: 2),
+                    if (c > 0) const SizedBox(width: _kAlbumGutter),
                     Expanded(
-                      child: _AlbumPhotoTile(
-                        message: rows[r][c],
-                        palette: p,
-                        store: store,
-                        textColor: textColor,
-                        showOverlayTime: !hasCaption &&
+                      flex: _flexFor(rows[r][c]),
+                      child: buildTile(
+                        rows[r][c],
+                        showOverlayTime: !hasFooterBelow &&
                             r == rows.length - 1 &&
                             c == rows[r].length - 1,
-                        timeText: timeStr,
-                        isOut: isOut,
-                        isEdited: last.editDate > 0,
-                        isRead: last.isRead,
-                        replaceEditedWithIcon: config.replaceEditedWithIcon,
-                        fontFamily: fontFamily,
-                        onTap: () => onOpenTile(rows[r][c]),
-                        onReply: () => onReply(rows[r][c]),
                       ),
                     ),
                   ],
@@ -5277,13 +5610,18 @@ class _AlbumBubble extends StatelessWidget {
             ),
           ],
         ],
-      ),
+      );
+    }
+
+    final mosaic = ClipRRect(
+      borderRadius: mediaRadius,
+      child: collageBody,
     );
 
-    final showBubbleBox = showSenderName || hasCaption || config.photoBorder;
+    final showBubbleBox = showSenderName || hasFooterBelow;
     final lightIncomingBorder = !isOut && !p.isDark && showBubbleBox;
     final bubbleContent = Container(
-      constraints: const BoxConstraints(maxWidth: 344.0),
+      constraints: const BoxConstraints(maxWidth: _kAlbumMaxWidth),
       decoration: showBubbleBox
           ? BoxDecoration(
               color: isOut && p.outBubbleGradientTop != null
@@ -5296,7 +5634,7 @@ class _AlbumBubble extends StatelessWidget {
                       colors: <Color>[p.outBubbleGradientTop!, p.outBubble],
                     )
                   : null,
-              borderRadius: radius,
+              borderRadius: bubbleRadius,
               border: lightIncomingBorder
                   ? Border.all(color: p.divider, width: 0.75)
                   : null,
@@ -5339,18 +5677,15 @@ class _AlbumBubble extends StatelessWidget {
                 ),
               ),
             ),
-          Padding(
-            padding: EdgeInsets.fromLTRB(
-              photoPad,
-              showSenderName ? 0.0 : photoPad,
-              photoPad,
-              hasCaption ? 0.0 : photoPad,
-            ),
-            child: mosaic,
-          ),
+          mosaic,
           if (hasCaption)
             Padding(
-              padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
+              padding: EdgeInsets.fromLTRB(
+                10,
+                6,
+                10,
+                hasAnyReactions ? 4 : 6,
+              ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
@@ -5414,6 +5749,72 @@ class _AlbumBubble extends StatelessWidget {
                 ],
               ),
             ),
+          if (!hasCaption && hasAnyReactions)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 5, 10, 0),
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: SelectionContainer.disabled(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Text(
+                        timeStr,
+                        style: TextStyle(
+                          color: isOut ? p.outTime : p.inTime,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w500,
+                          fontFamily: fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                      if (isOut) ...<Widget>[
+                        const SizedBox(width: 4),
+                        SolarIcon(
+                          last.isRead ? 'check_double' : 'check_single',
+                          size: 13,
+                          color: p.outCheck,
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          if (hasReactions)
+            BubbleReactionsRow(
+              message: reactionSource,
+              palette: p,
+              config: config,
+              store: store,
+              textColor: textColor,
+              isOut: isOut,
+              isVisualOnly: true,
+              metaReserveWidth: 0,
+              forPreview: false,
+              padding: EdgeInsets.fromLTRB(
+                10,
+                hasCaption ? 2 : 4,
+                10,
+                hasPaidReactions ? 4 : 6,
+              ),
+            ),
+          if (hasPaidReactions)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: BubblePaidReactionPill(
+                  message: reactionSource,
+                  palette: p,
+                  config: config,
+                  store: store,
+                  textColor: textColor,
+                  isOut: isOut,
+                  forPreview: false,
+                ),
+              ),
+            ),
         ],
       ),
     );
@@ -5473,10 +5874,11 @@ class _AlbumBubble extends StatelessWidget {
   }
 }
 
-class _AlbumPhotoTile extends StatelessWidget {
+class _AlbumPhotoTile extends StatefulWidget {
   const _AlbumPhotoTile({
     required this.message,
     required this.palette,
+    required this.config,
     required this.store,
     required this.textColor,
     required this.showOverlayTime,
@@ -5486,12 +5888,15 @@ class _AlbumPhotoTile extends StatelessWidget {
     required this.isRead,
     required this.replaceEditedWithIcon,
     required this.fontFamily,
+    required this.selectionMode,
+    required this.selected,
     required this.onTap,
     required this.onReply,
   });
 
   final ChatMessage message;
   final ExteraPalette palette;
+  final ExteraConfig config;
   final ChatStore store;
   final Color textColor;
   final bool showOverlayTime;
@@ -5501,8 +5906,17 @@ class _AlbumPhotoTile extends StatelessWidget {
   final bool isRead;
   final bool replaceEditedWithIcon;
   final String fontFamily;
+  final bool selectionMode;
+  final bool selected;
   final VoidCallback onTap;
   final VoidCallback onReply;
+
+  @override
+  State<_AlbumPhotoTile> createState() => _AlbumPhotoTileState();
+}
+
+class _AlbumPhotoTileState extends State<_AlbumPhotoTile> {
+  bool _spoilerRevealed = false;
 
   String _formatDurationMs(int ms) {
     final totalSec = (ms / 1000).round().clamp(0, 359999);
@@ -5512,6 +5926,8 @@ class _AlbumPhotoTile extends StatelessWidget {
   }
 
   void _openMenu(BuildContext context, TapDownDetails details) {
+    final message = widget.message;
+    final store = widget.store;
     final renderObj = context.findRenderObject();
     Rect? rect;
     if (renderObj is RenderBox && renderObj.hasSize) {
@@ -5543,7 +5959,7 @@ class _AlbumPhotoTile extends StatelessWidget {
       bubblePreview: preview,
       message: message,
       store: store,
-      onReply: onReply,
+      onReply: widget.onReply,
       onEdit: message.isOut ? () => store.setEditingMessage(message) : null,
       onForward: () => showForwardPickerDialog(context, store, message),
       onPin: () => store.pinMessage(message, unpin: isPinned),
@@ -5561,8 +5977,12 @@ class _AlbumPhotoTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final message = widget.message;
+    final store = widget.store;
+    final p = widget.palette;
     final isPhoto = message.mediaType == 'photo';
     final isVideo = message.mediaType == 'video';
+    final showSpoiler = message.hasSpoiler && !_spoilerRevealed;
     final cacheW = math.max(
       128,
       (280.0 * MediaQuery.devicePixelRatioOf(context)).round(),
@@ -5572,7 +5992,13 @@ class _AlbumPhotoTile extends StatelessWidget {
         cursor: SystemMouseCursors.click,
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTap: onTap,
+          onTap: () {
+            if (showSpoiler && !widget.selectionMode) {
+              setState(() => _spoilerRevealed = true);
+              return;
+            }
+            widget.onTap();
+          },
           onSecondaryTapDown: (details) => _openMenu(context, details),
           child: Stack(
             fit: StackFit.expand,
@@ -5594,12 +6020,12 @@ class _AlbumPhotoTile extends StatelessWidget {
                     );
                   }
                   return ColoredBox(
-                    color: textColor.withValues(alpha: 0.1),
+                    color: widget.textColor.withValues(alpha: 0.1),
                     child: Center(
                       child: SolarIcon(
                         isVideo ? 'video' : 'photo',
                         size: 26,
-                        color: textColor.withValues(alpha: 0.65),
+                        color: widget.textColor.withValues(alpha: 0.65),
                       ),
                     ),
                   );
@@ -5641,14 +6067,54 @@ class _AlbumPhotoTile extends StatelessWidget {
                         color: Colors.white,
                         fontSize: 10.8,
                         fontWeight: FontWeight.w500,
-                        fontFamily: fontFamily,
+                        fontFamily: widget.fontFamily,
                         fontFamilyFallback: ExteraTypography.fallbackChain,
                       ),
                     ),
                   ),
                 ),
               ],
-              if (showOverlayTime)
+              if (message.hasSpoiler)
+                Positioned.fill(
+                  child: BubbleAnimatedSpoilerOverlay(
+                    revealed: _spoilerRevealed,
+                    animate: store.coreSettings.isAnimationEnabled(
+                      PowerSavingBits.chatSpoiler,
+                    ),
+                    seed: message.msgId ^ message.peerId,
+                    fontFamily: widget.fontFamily,
+                    showLabel: false,
+                  ),
+                ),
+              if (widget.selectionMode)
+                Positioned(
+                  right: 6,
+                  top: 6,
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 140),
+                    width: 22,
+                    height: 22,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: widget.selected
+                          ? p.accent
+                          : Colors.black.withValues(alpha: 0.42),
+                      border: Border.all(
+                        color: Colors.white,
+                        width: 1.6,
+                      ),
+                    ),
+                    alignment: Alignment.center,
+                    child: widget.selected
+                        ? const SolarIcon(
+                            'check',
+                            size: 12,
+                            color: Colors.white,
+                          )
+                        : null,
+                  ),
+                ),
+              if (widget.showOverlayTime)
                 Positioned(
                   right: 6,
                   bottom: 6,
@@ -5660,52 +6126,51 @@ class _AlbumPhotoTile extends StatelessWidget {
                       borderRadius: BorderRadius.circular(11),
                     ),
                     child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            if (isEdited) ...<Widget>[
-                              if (replaceEditedWithIcon)
-                                const SolarIcon(
-                                  'edit',
-                                  size: 11,
-                                  color: Colors.white,
-                                )
-                              else
-                                Text(
-                                  'edited',
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w500,
-                                    fontFamily: fontFamily,
-                                    fontFamilyFallback:
-                                        ExteraTypography.fallbackChain,
-                                  ),
-                                ),
-                              const SizedBox(width: 4),
-                            ],
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        if (widget.isEdited) ...<Widget>[
+                          if (widget.replaceEditedWithIcon)
+                            const SolarIcon(
+                              'edit',
+                              size: 11,
+                              color: Colors.white,
+                            )
+                          else
                             Text(
-                              timeText,
+                              'edited',
                               style: TextStyle(
                                 color: Colors.white,
                                 fontSize: 11.5,
                                 fontWeight: FontWeight.w500,
-                                fontFamily: fontFamily,
+                                fontFamily: widget.fontFamily,
                                 fontFamilyFallback:
                                     ExteraTypography.fallbackChain,
                               ),
                             ),
-                            if (isOut) ...<Widget>[
-                              const SizedBox(width: 3),
-                              SolarIcon(
-                                isRead ? 'check_double' : 'check_single',
-                                size: 13,
-                                color: Colors.white,
-                              ),
-                            ],
-                          ],
+                          const SizedBox(width: 4),
+                        ],
+                        Text(
+                          widget.timeText,
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w500,
+                            fontFamily: widget.fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
                         ),
-                      ),
+                        if (widget.isOut) ...<Widget>[
+                          const SizedBox(width: 3),
+                          SolarIcon(
+                            widget.isRead ? 'check_double' : 'check_single',
+                            size: 13,
+                            color: Colors.white,
+                          ),
+                        ],
+                      ],
                     ),
+                  ),
+                ),
             ],
           ),
         ),
@@ -5806,6 +6271,7 @@ class _SelectionActionBar extends StatelessWidget {
     required this.selectedCount,
     required this.floating,
     required this.onCopy,
+    this.onSaveMedia,
     required this.onForward,
     required this.onDelete,
     required this.onCancel,
@@ -5816,6 +6282,7 @@ class _SelectionActionBar extends StatelessWidget {
   final int selectedCount;
   final bool floating;
   final VoidCallback onCopy;
+  final VoidCallback? onSaveMedia;
   final VoidCallback onForward;
   final ValueChanged<BuildContext> onDelete;
   final VoidCallback onCancel;
@@ -5854,6 +6321,17 @@ class _SelectionActionBar extends StatelessWidget {
             ),
           ),
         ),
+        if (onSaveMedia != null) ...<Widget>[
+          _SelectionBarButton(
+            palette: p,
+            fontFamily: fontFamily,
+            icon: 'download',
+            label: 'Save Media',
+            enabled: enabled,
+            onTap: onSaveMedia!,
+          ),
+          const SizedBox(width: 6),
+        ],
         _SelectionBarButton(
           palette: p,
           fontFamily: fontFamily,
@@ -6197,6 +6675,117 @@ class _UnreadMessagesDivider extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _SavedTagFilterBanner extends StatelessWidget {
+  const _SavedTagFilterBanner({
+    required this.palette,
+    required this.config,
+    required this.count,
+    required this.loading,
+    required this.onClear,
+  });
+
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final int count;
+  final bool loading;
+  final VoidCallback onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final surfaceStyle = config.glassSurfaceStyle == GlassSurfaceStyle.solid
+        ? GlassSurfaceStyle.frosted
+        : config.glassSurfaceStyle;
+
+    return SelectionContainer.disabled(
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: GlassSurface(
+              palette: p,
+              baseColor: p.headerBg,
+              surfaceStyle: surfaceStyle,
+              outlineStyle: GlassOutlineStyle.hidden,
+              shadows: <BoxShadow>[
+                BoxShadow(
+                  color: p.isDark
+                      ? const Color(0x22000000)
+                      : const Color(0x12000000),
+                  blurRadius: 10,
+                  offset: const Offset(0, 2),
+                ),
+              ],
+              borderRadius: BorderRadius.circular(20),
+              height: 36,
+              padding: const EdgeInsets.fromLTRB(12, 4, 8, 4),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  SolarIcon('saved', size: 15, color: p.accent),
+                  const SizedBox(width: 8),
+                  if (loading) ...<Widget>[
+                    ExteraM3Loader(
+                      color: p.accent,
+                      size: 14,
+                      enabled: config.newLoadingStyle,
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  Flexible(
+                    child: Text(
+                      loading && count == 0
+                          ? 'Filtering by tag…'
+                          : 'Saved Tag ($count ${count == 1 ? 'message' : 'messages'})',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: p.textPrimary,
+                        fontSize: 12.2,
+                        fontWeight: FontWeight.w500,
+                        fontFamily: fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  ExteraSpringTap(
+                    pressScale: 0.94,
+                    onTap: onClear,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: p.accentSoft,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        'Clear filter',
+                        style: TextStyle(
+                          color: p.accent,
+                          fontSize: 11.8,
+                          fontWeight: FontWeight.w600,
+                          fontFamily: fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

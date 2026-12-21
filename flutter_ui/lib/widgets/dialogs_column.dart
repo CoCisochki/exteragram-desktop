@@ -57,6 +57,7 @@ class _DialogsColumnState extends State<DialogsColumn> {
   Timer? _tabSearchTimer;
   bool _searchActive = false;
   String _searchTab = 'all';
+  bool _archiveBannerCollapsed = false;
 
   @override
   void initState() {
@@ -384,28 +385,37 @@ class _DialogsColumnState extends State<DialogsColumn> {
                 ),
               ),
             if (!inSearchMode && config.showStories) StoriesRail(store: store),
-            if (showArchiveBanner)
-              _FilterArchiveHeader(
-                palette: p,
-                fontFamily: fontFamily,
-                icon: 'archive',
-                title: 'Archived Chats',
-                count: store.archiveUnreadCount,
-                disableRounding: config.disableNumberRounding,
-                leadingBack: true,
-                onAction: () => store.selectFolder(0, 0),
-              )
-            else if (showFolderBanner)
-              _FilterArchiveHeader(
-                palette: p,
-                fontFamily: fontFamily,
-                icon: _activeFilterIcon(store),
-                title: _activeFilterTitle(store),
-                count: 0,
-                disableRounding: config.disableNumberRounding,
-                leadingBack: false,
-                onAction: () => store.selectFolder(0, 0),
+            AnimatedSize(
+              duration: ExteraMotion.duration(
+                context,
+                ExteraSprings.smoothDuration,
               ),
+              curve: ExteraSprings.smooth,
+              alignment: Alignment.topCenter,
+              child: showArchiveBanner
+                  ? _FilterArchiveHeader(
+                      palette: p,
+                      fontFamily: fontFamily,
+                      icon: 'archive',
+                      title: 'Archived Chats',
+                      count: store.archiveUnreadCount,
+                      disableRounding: config.disableNumberRounding,
+                      leadingBack: true,
+                      onAction: () => store.selectFolder(0, 0),
+                    )
+                  : (showFolderBanner
+                      ? _FilterArchiveHeader(
+                          palette: p,
+                          fontFamily: fontFamily,
+                          icon: _activeFilterIcon(store),
+                          title: _activeFilterTitle(store),
+                          count: 0,
+                          disableRounding: config.disableNumberRounding,
+                          leadingBack: false,
+                          onAction: () => store.selectFolder(0, 0),
+                        )
+                      : const SizedBox(width: double.infinity, height: 0)),
+            ),
             Expanded(
               child: inSearchMode
                   ? _buildInColumnSearch(
@@ -978,6 +988,13 @@ class _DialogsColumnState extends State<DialogsColumn> {
               fontFamily: fontFamily,
               unreadCount: store.archiveUnreadCount,
               unmutedCount: store.archiveUnmutedCount,
+              collapsed: _archiveBannerCollapsed,
+              onToggleCollapse: () => setState(
+                () => _archiveBannerCollapsed = !_archiveBannerCollapsed,
+              ),
+              onHideArchive: () => store.updateConfig(
+                (c) => c.copyWith(hideArchiveFolder: true),
+              ),
               onTap: () => store.selectFolder(1, 0),
             ),
           ),
@@ -1212,6 +1229,9 @@ class _ArchiveShortcutRow extends StatefulWidget {
     required this.fontFamily,
     required this.unreadCount,
     required this.unmutedCount,
+    required this.collapsed,
+    required this.onToggleCollapse,
+    required this.onHideArchive,
     required this.onTap,
   });
 
@@ -1220,6 +1240,9 @@ class _ArchiveShortcutRow extends StatefulWidget {
   final String fontFamily;
   final int unreadCount;
   final int unmutedCount;
+  final bool collapsed;
+  final VoidCallback onToggleCollapse;
+  final VoidCallback onHideArchive;
   final VoidCallback onTap;
 
   @override
@@ -1228,6 +1251,56 @@ class _ArchiveShortcutRow extends StatefulWidget {
 
 class _ArchiveShortcutRowState extends State<_ArchiveShortcutRow> {
   bool _hovered = false;
+
+  Future<void> _openArchiveContextMenu(
+    BuildContext context,
+    Offset globalPos,
+  ) async {
+    final p = widget.palette;
+    final c = widget.config;
+    final choice = await showExteraGlassMenu<String>(
+      context: context,
+      anchorGlobal: globalPos,
+      palette: p,
+      surfaceStyle: c.glassSurfaceStyle,
+      outlineStyle: c.glassOutlineStyle,
+      menuStyle: c.messageMenuStyle,
+      fontFamily: widget.fontFamily,
+      width: 196.0,
+      options: <({String value, String label, bool selected, String? icon})>[
+        const (
+          value: 'open',
+          label: 'Open Archive',
+          selected: false,
+          icon: 'archive',
+        ),
+        (
+          value: 'toggle',
+          label: widget.collapsed ? 'Expand Banner' : 'Collapse Banner',
+          selected: false,
+          icon: widget.collapsed ? 'arrow_down' : 'minimize',
+        ),
+        const (
+          value: 'hide',
+          label: 'Move to Main Menu',
+          selected: false,
+          icon: 'eye_off',
+        ),
+      ],
+    );
+    if (!mounted || choice == null) return;
+    switch (choice) {
+      case 'open':
+        widget.onTap();
+        break;
+      case 'toggle':
+        widget.onToggleCollapse();
+        break;
+      case 'hide':
+        widget.onHideArchive();
+        break;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1242,94 +1315,194 @@ class _ArchiveShortcutRowState extends State<_ArchiveShortcutRow> {
     final badgeColor =
         widget.unmutedCount > 0 ? p.unreadBadge : p.mutedBadge;
     final radius = c.avatarCorners.clamp(0.0, 20.0);
+    final animDuration = ExteraMotion.duration(
+      context,
+      ExteraSprings.smoothDuration,
+    );
 
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
-      child: ExteraSpringTap(
-        pressScale: 0.988,
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 100),
-          curve: Curves.easeOut,
-          height: 54,
-          margin: isSolid
-              ? EdgeInsets.zero
-              : const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-          padding: EdgeInsets.symmetric(horizontal: isSolid ? 14 : 10),
-          decoration: BoxDecoration(
-            color: _hovered ? p.hoverRow : Colors.transparent,
-            borderRadius:
-                isSolid ? BorderRadius.zero : BorderRadius.circular(12),
-          ),
-          child: Row(
-            children: <Widget>[
-              SizedBox(
-                width: ExteraTokens.dialogAvatarSize,
-                child: Center(
-                  child: Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      color: p.mutedBadge.withValues(alpha: 0.85),
-                      borderRadius: BorderRadius.circular(radius),
-                    ),
-                    alignment: Alignment.center,
-                    child: const SolarIcon(
-                      'archive',
-                      size: 20,
-                      color: Colors.white,
-                    ),
-                  ),
-                ),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onHorizontalDragEnd: (details) {
+          final vx = details.primaryVelocity ?? 0.0;
+          if (vx.abs() > 140) {
+            widget.onToggleCollapse();
+          }
+        },
+        child: ExteraSpringTap(
+          pressScale: 0.988,
+          onTap: widget.onTap,
+          onSecondaryTapUp: (d) =>
+              _openArchiveContextMenu(context, d.globalPosition),
+          child: AnimatedSize(
+            duration: animDuration,
+            curve: ExteraSprings.smooth,
+            alignment: Alignment.topCenter,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 100),
+              curve: Curves.easeOut,
+              height: widget.collapsed ? 32 : 54,
+              margin: isSolid
+                  ? EdgeInsets.zero
+                  : const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+              padding: EdgeInsets.symmetric(horizontal: isSolid ? 14 : 10),
+              decoration: BoxDecoration(
+                color: _hovered
+                    ? p.hoverRow
+                    : (widget.collapsed
+                        ? p.searchBg.withValues(alpha: p.isDark ? 0.42 : 0.62)
+                        : Colors.transparent),
+                borderRadius:
+                    isSolid ? BorderRadius.zero : BorderRadius.circular(12),
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  'Archived Chats',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: p.textPrimary,
-                    fontSize: 14.5,
-                    fontWeight: FontWeight.w500,
-                    fontFamily: widget.fontFamily,
-                    fontFamilyFallback: ExteraTypography.fallbackChain,
-                  ),
-                ),
-              ),
-              if (badgeCount > 0) ...<Widget>[
-                const SizedBox(width: 8),
-                ExteraBouncePop(
-                  triggerKey: badgeCount,
-                  child: Container(
-                    height: 20,
-                    constraints: const BoxConstraints(minWidth: 20),
-                    padding: const EdgeInsets.symmetric(horizontal: 6),
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: badgeColor,
-                      borderRadius: BorderRadius.circular(10),
+              child: widget.collapsed
+                  ? Row(
+                      children: <Widget>[
+                        SolarIcon(
+                          'archive',
+                          size: 14.5,
+                          color: p.textSecondary,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Archived Chats',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: p.textSecondary,
+                              fontSize: 12.2,
+                              fontWeight: FontWeight.w500,
+                              fontFamily: widget.fontFamily,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                        ),
+                        if (badgeCount > 0) ...<Widget>[
+                          const SizedBox(width: 6),
+                          Container(
+                            height: 17,
+                            constraints: const BoxConstraints(minWidth: 17),
+                            padding:
+                                const EdgeInsets.symmetric(horizontal: 5),
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: badgeColor,
+                              borderRadius: BorderRadius.circular(9),
+                            ),
+                            child: Text(
+                              _formatUnreadCount(
+                                badgeCount,
+                                c.disableNumberRounding,
+                              ),
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w500,
+                                fontFamily: widget.fontFamily,
+                                fontFamilyFallback:
+                                    ExteraTypography.fallbackChain,
+                              ),
+                            ),
+                          ),
+                        ],
+                        const SizedBox(width: 4),
+                        GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: widget.onToggleCollapse,
+                          child: Tooltip(
+                            message: 'Expand Archived Chats',
+                            child: Padding(
+                              padding: const EdgeInsets.all(3),
+                              child: SolarIcon(
+                                'arrow_down',
+                                size: 13,
+                                color: p.textMuted,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    )
+                  : Row(
+                      children: <Widget>[
+                        SizedBox(
+                          width: ExteraTokens.dialogAvatarSize,
+                          child: Center(
+                            child: Container(
+                              width: 40,
+                              height: 40,
+                              decoration: BoxDecoration(
+                                color: p.mutedBadge.withValues(alpha: 0.85),
+                                borderRadius: BorderRadius.circular(radius),
+                              ),
+                              alignment: Alignment.center,
+                              child: const SolarIcon(
+                                'archive',
+                                size: 20,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            'Archived Chats',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: p.textPrimary,
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w500,
+                              fontFamily: widget.fontFamily,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                        ),
+                        if (badgeCount > 0) ...<Widget>[
+                          const SizedBox(width: 8),
+                          ExteraBouncePop(
+                            triggerKey: badgeCount,
+                            child: Container(
+                              height: 20,
+                              constraints: const BoxConstraints(minWidth: 20),
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 6),
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: badgeColor,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Text(
+                                _formatUnreadCount(
+                                  badgeCount,
+                                  c.disableNumberRounding,
+                                ),
+                                textHeightBehavior: const TextHeightBehavior(
+                                  applyHeightToFirstAscent: false,
+                                  applyHeightToLastDescent: false,
+                                ),
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w500,
+                                  fontFamily: widget.fontFamily,
+                                  fontFamilyFallback:
+                                      ExteraTypography.fallbackChain,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
-                    child: Text(
-                      _formatUnreadCount(badgeCount, c.disableNumberRounding),
-                      textHeightBehavior: const TextHeightBehavior(
-                        applyHeightToFirstAscent: false,
-                        applyHeightToLastDescent: false,
-                      ),
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w500,
-                        fontFamily: widget.fontFamily,
-                        fontFamilyFallback: ExteraTypography.fallbackChain,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ],
+            ),
           ),
         ),
       ),

@@ -1909,6 +1909,18 @@ void CoreBridgeController::EmitStickerSets() {
 	const auto &stickers = _session->data().stickers();
 	const auto &order = stickers.setsOrder();
 	const auto &sets = stickers.sets();
+	auto serializeStickerDoc = [&](not_null<DocumentData*> doc) {
+		RegisterDoc(doc);
+		const auto *st = doc->sticker();
+		QJsonObject sObj;
+		sObj[u"docId"_q] = QString::number(doc->id);
+		sObj[u"emoji"_q] = st ? st->alt : QString();
+		sObj[u"w"_q] = doc->dimensions.width();
+		sObj[u"h"_q] = doc->dimensions.height();
+		sObj[u"isLottie"_q] = st ? st->isLottie() : false;
+		sObj[u"isWebm"_q] = st ? st->isWebm() : false;
+		return sObj;
+	};
 	QJsonArray setsArr;
 	int emittedSets = 0;
 	bool requestedAny = false;
@@ -1933,30 +1945,26 @@ void CoreBridgeController::EmitStickerSets() {
 		}
 		QJsonArray itemsArr;
 		int stickerCount = 0;
-		for (const auto *doc : set->stickers) {
+		for (auto *doc : set->stickers) {
 			if (!doc || stickerCount >= 120) {
 				break;
 			}
-			const auto *st = doc->sticker();
-			QJsonObject sObj;
-			sObj[u"docId"_q] = QString::number(doc->id);
-			sObj[u"emoji"_q] = st ? st->alt : QString();
-			sObj[u"w"_q] = doc->dimensions.width();
-			sObj[u"h"_q] = doc->dimensions.height();
-			sObj[u"isLottie"_q] = st ? st->isLottie() : false;
-			sObj[u"isWebm"_q] = st ? st->isWebm() : false;
-			itemsArr.append(sObj);
+			itemsArr.append(serializeStickerDoc(doc));
 			stickerCount++;
 		}
 		if (itemsArr.isEmpty()) {
 			continue;
 		}
-		const auto *thumbDoc = set->lookupThumbnailDocument();
+		auto *thumbDoc = set->lookupThumbnailDocument();
+		if (thumbDoc) {
+			RegisterDoc(thumbDoc);
+		}
 		const auto thumbId = thumbDoc
 			? thumbDoc->id
 			: set->stickers.front()->id;
 		QJsonObject setObj;
 		setObj[u"id"_q] = QString::number(set->id);
+		setObj[u"accessHash"_q] = QString::number(set->accessHash);
 		setObj[u"title"_q] = set->title;
 		setObj[u"shortName"_q] = set->shortName;
 		setObj[u"thumbDocId"_q] = QString::number(thumbId);
@@ -1967,8 +1975,41 @@ void CoreBridgeController::EmitStickerSets() {
 	if (requestedAny) {
 		_session->api().requestStickerSets();
 	}
+	QJsonArray favedArr;
+	if (const auto fit = sets.find(Data::Stickers::FavedSetId);
+			fit != sets.end() && fit->second) {
+		for (auto *doc : fit->second->stickers) {
+			if (!doc || favedArr.size() >= 120) {
+				continue;
+			}
+			favedArr.append(serializeStickerDoc(doc));
+		}
+	}
+	QJsonArray recentArr;
+	std::unordered_set<DocumentId> recentSeen;
+	for (const auto &entry : stickers.getRecentPack()) {
+		if (auto *doc = entry.first; doc && recentSeen.insert(doc->id).second) {
+			if (recentArr.size() >= 120) {
+				break;
+			}
+			recentArr.append(serializeStickerDoc(doc));
+		}
+	}
+	if (const auto rit = sets.find(Data::Stickers::CloudRecentSetId);
+			rit != sets.end() && rit->second) {
+		for (auto *doc : rit->second->stickers) {
+			if (doc && recentSeen.insert(doc->id).second) {
+				if (recentArr.size() >= 120) {
+					break;
+				}
+				recentArr.append(serializeStickerDoc(doc));
+			}
+		}
+	}
 	QJsonObject out;
 	out[u"sets"_q] = setsArr;
+	out[u"favedStickers"_q] = favedArr;
+	out[u"recentStickers"_q] = recentArr;
 	PostJsonEvent("sticker_sets", ToUtf8Json(out));
 }
 
@@ -2988,6 +3029,485 @@ void CoreBridgeController::FlushPendingMedia() {
 	}
 }
 
+void CoreBridgeController::LoadStickerSetPreview(
+		uint64_t setId,
+		uint64_t accessHash,
+		const std::string &shortNameUtf8) {
+	const auto shortName = QString::fromStdString(shortNameUtf8).trimmed();
+	if (!_session || (setId == 0 && shortName.isEmpty())) {
+		QJsonObject out;
+		out[u"setId"_q] = QString::number(static_cast<qulonglong>(setId));
+		out[u"shortName"_q] = shortName;
+		out[u"error"_q] = u"Invalid sticker set"_q;
+		PostJsonEvent("sticker_set_preview", ToUtf8Json(out));
+		return;
+	}
+	const auto inputSet = !shortName.isEmpty()
+		? MTP_inputStickerSetShortName(MTP_string(shortName))
+		: MTP_inputStickerSetID(MTP_long(setId), MTP_long(accessHash));
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+	_session->api().request(MTPmessages_GetStickerSet(
+		inputSet,
+		MTP_int(0)
+	)).done([this, alive, capturedSession, setId, shortName](
+			const MTPmessages_StickerSet &result) {
+		if (!*alive || _session != capturedSession || !_session) {
+			return;
+		}
+		result.match([&](const MTPDmessages_stickerSet &d) {
+			_session->data().stickers().feedSetFull(d);
+			const auto &s = d.vset().c_stickerSet();
+			std::unordered_map<DocumentId, QString> emojiByDoc;
+			for (const auto &mtpPack : d.vpacks().v) {
+				const auto &pack = mtpPack.c_stickerPack();
+				const auto emojiStr = qs(pack.vemoticon());
+				for (const auto &docIdVal : pack.vdocuments().v) {
+					emojiByDoc.try_emplace(
+						static_cast<DocumentId>(docIdVal.v),
+						emojiStr);
+				}
+			}
+			bool hasAnimated = false;
+			bool hasVideo = false;
+			QJsonArray stickersArr;
+			for (const auto &mtpDoc : d.vdocuments().v) {
+				const auto doc = _session->data().processDocument(mtpDoc);
+				RegisterDoc(doc);
+				const auto *st = doc->sticker();
+				if (!st) {
+					continue;
+				}
+				if (st->isLottie()) {
+					hasAnimated = true;
+				}
+				if (st->isWebm()) {
+					hasVideo = true;
+				}
+				const auto it = emojiByDoc.find(doc->id);
+				const auto emojiStr = (it != emojiByDoc.end() && !it->second.isEmpty())
+					? it->second
+					: st->alt;
+				QJsonObject sObj;
+				sObj[u"docId"_q] = QString::number(doc->id);
+				sObj[u"emoji"_q] = emojiStr;
+				sObj[u"isAnimated"_q] = st->isLottie();
+				sObj[u"isVideo"_q] = st->isWebm();
+				sObj[u"width"_q] = doc->dimensions.width();
+				sObj[u"height"_q] = doc->dimensions.height();
+				stickersArr.append(sObj);
+			}
+			QJsonObject out;
+			out[u"setId"_q] = QString::number(
+				static_cast<qulonglong>(s.vid().v));
+			out[u"accessHash"_q] = QString::number(
+				static_cast<qulonglong>(s.vaccess_hash().v));
+			out[u"shortName"_q] = qs(s.vshort_name());
+			out[u"title"_q] = qs(s.vtitle());
+			out[u"count"_q] = s.vcount().v;
+			out[u"installed"_q] = s.vinstalled_date().has_value();
+			out[u"archived"_q] = s.is_archived();
+			out[u"official"_q] = s.is_official();
+			out[u"isEmoji"_q] = s.is_emojis();
+			out[u"animated"_q] = hasAnimated;
+			out[u"video"_q] = hasVideo;
+			out[u"stickers"_q] = stickersArr;
+			PostJsonEvent("sticker_set_preview", ToUtf8Json(out));
+		}, [&](const MTPDmessages_stickerSetNotModified &) {
+			QJsonObject out;
+			out[u"setId"_q] = QString::number(static_cast<qulonglong>(setId));
+			out[u"shortName"_q] = shortName;
+			out[u"error"_q] = u"Sticker set not modified"_q;
+			PostJsonEvent("sticker_set_preview", ToUtf8Json(out));
+		});
+	}).fail([this, alive, setId, shortName](const MTP::Error &error) {
+		if (!*alive) {
+			return;
+		}
+		QJsonObject out;
+		out[u"setId"_q] = QString::number(static_cast<qulonglong>(setId));
+		out[u"shortName"_q] = shortName;
+		out[u"error"_q] = error.type();
+		PostJsonEvent("sticker_set_preview", ToUtf8Json(out));
+	}).send();
+}
+
+void CoreBridgeController::ToggleStickerSetInstalled(
+		uint64_t setId,
+		uint64_t accessHash,
+		bool install) {
+	if (!_session || setId == 0) {
+		QJsonObject out;
+		out[u"setId"_q] = QString::number(static_cast<qulonglong>(setId));
+		out[u"installed"_q] = install;
+		out[u"ok"_q] = false;
+		out[u"error"_q] = u"Invalid sticker set"_q;
+		PostJsonEvent("sticker_set_install_result", ToUtf8Json(out));
+		return;
+	}
+	const auto inputSet = MTP_inputStickerSetID(
+		MTP_long(setId),
+		MTP_long(accessHash));
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+	if (install) {
+		_session->api().request(MTPmessages_InstallStickerSet(
+			inputSet,
+			MTP_bool(false)
+		)).done([this, alive, capturedSession, setId, accessHash](
+				const MTPmessages_StickerSetInstallResult &result) {
+			if (!*alive || _session != capturedSession || !_session) {
+				return;
+			}
+			auto &stickers = _session->data().stickers();
+			stickers.installLocally(setId);
+			const auto it = stickers.sets().find(setId);
+			if (it == stickers.sets().end() || it->second->stickers.empty()) {
+				_session->api().scheduleStickerSetRequest(setId, accessHash);
+				_session->api().requestStickerSets();
+			}
+			result.match([&](const MTPDmessages_stickerSetInstallResultArchive &d) {
+				stickers.applyArchivedResult(d);
+			}, [](const MTPDmessages_stickerSetInstallResultSuccess &) {
+			});
+			EmitStickerSets();
+			QJsonObject out;
+			out[u"setId"_q] = QString::number(static_cast<qulonglong>(setId));
+			out[u"installed"_q] = true;
+			out[u"ok"_q] = true;
+			PostJsonEvent("sticker_set_install_result", ToUtf8Json(out));
+		}).fail([this, alive, setId](const MTP::Error &error) {
+			if (!*alive) {
+				return;
+			}
+			QJsonObject out;
+			out[u"setId"_q] = QString::number(static_cast<qulonglong>(setId));
+			out[u"installed"_q] = true;
+			out[u"ok"_q] = false;
+			out[u"error"_q] = error.type();
+			PostJsonEvent("sticker_set_install_result", ToUtf8Json(out));
+		}).send();
+	} else {
+		_session->api().request(MTPmessages_UninstallStickerSet(
+			inputSet
+		)).done([this, alive, capturedSession, setId](const MTPBool &) {
+			if (!*alive || _session != capturedSession || !_session) {
+				return;
+			}
+			auto &stickers = _session->data().stickers();
+			if (const auto it = stickers.sets().find(setId);
+					it != stickers.sets().end() && it->second) {
+				stickers.removeFromInstalled(
+					it->second->type(),
+					Data::StickersSetsOrder{ setId },
+					Data::Stickers::Removal::Uninstall);
+			}
+			_session->api().updateStickers();
+			EmitStickerSets();
+			QJsonObject out;
+			out[u"setId"_q] = QString::number(static_cast<qulonglong>(setId));
+			out[u"installed"_q] = false;
+			out[u"ok"_q] = true;
+			PostJsonEvent("sticker_set_install_result", ToUtf8Json(out));
+		}).fail([this, alive, setId](const MTP::Error &error) {
+			if (!*alive) {
+				return;
+			}
+			QJsonObject out;
+			out[u"setId"_q] = QString::number(static_cast<qulonglong>(setId));
+			out[u"installed"_q] = false;
+			out[u"ok"_q] = false;
+			out[u"error"_q] = error.type();
+			PostJsonEvent("sticker_set_install_result", ToUtf8Json(out));
+		}).send();
+	}
+}
+
+void CoreBridgeController::SearchStickerSets(const std::string &queryUtf8) {
+	const auto query = QString::fromStdString(queryUtf8).trimmed();
+	if (!_session || query.isEmpty()) {
+		QJsonObject out;
+		out[u"query"_q] = query;
+		out[u"sets"_q] = QJsonArray();
+		PostJsonEvent("sticker_sets_search_result", ToUtf8Json(out));
+		return;
+	}
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+	_session->api().request(MTPmessages_SearchStickerSets(
+		MTP_flags(0),
+		MTP_string(query),
+		MTP_long(0)
+	)).done([this, alive, capturedSession, query](
+			const MTPmessages_FoundStickerSets &result) {
+		if (!*alive || _session != capturedSession || !_session) {
+			return;
+		}
+		QJsonArray setsArr;
+		result.match([&](const MTPDmessages_foundStickerSets &d) {
+			auto &stickers = _session->data().stickers();
+			for (const auto &covered : d.vsets().v) {
+				const auto set = stickers.feedSet(covered);
+				for (auto *doc : set->covers) {
+					if (doc) {
+						RegisterDoc(doc);
+					}
+				}
+				for (auto *doc : set->stickers) {
+					if (doc) {
+						RegisterDoc(doc);
+					}
+				}
+				auto *thumbDoc = set->lookupThumbnailDocument();
+				if (thumbDoc) {
+					RegisterDoc(thumbDoc);
+				}
+				QJsonObject sObj;
+				sObj[u"setId"_q] = QString::number(set->id);
+				sObj[u"accessHash"_q] = QString::number(set->accessHash);
+				sObj[u"shortName"_q] = set->shortName;
+				sObj[u"title"_q] = set->title;
+				sObj[u"count"_q] = set->count;
+				sObj[u"installed"_q] = bool(
+					(set->flags & Data::StickersSetFlag::Installed)
+					|| (set->installDate != 0));
+				sObj[u"isEmoji"_q] = bool(
+					set->flags & Data::StickersSetFlag::Emoji);
+				sObj[u"thumbDocId"_q] = thumbDoc
+					? QString::number(thumbDoc->id)
+					: QString();
+				setsArr.append(sObj);
+			}
+		}, [&](const MTPDmessages_foundStickerSetsNotModified &) {
+		});
+		QJsonObject out;
+		out[u"query"_q] = query;
+		out[u"sets"_q] = setsArr;
+		PostJsonEvent("sticker_sets_search_result", ToUtf8Json(out));
+	}).fail([this, alive, query](const MTP::Error &error) {
+		if (!*alive) {
+			return;
+		}
+		QJsonObject out;
+		out[u"query"_q] = query;
+		out[u"sets"_q] = QJsonArray();
+		out[u"error"_q] = error.type();
+		PostJsonEvent("sticker_sets_search_result", ToUtf8Json(out));
+	}).send();
+}
+
+void CoreBridgeController::ToggleFavedSticker(uint64_t docId, bool fave) {
+	if (!_session || docId == 0) {
+		return;
+	}
+	auto *doc = LookupDocById(static_cast<DocumentId>(docId));
+	if (!doc || !doc->sticker()) {
+		return;
+	}
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+	_session->api().request(MTPmessages_FaveSticker(
+		doc->mtpInput(),
+		MTP_bool(!fave)
+	)).done([this, alive, capturedSession, docId, fave](const MTPBool &) {
+		if (!*alive || _session != capturedSession || !_session) {
+			return;
+		}
+		if (auto *loadedDoc = LookupDocById(static_cast<DocumentId>(docId))) {
+			_session->data().stickers().setFaved(nullptr, loadedDoc, fave);
+		}
+		_session->api().refreshFavedStickers();
+		_session->api().requestStickerSets();
+		EmitStickerSets();
+	}).send();
+}
+
+void CoreBridgeController::SaveMediaBatch(
+		uint64_t peerIdRaw,
+		const std::string &msgIdsCsv,
+		const std::string &destDirUtf8) {
+	const auto destDir = QString::fromStdString(destDirUtf8).trimmed();
+	const auto emitResult = [&](int savedCount, int failedCount, const QJsonArray &paths) {
+		QJsonObject out;
+		out[u"peerId"_q] = QString::number(static_cast<qulonglong>(peerIdRaw));
+		out[u"destDir"_q] = destDir;
+		out[u"saved"_q] = savedCount;
+		out[u"failed"_q] = failedCount;
+		out[u"paths"_q] = paths;
+		PostJsonEvent("save_media_batch_result", ToUtf8Json(out));
+	};
+	if (!_session || peerIdRaw == 0 || destDir.isEmpty()) {
+		emitResult(0, 0, QJsonArray());
+		return;
+	}
+	std::vector<int64_t> msgIds;
+	for (const auto &part : QString::fromStdString(msgIdsCsv).split(
+			QLatin1Char(','),
+			Qt::SkipEmptyParts)) {
+		bool ok = false;
+		const auto id = part.trimmed().toLongLong(&ok);
+		if (ok && id > 0) {
+			msgIds.push_back(id);
+			if (msgIds.size() >= 100) {
+				break;
+			}
+		}
+	}
+	if (msgIds.empty()) {
+		emitResult(0, 0, QJsonArray());
+		return;
+	}
+	QDir().mkpath(destDir);
+	const auto makeUniqueDest = [&](QString rawName, int64_t msgId) {
+		rawName.replace(QLatin1Char('/'), QLatin1Char('_'));
+		rawName.replace(QLatin1Char('\\'), QLatin1Char('_'));
+		rawName = rawName.trimmed();
+		if (rawName.isEmpty()) {
+			rawName = QStringLiteral("media_%1.bin").arg(msgId);
+		}
+		auto candidate = destDir + QLatin1Char('/') + rawName;
+		if (!QFileInfo::exists(candidate)) {
+			return candidate;
+		}
+		const QFileInfo fi(rawName);
+		const auto base = fi.completeBaseName();
+		const auto ext = fi.suffix().isEmpty()
+			? QString()
+			: (QLatin1Char('.') + fi.suffix());
+		candidate = destDir
+			+ QLatin1Char('/')
+			+ base
+			+ QLatin1Char('_')
+			+ QString::number(msgId)
+			+ ext;
+		int idx = 1;
+		while (QFileInfo::exists(candidate)) {
+			candidate = destDir
+				+ QLatin1Char('/')
+				+ base
+				+ QLatin1Char('_')
+				+ QString::number(msgId)
+				+ QLatin1Char('_')
+				+ QString::number(idx++)
+				+ ext;
+		}
+		return candidate;
+	};
+	const auto writeBytes = [&](const QString &dst, const QByteArray &bytes) {
+		QFile out(dst);
+		if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+			return false;
+		}
+		const auto written = out.write(bytes);
+		out.close();
+		return written == bytes.size();
+	};
+
+	int savedCount = 0;
+	int failedCount = 0;
+	QJsonArray pathsArr;
+	for (const auto msgId : msgIds) {
+		const auto fullId = FullMsgId(PeerId(peerIdRaw), MsgId(msgId));
+		auto *item = _session->data().message(fullId);
+		if (!item || !item->media()) {
+			const auto deleted = FlutterBridge::AyuLoadDeletedInRange(
+				peerIdRaw,
+				msgId,
+				msgId);
+			if (!deleted.empty() && !deleted.front().mediaBlobPath.empty()) {
+				const auto src = QString::fromStdString(
+					deleted.front().mediaBlobPath);
+				if (QFileInfo::exists(src)) {
+					const QFileInfo sfi(src);
+					const auto dst = makeUniqueDest(
+						sfi.fileName(),
+						msgId);
+					if (QFile::copy(src, dst)) {
+						savedCount++;
+						pathsArr.append(dst);
+						continue;
+					}
+				}
+			}
+			failedCount++;
+			continue;
+		}
+		auto *doc = item->media()->document();
+		auto *photo = item->media()->photo();
+		if (!doc && !photo) {
+			if (const auto *wp = item->media()->webpage()) {
+				doc = wp->document;
+				photo = wp->photo;
+			}
+		}
+		if (doc && !doc->isNull()) {
+			const auto src = ResolveDocLocalPath(doc);
+			auto rawName = doc->filename().trimmed();
+			if (rawName.isEmpty()) {
+				rawName = QStringLiteral("doc_%1%2")
+					.arg(doc->id)
+					.arg(QString::fromStdString(ExtensionForDoc(doc, src)));
+			}
+			const auto dst = makeUniqueDest(rawName, msgId);
+			if (!src.isEmpty() && QFileInfo::exists(src)) {
+				if (QFile::copy(src, dst)) {
+					savedCount++;
+					pathsArr.append(dst);
+					continue;
+				}
+			} else if (const auto view = doc->activeMediaView()) {
+				const auto bytes = view->bytes();
+				if (!bytes.isEmpty() && writeBytes(dst, bytes)) {
+					savedCount++;
+					pathsArr.append(dst);
+					continue;
+				}
+			} else {
+				const auto cacheDst = DocCachePathFor(doc);
+				if (!cacheDst.isEmpty()) {
+					QDir().mkpath(QFileInfo(cacheDst).absolutePath());
+				}
+				TouchDocEntry(fullId, doc);
+				if (!doc->loading()) {
+					doc->save(
+						Data::FileOrigin(fullId),
+						cacheDst,
+						LoadFromCloudOrLocal,
+						false);
+				}
+				_activeDownloads.insert(fullId);
+			}
+			failedCount++;
+		} else if (photo && !photo->isNull()) {
+			auto &entry = TouchPhotoEntry(fullId, photo);
+			Image *img = entry.media->image(Data::PhotoSize::Large);
+			if (!img) {
+				img = entry.media->image(Data::PhotoSize::Small);
+			}
+			if (!img) {
+				img = entry.media->image(Data::PhotoSize::Thumbnail);
+			}
+			if (img) {
+				const auto jpg = EncodePhotoForBridge(img->original(), true);
+				const auto dst = makeUniqueDest(
+					QStringLiteral("photo_%1.jpg").arg(photo->id),
+					msgId);
+				if (!jpg.isEmpty() && writeBytes(dst, jpg)) {
+					savedCount++;
+					pathsArr.append(dst);
+					continue;
+				}
+			} else {
+				entry.media->wanted(Data::PhotoSize::Large, fullId);
+			}
+			failedCount++;
+		} else {
+			failedCount++;
+		}
+	}
+	emitResult(savedCount, failedCount, pathsArr);
+}
+
 } // namespace FlutterBridge::detail
 
 
@@ -3325,6 +3845,57 @@ void DispatchSendInlineResult(
 				resultIdUtf8,
 				replyToMsgId,
 				topicRootId);
+		}
+	});
+}
+
+void DispatchLoadStickerSetPreview(
+		uint64_t setId,
+		uint64_t accessHash,
+		std::string shortNameUtf8) {
+	DispatchOnQtMain([setId, accessHash, shortNameUtf8 = std::move(shortNameUtf8)] {
+		if (auto *c = TryController()) {
+			c->LoadStickerSetPreview(setId, accessHash, shortNameUtf8);
+		}
+	});
+}
+
+void DispatchToggleStickerSetInstalled(
+		uint64_t setId,
+		uint64_t accessHash,
+		bool install) {
+	DispatchOnQtMain([setId, accessHash, install] {
+		if (auto *c = TryController()) {
+			c->ToggleStickerSetInstalled(setId, accessHash, install);
+		}
+	});
+}
+
+void DispatchSearchStickerSets(std::string queryUtf8) {
+	DispatchOnQtMain([queryUtf8 = std::move(queryUtf8)] {
+		if (auto *c = TryController()) {
+			c->SearchStickerSets(queryUtf8);
+		}
+	});
+}
+
+void DispatchToggleFavedSticker(uint64_t docId, bool fave) {
+	DispatchOnQtMain([docId, fave] {
+		if (auto *c = TryController()) {
+			c->ToggleFavedSticker(docId, fave);
+		}
+	});
+}
+
+void DispatchSaveMediaBatch(
+		uint64_t peerIdRaw,
+		std::string msgIdsCsvUtf8,
+		std::string destDirUtf8) {
+	DispatchOnQtMain([peerIdRaw,
+			msgIdsCsvUtf8 = std::move(msgIdsCsvUtf8),
+			destDirUtf8 = std::move(destDirUtf8)] {
+		if (auto *c = TryController()) {
+			c->SaveMediaBatch(peerIdRaw, msgIdsCsvUtf8, destDirUtf8);
 		}
 	});
 }

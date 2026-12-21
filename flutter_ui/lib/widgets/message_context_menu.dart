@@ -14,8 +14,13 @@ import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import 'animated_custom_emoji.dart';
 import 'apple_emoji_atlas.dart';
+import 'bubbles/bubble_meta.dart';
+import 'extera_m3_controls.dart';
 import 'glass_surface.dart';
+import 'paid_reaction_sheet.dart';
+import 'peer_avatar.dart';
 import 'solar_icon.dart';
+import 'sticker_pack_preview_modal.dart';
 
 const List<String> _kQuickReactions = <String>[
   '👍',
@@ -390,7 +395,7 @@ class _MessageContextMenuOverlay extends StatefulWidget {
 
 class _MessageContextMenuOverlayState extends State<_MessageContextMenuOverlay>
     with SingleTickerProviderStateMixin {
-  static const double _menuWidth = 256.0;
+  static const double _menuWidth = 268.0;
   static const double _capsuleHeight = 44.0;
   static const double _expandedGridHeight = 216.0;
   static const double _capsuleGap = 8.0;
@@ -453,10 +458,113 @@ class _MessageContextMenuOverlayState extends State<_MessageContextMenuOverlay>
         : widget.glassOutlineStyle;
   }
 
+  int _resolveStickerDocId() {
+    final msg = widget.message;
+    if (!msg.isSticker) {
+      return 0;
+    }
+    if (msg.docId != 0) {
+      return msg.docId;
+    }
+    if (msg.stickerSetId == 0) {
+      return 0;
+    }
+    final emojiHint = msg.mediaLabel.startsWith('Sticker ')
+        ? msg.mediaLabel.substring(8).trim()
+        : (msg.mediaLabel == 'Sticker' ? '' : msg.mediaLabel.trim());
+    for (final s in widget.store.favedStickers) {
+      if (s.setId == msg.stickerSetId &&
+          (emojiHint.isEmpty || s.emoji == emojiHint)) {
+        return s.docId;
+      }
+    }
+    for (final set in widget.store.stickerSets) {
+      if (set.id == msg.stickerSetId) {
+        if (set.stickers.length == 1) {
+          return set.stickers.first.docId;
+        }
+        if (emojiHint.isNotEmpty) {
+          final matches = set.stickers
+              .where((s) => s.emoji == emojiHint)
+              .toList(growable: false);
+          if (matches.length == 1) {
+            return matches.first.docId;
+          }
+        }
+      }
+    }
+    final preview = widget.store.stickerSetPreview;
+    if (preview != null && preview.setId == msg.stickerSetId) {
+      if (preview.stickers.length == 1) {
+        return preview.stickers.first.docId;
+      }
+      if (emojiHint.isNotEmpty) {
+        final matches = preview.stickers
+            .where((s) => s.emoji == emojiHint)
+            .toList(growable: false);
+        if (matches.length == 1) {
+          return matches.first.docId;
+        }
+      }
+    }
+    return 0;
+  }
+
   List<_MenuActionSpec> _buildPrimarySpecs() {
     final p = widget.palette;
     final grouped = widget.groupMenu;
+    final msg = widget.message;
+    final hasPackInfo = msg.isSticker &&
+        (msg.stickerSetId != 0 || msg.stickerSetShortName.isNotEmpty);
+    final stickerDocId = _resolveStickerDocId();
+    final isStickerFaved = stickerDocId != 0 &&
+        widget.store.favedStickers.any((s) => s.docId == stickerDocId);
+    final totalReactors =
+        msg.reactions.fold<int>(0, (sum, r) => sum + r.count);
+
     return <_MenuActionSpec>[
+      if (msg.reactions.isNotEmpty && msg.msgId > 0)
+        _MenuActionSpec(
+          icon: 'reactions',
+          label: totalReactors > 0
+              ? 'Who Reacted ($totalReactors)'
+              : 'Who Reacted',
+          color: p.textPrimary,
+          hoverColor: p.hoverRow,
+          onTap: () => _closeAndRun(
+            () => showMessageReactionsModal(
+              widget.parentContext,
+              widget.store,
+              msg,
+            ),
+          ),
+        ),
+      if (hasPackInfo)
+        _MenuActionSpec(
+          icon: 'sticker',
+          label: 'View Sticker Pack',
+          color: p.textPrimary,
+          hoverColor: p.hoverRow,
+          onTap: () => _closeAndRun(
+            () => showStickerPackPreviewModal(
+              widget.parentContext,
+              widget.store,
+              setId: msg.stickerSetId,
+              accessHash: msg.stickerSetAccessHash,
+              shortName: msg.stickerSetShortName,
+            ),
+          ),
+        ),
+      if (stickerDocId != 0)
+        _MenuActionSpec(
+          icon: 'star',
+          label: isStickerFaved ? 'Remove from Favorites' : 'Add to Favorites',
+          color: p.textPrimary,
+          hoverColor: p.hoverRow,
+          onTap: () => _closeAndRun(
+            () => widget.store.toggleFavedSticker(stickerDocId, !isStickerFaved),
+          ),
+        ),
       if (!grouped)
         _MenuActionSpec(
           icon: 'reply',
@@ -593,9 +701,12 @@ class _MessageContextMenuOverlayState extends State<_MessageContextMenuOverlay>
     final totalItems = primarySpecs.length + destructiveSpecs.length;
     final reactionAreaHeight =
         _reactionsExpanded ? _expandedGridHeight : _capsuleHeight;
+    final hasReactionsSummary =
+        widget.message.reactions.isNotEmpty && widget.message.msgId > 0;
     final rawMenuHeight = (totalItems * _rowHeight) +
         21.0 +
-        (widget.groupMenu ? 49.0 : 0.0);
+        (widget.groupMenu ? 49.0 : 0.0) +
+        (hasReactionsSummary ? 44.0 : 0.0);
     final maxPopupHeight = math.max(180.0, screen.height - (_margin * 2));
     final maxMenuHeight = math.max(
       120.0,
@@ -1046,6 +1157,18 @@ class _MessageContextMenuOverlayState extends State<_MessageContextMenuOverlay>
               curve: curve,
               onTap: () => sendReaction(item),
             ),
+          if (widget.message.msgId > 0 && !widget.message.isService)
+            _StarReactionButton(
+              palette: p,
+              active: widget.message.myPaidReactions > 0,
+              onTap: () => _closeAndRun(
+                () => PaidReactionSheet.show(
+                  widget.parentContext,
+                  widget.store,
+                  widget.message,
+                ),
+              ),
+            ),
           _ExpandReactionsButton(
             palette: p,
             onTap: () => setState(() => _reactionsExpanded = true),
@@ -1086,6 +1209,27 @@ class _MessageContextMenuOverlayState extends State<_MessageContextMenuOverlay>
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
+              if (widget.message.reactions.isNotEmpty &&
+                  widget.message.msgId > 0) ...<Widget>[
+                _MenuReactionsSummaryRow(
+                  palette: p,
+                  store: widget.store,
+                  message: widget.message,
+                  fontFamily: widget.fontFamily,
+                  onTap: () => _closeAndRun(
+                    () => showMessageReactionsModal(
+                      widget.parentContext,
+                      widget.store,
+                      widget.message,
+                    ),
+                  ),
+                ),
+                Container(
+                  height: 0.75,
+                  margin: const EdgeInsets.fromLTRB(12, 2, 12, 4),
+                  color: p.divider.withValues(alpha: p.isDark ? 0.30 : 0.52),
+                ),
+              ],
               if (widget.groupMenu) ...<Widget>[
                 Padding(
                   padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
@@ -1236,6 +1380,150 @@ class _CascadeMenuItem extends StatelessWidget {
         );
       },
       child: child,
+    );
+  }
+}
+
+class _StarReactionButton extends StatefulWidget {
+  const _StarReactionButton({
+    required this.palette,
+    required this.active,
+    required this.onTap,
+  });
+
+  final ExteraPalette palette;
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  State<_StarReactionButton> createState() => _StarReactionButtonState();
+}
+
+class _StarReactionButtonState extends State<_StarReactionButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    const starGold = Color(0xFFF5A623);
+    return Tooltip(
+      message: 'Star Reaction',
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: Container(
+            width: 30,
+            height: 30,
+            decoration: BoxDecoration(
+              color: widget.active
+                  ? starGold.withValues(alpha: 0.22)
+                  : (_hovered
+                      ? starGold.withValues(alpha: 0.14)
+                      : Colors.transparent),
+              shape: BoxShape.circle,
+            ),
+            alignment: Alignment.center,
+            child: const SolarIcon(
+              'star',
+              size: 16,
+              color: starGold,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MenuReactionsSummaryRow extends StatefulWidget {
+  const _MenuReactionsSummaryRow({
+    required this.palette,
+    required this.store,
+    required this.message,
+    required this.fontFamily,
+    required this.onTap,
+  });
+
+  final ExteraPalette palette;
+  final ChatStore store;
+  final ChatMessage message;
+  final String fontFamily;
+  final VoidCallback onTap;
+
+  @override
+  State<_MenuReactionsSummaryRow> createState() =>
+      _MenuReactionsSummaryRowState();
+}
+
+class _MenuReactionsSummaryRowState extends State<_MenuReactionsSummaryRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final total =
+        widget.message.reactions.fold<int>(0, (sum, r) => sum + r.count);
+    final preview = widget.message.reactions.take(4).toList(growable: false);
+    final animateCe = widget.store.coreSettings
+        .isAnimationEnabled(PowerSavingBits.emojiChat);
+
+    return ExteraSpringTap(
+      pressScale: 0.97,
+      onTap: widget.onTap,
+      onHoverChanged: (v) => setState(() => _hovered = v),
+      child: Container(
+        height: 36,
+        margin: const EdgeInsets.symmetric(horizontal: 5),
+        padding: const EdgeInsets.symmetric(horizontal: 11),
+        decoration: BoxDecoration(
+          color: _hovered ? p.hoverRow : Colors.transparent,
+          borderRadius: BorderRadius.circular(100),
+        ),
+        child: Row(
+          children: <Widget>[
+            for (final r in preview) ...<Widget>[
+              if (r.customId != 0)
+                AnimatedCustomEmoji(
+                  store: widget.store,
+                  docId: r.customId,
+                  fallbackEmoji:
+                      (r.emoji.isNotEmpty && r.emoji != '*') ? r.emoji : '',
+                  size: 16,
+                  animate: animateCe,
+                )
+              else if (r.emoji == '*' || r.emoji.isEmpty)
+                const SolarIcon(
+                  'star',
+                  size: 14,
+                  color: Color(0xFFF5A623),
+                )
+              else
+                AppleEmojiGlyph(emoji: r.emoji, size: 16),
+              const SizedBox(width: 3),
+            ],
+            const SizedBox(width: 4),
+            Expanded(
+              child: Text(
+                total == 1 ? '1 Reaction' : '$total Reactions',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: p.textSecondary,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  fontFamily: widget.fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+            ),
+            SolarIcon('chevron_right', size: 14, color: p.iconSecondary),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -1565,6 +1853,25 @@ Future<void> _showMessageDetailsDialog(
     if (msg.mimeType.isNotEmpty) (label: 'MIME Type', value: msg.mimeType),
     if (msg.groupedId != 0)
       (label: 'Album ID', value: '${msg.groupedId}'),
+    if (msg.dcId > 0) (label: 'Datacenter', value: 'DC ${msg.dcId}'),
+    if (msg.effectId != 0) ...<({String label, String value})>[
+      () {
+        MessageEffectItem? match;
+        for (final e in store.availableEffects) {
+          if (e.effectId == msg.effectId) {
+            match = e;
+            break;
+          }
+        }
+        final emojiPrefix = (match != null && match.emoticon.isNotEmpty)
+            ? '${match.emoticon} '
+            : '';
+        return (
+          label: 'Effect',
+          value: '${emojiPrefix}Effect #${msg.effectId}',
+        );
+      }(),
+    ],
     if (msg.localFilePath.isNotEmpty)
       (label: 'Local Path', value: msg.localFilePath),
   ];
@@ -2088,6 +2395,500 @@ class _DeleteDialogActionButtonState extends State<_DeleteDialogActionButton> {
               fontFamilyFallback: ExteraTypography.fallbackChain,
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+Future<void> showMessageReactionsModal(
+  BuildContext context,
+  ChatStore store,
+  ChatMessage message, {
+  String initialEmoji = '',
+  int initialDocId = 0,
+}) {
+  store.loadMessageReactionsList(
+    message.peerId,
+    message.msgId,
+    reactionEmoji: initialEmoji,
+    reactionDocId: initialDocId,
+  );
+  return showExteraDialog<void>(
+    context: context,
+    barrierColor: Colors.black54,
+    builder: (dialogCtx) => _MessageReactionsModal(
+      store: store,
+      message: message,
+      initialEmoji: initialEmoji,
+      initialDocId: initialDocId,
+    ),
+  );
+}
+
+class _MessageReactionsModal extends StatefulWidget {
+  const _MessageReactionsModal({
+    required this.store,
+    required this.message,
+    required this.initialEmoji,
+    required this.initialDocId,
+  });
+
+  final ChatStore store;
+  final ChatMessage message;
+  final String initialEmoji;
+  final int initialDocId;
+
+  @override
+  State<_MessageReactionsModal> createState() => _MessageReactionsModalState();
+}
+
+class _MessageReactionsModalState extends State<_MessageReactionsModal> {
+  late String _filterEmoji = widget.initialEmoji;
+  late int _filterDocId = widget.initialDocId;
+
+  void _selectFilter(String emoji, int docId) {
+    if (_filterEmoji == emoji && _filterDocId == docId) {
+      return;
+    }
+    setState(() {
+      _filterEmoji = emoji;
+      _filterDocId = docId;
+    });
+    widget.store.loadMessageReactionsList(
+      widget.message.peerId,
+      widget.message.msgId,
+      reactionEmoji: emoji,
+      reactionDocId: docId,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: widget.store,
+      builder: (context, _) {
+        final store = widget.store;
+        final p = store.palette;
+        final config = store.config;
+        final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+        final listState = store.reactionsList;
+        final loading = store.reactionsListLoading;
+        final isMatchingList = listState.peerId == widget.message.peerId &&
+            listState.msgId == widget.message.msgId;
+        final items =
+            isMatchingList ? listState.items : const <MessagePeerReactionItem>[];
+        final hasMore = isMatchingList &&
+            listState.hasMore &&
+            listState.nextOffset.isNotEmpty;
+        final totalCount = isMatchingList && listState.totalCount > 0
+            ? listState.totalCount
+            : widget.message.reactions.fold<int>(0, (sum, r) => sum + r.count);
+        final surfaceStyle =
+            config.glassSurfaceStyle == GlassSurfaceStyle.solid
+                ? GlassSurfaceStyle.frosted
+                : config.glassSurfaceStyle;
+        final animateCe =
+            store.coreSettings.isAnimationEnabled(PowerSavingBits.emojiChat);
+
+        return Dialog(
+          backgroundColor: Colors.transparent,
+          elevation: 0,
+          insetPadding: const EdgeInsets.all(24),
+          child: GlassSurface(
+            palette: p,
+            baseColor: p.settingsCanvas,
+            surfaceStyle: surfaceStyle,
+            outlineStyle: config.glassOutlineStyle,
+            borderRadius: BorderRadius.circular(24),
+            width: 430,
+            height: 520,
+            padding: EdgeInsets.zero,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 16, 14, 10),
+                  child: Row(
+                    children: <Widget>[
+                      Container(
+                        width: 34,
+                        height: 34,
+                        decoration: BoxDecoration(
+                          color: p.accentSoft,
+                          borderRadius: BorderRadius.circular(11),
+                        ),
+                        alignment: Alignment.center,
+                        child: SolarIcon(
+                          'reactions',
+                          size: 18,
+                          color: p.accent,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              'Reactions',
+                              style: TextStyle(
+                                color: p.textPrimary,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                                fontFamily: fontFamily,
+                                fontFamilyFallback:
+                                    ExteraTypography.fallbackChain,
+                              ),
+                            ),
+                            Text(
+                              '$totalCount ${totalCount == 1 ? 'person reacted' : 'reactions'}',
+                              style: TextStyle(
+                                color: p.textSecondary,
+                                fontSize: 12,
+                                fontFamily: fontFamily,
+                                fontFamilyFallback:
+                                    ExteraTypography.fallbackChain,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      ExteraSpringTap(
+                        pressScale: 0.92,
+                        onTap: () => Navigator.of(context).pop(),
+                        child: Container(
+                          width: 32,
+                          height: 32,
+                          decoration: BoxDecoration(
+                            color: p.hoverRow,
+                            shape: BoxShape.circle,
+                          ),
+                          alignment: Alignment.center,
+                          child: SolarIcon(
+                            'close',
+                            size: 16,
+                            color: p.textSecondary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (widget.message.reactions.isNotEmpty)
+                  SizedBox(
+                    height: 38,
+                    child: ListView(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                      children: <Widget>[
+                        _ReactionFilterPill(
+                          palette: p,
+                          fontFamily: fontFamily,
+                          selected: _filterEmoji.isEmpty && _filterDocId == 0,
+                          label: 'All',
+                          count: widget.message.reactions
+                              .fold<int>(0, (s, r) => s + r.count),
+                          onTap: () => _selectFilter('', 0),
+                        ),
+                        for (final r in widget.message.reactions) ...<Widget>[
+                          const SizedBox(width: 6),
+                          _ReactionFilterPill(
+                            palette: p,
+                            fontFamily: fontFamily,
+                            selected: (r.customId != 0 &&
+                                    _filterDocId == r.customId) ||
+                                (r.customId == 0 &&
+                                    _filterDocId == 0 &&
+                                    _filterEmoji == r.emoji &&
+                                    r.emoji.isNotEmpty),
+                            glyph: r.customId != 0
+                                ? AnimatedCustomEmoji(
+                                    store: store,
+                                    docId: r.customId,
+                                    fallbackEmoji: r.emoji,
+                                    size: 16,
+                                    animate: animateCe,
+                                  )
+                                : (r.emoji == '*' || r.emoji.isEmpty
+                                    ? const SolarIcon(
+                                        'star',
+                                        size: 14,
+                                        color: Color(0xFFF5A623),
+                                      )
+                                    : AppleEmojiGlyph(
+                                        emoji: r.emoji,
+                                        size: 16,
+                                      )),
+                            count: r.count,
+                            onTap: () => _selectFilter(
+                              r.customId != 0 ? '' : r.emoji,
+                              r.customId,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                Divider(height: 1, color: p.divider),
+                Expanded(
+                  child: loading && items.isEmpty
+                      ? Center(
+                          child: ExteraM3Loader(
+                            color: p.accent,
+                            size: 28,
+                            enabled: config.newLoadingStyle,
+                          ),
+                        )
+                      : items.isEmpty
+                          ? Center(
+                              child: Padding(
+                                padding: const EdgeInsets.all(24),
+                                child: Text(
+                                  isMatchingList && listState.error.isNotEmpty
+                                      ? listState.error
+                                      : 'No reactions loaded',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    color: p.textSecondary,
+                                    fontSize: 13.5,
+                                    fontFamily: fontFamily,
+                                    fontFamilyFallback:
+                                        ExteraTypography.fallbackChain,
+                                  ),
+                                ),
+                              ),
+                            )
+                          : ListView.separated(
+                              padding: const EdgeInsets.all(14),
+                              itemCount: items.length + (hasMore ? 1 : 0),
+                              separatorBuilder: (_, __) =>
+                                  const SizedBox(height: 6),
+                              itemBuilder: (context, idx) {
+                                if (idx >= items.length) {
+                                  return Padding(
+                                    padding: const EdgeInsets.only(top: 6),
+                                    child: loading
+                                        ? Center(
+                                            child: ExteraM3Loader(
+                                              color: p.accent,
+                                              size: 22,
+                                              enabled: config.newLoadingStyle,
+                                            ),
+                                          )
+                                        : ExteraTonalButton(
+                                            palette: p,
+                                            fontFamily: fontFamily,
+                                            height: 36,
+                                            label: 'Load More',
+                                            onTap: () =>
+                                                store.loadMessageReactionsList(
+                                              widget.message.peerId,
+                                              widget.message.msgId,
+                                              reactionEmoji: _filterEmoji,
+                                              reactionDocId: _filterDocId,
+                                              offset: listState.nextOffset,
+                                            ),
+                                          ),
+                                  );
+                                }
+                                final item = items[idx];
+                                final displayName = config.ayuStreamerMode
+                                    ? store.redactForStreamer(
+                                        item.title,
+                                        fallback: 'User ${idx + 1}',
+                                      )
+                                    : (item.title.isNotEmpty
+                                        ? item.title
+                                        : 'User ${item.peerId}');
+                                final timeStr = item.date > 0
+                                    ? formatBubbleTime(
+                                        item.date,
+                                        config.formatTimeWithSeconds,
+                                      )
+                                    : '';
+                                final subParts = <String>[
+                                  if (item.username.isNotEmpty)
+                                    (config.ayuStreamerMode
+                                        ? store.redactForStreamer(
+                                            '@${item.username}',
+                                          )
+                                        : '@${item.username}'),
+                                  if (timeStr.isNotEmpty) timeStr,
+                                ];
+
+                                return ExteraSpringTap(
+                                  pressScale: 0.985,
+                                  onTap: item.peerId != 0
+                                      ? () {
+                                          Navigator.of(context).pop();
+                                          store.openChat(item.peerId);
+                                        }
+                                      : null,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 8,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: p.settingsCard,
+                                      borderRadius: BorderRadius.circular(14),
+                                    ),
+                                    child: Row(
+                                      children: <Widget>[
+                                        PeerAvatar(
+                                          size: 36,
+                                          colorIndex: item.colorIndex,
+                                          initials: item.initials,
+                                          store: store,
+                                          peerId: item.peerId,
+                                          hasAvatar: item.hasAvatar,
+                                          avatarCorners: config.avatarCorners,
+                                        ),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Column(
+                                            mainAxisSize: MainAxisSize.min,
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: <Widget>[
+                                              Text(
+                                                displayName,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  color: p.textPrimary,
+                                                  fontSize: 13.5,
+                                                  fontWeight: FontWeight.w600,
+                                                  fontFamily: fontFamily,
+                                                  fontFamilyFallback:
+                                                      ExteraTypography
+                                                          .fallbackChain,
+                                                ),
+                                              ),
+                                              if (subParts
+                                                  .isNotEmpty) ...<Widget>[
+                                                const SizedBox(height: 2),
+                                                Text(
+                                                  subParts.join(' · '),
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    color: p.textSecondary,
+                                                    fontSize: 11.8,
+                                                    fontFamily: fontFamily,
+                                                    fontFamilyFallback:
+                                                        ExteraTypography
+                                                            .fallbackChain,
+                                                  ),
+                                                ),
+                                              ],
+                                            ],
+                                          ),
+                                        ),
+                                        const SizedBox(width: 10),
+                                        if (item.reactionDocId != 0)
+                                          AnimatedCustomEmoji(
+                                            store: store,
+                                            docId: item.reactionDocId,
+                                            fallbackEmoji: item.reactionEmoji,
+                                            size: 20,
+                                            animate: animateCe,
+                                          )
+                                        else if (item.reactionEmoji == '*' ||
+                                            item.reactionEmoji.isEmpty)
+                                          const SolarIcon(
+                                            'star',
+                                            size: 16,
+                                            color: Color(0xFFF5A623),
+                                          )
+                                        else
+                                          AppleEmojiGlyph(
+                                            emoji: item.reactionEmoji,
+                                            size: 20,
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _ReactionFilterPill extends StatelessWidget {
+  const _ReactionFilterPill({
+    required this.palette,
+    required this.fontFamily,
+    required this.selected,
+    required this.count,
+    required this.onTap,
+    this.label,
+    this.glyph,
+  });
+
+  final ExteraPalette palette;
+  final String fontFamily;
+  final bool selected;
+  final int count;
+  final VoidCallback onTap;
+  final String? label;
+  final Widget? glyph;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    return ExteraSpringTap(
+      pressScale: 0.94,
+      onTap: onTap,
+      child: Container(
+        height: 28,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(
+          color: selected ? p.accentSoft : p.hoverRow,
+          borderRadius: BorderRadius.circular(999),
+          border: selected
+              ? Border.all(color: p.accent.withValues(alpha: 0.45), width: 1)
+              : null,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            if (glyph != null) ...<Widget>[
+              glyph!,
+              const SizedBox(width: 5),
+            ] else if (label != null) ...<Widget>[
+              Text(
+                label!,
+                style: TextStyle(
+                  color: selected ? p.accent : p.textPrimary,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  fontFamily: fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+              const SizedBox(width: 5),
+            ],
+            Text(
+              '$count',
+              style: TextStyle(
+                color: selected ? p.accent : p.textSecondary,
+                fontSize: 11.8,
+                fontWeight: FontWeight.w600,
+                fontFamily: fontFamily,
+                fontFamilyFallback: ExteraTypography.fallbackChain,
+              ),
+            ),
+          ],
         ),
       ),
     );

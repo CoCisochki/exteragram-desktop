@@ -4,6 +4,7 @@ import '../../kit/extera_kit.dart';
 import '../../models/chat_models.dart';
 import '../../state/chat_store.dart';
 import '../../state/extera_config.dart';
+import '../../theme/extera_motion.dart';
 import '../../theme/extera_theme.dart';
 import '../animated_media_frame.dart';
 import '../glass_surface.dart';
@@ -100,7 +101,7 @@ class BubbleGiftCard extends StatelessWidget {
   }
 
   void _openDetails(BuildContext context) {
-    showDialog<void>(
+    showExteraDialog<void>(
       context: context,
       barrierColor: Colors.black54,
       builder: (_) => _GiftDetailsDialog(

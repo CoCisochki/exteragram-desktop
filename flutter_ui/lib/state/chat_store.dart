@@ -7,6 +7,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
 
 import '../bridge/native_bridge.dart';
 import '../kit/extera_kit.dart';
@@ -366,6 +367,12 @@ class ChatStore extends ChangeNotifier {
 
   List<StickerSetItem> _stickerSets = const <StickerSetItem>[];
   List<StickerSetItem> get stickerSets => _stickerSets;
+
+  List<StickerEntry> _favedStickers = const <StickerEntry>[];
+  List<StickerEntry> get favedStickers => _favedStickers;
+
+  List<StickerEntry> _recentStickers = const <StickerEntry>[];
+  List<StickerEntry> get recentStickers => _recentStickers;
 
   List<SavedGifItem> _savedGifs = const <SavedGifItem>[];
   List<SavedGifItem> get savedGifs => _savedGifs;
@@ -817,6 +824,100 @@ class ChatStore extends ChangeNotifier {
       const <AyuPeerOverrideItem>[];
   List<AyuPeerOverrideItem> get ayuPeerOverrides => _ayuPeerOverrides;
 
+  // Phase 2 state
+  MessageReactionsListState _reactionsList =
+      const MessageReactionsListState.empty();
+  MessageReactionsListState get reactionsList => _reactionsList;
+
+  bool _reactionsListLoading = false;
+  bool get reactionsListLoading => _reactionsListLoading;
+  bool _reactionsListAppend = false;
+
+  StickerSetPreviewState? _stickerSetPreview;
+  StickerSetPreviewState? get stickerSetPreview => _stickerSetPreview;
+
+  bool _stickerSetPreviewLoading = false;
+  bool get stickerSetPreviewLoading => _stickerSetPreviewLoading;
+
+  List<StickerSetSearchResultItem> _stickerSearchResults =
+      const <StickerSetSearchResultItem>[];
+  List<StickerSetSearchResultItem> get stickerSearchResults =>
+      _stickerSearchResults;
+
+  String _stickerSearchQuery = '';
+  String get stickerSearchQuery => _stickerSearchQuery;
+
+  bool _stickerSearchLoading = false;
+  bool get stickerSearchLoading => _stickerSearchLoading;
+
+  List<MessageEffectItem> _availableEffects = const <MessageEffectItem>[];
+  List<MessageEffectItem> get availableEffects => _availableEffects;
+
+  List<SavedReactionTagItem> _savedReactionTags =
+      const <SavedReactionTagItem>[];
+  List<SavedReactionTagItem> get savedReactionTags => _savedReactionTags;
+
+  final Map<int, List<SavedReactionTagItem>> _savedReactionTagsBySublist =
+      <int, List<SavedReactionTagItem>>{};
+  List<SavedReactionTagItem> savedReactionTagsFor(int sublistPeerId) =>
+      _savedReactionTagsBySublist[sublistPeerId] ??
+      const <SavedReactionTagItem>[];
+
+  List<ChatMessage> _savedTagSearchMessages = const <ChatMessage>[];
+  List<ChatMessage> get savedTagSearchMessages => _savedTagSearchMessages;
+
+  bool _savedTagHasMore = false;
+  bool get savedTagHasMore => _savedTagHasMore;
+
+  bool _savedTagSearchLoading = false;
+  bool get savedTagSearchLoading => _savedTagSearchLoading;
+
+  int _savedTagNextOffsetId = 0;
+  int get savedTagNextOffsetId => _savedTagNextOffsetId;
+  bool _savedTagSearchAppend = false;
+  int _savedTagQuerySublistPeerId = 0;
+  String _savedTagQueryEmoji = '';
+  int _savedTagQueryDocId = 0;
+
+  ReplyKeyboardRich _replyKeyboardRich = const ReplyKeyboardRich.empty();
+  ReplyKeyboardRich get replyKeyboardRich => _replyKeyboardRich;
+
+  SaveMediaBatchResult? _lastBatchSaveResult;
+  SaveMediaBatchResult? get lastBatchSaveResult => _lastBatchSaveResult;
+
+  final Map<int, int> _pinnedTotalCountByPeer = <int, int>{};
+  int pinnedTotalCountFor(int peerId) =>
+      _pinnedTotalCountByPeer[peerId] ??
+      (_pinnedMessagesByPeer[peerId]?.length ?? 0);
+
+  final Map<int, List<BotCommandItem>> _botCommandsByPeer =
+      <int, List<BotCommandItem>>{};
+  List<BotCommandItem> get botCommands =>
+      _botCommandsByPeer[_activePeerId] ??
+      (_peerInfo?.botCommands ?? const <BotCommandItem>[]);
+  List<BotCommandItem> botCommandsFor(int peerId) =>
+      _botCommandsByPeer[peerId] ??
+      (_profileCache[peerId]?.botCommands ?? const <BotCommandItem>[]);
+
+  List<ChatMessage> get audioPlaylistMessages => _messages
+      .where(
+        (m) =>
+            !m.isService &&
+            !m.isDeletedLocally &&
+            (m.mediaType == 'audio' || m.mediaType == 'voice'),
+      )
+      .toList(growable: false);
+
+  int get activeAudioPlaylistIndex {
+    final st = _audioPlayerState;
+    if (!st.active || st.stopped || st.msgId == 0) {
+      return -1;
+    }
+    return audioPlaylistMessages.indexWhere(
+      (m) => m.peerId == st.peerId && m.msgId == st.msgId,
+    );
+  }
+
   final Map<String, List<EditHistoryEntry>> _editHistory =
       <String, List<EditHistoryEntry>>{};
   List<EditHistoryEntry> editHistoryFor(int peerId, int msgId) =>
@@ -975,7 +1076,10 @@ class ChatStore extends ChangeNotifier {
           _hasMoreOlder = false;
           _hasMoreNewer = false;
           _replyKeyboard = const <List<String>>[];
+          _replyKeyboardRich = const ReplyKeyboardRich.empty();
           _pinnedMessagesByPeer.clear();
+          _pinnedTotalCountByPeer.clear();
+          _botCommandsByPeer.clear();
           _mruPeers.clear();
           _activePeerId = 0;
           _peerInfo = null;
@@ -1072,6 +1176,28 @@ class ChatStore extends ChangeNotifier {
           _globalSearchNextMsgId = 0;
           _globalSearchError = '';
           _exportProgress = const ChatExportProgress.idle();
+          _favedStickers = const <StickerEntry>[];
+          _recentStickers = const <StickerEntry>[];
+          _reactionsList = const MessageReactionsListState.empty();
+          _reactionsListLoading = false;
+          _reactionsListAppend = false;
+          _stickerSetPreview = null;
+          _stickerSetPreviewLoading = false;
+          _stickerSearchResults = const <StickerSetSearchResultItem>[];
+          _stickerSearchQuery = '';
+          _stickerSearchLoading = false;
+          _availableEffects = const <MessageEffectItem>[];
+          _savedReactionTags = const <SavedReactionTagItem>[];
+          _savedReactionTagsBySublist.clear();
+          _savedTagSearchMessages = const <ChatMessage>[];
+          _savedTagHasMore = false;
+          _savedTagSearchLoading = false;
+          _savedTagNextOffsetId = 0;
+          _savedTagSearchAppend = false;
+          _savedTagQuerySublistPeerId = 0;
+          _savedTagQueryEmoji = '';
+          _savedTagQueryDocId = 0;
+          _lastBatchSaveResult = null;
         }
         _session = next;
         if (next.authorized) {
@@ -1085,6 +1211,7 @@ class ChatStore extends ChangeNotifier {
         _coreSettings = CoreSettingsState.fromJson(event.payload);
         _notifyShell();
         break;
+      case 'folders':
       case 'folders_list':
         _activeFolderKind = event.payload['activeKind'] as int? ?? 0;
         _activeFilterId = event.payload['activeFilterId'] as int? ?? 0;
@@ -1124,6 +1251,7 @@ class ChatStore extends ChangeNotifier {
           _hasMoreOlder = false;
           _hasMoreNewer = false;
           _replyKeyboard = const <List<String>>[];
+          _replyKeyboardRich = const ReplyKeyboardRich.empty();
           _replyingTo = null;
           _editingMessage = null;
           _activeDraftText = '';
@@ -1138,6 +1266,7 @@ class ChatStore extends ChangeNotifier {
           _notify();
         }
         break;
+      case 'history':
       case 'history_slice':
         final peerId =
             parseUint64Id(event.payload['peerId']);
@@ -1165,6 +1294,16 @@ class ChatStore extends ChangeNotifier {
                 .toList(growable: false))
             .where((row) => row.isNotEmpty)
             .toList(growable: false);
+        _replyKeyboardRich =
+            ReplyKeyboardRich.fromDynamic(event.payload['replyKeyboardRich']);
+        final rawHistCmds = event.payload['botCommands'];
+        if (rawHistCmds is List) {
+          _botCommandsByPeer[peerId] = rawHistCmds
+              .whereType<Map<String, dynamic>>()
+              .map(BotCommandItem.fromJson)
+              .where((c) => c.command.isNotEmpty)
+              .toList(growable: false);
+        }
         final raw = event.payload['messages'] as List<dynamic>? ?? const [];
         _messages = raw
             .map((e) => ChatMessage.fromJson(e as Map<String, dynamic>))
@@ -1178,10 +1317,15 @@ class ChatStore extends ChangeNotifier {
             parseUint64Id(event.payload['peerId']);
         if (peerId != 0) {
           final raw = event.payload['messages'] as List<dynamic>? ?? const [];
-          _pinnedMessagesByPeer[peerId] = raw
+          final parsedPins = raw
               .whereType<Map<String, dynamic>>()
               .map(ChatMessage.fromJson)
               .toList(growable: false);
+          _pinnedMessagesByPeer[peerId] = parsedPins;
+          final totalCount =
+              (event.payload['totalCount'] as num?)?.toInt() ??
+                  parsedPins.length;
+          _pinnedTotalCountByPeer[peerId] = totalCount;
           _notifyMessages();
         }
         break;
@@ -1299,12 +1443,29 @@ class ChatStore extends ChangeNotifier {
             isOnline: parsed.isOnline,
             onlineText: _peerOnlineText[peerId] ?? parsed.subtitle,
           );
+          if (merged.botCommands.isNotEmpty) {
+            _botCommandsByPeer[peerId] = merged.botCommands;
+          }
           if (peerId == _activePeerId) {
             _peerInfo = merged;
           }
         }
         messagesTick.value++;
         _notifyPeerInfo();
+        break;
+      case 'dialog_meta':
+        final peerId = parseUint64Id(event.payload['peerId']);
+        if (peerId != 0) {
+          final rawCmds =
+              event.payload['botCommands'] as List<dynamic>? ?? const [];
+          final cmds = rawCmds
+              .whereType<Map<String, dynamic>>()
+              .map(BotCommandItem.fromJson)
+              .where((c) => c.command.isNotEmpty)
+              .toList(growable: false);
+          _botCommandsByPeer[peerId] = cmds;
+          _notifyComposer();
+        }
         break;
       case 'profile_info':
         final info = PeerInfo.fromJson(event.payload);
@@ -1464,11 +1625,14 @@ class ChatStore extends ChangeNotifier {
         notifyListeners();
         break;
       case 'sticker_sets':
-        final rawSets = event.payload['sets'] as List<dynamic>? ?? const [];
-        _stickerSets = rawSets
-            .whereType<Map<String, dynamic>>()
-            .map(StickerSetItem.fromJson)
-            .toList(growable: false);
+        final parsedSets = StickerSetsState.fromJson(event.payload);
+        _stickerSets = parsedSets.sets;
+        if (event.payload.containsKey('favedStickers')) {
+          _favedStickers = parsedSets.favedStickers;
+        }
+        if (event.payload.containsKey('recentStickers')) {
+          _recentStickers = parsedSets.recentStickers;
+        }
         _notifyComposer();
         break;
       case 'saved_gifs':
@@ -2792,6 +2956,158 @@ class ChatStore extends ChangeNotifier {
           if (err.isNotEmpty) {
             showToast(err);
           }
+        }
+        notifyListeners();
+        break;
+      case 'message_reactions_list':
+        final rawParsed = MessageReactionsListState.fromJson(event.payload);
+        final preserveFilter = rawParsed.reactionEmoji.isEmpty &&
+            rawParsed.reactionDocId == 0 &&
+            _reactionsList.peerId == rawParsed.peerId &&
+            _reactionsList.msgId == rawParsed.msgId &&
+            (_reactionsList.reactionEmoji.isNotEmpty ||
+                _reactionsList.reactionDocId != 0);
+        final parsed = preserveFilter
+            ? rawParsed.copyWith(
+                reactionEmoji: _reactionsList.reactionEmoji,
+                reactionDocId: _reactionsList.reactionDocId,
+              )
+            : rawParsed;
+        final shouldAppend = (_reactionsListAppend ||
+                (event.payload['append'] as bool? ?? false)) &&
+            _reactionsList.peerId == parsed.peerId &&
+            _reactionsList.msgId == parsed.msgId &&
+            _reactionsList.reactionEmoji == parsed.reactionEmoji &&
+            _reactionsList.reactionDocId == parsed.reactionDocId;
+        _reactionsListLoading = false;
+        _reactionsListAppend = false;
+        if (shouldAppend && _reactionsList.items.isNotEmpty) {
+          final seen = _reactionsList.items.map((i) => i.peerId).toSet();
+          _reactionsList = parsed.copyWith(
+            items: <MessagePeerReactionItem>[
+              ..._reactionsList.items,
+              ...parsed.items.where((i) => !seen.contains(i.peerId)),
+            ],
+          );
+        } else {
+          _reactionsList = parsed;
+        }
+        if (parsed.error.isNotEmpty) {
+          showToast(parsed.error);
+        }
+        _notifyMessages();
+        break;
+      case 'sticker_set_preview':
+        final parsed = StickerSetPreviewState.fromJson(event.payload);
+        _stickerSetPreviewLoading = false;
+        _stickerSetPreview = parsed;
+        if (parsed.error.isNotEmpty) {
+          showToast(parsed.error);
+        }
+        _notifyComposer();
+        break;
+      case 'sticker_set_install_result':
+        final setId =
+            parseUint64Id(event.payload['setId'] ?? event.payload['id']);
+        final installed = (event.payload['installed'] as bool?) ??
+            (event.payload['isInstalled'] as bool?) ??
+            (event.payload['ok'] as bool? ?? false);
+        final ok = event.payload['ok'] as bool? ?? true;
+        final err = event.payload['error'] as String? ?? '';
+        if (!ok || err.isNotEmpty) {
+          if (err.isNotEmpty) {
+            showToast(err);
+          }
+        } else if (setId != 0) {
+          if (_stickerSetPreview != null &&
+              _stickerSetPreview!.setId == setId) {
+            _stickerSetPreview =
+                _stickerSetPreview!.copyWith(isInstalled: installed);
+          }
+          if (_stickerSearchResults.isNotEmpty) {
+            _stickerSearchResults = _stickerSearchResults
+                .map((s) =>
+                    s.setId == setId ? s.copyWith(isInstalled: installed) : s)
+                .toList(growable: false);
+          }
+          showToast(installed ? 'Sticker pack added' : 'Sticker pack removed');
+          _notifyComposer();
+        }
+        break;
+      case 'sticker_sets_search_result':
+        final q = event.payload['query'] as String? ?? '';
+        if (q == _stickerSearchQuery || q.isEmpty) {
+          _stickerSearchLoading = false;
+          final raw = event.payload['sets'] as List<dynamic>? ??
+              event.payload['results'] as List<dynamic>? ??
+              const [];
+          _stickerSearchResults = raw
+              .whereType<Map<String, dynamic>>()
+              .map(StickerSetSearchResultItem.fromJson)
+              .where((s) => s.setId != 0)
+              .toList(growable: false);
+          _notifyComposer();
+        }
+        break;
+      case 'available_effects':
+        final raw = event.payload['effects'] as List<dynamic>? ??
+            event.payload['items'] as List<dynamic>? ??
+            const [];
+        _availableEffects = raw
+            .whereType<Map<String, dynamic>>()
+            .map(MessageEffectItem.fromJson)
+            .where((e) => e.effectId != 0)
+            .toList(growable: false);
+        _notifyComposer();
+        break;
+      case 'saved_reaction_tags':
+        final sublistPeerId = parseUint64Id(event.payload['sublistPeerId']);
+        final raw = event.payload['tags'] as List<dynamic>? ??
+            event.payload['items'] as List<dynamic>? ??
+            const [];
+        final parsed = raw
+            .whereType<Map<String, dynamic>>()
+            .map(SavedReactionTagItem.fromJson)
+            .toList(growable: false);
+        _savedReactionTags = parsed;
+        _savedReactionTagsBySublist[sublistPeerId] = parsed;
+        _notifyMessages();
+        break;
+      case 'saved_tag_search_result':
+        final parsed = SavedTagSearchResult.fromJson(event.payload);
+        final shouldAppend = (_savedTagSearchAppend ||
+                (event.payload['append'] as bool? ?? false)) &&
+            _savedTagQuerySublistPeerId == parsed.sublistPeerId &&
+            _savedTagQueryEmoji == parsed.reactionEmoji &&
+            _savedTagQueryDocId == parsed.reactionDocId;
+        _savedTagSearchLoading = false;
+        _savedTagSearchAppend = false;
+        _savedTagHasMore = parsed.hasMore;
+        _savedTagNextOffsetId = parsed.nextOffsetId;
+        if (shouldAppend && _savedTagSearchMessages.isNotEmpty) {
+          final seen = _savedTagSearchMessages.map((m) => m.msgId).toSet();
+          _savedTagSearchMessages = <ChatMessage>[
+            ..._savedTagSearchMessages,
+            ...parsed.messages.where((m) => !seen.contains(m.msgId)),
+          ];
+        } else {
+          _savedTagSearchMessages = parsed.messages;
+        }
+        if (parsed.error.isNotEmpty) {
+          showToast(parsed.error);
+        }
+        _notifyMessages();
+        break;
+      case 'save_media_batch_result':
+        final res = SaveMediaBatchResult.fromJson(event.payload);
+        _lastBatchSaveResult = res;
+        if (res.error.isNotEmpty) {
+          showToast(res.error);
+        } else if (res.ok) {
+          showToast('Saved ${res.savedCount} items');
+        } else {
+          showToast(
+              'Saved ${res.savedCount} of ${res.totalCount} items');
         }
         notifyListeners();
         break;

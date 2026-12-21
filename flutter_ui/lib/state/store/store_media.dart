@@ -321,4 +321,80 @@ extension ChatStoreMedia on ChatStore {
     }
     bridge.transcribeVoice(peerId, msgId);
   }
+
+  void loadStickerSetPreview({
+    int setId = 0,
+    int accessHash = 0,
+    String shortName = '',
+  }) {
+    final cleanShort = shortName.trim();
+    if (setId == 0 && cleanShort.isEmpty) {
+      return;
+    }
+    _stickerSetPreview = null;
+    _stickerSetPreviewLoading = true;
+    _notifyComposer();
+    bridge.loadStickerSetPreview(
+      setId: setId,
+      accessHash: accessHash,
+      shortName: cleanShort,
+    );
+  }
+
+  void clearStickerSetPreview() {
+    if (_stickerSetPreview == null && !_stickerSetPreviewLoading) {
+      return;
+    }
+    _stickerSetPreview = null;
+    _stickerSetPreviewLoading = false;
+    _notifyComposer();
+  }
+
+  void toggleStickerSetInstalled(int setId, int accessHash, bool install) {
+    if (setId == 0) {
+      return;
+    }
+    bridge.toggleStickerSetInstalled(setId, accessHash, install);
+  }
+
+  void searchStickerSets(String query) {
+    final trimmed = query.trim();
+    _stickerSearchQuery = trimmed;
+    if (trimmed.isEmpty) {
+      _stickerSearchLoading = false;
+      _stickerSearchResults = const <StickerSetSearchResultItem>[];
+      _notifyComposer();
+      return;
+    }
+    _stickerSearchLoading = true;
+    _notifyComposer();
+    bridge.searchStickerSets(trimmed);
+  }
+
+  void toggleFavedSticker(int docId, bool fave) {
+    if (docId == 0) {
+      return;
+    }
+    if (!fave && _favedStickers.isNotEmpty) {
+      _favedStickers = _favedStickers
+          .where((s) => s.docId != docId)
+          .toList(growable: false);
+      _notifyComposer();
+    }
+    bridge.toggleFavedSticker(docId, fave);
+  }
+
+  void saveMediaBatch(int peerId, List<int> msgIds, String destDir) {
+    if (peerId == 0 || msgIds.isEmpty || destDir.trim().isEmpty) {
+      return;
+    }
+    bridge.saveMediaBatch(peerId, msgIds, destDir);
+  }
+
+  void playAudioFromPlaylist(ChatMessage msg) {
+    if (msg.peerId == 0 || msg.msgId == 0) {
+      return;
+    }
+    bridge.voicePlayPause(msg.peerId, msg.msgId);
+  }
 }

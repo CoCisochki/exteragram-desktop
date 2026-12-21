@@ -404,6 +404,36 @@ typedef _Int64TwoPtrUtf8Native = Void Function(
 typedef _Int64TwoPtrUtf8Dart = void Function(
     int, Pointer<Utf8>, Pointer<Utf8>);
 
+typedef _LoadMessageReactionsListNative = Void Function(
+    Uint64, Int64, Pointer<Utf8>, Uint64, Pointer<Utf8>);
+typedef _LoadMessageReactionsListDart = void Function(
+    int, int, Pointer<Utf8>, int, Pointer<Utf8>);
+
+typedef _LoadStickerSetPreviewNative = Void Function(
+    Uint64, Uint64, Pointer<Utf8>);
+typedef _LoadStickerSetPreviewDart = void Function(
+    int, int, Pointer<Utf8>);
+
+typedef _ToggleStickerSetInstalledNative = Void Function(
+    Uint64, Uint64, Int32);
+typedef _ToggleStickerSetInstalledDart = void Function(
+    int, int, int);
+
+typedef _SendMessageWithEffectNative = Void Function(
+    Uint64, Pointer<Utf8>, Int64, Uint64);
+typedef _SendMessageWithEffectDart = void Function(
+    int, Pointer<Utf8>, int, int);
+
+typedef _SearchSavedByTagNative = Void Function(
+    Uint64, Pointer<Utf8>, Uint64, Int64, Int32);
+typedef _SearchSavedByTagDart = void Function(
+    int, Pointer<Utf8>, int, int, int);
+
+typedef _SaveMediaBatchNative = Void Function(
+    Uint64, Pointer<Utf8>, Pointer<Utf8>);
+typedef _SaveMediaBatchDart = void Function(
+    int, Pointer<Utf8>, Pointer<Utf8>);
+
 class NativeBridge {
   NativeBridge() {
     _bind();
@@ -685,6 +715,18 @@ class NativeBridge {
   _EditMessageDart? _saveMediaToPath;
   _Int64PtrUtf8Dart? _readTextFile;
   _Int64TwoPtrUtf8Dart? _writeTextFile;
+
+  // Phase 2 exports
+  _LoadMessageReactionsListDart? _loadMessageReactionsList;
+  _LoadStickerSetPreviewDart? _loadStickerSetPreview;
+  _ToggleStickerSetInstalledDart? _toggleStickerSetInstalled;
+  _SetSearchDart? _searchStickerSets;
+  _VoidCall2Dart? _loadAvailableEffects;
+  _SendMessageWithEffectDart? _sendMessageWithEffect;
+  _Uint64CallDart? _loadSavedReactionTags;
+  _SearchSavedByTagDart? _searchSavedByTag;
+  _Uint64Int32Dart? _toggleFavedSticker;
+  _SaveMediaBatchDart? _saveMediaBatch;
 
   void _bind() {
     try {
@@ -2746,6 +2788,53 @@ class NativeBridge {
           lib.lookupFunction<_Int64TwoPtrUtf8Native, _Int64TwoPtrUtf8Dart>(n),
       'tg_bridge_write_text_file',
     );
+
+    // Phase 2 bindings
+    _loadMessageReactionsList = tryLookup(
+      (n) => lib.lookupFunction<_LoadMessageReactionsListNative,
+          _LoadMessageReactionsListDart>(n),
+      'tg_bridge_load_message_reactions_list',
+    );
+    _loadStickerSetPreview = tryLookup(
+      (n) => lib.lookupFunction<_LoadStickerSetPreviewNative,
+          _LoadStickerSetPreviewDart>(n),
+      'tg_bridge_load_sticker_set_preview',
+    );
+    _toggleStickerSetInstalled = tryLookup(
+      (n) => lib.lookupFunction<_ToggleStickerSetInstalledNative,
+          _ToggleStickerSetInstalledDart>(n),
+      'tg_bridge_toggle_sticker_set_installed',
+    );
+    _searchStickerSets = tryLookup(
+      (n) => lib.lookupFunction<_SetSearchNative, _SetSearchDart>(n),
+      'tg_bridge_search_sticker_sets',
+    );
+    _loadAvailableEffects = tryLookup(
+      (n) => lib.lookupFunction<_VoidCall2Native, _VoidCall2Dart>(n),
+      'tg_bridge_load_available_effects',
+    );
+    _sendMessageWithEffect = tryLookup(
+      (n) => lib.lookupFunction<_SendMessageWithEffectNative,
+          _SendMessageWithEffectDart>(n),
+      'tg_bridge_send_message_with_effect',
+    );
+    _loadSavedReactionTags = tryLookup(
+      (n) => lib.lookupFunction<_Uint64CallNative, _Uint64CallDart>(n),
+      'tg_bridge_load_saved_reaction_tags',
+    );
+    _searchSavedByTag = tryLookup(
+      (n) =>
+          lib.lookupFunction<_SearchSavedByTagNative, _SearchSavedByTagDart>(n),
+      'tg_bridge_search_saved_by_tag',
+    );
+    _toggleFavedSticker = tryLookup(
+      (n) => lib.lookupFunction<_Uint64Int32Native, _Uint64Int32Dart>(n),
+      'tg_bridge_toggle_faved_sticker',
+    );
+    _saveMediaBatch = tryLookup(
+      (n) => lib.lookupFunction<_SaveMediaBatchNative, _SaveMediaBatchDart>(n),
+      'tg_bridge_save_media_batch',
+    );
   }
 
   void loadAvailableReactions(int peerId) {
@@ -3708,6 +3797,145 @@ class NativeBridge {
     } finally {
       calloc.free(pathPtr);
       calloc.free(contentPtr);
+    }
+  }
+
+  void loadMessageReactionsList(
+    int peerId,
+    int msgId, {
+    String reactionEmoji = '',
+    int reactionDocId = 0,
+    String offset = '',
+  }) {
+    final fn = _loadMessageReactionsList;
+    if (!_connected || fn == null || peerId == 0 || msgId == 0) {
+      return;
+    }
+    final emojiPtr = reactionEmoji.toNativeUtf8();
+    final offsetPtr = offset.toNativeUtf8();
+    try {
+      fn(peerId, msgId, emojiPtr, reactionDocId, offsetPtr);
+    } finally {
+      calloc.free(emojiPtr);
+      calloc.free(offsetPtr);
+    }
+  }
+
+  void loadStickerSetPreview({
+    int setId = 0,
+    int accessHash = 0,
+    String shortName = '',
+  }) {
+    final fn = _loadStickerSetPreview;
+    final cleanShort = shortName.trim();
+    if (!_connected || fn == null || (setId == 0 && cleanShort.isEmpty)) {
+      return;
+    }
+    final shortPtr = cleanShort.toNativeUtf8();
+    try {
+      fn(setId, accessHash, shortPtr);
+    } finally {
+      calloc.free(shortPtr);
+    }
+  }
+
+  void toggleStickerSetInstalled(int setId, int accessHash, bool install) {
+    final fn = _toggleStickerSetInstalled;
+    if (!_connected || fn == null || setId == 0) {
+      return;
+    }
+    fn(setId, accessHash, install ? 1 : 0);
+  }
+
+  void searchStickerSets(String query) {
+    final fn = _searchStickerSets;
+    if (!_connected || fn == null) {
+      return;
+    }
+    final qPtr = query.trim().toNativeUtf8();
+    try {
+      fn(qPtr);
+    } finally {
+      calloc.free(qPtr);
+    }
+  }
+
+  void loadAvailableEffects() {
+    if (_connected) {
+      _loadAvailableEffects?.call();
+    }
+  }
+
+  void sendMessageWithEffect(
+    int peerId,
+    String text, {
+    int replyToMsgId = 0,
+    required int effectId,
+  }) {
+    final fn = _sendMessageWithEffect;
+    if (!_connected || fn == null || peerId == 0 || text.trim().isEmpty) {
+      return;
+    }
+    final textPtr = text.toNativeUtf8();
+    try {
+      fn(peerId, textPtr, replyToMsgId, effectId);
+    } finally {
+      calloc.free(textPtr);
+    }
+  }
+
+  void loadSavedReactionTags({int sublistPeerId = 0}) {
+    if (_connected) {
+      _loadSavedReactionTags?.call(sublistPeerId);
+    }
+  }
+
+  void searchSavedByTag({
+    int sublistPeerId = 0,
+    String reactionEmoji = '',
+    int reactionDocId = 0,
+    int offsetId = 0,
+    int limit = 40,
+  }) {
+    final fn = _searchSavedByTag;
+    if (!_connected || fn == null) {
+      return;
+    }
+    final emojiPtr = reactionEmoji.toNativeUtf8();
+    try {
+      fn(sublistPeerId, emojiPtr, reactionDocId, offsetId, limit);
+    } finally {
+      calloc.free(emojiPtr);
+    }
+  }
+
+  void toggleFavedSticker(int docId, bool fave) {
+    if (_connected && docId != 0) {
+      _toggleFavedSticker?.call(docId, fave ? 1 : 0);
+    }
+  }
+
+  void saveMediaBatch(int peerId, List<int> msgIds, String destDir) {
+    final fn = _saveMediaBatch;
+    final cleanDir = destDir.trim();
+    if (!_connected ||
+        fn == null ||
+        peerId == 0 ||
+        msgIds.isEmpty ||
+        cleanDir.isEmpty) {
+      return;
+    }
+    final csv = msgIds.where((id) => id != 0).join(',');
+    if (csv.isEmpty) {
+      return;
+    }
+    final csvPtr = csv.toNativeUtf8();
+    final dirPtr = cleanDir.toNativeUtf8();
+    try {
+      fn(peerId, csvPtr, dirPtr);
+    } finally {
+      calloc.free(csvPtr);
+      calloc.free(dirPtr);
     }
   }
 

@@ -11,6 +11,7 @@ import '../state/chat_store.dart';
 import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import '../utils/url_launcher.dart';
+import 'extera_m3_controls.dart';
 import 'solar_icon.dart';
 
 class InstantViewModal {
@@ -1516,13 +1517,10 @@ class _InstantViewDialogState extends State<_InstantViewDialog> {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: <Widget>[
-                          SizedBox(
-                            width: 28,
-                            height: 28,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2.5,
-                              color: p.accent,
-                            ),
+                          ExteraM3Loader(
+                            color: p.accent,
+                            size: 28,
+                            enabled: store.config.newLoadingStyle,
                           ),
                           const SizedBox(height: 12),
                           Text(

@@ -979,7 +979,7 @@ class _StoryStageCard extends StatelessWidget {
                           context,
                           ExteraSprings.snappyDuration,
                         ),
-                        switchInCurve: ExteraSprings.snappy,
+                        switchInCurve: Curves.easeOutCubic,
                         switchOutCurve: Curves.easeIn,
                         transitionBuilder: (child, animation) {
                           final activeKey =

@@ -487,134 +487,177 @@ class ForumTopicsPane extends StatelessWidget {
             ? store.peerInfo!.title
             : 'Forum');
 
-    return Column(
-      children: <Widget>[
-        Container(
-          height: 56,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          decoration: BoxDecoration(
-            color: p.windowBg,
-            border: Border(
-              bottom: BorderSide(
-                color: p.divider.withValues(alpha: p.isDark ? 0.32 : 0.65),
-                width: 0.75,
+    Widget _slideFadeTransition(Widget child, Animation<double> animation) {
+      return AnimatedBuilder(
+        animation: animation,
+        builder: (context, child) {
+          final t = animation.value;
+          return Opacity(
+            opacity: t.clamp(0.0, 1.0),
+            child: Transform.translate(
+              offset: Offset((1.0 - t) * 10.0, 0),
+              child: child,
+            ),
+          );
+        },
+        child: child,
+      );
+    }
+
+    final switchDuration = ExteraMotion.duration(
+      context,
+      const Duration(milliseconds: 240),
+    );
+    final reverseSwitchDuration = ExteraMotion.duration(
+      context,
+      ExteraSprings.dismissDuration,
+    );
+
+    return AnimatedSwitcher(
+      duration: switchDuration,
+      reverseDuration: reverseSwitchDuration,
+      switchInCurve: ExteraSprings.smooth,
+      switchOutCurve: Curves.easeIn,
+      transitionBuilder: _slideFadeTransition,
+      child: Column(
+        key: ValueKey<int>(forumPeerId),
+        children: <Widget>[
+          Container(
+            height: 56,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            decoration: BoxDecoration(
+              color: p.windowBg,
+              border: Border(
+                bottom: BorderSide(
+                  color: p.divider.withValues(alpha: p.isDark ? 0.32 : 0.65),
+                  width: 0.75,
+                ),
               ),
             ),
-          ),
-          child: Row(
-            children: <Widget>[
-              _TopicHeaderButton(
-                icon: 'back',
-                palette: p,
-                onTap: store.closeForumPane,
-              ),
-              const SizedBox(width: 8),
-              if (dialog != null) ...<Widget>[
-                PeerAvatar(
-                  size: 32,
-                  colorIndex: dialog.colorIndex,
-                  initials: dialog.initials,
-                  avatarCorners: config.avatarCorners,
-                  store: store,
-                  peerId: dialog.peerId,
-                  hasAvatar: dialog.hasAvatar,
-                ),
-                const SizedBox(width: 9),
-              ],
-              Expanded(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: p.textPrimary,
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w500,
-                        fontFamily: fontFamily,
-                        fontFamilyFallback: ExteraTypography.fallbackChain,
-                      ),
-                    ),
-                    Text(
-                      subtitleText,
-                      style: TextStyle(
-                        color: p.textSecondary,
-                        fontSize: 11.5,
-                        fontFamily: fontFamily,
-                        fontFamilyFallback: ExteraTypography.fallbackChain,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Builder(
-                builder: (btnCtx) => _TopicHeaderButton(
-                  icon: 'more',
+            child: Row(
+              children: <Widget>[
+                _TopicHeaderButton(
+                  icon: 'back',
                   palette: p,
-                  tooltip: 'Forum options',
-                  onTap: () => _showForumHeaderMenu(btnCtx),
+                  onTap: store.closeForumPane,
                 ),
-              ),
-            ],
-          ),
-        ),
-        Expanded(
-          child: displayTopics.isEmpty
-              ? Center(
-                  child: Text(
-                    'Loading topics…',
-                    style: TextStyle(
-                      color: p.textSecondary,
-                      fontSize: 13.0,
-                      fontFamily: fontFamily,
-                    ),
+                const SizedBox(width: 8),
+                if (dialog != null) ...<Widget>[
+                  PeerAvatar(
+                    size: 32,
+                    colorIndex: dialog.colorIndex,
+                    initials: dialog.initials,
+                    avatarCorners: config.avatarCorners,
+                    store: store,
+                    peerId: dialog.peerId,
+                    hasAvatar: dialog.hasAvatar,
                   ),
-                )
-              : ListView.builder(
-                  itemCount: displayTopics.length,
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  itemBuilder: (context, idx) {
-                    final topic = displayTopics[idx];
-                    final senderPrefix = topic.lastMsgSenderIsSelf
-                        ? 'You: '
-                        : (topic.lastFromName.isNotEmpty
-                            ? '${topic.lastFromName}: '
-                            : '');
-                    return _TopicRow(
-                      key: ValueKey<int>(topic.rootId),
-                      palette: p,
-                      config: config,
-                      fontFamily: fontFamily,
-                      title: topic.title.isEmpty ? 'General' : topic.title,
-                      senderPrefix: senderPrefix,
-                      preview: topic.lastPreview,
-                      timeText: _formatDate(topic.lastDate),
-                      color: topic.isGeneral
-                          ? p.textSecondary
-                          : _topicColorFor(topic.colorId),
-                      isGeneral: topic.isGeneral,
-                      iconDocId: topic.iconId,
-                      store: store,
-                      selected: store.activePeerId == forumPeerId &&
-                          store.activeTopicRootId == topic.rootId,
-                      isMuted: topic.isMuted,
-                      isPinned: topic.isPinned,
-                      closed: topic.closed,
-                      lastMsgOut: topic.lastMsgOut,
-                      lastMsgRead: topic.lastMsgRead,
-                      unreadMentions: topic.unreadMentions,
-                      unreadCount: topic.unreadCount,
-                      onTap: () => store.openForumTopic(forumPeerId, topic),
-                      onContextMenu: (pos) =>
-                          _showTopicContextMenu(context, topic, pos),
-                    );
-                  },
+                  const SizedBox(width: 9),
+                ],
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: p.textPrimary,
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w500,
+                          fontFamily: fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                      Text(
+                        subtitleText,
+                        style: TextStyle(
+                          color: p.textSecondary,
+                          fontSize: 11.5,
+                          fontFamily: fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-        ),
-      ],
+                Builder(
+                  builder: (btnCtx) => _TopicHeaderButton(
+                    icon: 'more',
+                    palette: p,
+                    tooltip: 'Forum options',
+                    onTap: () => _showForumHeaderMenu(btnCtx),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: AnimatedSwitcher(
+              duration: switchDuration,
+              reverseDuration: reverseSwitchDuration,
+              switchInCurve: ExteraSprings.smooth,
+              switchOutCurve: Curves.easeIn,
+              transitionBuilder: _slideFadeTransition,
+              child: displayTopics.isEmpty
+                  ? Center(
+                      key: ValueKey<String>('topics_empty_$forumPeerId'),
+                      child: Text(
+                        'Loading topics…',
+                        style: TextStyle(
+                          color: p.textSecondary,
+                          fontSize: 13.0,
+                          fontFamily: fontFamily,
+                        ),
+                      ),
+                    )
+                  : ListView.builder(
+                      key: ValueKey<String>('topics_list_$forumPeerId'),
+                      itemCount: displayTopics.length,
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      itemBuilder: (context, idx) {
+                        final topic = displayTopics[idx];
+                        final senderPrefix = topic.lastMsgSenderIsSelf
+                            ? 'You: '
+                            : (topic.lastFromName.isNotEmpty
+                                ? '${topic.lastFromName}: '
+                                : '');
+                        return _TopicRow(
+                          key: ValueKey<int>(topic.rootId),
+                          palette: p,
+                          config: config,
+                          fontFamily: fontFamily,
+                          title: topic.title.isEmpty ? 'General' : topic.title,
+                          senderPrefix: senderPrefix,
+                          preview: topic.lastPreview,
+                          timeText: _formatDate(topic.lastDate),
+                          color: topic.isGeneral
+                              ? p.textSecondary
+                              : _topicColorFor(topic.colorId),
+                          isGeneral: topic.isGeneral,
+                          iconDocId: topic.iconId,
+                          store: store,
+                          selected: store.activePeerId == forumPeerId &&
+                              store.activeTopicRootId == topic.rootId,
+                          isMuted: topic.isMuted,
+                          isPinned: topic.isPinned,
+                          closed: topic.closed,
+                          lastMsgOut: topic.lastMsgOut,
+                          lastMsgRead: topic.lastMsgRead,
+                          unreadMentions: topic.unreadMentions,
+                          unreadCount: topic.unreadCount,
+                          onTap: () => store.openForumTopic(forumPeerId, topic),
+                          onContextMenu: (pos) =>
+                              _showTopicContextMenu(context, topic, pos),
+                        );
+                      },
+                    ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
