@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -53,6 +52,7 @@ import 'progressive_blur_bar.dart';
 import 'saved_sublists_pane.dart';
 import 'scheduled_messages_modal.dart';
 import 'solar_icon.dart';
+import 'star_gift_shop_modal.dart';
 import 'window_caption_controls.dart';
 
 class _ComposerCustomEmojiSpan {
@@ -143,6 +143,95 @@ class _ChatViewState extends State<ChatView> {
   String _searchDateLabel = '';
   bool _savedSublistsOpen = false;
   final Set<int> _translationBarDismissedPeers = <int>{};
+
+  static final RegExp _kStripTranslateNoise = RegExp(
+    r'https?://\S+|www\.\S+|@[a-zA-Z0-9_]+|[0-9]+|[\s\p{P}\p{S}]+',
+    unicode: true,
+  );
+
+  static String _targetScriptForLang(String lang) {
+    final code = lang.trim().toLowerCase().split(RegExp(r'[-_]')).first;
+    switch (code) {
+      case 'ru':
+      case 'uk':
+      case 'be':
+      case 'bg':
+      case 'sr':
+      case 'mk':
+      case 'kk':
+      case 'ky':
+      case 'tg':
+        return 'cyrillic';
+      case 'ar':
+      case 'fa':
+      case 'ur':
+        return 'arabic';
+      case 'el':
+        return 'greek';
+      case 'he':
+      case 'iw':
+        return 'hebrew';
+      case 'zh':
+      case 'ja':
+      case 'ko':
+        return 'cjk';
+      default:
+        return 'latin';
+    }
+  }
+
+  static bool _shouldSuggestTranslation(
+    List<ChatMessage> messages,
+    String targetLang,
+  ) {
+    final targetScript = _targetScriptForLang(targetLang);
+    int targetLetters = 0;
+    int foreignLetters = 0;
+    int sampled = 0;
+
+    for (var i = messages.length - 1; i >= 0 && sampled < 20; i--) {
+      final m = messages[i];
+      if (m.isOut || m.isService || m.text.isEmpty) {
+        continue;
+      }
+      sampled++;
+      final cleaned = m.text.replaceAll(_kStripTranslateNoise, '');
+      for (final rune in cleaned.runes) {
+        String? script;
+        if ((rune >= 0x0041 && rune <= 0x005A) ||
+            (rune >= 0x0061 && rune <= 0x007A) ||
+            (rune >= 0x00C0 && rune <= 0x024F) ||
+            (rune >= 0x1E00 && rune <= 0x1EFF)) {
+          script = 'latin';
+        } else if ((rune >= 0x0400 && rune <= 0x04FF) ||
+            (rune >= 0x0500 && rune <= 0x052F)) {
+          script = 'cyrillic';
+        } else if ((rune >= 0x0600 && rune <= 0x06FF) ||
+            (rune >= 0x0750 && rune <= 0x077F) ||
+            (rune >= 0x08A0 && rune <= 0x08FF)) {
+          script = 'arabic';
+        } else if (rune >= 0x0370 && rune <= 0x03FF) {
+          script = 'greek';
+        } else if (rune >= 0x0590 && rune <= 0x05FF) {
+          script = 'hebrew';
+        } else if ((rune >= 0x4E00 && rune <= 0x9FFF) ||
+            (rune >= 0x3400 && rune <= 0x4DBF) ||
+            (rune >= 0x3040 && rune <= 0x30FF) ||
+            (rune >= 0xAC00 && rune <= 0xD7AF)) {
+          script = 'cjk';
+        }
+        if (script == null) {
+          continue;
+        }
+        if (script == targetScript) {
+          targetLetters++;
+        } else {
+          foreignLetters++;
+        }
+      }
+    }
+    return foreignLetters >= 4 && foreignLetters > targetLetters;
+  }
   List<ChatMessage>? _memoServerPinnedRef;
   List<ChatMessage> _memoPinnedMessages = const <ChatMessage>[];
   Map<String, dynamic>? _lastClipboardPastePayload;
@@ -1970,7 +2059,24 @@ class _ChatViewState extends State<ChatView> {
                 ? 42.0
                 : 50.0))
         : 0.0;
-    final double barsBottom = headerBarBottom + pinnedExtra + searchExtra;
+    final translationEnabled =
+        store.chatTranslationEnabledFor(store.activePeerId);
+    final translateTargetLang =
+        store.currentLanguageId.isNotEmpty ? store.currentLanguageId : 'en';
+    final showTranslationBar = store.activePeerId != 0 &&
+        (translationEnabled ||
+            (store.coreSettings.translateChatEnabled &&
+                !_translationBarDismissedPeers.contains(store.activePeerId) &&
+                _shouldSuggestTranslation(messages, translateTargetLang)));
+    final double translationExtra = showTranslationBar
+        ? (isHeaderSolid
+            ? 0.0
+            : (config.chatHeaderStyle == ChatHeaderStyle.classicBar
+                ? 38.0
+                : 44.0))
+        : 0.0;
+    final double barsBottom =
+        headerBarBottom + pinnedExtra + translationExtra + searchExtra;
     final isSavedMessages = store.activePeerId != 0 &&
         store.activePeerId == store.session.selfId;
     final savedTagActive = isSavedMessages &&
@@ -1978,19 +2084,11 @@ class _ChatViewState extends State<ChatView> {
             store.savedTagSearchLoading);
     final displayMessages =
         savedTagActive ? store.savedTagSearchMessages : messages;
-    final translationEnabled =
-        store.chatTranslationEnabledFor(store.activePeerId);
-    final showTranslationBar = store.activePeerId != 0 &&
-        (translationEnabled ||
-            (store.coreSettings.translateChatEnabled &&
-                !_translationBarDismissedPeers.contains(store.activePeerId) &&
-                messages.any((m) => !m.isOut && m.text.isNotEmpty)));
     final double savedTagExtra = savedTagActive ? 44.0 : 0.0;
-    final double translationExtra = showTranslationBar ? 44.0 : 0.0;
     final double audioExtra = store.audioPlayerState.active ? 56.0 : 0.0;
     final double baseTopOffset = isHeaderSolid
-        ? (10.0 + savedTagExtra + translationExtra + audioExtra)
-        : (barsBottom + 8.0 + savedTagExtra + translationExtra + audioExtra);
+        ? (10.0 + savedTagExtra + audioExtra)
+        : (barsBottom + 8.0 + savedTagExtra + audioExtra);
     final double streamTopPadding =
         baseTopOffset + (hasFilterPill ? 38.0 : 0.0);
     final double streamBottomPadding = switch (config.composerStyle) {
@@ -2111,11 +2209,38 @@ class _ChatViewState extends State<ChatView> {
           final peerId = store.activePeerId;
           if (peerId == 0) return;
           setState(() => _translationBarDismissedPeers.remove(peerId));
-          final lang = store.currentLanguageId.isNotEmpty
-              ? store.currentLanguageId
-              : 'en';
-          store.translateChat(peerId, lang, !translationEnabled);
+          store.translateChat(peerId, translateTargetLang, !translationEnabled);
         },
+        translationBar: showTranslationBar
+            ? _ChatTranslationBar(
+                key: const ValueKey<String>('chat_translation_bar'),
+                palette: p,
+                config: config,
+                enabled: translationEnabled,
+                targetLang: translateTargetLang,
+                floating: config.chatHeaderStyle != ChatHeaderStyle.classicBar,
+                borderless: config.chatHeaderStyle == ChatHeaderStyle.m3Minimal,
+                onToggle: () {
+                  store.translateChat(
+                    store.activePeerId,
+                    translateTargetLang,
+                    !translationEnabled,
+                  );
+                },
+                onDismiss: () {
+                  if (translationEnabled) {
+                    store.translateChat(
+                      store.activePeerId,
+                      translateTargetLang,
+                      false,
+                    );
+                  }
+                  setState(
+                    () => _translationBarDismissedPeers.add(store.activePeerId),
+                  );
+                },
+              )
+            : null,
       ),
     );
 
@@ -2129,6 +2254,14 @@ class _ChatViewState extends State<ChatView> {
     final hasSavableMedia = _selectionMode &&
         _selectedMessagesInOrder(messages).any(_isSavableMedia);
     final mustJoinFirst = !_selectionMode && (peerInfo?.canJoin ?? false);
+    final PeerInfo? readOnlyChannel = (!_selectionMode &&
+            !mustJoinFirst &&
+            peerInfo != null &&
+            peerInfo.peerKind == 'channel' &&
+            !peerInfo.canJoin &&
+            !peerInfo.canWrite)
+        ? peerInfo
+        : null;
     final Widget bottomBarWidget = _selectionMode
         ? _SelectionActionBar(
             palette: p,
@@ -2150,7 +2283,33 @@ class _ChatViewState extends State<ChatView> {
                 floating: isComposerFloating,
                 onJoin: () => store.joinPeer(store.activePeerId),
               )
-            : ValueListenableBuilder<VoiceRecordState>(
+            : (readOnlyChannel != null
+                ? _ChannelBottomBar(
+                    palette: p,
+                    config: config,
+                    isMuted: isMuted,
+                    linkedChatId: readOnlyChannel.linkedChatId,
+                    floating: isComposerFloating,
+                    onToggleMute: () {
+                      final pid = store.activePeerId;
+                      if (pid == 0) return;
+                      store.setPeerMuted(pid, !isMuted);
+                      store.showToast(
+                        isMuted ? 'Notifications enabled' : 'Notifications muted',
+                      );
+                    },
+                    onDiscuss: readOnlyChannel.linkedChatId != 0
+                        ? () => store.openChat(readOnlyChannel.linkedChatId)
+                        : null,
+                    onSendGift: () => showSendStarGiftModal(
+                      context,
+                      store,
+                      peerId: readOnlyChannel.peerId,
+                      peerTitle: readOnlyChannel.title,
+                    ),
+                    onSearch: store.openInChatSearch,
+                  )
+                : ValueListenableBuilder<VoiceRecordState>(
             valueListenable: store.voiceRecordNotifier,
             builder: (context, vr, _) => ComposerBar(
               palette: p,
@@ -2216,7 +2375,7 @@ class _ChatViewState extends State<ChatView> {
                   .map((e) => (docId: e.docId, fallback: e.fallback))
                   .toList(growable: false),
             ),
-          ));
+          )));
 
     if (!identical(_memoMessagesRef, displayMessages)) {
       _memoMessagesRef = displayMessages;
@@ -2551,7 +2710,7 @@ class _ChatViewState extends State<ChatView> {
         ? 8.0
         : (barsBottom + 8.0);
     final double filterPillTopOffset =
-        topStackOffset + savedTagExtra + translationExtra + audioExtra;
+        topStackOffset + savedTagExtra + audioExtra;
     final double toastTopOffset =
         filterPillTopOffset + (hasFilterPill ? 38.0 : 0.0);
     final double jumpListTopOffset =
@@ -2619,9 +2778,8 @@ class _ChatViewState extends State<ChatView> {
                         left: 0,
                         right: 0,
                         child: IgnorePointer(
-                          ignoring: !savedTagActive &&
-                              !showTranslationBar &&
-                              !store.audioPlayerState.active,
+                          ignoring:
+                              !savedTagActive && !store.audioPlayerState.active,
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2634,103 +2792,9 @@ class _ChatViewState extends State<ChatView> {
                                   loading: store.savedTagSearchLoading,
                                   onClear: store.clearSavedTagSearch,
                                 ),
-                                if (showTranslationBar ||
-                                    store.audioPlayerState.active)
+                                if (store.audioPlayerState.active)
                                   const SizedBox(height: 6),
                               ],
-                              AnimatedSize(
-                                duration: ExteraMotion.duration(
-                                  context,
-                                  ExteraSprings.smoothDuration,
-                                ),
-                                curve: ExteraSprings.smooth,
-                                alignment: Alignment.topCenter,
-                                child: AnimatedSwitcher(
-                                  duration: ExteraMotion.duration(
-                                    context,
-                                    ExteraSprings.smoothDuration,
-                                  ),
-                                  reverseDuration: ExteraMotion.duration(
-                                    context,
-                                    ExteraSprings.dismissDuration,
-                                  ),
-                                  switchInCurve: Curves.easeOutCubic,
-                                  switchOutCurve: Curves.easeIn,
-                                  transitionBuilder: (child, animation) {
-                                    return FadeTransition(
-                                      opacity: animation,
-                                      child: SlideTransition(
-                                        position: Tween<Offset>(
-                                          begin: const Offset(0, -0.18),
-                                          end: Offset.zero,
-                                        ).animate(animation),
-                                        child: child,
-                                      ),
-                                    );
-                                  },
-                                  child: showTranslationBar
-                                      ? _ChatTranslationBar(
-                                          key: const ValueKey<String>(
-                                            'chat_translation_bar',
-                                          ),
-                                          palette: p,
-                                          config: config,
-                                          enabled: translationEnabled,
-                                          targetLang:
-                                              store.currentLanguageId.isNotEmpty
-                                                  ? store.currentLanguageId
-                                                  : 'en',
-                                          onToggle: () {
-                                            final lang =
-                                                store.currentLanguageId.isNotEmpty
-                                                    ? store.currentLanguageId
-                                                    : 'en';
-                                            store.translateChat(
-                                              store.activePeerId,
-                                              lang,
-                                              !translationEnabled,
-                                            );
-                                          },
-                                          onDismiss: () {
-                                            if (translationEnabled) {
-                                              final lang = store
-                                                      .currentLanguageId
-                                                      .isNotEmpty
-                                                  ? store.currentLanguageId
-                                                  : 'en';
-                                              store.translateChat(
-                                                store.activePeerId,
-                                                lang,
-                                                false,
-                                              );
-                                            }
-                                            setState(
-                                              () => _translationBarDismissedPeers
-                                                  .add(store.activePeerId),
-                                            );
-                                          },
-                                        )
-                                      : const SizedBox(
-                                          key: ValueKey<String>(
-                                            'chat_translation_bar_empty',
-                                          ),
-                                          width: double.infinity,
-                                          height: 0,
-                                        ),
-                                ),
-                              ),
-                              AnimatedSize(
-                                duration: ExteraMotion.duration(
-                                  context,
-                                  ExteraSprings.smoothDuration,
-                                ),
-                                curve: ExteraSprings.smooth,
-                                alignment: Alignment.topCenter,
-                                child: (showTranslationBar &&
-                                        store.audioPlayerState.active)
-                                    ? const SizedBox(height: 6)
-                                    : const SizedBox.shrink(),
-                              ),
                               AnimatedSize(
                                 duration: ExteraMotion.duration(
                                   context,
@@ -3135,6 +3199,7 @@ class _ChatHeaderChrome extends StatelessWidget {
     this.savedSublistsOpen = false,
     this.onToggleSavedSublists,
     this.onToggleTranslateBar,
+    this.translationBar,
   });
 
   final ChatStore store;
@@ -3173,6 +3238,7 @@ class _ChatHeaderChrome extends StatelessWidget {
   final bool savedSublistsOpen;
   final VoidCallback? onToggleSavedSublists;
   final VoidCallback? onToggleTranslateBar;
+  final Widget? translationBar;
 
   ({String text, bool isAccent, bool isTyping}) _resolveSubtitle(PeerInfo info) {
     final typing = store.typingFor(info.peerId);
@@ -3683,8 +3749,10 @@ class _ChatHeaderChrome extends StatelessWidget {
     final p = palette;
     final info = peerInfo;
     final hasPin = pinnedMessage != null;
-    final fadeHeight =
-        76.0 + (hasPin ? 56.0 : 0.0) + (store.inChatSearchOpen ? 50.0 : 0.0);
+    final fadeHeight = 76.0 +
+        (hasPin ? 56.0 : 0.0) +
+        (translationBar != null ? 44.0 : 0.0) +
+        (store.inChatSearchOpen ? 50.0 : 0.0);
 
     return Stack(
       children: <Widget>[
@@ -3837,6 +3905,11 @@ class _ChatHeaderChrome extends StatelessWidget {
                       ),
               ),
             ),
+            if (translationBar != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                child: translationBar!,
+              ),
             if (store.inChatSearchOpen)
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
@@ -3875,8 +3948,10 @@ class _ChatHeaderChrome extends StatelessWidget {
     final p = palette;
     final info = peerInfo;
     final hasPin = pinnedMessage != null;
-    final fadeHeight =
-        76.0 + (hasPin ? 56.0 : 0.0) + (store.inChatSearchOpen ? 50.0 : 0.0);
+    final fadeHeight = 76.0 +
+        (hasPin ? 56.0 : 0.0) +
+        (translationBar != null ? 44.0 : 0.0) +
+        (store.inChatSearchOpen ? 50.0 : 0.0);
 
     return Stack(
       children: <Widget>[
@@ -4030,6 +4105,11 @@ class _ChatHeaderChrome extends StatelessWidget {
                       ),
               ),
             ),
+            if (translationBar != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                child: translationBar!,
+              ),
             if (store.inChatSearchOpen)
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
@@ -4344,6 +4424,7 @@ class _ChatHeaderChrome extends StatelessWidget {
                   ),
           ),
         ),
+        if (translationBar != null) translationBar!,
         if (store.inChatSearchOpen)
           _InChatSearchBar(
             palette: p,
@@ -7559,6 +7640,201 @@ class _DoubleClickRowWrapperState extends State<_DoubleClickRowWrapper> {
   }
 }
 
+class _ChannelBottomBar extends StatefulWidget {
+  const _ChannelBottomBar({
+    required this.palette,
+    required this.config,
+    required this.isMuted,
+    required this.linkedChatId,
+    required this.floating,
+    required this.onToggleMute,
+    required this.onDiscuss,
+    required this.onSendGift,
+    required this.onSearch,
+  });
+
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final bool isMuted;
+  final int linkedChatId;
+  final bool floating;
+  final VoidCallback onToggleMute;
+  final VoidCallback? onDiscuss;
+  final VoidCallback onSendGift;
+  final VoidCallback onSearch;
+
+  @override
+  State<_ChannelBottomBar> createState() => _ChannelBottomBarState();
+}
+
+class _ChannelBottomBarState extends State<_ChannelBottomBar> {
+  String? _hoveredId;
+
+  Widget _buildIconBtn({
+    required String id,
+    required String icon,
+    required String tooltip,
+    required VoidCallback onTap,
+  }) {
+    final p = widget.palette;
+    final hovered = _hoveredId == id;
+    return Tooltip(
+      message: tooltip,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hoveredId = id),
+        onExit: (_) {
+          if (_hoveredId == id) {
+            setState(() => _hoveredId = null);
+          }
+        },
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: hovered ? p.hoverRow : Colors.transparent,
+              shape: BoxShape.circle,
+            ),
+            alignment: Alignment.center,
+            child: SolarIcon(
+              icon,
+              size: 19,
+              color: hovered ? p.textPrimary : p.iconSecondary,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildActionBtn({
+    required String id,
+    required String icon,
+    required String label,
+    required Color color,
+    required VoidCallback onTap,
+    required String fontFamily,
+  }) {
+    final hovered = _hoveredId == id;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hoveredId = id),
+      onExit: (_) {
+        if (_hoveredId == id) {
+          setState(() => _hoveredId = null);
+        }
+      },
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+          decoration: BoxDecoration(
+            color: hovered ? color.withValues(alpha: 0.13) : Colors.transparent,
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              SolarIcon(icon, size: 17, color: color),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: TextStyle(
+                  color: color,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                  fontFamily: fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final c = widget.config;
+    final fontFamily = ExteraTypography.fontFamily(c.fontMode);
+    final muteLabel = widget.isMuted ? 'Unmute' : 'Mute';
+    final muteIcon = widget.isMuted ? 'unmute' : 'mute';
+
+    final bar = GlassSurface(
+      palette: p,
+      baseColor: p.composerBg,
+      surfaceStyle: c.glassSurfaceStyle,
+      outlineStyle: c.glassOutlineStyle,
+      borderRadius: BorderRadius.circular(widget.floating ? 24 : 0),
+      height: 48,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      child: Row(
+        children: <Widget>[
+          _buildIconBtn(
+            id: 'gift',
+            icon: 'gift',
+            tooltip: 'Send a Gift',
+            onTap: widget.onSendGift,
+          ),
+          Expanded(
+            child: Center(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  _buildActionBtn(
+                    id: 'mute',
+                    icon: muteIcon,
+                    label: muteLabel,
+                    color: p.accent,
+                    fontFamily: fontFamily,
+                    onTap: widget.onToggleMute,
+                  ),
+                  if (widget.linkedChatId != 0 &&
+                      widget.onDiscuss != null) ...<Widget>[
+                    const SizedBox(width: 6),
+                    _buildActionBtn(
+                      id: 'discuss',
+                      icon: 'chat_bubble',
+                      label: 'Discuss',
+                      color: p.textPrimary,
+                      fontFamily: fontFamily,
+                      onTap: widget.onDiscuss!,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          _buildIconBtn(
+            id: 'search',
+            icon: 'search',
+            tooltip: 'Search messages',
+            onTap: widget.onSearch,
+          ),
+        ],
+      ),
+    );
+
+    if (!widget.floating) {
+      return SelectionContainer.disabled(child: bar);
+    }
+    return SelectionContainer.disabled(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
+        child: bar,
+      ),
+    );
+  }
+}
+
 class _JoinPeerBottomBar extends StatefulWidget {
   const _JoinPeerBottomBar({
     required this.palette,
@@ -7814,6 +8090,8 @@ class _ChatTranslationBar extends StatelessWidget {
     required this.targetLang,
     required this.onToggle,
     required this.onDismiss,
+    this.floating = false,
+    this.borderless = false,
   });
 
   final ExteraPalette palette;
@@ -7822,109 +8100,120 @@ class _ChatTranslationBar extends StatelessWidget {
   final String targetLang;
   final VoidCallback onToggle;
   final VoidCallback onDismiss;
+  final bool floating;
+  final bool borderless;
 
   @override
   Widget build(BuildContext context) {
     final p = palette;
     final fontFamily = ExteraTypography.fontFamily(config.fontMode);
-    final surfaceStyle = config.glassSurfaceStyle == GlassSurfaceStyle.solid
-        ? GlassSurfaceStyle.frosted
-        : config.glassSurfaceStyle;
+    final surfaceStyle = floating
+        ? (config.glassSurfaceStyle == GlassSurfaceStyle.solid
+            ? GlassSurfaceStyle.frosted
+            : config.glassSurfaceStyle)
+        : GlassSurfaceStyle.solid;
 
-    return SelectionContainer.disabled(
-      child: Align(
-        alignment: Alignment.centerLeft,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
-            child: GlassSurface(
-              palette: p,
-              baseColor: p.headerBg,
-              surfaceStyle: surfaceStyle,
-              outlineStyle: GlassOutlineStyle.hidden,
-              shadows: <BoxShadow>[
-                BoxShadow(
-                  color: p.isDark
-                      ? const Color(0x22000000)
-                      : const Color(0x12000000),
-                  blurRadius: 10,
-                  offset: const Offset(0, 2),
+    final inner = Row(
+      children: <Widget>[
+        SolarIcon('translate', size: 15, color: p.accent),
+        const SizedBox(width: 9),
+        Expanded(
+          child: Text(
+            enabled
+                ? 'Translated to ${targetLang.toUpperCase()}'
+                : 'Translate messages to ${targetLang.toUpperCase()}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: p.textPrimary,
+              fontSize: 12.6,
+              fontWeight: FontWeight.w500,
+              fontFamily: fontFamily,
+              fontFamilyFallback: ExteraTypography.fallbackChain,
+            ),
+          ),
+        ),
+        const SizedBox(width: 10),
+        MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onToggle,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 4),
+              decoration: BoxDecoration(
+                color: enabled ? p.hoverRow : p.accentSoft,
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Text(
+                enabled ? 'Show Original' : 'Translate',
+                style: TextStyle(
+                  color: enabled ? p.textPrimary : p.accent,
+                  fontSize: 12.0,
+                  fontWeight: FontWeight.w600,
+                  fontFamily: fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
                 ),
-              ],
-              borderRadius: BorderRadius.circular(20),
-              height: 36,
-              padding: const EdgeInsets.fromLTRB(12, 4, 8, 4),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  SolarIcon('translate', size: 15, color: p.accent),
-                  const SizedBox(width: 8),
-                  Flexible(
-                    child: Text(
-                      enabled
-                          ? 'Translated to ${targetLang.toUpperCase()}'
-                          : 'Translate messages to ${targetLang.toUpperCase()}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: p.textPrimary,
-                        fontSize: 12.2,
-                        fontWeight: FontWeight.w500,
-                        fontFamily: fontFamily,
-                        fontFamilyFallback: ExteraTypography.fallbackChain,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  MouseRegion(
-                    cursor: SystemMouseCursors.click,
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: onToggle,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: enabled ? p.hoverRow : p.accentSoft,
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          enabled ? 'Show Original' : 'Translate',
-                          style: TextStyle(
-                            color: enabled ? p.textPrimary : p.accent,
-                            fontSize: 11.8,
-                            fontWeight: FontWeight.w600,
-                            fontFamily: fontFamily,
-                            fontFamilyFallback: ExteraTypography.fallbackChain,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  MouseRegion(
-                    cursor: SystemMouseCursors.click,
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: onDismiss,
-                      child: Padding(
-                        padding: const EdgeInsets.all(4),
-                        child: SolarIcon(
-                          'close',
-                          size: 13,
-                          color: p.textSecondary,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
               ),
             ),
           ),
         ),
+        const SizedBox(width: 4),
+        MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onDismiss,
+            child: Padding(
+              padding: const EdgeInsets.all(4),
+              child: SolarIcon(
+                'close',
+                size: 13,
+                color: p.textSecondary,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+
+    if (!floating) {
+      return SelectionContainer.disabled(
+        child: Container(
+          height: 38,
+          width: double.infinity,
+          padding: const EdgeInsets.fromLTRB(16, 0, 10, 0),
+          decoration: BoxDecoration(
+            color: p.headerBg,
+            border: config.dividerStyle == DividerStyle.line
+                ? Border(bottom: BorderSide(color: p.divider, width: 1.0))
+                : null,
+          ),
+          child: inner,
+        ),
+      );
+    }
+
+    return SelectionContainer.disabled(
+      child: GlassSurface(
+        palette: p,
+        baseColor: p.headerBg,
+        surfaceStyle: surfaceStyle,
+        outlineStyle:
+            borderless ? GlassOutlineStyle.hidden : config.glassOutlineStyle,
+        shadows: <BoxShadow>[
+          BoxShadow(
+            color: p.isDark
+                ? const Color(0x22000000)
+                : const Color(0x12000000),
+            blurRadius: 10,
+            offset: const Offset(0, 2),
+          ),
+        ],
+        borderRadius: BorderRadius.circular(18),
+        height: 36,
+        padding: const EdgeInsets.fromLTRB(13, 0, 8, 0),
+        child: inner,
       ),
     );
   }

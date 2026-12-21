@@ -14,6 +14,7 @@ import '../theme/extera_theme.dart';
 import '../utils/url_launcher.dart';
 import 'animated_media_frame.dart';
 import 'extera_m3_controls.dart';
+import 'gift_visual_helpers.dart';
 import 'glass_surface.dart';
 import 'peer_avatar.dart';
 import 'profile_modal.dart';
@@ -40,6 +41,7 @@ class StarGiftDetailModal {
     StarGiftItem gift, {
     required int peerId,
     bool isOwner = false,
+    String? initialPanel,
   }) {
     return showExteraDialog<void>(
       context: context,
@@ -51,6 +53,7 @@ class StarGiftDetailModal {
         initialGift: gift,
         peerId: peerId,
         isOwner: isOwner,
+        initialPanel: initialPanel,
       ),
     );
   }
@@ -62,12 +65,14 @@ class _StarGiftDetailDialog extends StatefulWidget {
     required this.initialGift,
     required this.peerId,
     required this.isOwner,
+    this.initialPanel,
   });
 
   final ChatStore store;
   final StarGiftItem initialGift;
   final int peerId;
   final bool isOwner;
+  final String? initialPanel;
 
   @override
   State<_StarGiftDetailDialog> createState() => _StarGiftDetailDialogState();
@@ -80,7 +85,7 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
   final TextEditingController _offerAmountCtrl = TextEditingController();
 
   _DetailPanel _panel = _DetailPanel.main;
-  bool _confirmingConvert = false;
+  bool _moreMenuOpen = false;
   bool _keepOriginalDetails = true;
   bool _upgradePayStars = true;
   bool _transferPayStars = true;
@@ -111,6 +116,13 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
       _resaleAmountCtrl.text = _formatTon(widget.initialGift.resaleNanoTon);
     } else if (widget.initialGift.resaleStars > 0) {
       _resaleAmountCtrl.text = widget.initialGift.resaleStars.toString();
+    }
+    if (widget.initialPanel == 'upgrade' &&
+        widget.isOwner &&
+        !widget.initialGift.isUnique &&
+        (widget.initialGift.canUpgrade || widget.initialGift.upgradable)) {
+      _panel = _DetailPanel.upgrade;
+      widget.store.loadStarGiftUpgradePreview(widget.initialGift.id);
     }
   }
 
@@ -285,7 +297,7 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
         final fontFamily = ExteraTypography.fontFamily(config.fontMode);
         final gift = _resolveCurrentGift();
         final screenH = MediaQuery.of(context).size.height;
-        final maxH = math.min(680.0, screenH * 0.90);
+        final maxH = math.min(780.0, screenH * 0.92);
 
         final panelTitle = switch (_panel) {
           _DetailPanel.upgrade => 'Upgrade to Collectible',
@@ -300,7 +312,7 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
           backgroundColor: Colors.transparent,
           insetPadding: const EdgeInsets.all(20),
           child: ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: 438, maxHeight: maxH),
+            constraints: BoxConstraints(maxWidth: 440, maxHeight: maxH),
             child: GlassSurface(
               palette: p,
               surfaceStyle: config.glassSurfaceStyle,
@@ -418,6 +430,7 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
     required bool canManage,
     required bool canOffer,
     required bool canUpgrade,
+    required List<({String icon, String label, bool destructive, VoidCallback onTap})> overflowItems,
   }) {
     final animateGift =
         store.coreSettings.isAnimationEnabled(PowerSavingBits.stickersPanel);
@@ -446,9 +459,13 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
             : Color.lerp(p.settingsCard, p.accent, 0.24)!);
 
     final numVal = gift.num > 0 ? gift.num : gift.number;
-    final titleText = numVal > 0 ? '${gift.title} #$numVal' : gift.title;
     final fgColor = hasBackdrop || p.isDark ? Colors.white : p.textPrimary;
-    final subColor = fgColor.withValues(alpha: 0.78);
+    final subColor = fgColor.withValues(alpha: 0.80);
+    final patternColor = gift.backdropPattern != 0
+        ? _resolveColor(gift.backdropPattern)
+        : fgColor;
+    final pillBackdrop = (Color.lerp(edgeColor, Colors.black, 0.22) ?? edgeColor)
+        .withValues(alpha: hasBackdrop ? 0.60 : 0.22);
 
     void shareGift() {
       if (gift.slug.isNotEmpty) {
@@ -456,7 +473,8 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
         Clipboard.setData(ClipboardData(text: url));
         store.showToast('Link copied: t.me/nft/${gift.slug}');
       } else {
-        Clipboard.setData(ClipboardData(text: titleText));
+        final copyTitle = numVal > 0 ? '${gift.title} #$numVal' : gift.title;
+        Clipboard.setData(ClipboardData(text: copyTitle));
         store.showToast('Gift name copied');
       }
     }
@@ -467,6 +485,7 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
         icon: 'forward',
         label: 'Transfer',
         onTap: () => setState(() {
+          _moreMenuOpen = false;
           _errorText = '';
           _panel = _DetailPanel.transfer;
         }),
@@ -477,22 +496,26 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
             ? 'Resale'
             : 'Sell',
         onTap: () => setState(() {
+          _moreMenuOpen = false;
           _errorText = '';
           _panel = _DetailPanel.resale;
         }),
       ));
-      if (gift.uniqueId != 0) {
-        heroActions.add((
-          icon: 'emoji_custom',
-          label: gift.worn ? 'Unwear' : 'Wear',
-          onTap: () {
+      heroActions.add((
+        icon: 'emoji_custom',
+        label: gift.worn ? 'Unwear' : 'Wear',
+        onTap: () {
+          setState(() => _moreMenuOpen = false);
+          if (gift.uniqueId != 0) {
             store.wearStarGift(gift.worn ? 0 : gift.uniqueId, 'status');
             store.showToast(
               gift.worn ? 'Emoji status cleared' : 'Applied as emoji status',
             );
-          },
-        ));
-      }
+          } else {
+            store.showToast('Collectible status unavailable');
+          }
+        },
+      ));
       heroActions.add((
         icon: 'share',
         label: 'Share',
@@ -504,6 +527,7 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
           icon: 'settings_premium',
           label: 'Upgrade',
           onTap: () {
+            setState(() => _moreMenuOpen = false);
             store.loadStarGiftUpgradePreview(gift.id);
             setState(() {
               _errorText = '';
@@ -538,6 +562,7 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
           icon: 'filter_trade',
           label: 'Offer',
           onTap: () => setState(() {
+            _moreMenuOpen = false;
             _errorText = '';
             _panel = _DetailPanel.offer;
           }),
@@ -547,7 +572,8 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
         heroActions.add((
           icon: 'external',
           label: 'Open',
-          onTap: () => unawaited(openExternalUrl('https://t.me/nft/${gift.slug}')),
+          onTap: () =>
+              unawaited(openExternalUrl('https://t.me/nft/${gift.slug}')),
         ));
       }
       heroActions.add((
@@ -556,6 +582,12 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
         onTap: shareGift,
       ));
     }
+
+    final subtitleBadgeText = gift.modelName.isNotEmpty
+        ? gift.modelName
+        : (gift.availabilityTotal > 0
+            ? 'Issued ${_formatCount(gift.availabilityIssued > 0 ? gift.availabilityIssued : gift.availabilityTotal - gift.limitedLeft)} of ${_formatCount(gift.availabilityTotal)}'
+            : (gift.isUnique ? 'Collectible' : 'Star Gift'));
 
     return Container(
       decoration: BoxDecoration(
@@ -568,95 +600,115 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
       child: Stack(
         children: <Widget>[
           Positioned.fill(
-            child: GiftBackdropPatternOverlay(
+            child: TelegramGiftPatternOverlay(
               store: store,
               patternDocId: gift.patternDocId,
-              color: gift.backdropPattern != 0
-                  ? _resolveColor(gift.backdropPattern)
-                  : fgColor,
-              opacity: gift.patternDocId != 0 ? 0.28 : 0.09,
-              scatter: true,
-              fallbackSparkles: true,
+              patternColor: patternColor,
+              small: false,
+              opacityScale: gift.patternDocId != 0 ? 1.0 : 0.45,
+              showFallbackWhenEmpty: gift.isUnique,
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 18),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
             child: Column(
               children: <Widget>[
-                const SizedBox(height: 24),
+                const SizedBox(height: 10),
                 SizedBox(
-                  width: 118,
-                  height: 118,
+                  width: 114,
+                  height: 114,
                   child: _GiftArtPreview(
                     store: store,
                     streamKey:
                         'gift_detail_hero:${gift.savedId.isNotEmpty ? gift.savedId : gift.slug}:${gift.docId}',
                     docId: gift.docId,
-                    size: 110,
+                    size: 114,
                     animate: animateGift,
                     fallbackColor: hasBackdrop ? Colors.white : _kStarGold,
                   ),
                 ),
-                const SizedBox(height: 10),
-                Text(
-                  titleText,
+                const SizedBox(height: 8),
+                Text.rich(
+                  TextSpan(
+                    children: <InlineSpan>[
+                      TextSpan(text: gift.title),
+                      if (numVal > 0)
+                        TextSpan(
+                          text: '  #$numVal',
+                          style: TextStyle(
+                            color: fgColor.withValues(alpha: 0.72),
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                    ],
+                  ),
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     color: fgColor,
-                    fontSize: 20.0,
+                    fontSize: 20.5,
                     fontWeight: FontWeight.w700,
                     fontFamily: fontFamily,
                     fontFamilyFallback: ExteraTypography.fallbackChain,
                   ),
                 ),
-                if (gift.isUnique || gift.availabilityTotal > 0) ...<Widget>[
-                  const SizedBox(height: 3),
-                  Text(
-                    [
-                      if (gift.isUnique) 'Unique Collectible',
-                      if (gift.availabilityTotal > 0)
-                        '${_formatCount(gift.availabilityIssued > 0 ? gift.availabilityIssued : gift.availabilityTotal - gift.limitedLeft)} of ${_formatCount(gift.availabilityTotal)}',
-                    ].join(' · '),
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: subColor,
-                      fontSize: 12.2,
-                      fontWeight: FontWeight.w500,
-                      fontFamily: fontFamily,
-                      fontFamilyFallback: ExteraTypography.fallbackChain,
-                    ),
-                  ),
-                ],
-                if (gift.resaleStars > 0 || gift.resaleNanoTon > 0) ...<Widget>[
-                  const SizedBox(height: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 11,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.28),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      [
-                        'On Resale',
-                        if (gift.resaleStars > 0)
-                          '${_formatCount(gift.resaleStars)} Stars',
-                        if (gift.resaleNanoTon > 0)
-                          '${_formatTon(gift.resaleNanoTon)} TON',
-                      ].join(' · '),
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                        fontFamily: fontFamily,
+                const SizedBox(height: 6),
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: <Widget>[
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 3.5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.24),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        gift.isUnique && gift.ownerName.isNotEmpty && gift.modelName.isEmpty
+                            ? 'Released by ${gift.ownerName}'
+                            : subtitleBadgeText,
+                        style: TextStyle(
+                          color: subColor,
+                          fontSize: 11.6,
+                          fontWeight: FontWeight.w600,
+                          fontFamily: fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
                       ),
                     ),
-                  ),
-                ],
+                    if (gift.resaleStars > 0 || gift.resaleNanoTon > 0)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 3.5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF1F9D55).withValues(alpha: 0.85),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          [
+                            'On Sale',
+                            if (gift.resaleStars > 0)
+                              '${_formatCount(gift.resaleStars)} Stars',
+                            if (gift.resaleNanoTon > 0)
+                              '${_formatTon(gift.resaleNanoTon)} TON',
+                          ].join(' · '),
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 11.4,
+                            fontWeight: FontWeight.w600,
+                            fontFamily: fontFamily,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
                 if (heroActions.isNotEmpty) ...<Widget>[
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 12),
                   Row(
                     children: <Widget>[
                       for (var i = 0; i < heroActions.length; i++) ...<Widget>[
@@ -666,7 +718,7 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
                             icon: heroActions[i].icon,
                             label: heroActions[i].label,
                             fgColor: fgColor,
-                            bgColor: fgColor.withValues(alpha: 0.14),
+                            bgColor: pillBackdrop,
                             fontFamily: fontFamily,
                             onTap: heroActions[i].onTap,
                           ),
@@ -681,14 +733,100 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
           Positioned(
             top: 12,
             right: 14,
-            child: _CircleFloatingBtn(
-              icon: 'close',
-              tooltip: 'Close',
-              bg: Colors.black.withValues(alpha: 0.26),
-              fg: Colors.white,
-              onTap: () => Navigator.of(context).pop(),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                if (overflowItems.isNotEmpty) ...<Widget>[
+                  _CircleFloatingBtn(
+                    icon: 'more',
+                    tooltip: 'More actions',
+                    bg: Colors.black.withValues(alpha: 0.26),
+                    fg: Colors.white,
+                    onTap: () =>
+                        setState(() => _moreMenuOpen = !_moreMenuOpen),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                _CircleFloatingBtn(
+                  icon: 'close',
+                  tooltip: 'Close',
+                  bg: Colors.black.withValues(alpha: 0.26),
+                  fg: Colors.white,
+                  onTap: () => Navigator.of(context).pop(),
+                ),
+              ],
             ),
           ),
+          if (_moreMenuOpen && overflowItems.isNotEmpty)
+            Positioned(
+              top: 56,
+              right: 14,
+              child: Container(
+                width: 216,
+                decoration: BoxDecoration(
+                  color: p.settingsCard,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: p.divider.withValues(alpha: 0.6),
+                    width: 0.8,
+                  ),
+                  boxShadow: <BoxShadow>[
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.30),
+                      blurRadius: 18,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    for (final item in overflowItems)
+                      GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () {
+                          setState(() => _moreMenuOpen = false);
+                          item.onTap();
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 10.5,
+                          ),
+                          child: Row(
+                            children: <Widget>[
+                              SolarIcon(
+                                item.icon,
+                                size: 16,
+                                color: item.destructive
+                                    ? p.danger
+                                    : p.iconPrimary,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  item.label,
+                                  style: TextStyle(
+                                    color: item.destructive
+                                        ? p.danger
+                                        : p.textPrimary,
+                                    fontSize: 13.0,
+                                    fontWeight: FontWeight.w500,
+                                    fontFamily: fontFamily,
+                                    fontFamilyFallback:
+                                        ExteraTypography.fallbackChain,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
         ],
       ),
     );
@@ -764,7 +902,202 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
     ];
     final exportCountdown = _formatExportCountdown(gift.canExportAt);
 
-    final attributeRows = <Widget>[
+    final overflowItems =
+        <({String icon, String label, bool destructive, VoidCallback onTap})>[];
+    if (canManage && gift.isUnique && gift.uniqueId != 0) {
+      overflowItems.add((
+        icon: 'palette',
+        label: 'Apply Profile Color',
+        destructive: false,
+        onTap: () {
+          store.wearStarGift(gift.uniqueId, 'profile_color');
+          store.showToast('Applied as profile color');
+        },
+      ));
+      overflowItems.add((
+        icon: 'check_circle',
+        label: 'Apply Status & Color',
+        destructive: false,
+        onTap: () {
+          store.wearStarGift(gift.uniqueId, 'both');
+          store.showToast('Applied status & color');
+        },
+      ));
+    }
+    if (canManage && !gift.hidden) {
+      overflowItems.add((
+        icon: gift.pinned ? 'unpin' : 'pin',
+        label: gift.pinned ? 'Unpin from Profile' : 'Pin to Profile',
+        destructive: false,
+        onTap: () {
+          store.manageStarGift(
+            pid,
+            gift.savedId,
+            gift.pinned ? 'unpin' : 'pin',
+          );
+          store.showToast(gift.pinned ? 'Gift unpinned' : 'Gift pinned');
+          Navigator.of(context).pop();
+        },
+      ));
+    }
+    if (canManage) {
+      final showOnProfile = gift.hidden || gift.canSave || !gift.saved;
+      overflowItems.add((
+        icon: showOnProfile ? 'eye' : 'eye_off',
+        label: showOnProfile ? 'Show on Profile' : 'Hide from Profile',
+        destructive: false,
+        onTap: () {
+          store.manageStarGift(
+            pid,
+            gift.savedId,
+            showOnProfile ? 'save' : 'unsave',
+          );
+          store.showToast(
+            showOnProfile
+                ? 'Gift displayed on profile'
+                : 'Gift hidden from profile',
+          );
+          Navigator.of(context).pop();
+        },
+      ));
+      if (collections.isNotEmpty || gift.collectionIds.isNotEmpty) {
+        overflowItems.add((
+          icon: 'folder',
+          label: 'Collections',
+          destructive: false,
+          onTap: () => setState(() {
+            _errorText = '';
+            _panel = _DetailPanel.collections;
+          }),
+        ));
+      }
+    }
+    if (gift.slug.isNotEmpty) {
+      overflowItems.add((
+        icon: 'copy',
+        label: 'Copy Link',
+        destructive: false,
+        onTap: () {
+          Clipboard.setData(
+            ClipboardData(text: 'https://t.me/nft/${gift.slug}'),
+          );
+          store.showToast('Link copied');
+        },
+      ));
+      overflowItems.add((
+        icon: 'external',
+        label: 'Open in Fragment',
+        destructive: false,
+        onTap: () => unawaited(
+          openExternalUrl('https://fragment.com/gift/${gift.slug}'),
+        ),
+      ));
+    }
+    if (gift.giftAddress.isNotEmpty) {
+      overflowItems.add((
+        icon: 'external',
+        label: 'TON Explorer',
+        destructive: false,
+        onTap: () => unawaited(
+          openExternalUrl('https://tonviewer.com/${gift.giftAddress}'),
+        ),
+      ));
+    }
+    if (canManage && gift.canConvert && !gift.isUnique) {
+      overflowItems.add((
+        icon: 'star',
+        label: gift.stars > 0
+            ? 'Convert to ${_formatCount(gift.stars)} Stars'
+            : 'Convert to Stars',
+        destructive: true,
+        onTap: () {
+          showExteraDialog<void>(
+            context: context,
+            builder: (dlgCtx) => Dialog(
+              backgroundColor: Colors.transparent,
+              insetPadding: const EdgeInsets.all(24),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 340),
+                child: GlassSurface(
+                  palette: p,
+                  surfaceStyle: config.glassSurfaceStyle,
+                  outlineStyle: GlassOutlineStyle.hidden,
+                  baseColor: p.settingsCard,
+                  borderRadius: BorderRadius.circular(20),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        Text(
+                          'Convert Gift',
+                          style: TextStyle(
+                            color: p.textPrimary,
+                            fontSize: 16.5,
+                            fontWeight: FontWeight.w600,
+                            fontFamily: fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          gift.stars > 0
+                              ? 'This gift will be permanently exchanged for ${_formatCount(gift.stars)} Stars.'
+                              : 'This gift will be permanently exchanged for Stars.',
+                          style: TextStyle(
+                            color: p.textSecondary,
+                            fontSize: 13.0,
+                            height: 1.35,
+                            fontFamily: fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        Row(
+                          children: <Widget>[
+                            Expanded(
+                              child: ExteraTonalButton(
+                                palette: p,
+                                fontFamily: fontFamily,
+                                label: 'Cancel',
+                                onTap: () => Navigator.of(dlgCtx).pop(),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: ExteraDangerButton(
+                                palette: p,
+                                fontFamily: fontFamily,
+                                label: 'Convert',
+                                onTap: () {
+                                  Navigator.of(dlgCtx).pop();
+                                  store.manageStarGift(
+                                    pid,
+                                    gift.savedId,
+                                    'convert',
+                                  );
+                                  store.showToast(
+                                    'Converting gift to Stars...',
+                                  );
+                                  Navigator.of(context).pop();
+                                },
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      ));
+    }
+
+    final tableRows = <Widget>[
       if (ownerLabel.isNotEmpty)
         _TraitRow(
           palette: p,
@@ -772,6 +1105,7 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
           label: 'Owner',
           value: ownerLabel,
           ownerPeerId: gift.ownerPeerId,
+          isTonWallet: gift.ownerPeerId == 0 && gift.ownerAddress.isNotEmpty,
           store: store,
           onTap: gift.ownerPeerId != 0
               ? () {
@@ -792,6 +1126,8 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
           fontFamily: fontFamily,
           label: 'From',
           value: sender,
+          ownerPeerId: !gift.anonymous ? gift.fromPeerId : 0,
+          store: store,
           onTap: !gift.anonymous && gift.fromPeerId != 0
               ? () {
                   final targetId = gift.fromPeerId;
@@ -806,6 +1142,7 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
           fontFamily: fontFamily,
           label: 'Model',
           value: gift.modelName,
+          valueAccent: true,
           rarityText: modelRarity,
           rarityColor: modelRarityColor,
         ),
@@ -815,6 +1152,7 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
           fontFamily: fontFamily,
           label: 'Backdrop',
           value: gift.backdropName,
+          valueAccent: true,
           rarityText: backdropRarity,
           rarityColor: backdropRarityColor,
           swatchColor: gift.backdropCenterColor != 0
@@ -829,6 +1167,7 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
           fontFamily: fontFamily,
           label: 'Symbol',
           value: gift.patternName,
+          valueAccent: true,
           rarityText: patternRarity,
           rarityColor: patternRarityColor,
         ),
@@ -838,7 +1177,25 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
           fontFamily: fontFamily,
           label: 'Quantity',
           value:
-              '${_formatCount(issuedCount)} / ${_formatCount(gift.availabilityTotal)}',
+              '${_formatCount(issuedCount)}/${_formatCount(gift.availabilityTotal)} issued',
+        ),
+      if (valueText.isNotEmpty)
+        _TraitRow(
+          palette: p,
+          fontFamily: fontFamily,
+          label: 'Value',
+          value: valueText,
+          subtitle: valueSubParts.join(' · '),
+          actionPillLabel: gift.valueAmount > 0 ? 'Learn more' : '',
+          onActionPillTap: gift.valueAmount > 0
+              ? () => _showValueInfoDialog(
+                    context,
+                    p,
+                    config,
+                    fontFamily,
+                    gift,
+                  )
+              : null,
         ),
       if (giftCollectionTitles.isNotEmpty || (canManage && collections.isNotEmpty))
         _TraitRow(
@@ -848,20 +1205,13 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
           value: giftCollectionTitles.isNotEmpty
               ? giftCollectionTitles.join(', ')
               : 'None',
+          valueAccent: canManage,
           onTap: canManage
               ? () => setState(() {
                     _errorText = '';
                     _panel = _DetailPanel.collections;
                   })
               : null,
-        ),
-      if (valueText.isNotEmpty)
-        _TraitRow(
-          palette: p,
-          fontFamily: fontFamily,
-          label: 'Value',
-          value: valueText,
-          subtitle: valueSubParts.join(' · '),
         ),
       if (exportCountdown.isNotEmpty)
         _TraitRow(
@@ -877,332 +1227,262 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
           label: 'Date',
           value: dateText,
         ),
-      if (gift.pinned || gift.hidden || gift.worn)
-        _TraitRow(
-          palette: p,
-          fontFamily: fontFamily,
-          label: 'Status',
-          value: [
-            if (gift.worn) 'Worn',
-            if (gift.hidden) 'Hidden from Profile' else if (gift.pinned) 'Pinned on Profile',
-          ].join(' · '),
-        ),
       if (gift.message.trim().isNotEmpty)
-        ExteraSettingsRow(
+        _TraitRow(
           palette: p,
           fontFamily: fontFamily,
-          title: 'Message',
-          subtitle: gift.message.trim(),
-          minHeight: 44,
+          label: 'Original details',
+          value: gift.message.trim(),
+          maxLines: 4,
         ),
     ];
 
-    final linkRows = <Widget>[
-      if (gift.slug.isNotEmpty) ...<Widget>[
-        _TraitRow(
-          palette: p,
-          fontFamily: fontFamily,
-          label: 'Telegram',
-          value: 't.me/nft/${gift.slug}',
-          onTap: () => unawaited(
-            openExternalUrl('https://t.me/nft/${gift.slug}'),
-          ),
-        ),
-        _TraitRow(
-          palette: p,
-          fontFamily: fontFamily,
-          label: 'Fragment',
-          value: 'fragment.com/gift/${gift.slug}',
-          onTap: () => unawaited(
-            openExternalUrl('https://fragment.com/gift/${gift.slug}'),
-          ),
-        ),
-      ],
-      if (gift.giftAddress.isNotEmpty)
-        _TraitRow(
-          palette: p,
-          fontFamily: fontFamily,
-          label: 'TON Explorer',
-          value: _shortAddress(gift.giftAddress),
-          onTap: () => unawaited(
-            openExternalUrl('https://tonviewer.com/${gift.giftAddress}'),
-          ),
-        ),
-    ];
+    final showHiddenFooter =
+        canManage && (gift.hidden || gift.canSave || !gift.saved);
+    final isForSaleViewer =
+        !widget.isOwner && (gift.resaleStars > 0 || gift.resaleNanoTon > 0);
+    final String footerLabel;
+    final String? footerIcon;
+    final VoidCallback footerAction;
+    if (canUpgrade) {
+      footerLabel = gift.upgradeStars > 0
+          ? 'Upgrade (${_formatCount(gift.upgradeStars)} Stars)'
+          : 'Upgrade to Unique';
+      footerIcon = 'settings_premium';
+      footerAction = () {
+        store.loadStarGiftUpgradePreview(gift.id);
+        setState(() {
+          _errorText = '';
+          _panel = _DetailPanel.upgrade;
+        });
+      };
+    } else if (isForSaleViewer) {
+      final priceStr = gift.resaleStars > 0 && !gift.resaleTonOnly
+          ? '${_formatCount(gift.resaleStars)} Stars'
+          : '${_formatTon(gift.resaleNanoTon)} TON';
+      footerLabel = 'Buy for $priceStr';
+      footerIcon = gift.resaleStars > 0 && !gift.resaleTonOnly ? 'star' : null;
+      footerAction = () {
+        if (gift.slug.isNotEmpty) {
+          unawaited(openExternalUrl('https://t.me/nft/${gift.slug}'));
+        } else {
+          store.showToast('Listing link unavailable');
+        }
+      };
+    } else if (showHiddenFooter) {
+      footerLabel = 'Show on Profile';
+      footerIcon = 'eye';
+      footerAction = () {
+        store.manageStarGift(pid, gift.savedId, 'save');
+        store.showToast('Gift displayed on profile');
+        Navigator.of(context).pop();
+      };
+    } else if (canOffer) {
+      footerLabel = 'Make an Offer';
+      footerIcon = 'filter_trade';
+      footerAction = () => setState(() {
+            _errorText = '';
+            _panel = _DetailPanel.offer;
+          });
+    } else {
+      footerLabel = 'OK';
+      footerIcon = null;
+      footerAction = () => Navigator.of(context).pop();
+    }
 
-    return SingleChildScrollView(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          _buildHeroHeader(
-            context,
-            store,
-            gift,
-            p,
-            fontFamily,
-            canManage: canManage,
-            canOffer: canOffer,
-            canUpgrade: canUpgrade,
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 14, 14, 18),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Flexible(
+          child: SingleChildScrollView(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
-                if (attributeRows.isNotEmpty)
-                  ExteraSectionCard(
-                    palette: p,
-                    margin: EdgeInsets.zero,
-                    radius: 20,
-                    showDividers: config.dividerStyle == DividerStyle.line,
-                    dividerIndent: 16,
-                    children: attributeRows,
-                  ),
-                if (linkRows.isNotEmpty) ...<Widget>[
-                  const SizedBox(height: 10),
-                  ExteraSectionCard(
-                    palette: p,
-                    margin: EdgeInsets.zero,
-                    radius: 20,
-                    showDividers: config.dividerStyle == DividerStyle.line,
-                    dividerIndent: 16,
-                    children: linkRows,
-                  ),
-                ],
-                if (_errorText.isNotEmpty) ...<Widget>[
-                  const SizedBox(height: 10),
-                  _ErrorBanner(
-                    palette: p,
-                    fontFamily: fontFamily,
-                    text: _errorText,
-                  ),
-                ],
-                if (canOffer) ...<Widget>[
-                  const SizedBox(height: 10),
-                  ExteraPrimaryButton(
-                    palette: p,
-                    fontFamily: fontFamily,
-                    radius: 999,
-                    icon: 'filter_trade',
-                    label: 'Make an Offer',
-                    onTap: () => setState(() {
-                      _errorText = '';
-                      _panel = _DetailPanel.offer;
-                    }),
-                  ),
-                ],
-                if (canUpgrade) ...<Widget>[
-                  const SizedBox(height: 10),
-                  ExteraPrimaryButton(
-                    palette: p,
-                    fontFamily: fontFamily,
-                    radius: 999,
-                    icon: 'settings_premium',
-                    label: gift.upgradeStars > 0
-                        ? 'Upgrade to Unique (${_formatCount(gift.upgradeStars)} Stars)'
-                        : 'Upgrade to Unique NFT',
-                    onTap: () {
-                      store.loadStarGiftUpgradePreview(gift.id);
-                      setState(() {
-                        _errorText = '';
-                        _panel = _DetailPanel.upgrade;
-                      });
-                    },
-                  ),
-                ],
-                if (canManage && gift.isUnique) ...<Widget>[
-                  if (gift.uniqueId != 0) ...<Widget>[
-                    const SizedBox(height: 10),
-                    Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: ExteraTonalButton(
-                            palette: p,
-                            fontFamily: fontFamily,
-                            icon: 'emoji_custom',
-                            label: 'Status',
-                            onTap: () {
-                              store.wearStarGift(gift.uniqueId, 'status');
-                              store.showToast('Applied as emoji status');
-                            },
+                _buildHeroHeader(
+                  context,
+                  store,
+                  gift,
+                  p,
+                  fontFamily,
+                  canManage: canManage,
+                  canOffer: canOffer,
+                  canUpgrade: canUpgrade,
+                  overflowItems: overflowItems,
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      if (tableRows.isNotEmpty)
+                        Container(
+                          decoration: BoxDecoration(
+                            color: p.settingsCard,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: p.divider.withValues(alpha: 0.72),
+                              width: 1.0,
+                            ),
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: Column(
+                            children: <Widget>[
+                              for (var i = 0; i < tableRows.length; i++) ...<Widget>[
+                                if (i > 0)
+                                  Container(
+                                    height: 1.0,
+                                    color: p.divider.withValues(alpha: 0.65),
+                                  ),
+                                tableRows[i],
+                              ],
+                            ],
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: ExteraTonalButton(
-                            palette: p,
-                            fontFamily: fontFamily,
-                            icon: 'palette',
-                            label: 'Color',
-                            onTap: () {
-                              store.wearStarGift(
-                                gift.uniqueId,
-                                'profile_color',
-                              );
-                              store.showToast('Applied as profile color');
-                            },
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: ExteraTonalButton(
-                            palette: p,
-                            fontFamily: fontFamily,
-                            icon: 'check_circle',
-                            label: 'Both',
-                            onTap: () {
-                              store.wearStarGift(gift.uniqueId, 'both');
-                              store.showToast('Applied status & color');
-                            },
-                          ),
+                      if (_errorText.isNotEmpty) ...<Widget>[
+                        const SizedBox(height: 10),
+                        _ErrorBanner(
+                          palette: p,
+                          fontFamily: fontFamily,
+                          text: _errorText,
                         ),
                       ],
-                    ),
-                    if (gift.worn) ...<Widget>[
-                      const SizedBox(height: 8),
-                      ExteraTonalButton(
-                        palette: p,
-                        fontFamily: fontFamily,
-                        icon: 'close',
-                        label: 'Unwear Gift',
-                        onTap: () {
-                          store.wearStarGift(0, 'status');
-                          store.showToast('Emoji status cleared');
-                        },
-                      ),
-                    ],
-                  ],
-                  const SizedBox(height: 8),
-                  Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: ExteraTonalButton(
-                          palette: p,
-                          fontFamily: fontFamily,
-                          icon: 'filter_money',
-                          label: (gift.resaleStars > 0 ||
-                                  gift.resaleNanoTon > 0)
-                              ? 'Edit Resale'
-                              : 'Sell Gift',
-                          onTap: () => setState(() {
-                            _errorText = '';
-                            _panel = _DetailPanel.resale;
-                          }),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: ExteraTonalButton(
-                          palette: p,
-                          fontFamily: fontFamily,
-                          icon: 'forward',
-                          label: 'Transfer',
-                          onTap: () => setState(() {
-                            _errorText = '';
-                            _panel = _DetailPanel.transfer;
-                          }),
-                        ),
-                      ),
                     ],
                   ),
-                ],
-                if (canManage) ...<Widget>[
-                  if (collections.isNotEmpty) ...<Widget>[
-                    const SizedBox(height: 8),
-                    ExteraTonalButton(
-                      palette: p,
-                      fontFamily: fontFamily,
-                      icon: 'folder',
-                      label: gift.collectionIds.isEmpty
-                          ? 'Add to Collection'
-                          : 'Manage Collections (${gift.collectionIds.length})',
-                      onTap: () => setState(() {
-                        _errorText = '';
-                        _panel = _DetailPanel.collections;
-                      }),
-                    ),
-                  ],
-                  const SizedBox(height: 8),
-                  Row(
-                    children: <Widget>[
-                      if (!gift.hidden) ...<Widget>[
-                        Expanded(
-                          child: ExteraTonalButton(
-                            palette: p,
-                            fontFamily: fontFamily,
-                            icon: gift.pinned ? 'unpin' : 'pin',
-                            label: gift.pinned ? 'Unpin' : 'Pin',
-                            onTap: () {
-                              store.manageStarGift(
-                                pid,
-                                gift.savedId,
-                                gift.pinned ? 'unpin' : 'pin',
-                              );
-                              store.showToast(
-                                gift.pinned ? 'Gift unpinned' : 'Gift pinned',
-                              );
-                              Navigator.of(context).pop();
-                            },
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                      ],
-                      Expanded(
-                        child: ExteraTonalButton(
-                          palette: p,
-                          fontFamily: fontFamily,
-                          icon: (gift.hidden || gift.canSave || !gift.saved)
-                              ? 'eye'
-                              : 'eye_off',
-                          label: (gift.hidden || gift.canSave || !gift.saved)
-                              ? 'Show on Profile'
-                              : 'Hide',
-                          onTap: () {
-                            final showOnProfile =
-                                gift.hidden || gift.canSave || !gift.saved;
-                            store.manageStarGift(
-                              pid,
-                              gift.savedId,
-                              showOnProfile ? 'save' : 'unsave',
-                            );
-                            store.showToast(
-                              showOnProfile
-                                  ? 'Gift displayed on profile'
-                                  : 'Gift hidden from profile',
-                            );
-                            Navigator.of(context).pop();
-                          },
-                        ),
-                      ),
-                    ],
-                  ),
-                  if (gift.canConvert && !gift.isUnique) ...<Widget>[
-                    const SizedBox(height: 8),
-                    ExteraDangerButton(
-                      palette: p,
-                      fontFamily: fontFamily,
-                      icon: 'star',
-                      label: _confirmingConvert
-                          ? 'Confirm Convert to Stars'
-                          : (gift.stars > 0
-                              ? 'Convert to ${_formatCount(gift.stars)} Stars'
-                              : 'Convert to Stars'),
-                      onTap: () {
-                        if (!_confirmingConvert) {
-                          setState(() => _confirmingConvert = true);
-                          return;
-                        }
-                        store.manageStarGift(pid, gift.savedId, 'convert');
-                        store.showToast('Converting gift to Stars...');
-                        Navigator.of(context).pop();
-                      },
-                    ),
-                  ],
-                ],
+                ),
               ],
             ),
           ),
-        ],
+        ),
+        Container(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+          decoration: BoxDecoration(
+            color: p.settingsCanvas,
+            border: Border(
+              top: BorderSide(
+                color: p.divider.withValues(alpha: 0.45),
+                width: 0.8,
+              ),
+            ),
+          ),
+          child: ExteraPrimaryButton(
+            palette: p,
+            fontFamily: fontFamily,
+            radius: 12,
+            height: 44,
+            icon: footerIcon,
+            label: footerLabel,
+            onTap: footerAction,
+          ),
+        ),
+      ],
+    );
+  }
+
+  void _showValueInfoDialog(
+    BuildContext context,
+    ExteraPalette p,
+    ExteraConfig config,
+    String fontFamily,
+    StarGiftItem gift,
+  ) {
+    final floorStr = gift.valueFloorAmount > 0
+        ? formatGiftCurrencyValue(gift.valueFloorAmount, gift.valueCurrency)
+        : '';
+    final avgStr = gift.valueAverageAmount > 0
+        ? formatGiftCurrencyValue(gift.valueAverageAmount, gift.valueCurrency)
+        : '';
+    showExteraDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      builder: (dlgCtx) => Dialog(
+        backgroundColor: Colors.transparent,
+        insetPadding: const EdgeInsets.all(24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 340),
+          child: GlassSurface(
+            palette: p,
+            surfaceStyle: config.glassSurfaceStyle,
+            outlineStyle: GlassOutlineStyle.hidden,
+            baseColor: p.settingsCard,
+            borderRadius: BorderRadius.circular(20),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Text(
+                    'Estimated Gift Value',
+                    style: TextStyle(
+                      color: p.textPrimary,
+                      fontSize: 16.5,
+                      fontWeight: FontWeight.w600,
+                      fontFamily: fontFamily,
+                      fontFamilyFallback: ExteraTypography.fallbackChain,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Estimates are based on recent Telegram and Fragment marketplace listings for similar gifts.',
+                    style: TextStyle(
+                      color: p.textSecondary,
+                      fontSize: 13.0,
+                      height: 1.38,
+                      fontFamily: fontFamily,
+                      fontFamilyFallback: ExteraTypography.fallbackChain,
+                    ),
+                  ),
+                  if (floorStr.isNotEmpty || avgStr.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: p.settingsCanvas,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          if (floorStr.isNotEmpty)
+                            Text(
+                              'Floor price: $floorStr',
+                              style: TextStyle(
+                                color: p.textPrimary,
+                                fontSize: 12.6,
+                                fontWeight: FontWeight.w500,
+                                fontFamily: fontFamily,
+                              ),
+                            ),
+                          if (avgStr.isNotEmpty) ...<Widget>[
+                            if (floorStr.isNotEmpty) const SizedBox(height: 4),
+                            Text(
+                              'Average sale: $avgStr',
+                              style: TextStyle(
+                                color: p.textPrimary,
+                                fontSize: 12.6,
+                                fontWeight: FontWeight.w500,
+                                fontFamily: fontFamily,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 14),
+                  ExteraPrimaryButton(
+                    palette: p,
+                    fontFamily: fontFamily,
+                    radius: 12,
+                    label: 'OK',
+                    onTap: () => Navigator.of(dlgCtx).pop(),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -1938,6 +2218,11 @@ class _TraitRow extends StatelessWidget {
     this.rarityColor,
     this.swatchColor,
     this.ownerPeerId = 0,
+    this.isTonWallet = false,
+    this.valueAccent = false,
+    this.actionPillLabel = '',
+    this.onActionPillTap,
+    this.maxLines = 2,
     this.store,
     this.onTap,
   });
@@ -1951,6 +2236,11 @@ class _TraitRow extends StatelessWidget {
   final Color? rarityColor;
   final Color? swatchColor;
   final int ownerPeerId;
+  final bool isTonWallet;
+  final bool valueAccent;
+  final String actionPillLabel;
+  final VoidCallback? onActionPillTap;
+  final int maxLines;
   final ChatStore? store;
   final VoidCallback? onTap;
 
@@ -1958,111 +2248,166 @@ class _TraitRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = palette;
     final pillColor = rarityColor ?? _kTonBlue;
-    final row = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+    final labelBg = p.isDark
+        ? Colors.white.withValues(alpha: 0.04)
+        : Colors.black.withValues(alpha: 0.03);
+    final valueColor = (onTap != null || valueAccent) ? p.accent : p.textPrimary;
+
+    final row = IntrinsicHeight(
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          Text(
-            label,
-            style: TextStyle(
-              color: p.textSecondary,
-              fontSize: 13.5,
-              fontFamily: fontFamily,
-              fontFamilyFallback: ExteraTypography.fallbackChain,
+          Container(
+            width: 108,
+            color: labelBg,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            alignment: Alignment.centerLeft,
+            child: Text(
+              label,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: p.textSecondary,
+                fontSize: 12.8,
+                fontWeight: FontWeight.w500,
+                fontFamily: fontFamily,
+                fontFamilyFallback: ExteraTypography.fallbackChain,
+              ),
             ),
           ),
-          const SizedBox(width: 12),
+          Container(
+            width: 1.0,
+            color: p.divider.withValues(alpha: 0.65),
+          ),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: <Widget>[
-                    if (ownerPeerId != 0 && store != null) ...<Widget>[
-                      ValueListenableBuilder<int>(
-                        valueListenable: store!.avatarNotifier(ownerPeerId),
-                        builder: (context, _, __) {
-                          return PeerAvatar(
-                            size: 20,
-                            colorIndex: ownerPeerId % 7,
-                            initials: value.isNotEmpty
-                                ? value.characters.first.toUpperCase()
-                                : '?',
-                            imageBytes: store!.avatarFor(ownerPeerId),
-                            avatarCorners: 10,
-                          );
-                        },
-                      ),
-                      const SizedBox(width: 6),
-                    ],
-                    if (swatchColor != null) ...<Widget>[
-                      Container(
-                        width: 13,
-                        height: 13,
-                        decoration: BoxDecoration(
-                          color: swatchColor,
-                          shape: BoxShape.circle,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9.5),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: <Widget>[
+                      if (ownerPeerId != 0 && store != null) ...<Widget>[
+                        PeerAvatar(
+                          size: 20,
+                          colorIndex: ownerPeerId % 7,
+                          initials: value.isNotEmpty
+                              ? value.characters.first.toUpperCase()
+                              : '?',
+                          store: store,
+                          peerId: ownerPeerId,
+                          avatarCorners: 10,
                         ),
-                      ),
-                      const SizedBox(width: 6),
-                    ],
-                    Flexible(
-                      child: Text(
-                        value,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.right,
-                        style: TextStyle(
-                          color: onTap != null ? p.accent : p.textPrimary,
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w500,
-                          fontFamily: fontFamily,
-                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        const SizedBox(width: 7),
+                      ] else if (isTonWallet) ...<Widget>[
+                        const TonDiamondIcon(size: 16, color: _kTonBlue),
+                        const SizedBox(width: 6),
+                      ],
+                      if (swatchColor != null) ...<Widget>[
+                        Container(
+                          width: 11,
+                          height: 11,
+                          decoration: BoxDecoration(
+                            color: swatchColor,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.25),
+                              width: 0.7,
+                            ),
+                          ),
                         ),
-                      ),
-                    ),
-                    if (rarityText.isNotEmpty) ...<Widget>[
-                      const SizedBox(width: 7),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: pillColor.withValues(alpha: 0.16),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
+                        const SizedBox(width: 6),
+                      ],
+                      Flexible(
                         child: Text(
-                          rarityText,
+                          value,
+                          maxLines: maxLines,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.left,
                           style: TextStyle(
-                            color: pillColor,
-                            fontSize: 11.0,
-                            fontWeight: FontWeight.w600,
+                            color: valueColor,
+                            fontSize: 13.0,
+                            fontWeight: FontWeight.w500,
+                            height: 1.28,
                             fontFamily: fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
                           ),
                         ),
                       ),
+                      if (rarityText.isNotEmpty) ...<Widget>[
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 1.8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: pillColor.withValues(alpha: 0.16),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            rarityText,
+                            style: TextStyle(
+                              color: pillColor,
+                              fontSize: 10.6,
+                              fontWeight: FontWeight.w600,
+                              fontFamily: fontFamily,
+                            ),
+                          ),
+                        ),
+                      ],
+                      if (actionPillLabel.isNotEmpty &&
+                          onActionPillTap != null) ...<Widget>[
+                        const SizedBox(width: 8),
+                        MouseRegion(
+                          cursor: SystemMouseCursors.click,
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: onActionPillTap,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: p.accentSoft,
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                actionPillLabel,
+                                style: TextStyle(
+                                  color: p.accent,
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w600,
+                                  fontFamily: fontFamily,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
-                  ],
-                ),
-                if (subtitle.isNotEmpty) ...<Widget>[
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.right,
-                    style: TextStyle(
-                      color: p.textSecondary,
-                      fontSize: 11.4,
-                      fontFamily: fontFamily,
-                      fontFamilyFallback: ExteraTypography.fallbackChain,
-                    ),
                   ),
+                  if (subtitle.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.left,
+                      style: TextStyle(
+                        color: p.textSecondary,
+                        fontSize: 11.2,
+                        fontFamily: fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ],
@@ -2117,18 +2462,20 @@ class _HeroGlassPillButtonState extends State<_HeroGlassPillButton> {
         onTap: widget.onTap,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 120),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+          height: 56,
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
           decoration: BoxDecoration(
             color: _hovered
-                ? widget.fgColor.withValues(alpha: 0.22)
+                ? Color.lerp(widget.bgColor, widget.fgColor, 0.14)!
                 : widget.bgColor,
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(18.6),
           ),
           child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              SolarIcon(widget.icon, size: 19, color: widget.fgColor),
-              const SizedBox(height: 4),
+              SolarIcon(widget.icon, size: 20, color: widget.fgColor),
+              const SizedBox(height: 3.5),
               Text(
                 widget.label,
                 maxLines: 1,
@@ -2269,7 +2616,7 @@ String formatGiftCurrencyValue(int amount, String currency) {
   };
 }
 
-class GiftBackdropPatternOverlay extends StatefulWidget {
+class GiftBackdropPatternOverlay extends StatelessWidget {
   const GiftBackdropPatternOverlay({
     super.key,
     required this.store,
@@ -2288,185 +2635,16 @@ class GiftBackdropPatternOverlay extends StatefulWidget {
   final bool fallbackSparkles;
 
   @override
-  State<GiftBackdropPatternOverlay> createState() =>
-      _GiftBackdropPatternOverlayState();
-}
-
-class _GiftBackdropPatternOverlayState
-    extends State<GiftBackdropPatternOverlay> {
-  static const List<({double fx, double fy, double size, double alpha, double angle})>
-      _scatterSlots = <({double fx, double fy, double size, double alpha, double angle})>[
-    (fx: 0.12, fy: 0.18, size: 18, alpha: 0.85, angle: -0.22),
-    (fx: 0.28, fy: 0.12, size: 15, alpha: 0.72, angle: 0.18),
-    (fx: 0.72, fy: 0.12, size: 15, alpha: 0.72, angle: -0.18),
-    (fx: 0.88, fy: 0.19, size: 18, alpha: 0.85, angle: 0.24),
-    (fx: 0.08, fy: 0.44, size: 17, alpha: 0.78, angle: 0.16),
-    (fx: 0.23, fy: 0.36, size: 14, alpha: 0.58, angle: -0.20),
-    (fx: 0.77, fy: 0.36, size: 14, alpha: 0.58, angle: 0.20),
-    (fx: 0.92, fy: 0.45, size: 17, alpha: 0.78, angle: -0.16),
-    (fx: 0.14, fy: 0.72, size: 16, alpha: 0.68, angle: 0.26),
-    (fx: 0.86, fy: 0.72, size: 16, alpha: 0.68, angle: -0.24),
-    (fx: 0.31, fy: 0.84, size: 13, alpha: 0.52, angle: -0.14),
-    (fx: 0.69, fy: 0.84, size: 13, alpha: 0.52, angle: 0.14),
-  ];
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.patternDocId != 0) {
-      widget.store.ensureDocThumbById(widget.patternDocId);
-    }
-  }
-
-  @override
-  void didUpdateWidget(covariant GiftBackdropPatternOverlay oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.patternDocId != 0 &&
-        (oldWidget.store != widget.store ||
-            oldWidget.patternDocId != widget.patternDocId)) {
-      widget.store.ensureDocThumbById(widget.patternDocId);
-    }
-  }
-
-  @override
   Widget build(BuildContext context) {
-    if (widget.patternDocId == 0) {
-      if (!widget.fallbackSparkles) {
-        return const SizedBox.shrink();
-      }
-      return IgnorePointer(
-        child: CustomPaint(
-          painter: _BackdropPatternPainter(
-            color: widget.color.withValues(alpha: widget.opacity),
-          ),
-        ),
-      );
-    }
-    return IgnorePointer(
-      child: ValueListenableBuilder<int>(
-        valueListenable: widget.store.docThumbByIdNotifier(widget.patternDocId),
-        builder: (context, _, __) {
-          final thumb = widget.store.docThumbById(widget.patternDocId);
-          if (thumb == null) {
-            return const SizedBox.shrink();
-          }
-          return LayoutBuilder(
-            builder: (context, constraints) {
-              final w = constraints.maxWidth;
-              final h = constraints.maxHeight;
-              if (!w.isFinite || !h.isFinite || w <= 0 || h <= 0) {
-                return const SizedBox.shrink();
-              }
-              if (widget.scatter) {
-                final scale = (math.min(w, h) / 140.0).clamp(0.55, 1.35);
-                return Stack(
-                  fit: StackFit.expand,
-                  clipBehavior: Clip.hardEdge,
-                  children: <Widget>[
-                    for (final slot in _scatterSlots)
-                      Positioned(
-                        left: (w * slot.fx) - (slot.size * scale / 2),
-                        top: (h * slot.fy) - (slot.size * scale / 2),
-                        child: Transform.rotate(
-                          angle: slot.angle,
-                          child: Image.memory(
-                            thumb,
-                            width: slot.size * scale,
-                            height: slot.size * scale,
-                            cacheWidth: 64,
-                            cacheHeight: 64,
-                            color: widget.color.withValues(
-                              alpha: (widget.opacity * slot.alpha).clamp(0.0, 1.0),
-                            ),
-                            colorBlendMode: BlendMode.srcIn,
-                            fit: BoxFit.contain,
-                            gaplessPlayback: true,
-                          ),
-                        ),
-                      ),
-                  ],
-                );
-              }
-              const step = 28.0;
-              const glyphSize = 15.0;
-              final cols = (w / step).ceil() + 1;
-              final rows = (h / step).ceil() + 1;
-              final tint = widget.color.withValues(alpha: widget.opacity);
-              return Stack(
-                fit: StackFit.expand,
-                clipBehavior: Clip.hardEdge,
-                children: <Widget>[
-                  for (var r = 0; r < rows; r++)
-                    for (var c = 0; c < cols; c++)
-                      Positioned(
-                        left: c * step + (r.isOdd ? step * 0.5 : 0.0) - 4.0,
-                        top: r * step - 4.0,
-                        child: Transform.rotate(
-                          angle: ((r + c).isEven ? -0.18 : 0.18),
-                          child: Image.memory(
-                            thumb,
-                            width: glyphSize,
-                            height: glyphSize,
-                            cacheWidth: 48,
-                            cacheHeight: 48,
-                            color: tint,
-                            colorBlendMode: BlendMode.srcIn,
-                            fit: BoxFit.contain,
-                            gaplessPlayback: true,
-                          ),
-                        ),
-                      ),
-                ],
-              );
-            },
-          );
-        },
-      ),
+    return TelegramGiftPatternOverlay(
+      store: store,
+      patternDocId: patternDocId,
+      patternColor: color,
+      small: !scatter,
+      opacityScale: (opacity / 0.25).clamp(0.2, 2.0),
+      showFallbackWhenEmpty: fallbackSparkles,
     );
   }
-}
-
-class _BackdropPatternPainter extends CustomPainter {
-  const _BackdropPatternPainter({required this.color});
-
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final cx = size.width * 0.5;
-    final cy = size.height * 0.34;
-    final paint = Paint()
-      ..color = color
-      ..style = PaintingStyle.fill;
-
-    const rings = <({double rx, double ry, int count, double baseAngle, double r})>[
-      (rx: 78, ry: 58, count: 6, baseAngle: 0.25, r: 6.5),
-      (rx: 132, ry: 92, count: 10, baseAngle: 0.55, r: 7.5),
-      (rx: 184, ry: 122, count: 12, baseAngle: 0.12, r: 6.0),
-    ];
-
-    for (final ring in rings) {
-      for (var i = 0; i < ring.count; i++) {
-        final angle = ring.baseAngle + (i * math.pi * 2 / ring.count);
-        final x = cx + math.cos(angle) * ring.rx;
-        final y = cy + math.sin(angle) * ring.ry;
-        if (y < 10 || y > size.height - 16) continue;
-        final r = ring.r;
-        final path = Path()
-          ..moveTo(x, y - r)
-          ..quadraticBezierTo(x + r * 0.2, y - r * 0.2, x + r, y)
-          ..quadraticBezierTo(x + r * 0.2, y + r * 0.2, x, y + r)
-          ..quadraticBezierTo(x - r * 0.2, y + r * 0.2, x - r, y)
-          ..quadraticBezierTo(x - r * 0.2, y - r * 0.2, x, y - r)
-          ..close();
-        canvas.drawPath(path, paint);
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _BackdropPatternPainter oldDelegate) =>
-      oldDelegate.color != color;
 }
 
 class _ErrorBanner extends StatelessWidget {

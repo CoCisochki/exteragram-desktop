@@ -19,6 +19,7 @@ import 'glass_surface.dart';
 import 'mini_app_launcher.dart';
 import 'peer_avatar.dart';
 import 'solar_icon.dart';
+import 'star_gift_shop_modal.dart';
 
 class ComposerBar extends StatefulWidget {
   const ComposerBar({
@@ -121,6 +122,8 @@ class _ComposerBarState extends State<ComposerBar> {
   int _lastSyncedSlowmodePeerId = 0;
   int _lastSendAsLoadedPeerId = 0;
   bool _sendAsPopupOpen = false;
+  bool _attachMenuOpen = false;
+  bool _videoNoteMode = false;
 
   Timer? _inlineDebounceTimer;
   String _lastInlineQueryKey = '';
@@ -1762,6 +1765,274 @@ class _ComposerBarState extends State<ComposerBar> {
     );
   }
 
+  Widget _buildAttachButton(ExteraPalette p, {required double height}) {
+    return Builder(
+      builder: (anchorCtx) => _ComposerIconButton(
+        icon: 'attach',
+        tooltip: 'Attach (right-click for file picker)',
+        palette: p,
+        height: height,
+        active: _attachMenuOpen,
+        onTap: () => _openAttachMenu(anchorCtx),
+        onSecondaryTapUp: (_) => widget.onPickFile?.call(),
+      ),
+    );
+  }
+
+  Future<void> _openAttachMenu(BuildContext anchorCtx) async {
+    final anchorBox = anchorCtx.findRenderObject() as RenderBox?;
+    final overlayBox = Overlay.of(anchorCtx, rootOverlay: true)
+        .context
+        .findRenderObject() as RenderBox?;
+    if (anchorBox == null || overlayBox == null) {
+      widget.onPickFile?.call();
+      return;
+    }
+    final anchorTopLeft =
+        anchorBox.localToGlobal(Offset.zero, ancestor: overlayBox);
+    final p = widget.palette;
+    final config = widget.config;
+    final store = widget.store;
+    final peerId = widget.peerInfo?.peerId ?? store?.activePeerId ?? 0;
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final surfaceStyle = config.glassSurfaceStyle == GlassSurfaceStyle.solid
+        ? GlassSurfaceStyle.frosted
+        : config.glassSurfaceStyle;
+    final outlineStyle = config.glassOutlineStyle == GlassOutlineStyle.hidden
+        ? GlassOutlineStyle.glare
+        : config.glassOutlineStyle;
+
+    const popupWidth = 224.0;
+    final left = anchorTopLeft.dx.clamp(
+      12.0,
+      (overlayBox.size.width - popupWidth - 12.0).clamp(12.0, double.infinity),
+    );
+    final bottom = (overlayBox.size.height - anchorTopLeft.dy + 8.0)
+        .clamp(12.0, overlayBox.size.height - 120.0);
+    final enabledMotion = ExteraMotion.animationsEnabled(context);
+
+    final items = <({String icon, String label, VoidCallback onTap})>[
+      (
+        icon: 'photo',
+        label: 'Photo or Video',
+        onTap: () {
+          if (store != null) {
+            store.pickFileAndSend(mediaOnly: true);
+          } else {
+            widget.onPickFile?.call();
+          }
+        },
+      ),
+      (
+        icon: 'file',
+        label: 'File',
+        onTap: () {
+          if (store != null) {
+            store.pickFileAndSend(mediaOnly: false);
+          } else {
+            widget.onPickFile?.call();
+          }
+        },
+      ),
+      if (widget.onCreatePoll != null)
+        (
+          icon: 'filter_note',
+          label: 'Poll',
+          onTap: () => widget.onCreatePoll?.call(),
+        ),
+      (
+        icon: 'check_circle',
+        label: 'Checklist',
+        onTap: () =>
+            widget.onToast?.call('Checklists are not yet supported on desktop'),
+      ),
+      (
+        icon: 'filter_travel',
+        label: 'Location',
+        onTap: () => widget.onToast
+            ?.call('Location sharing is not yet supported on desktop'),
+      ),
+      (
+        icon: 'contacts',
+        label: 'Contact',
+        onTap: () => widget.onToast
+            ?.call('Contact sharing is not yet supported on desktop'),
+      ),
+      if (store != null && peerId != 0)
+        (
+          icon: 'gift',
+          label: 'Send a Gift',
+          onTap: () => showSendStarGiftModal(
+            context,
+            store,
+            peerId: peerId,
+            peerTitle: widget.peerInfo?.title,
+          ),
+        ),
+    ];
+
+    setState(() => _attachMenuOpen = true);
+    try {
+      await showExteraDialog<void>(
+        context: context,
+        barrierDismissible: true,
+        barrierLabel: 'Close attach menu',
+        barrierColor: Colors.transparent,
+        transitionDuration:
+            enabledMotion ? ExteraSprings.snappyDuration : Duration.zero,
+        reverseTransitionDuration:
+            enabledMotion ? ExteraSprings.dismissDuration : Duration.zero,
+        transitionBuilder: (_, animation, __, child) {
+          if (!enabledMotion) {
+            return child;
+          }
+          final isClosing = animation.status == AnimationStatus.reverse;
+          final curved = CurvedAnimation(
+            parent: animation,
+            curve: isClosing ? Curves.easeIn : ExteraSprings.snappy,
+          );
+          return FadeTransition(
+            opacity: CurvedAnimation(
+              parent: animation,
+              curve: isClosing ? Curves.easeIn : Curves.easeOutCubic,
+            ),
+            child: ScaleTransition(
+              scale: Tween<double>(begin: 0.90, end: 1.0).animate(curved),
+              alignment: Alignment.bottomLeft,
+              child: child,
+            ),
+          );
+        },
+        builder: (dialogCtx) {
+          return Stack(
+            children: <Widget>[
+              Positioned.fill(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => Navigator.of(dialogCtx).pop(),
+                  onSecondaryTap: () => Navigator.of(dialogCtx).pop(),
+                ),
+              ),
+              Positioned(
+                left: left,
+                bottom: bottom,
+                width: popupWidth,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: GlassSurface(
+                    palette: p,
+                    baseColor: p.elevatedBg,
+                    surfaceStyle: surfaceStyle,
+                    outlineStyle: outlineStyle,
+                    borderRadius: BorderRadius.circular(18),
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        for (final item in items)
+                          _AttachMenuRow(
+                            icon: item.icon,
+                            label: item.label,
+                            palette: p,
+                            fontFamily: fontFamily,
+                            onTap: () {
+                              Navigator.of(dialogCtx).pop();
+                              item.onTap();
+                            },
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _attachMenuOpen = false);
+      }
+    }
+  }
+
+  Widget _buildFormattingToggleSlot(ExteraPalette p, {required double height}) {
+    return ValueListenableBuilder<TextEditingValue>(
+      valueListenable: widget.controller,
+      builder: (_, value, __) {
+        final hasContent = value.text.isNotEmpty ||
+            (value.selection.isValid && !value.selection.isCollapsed);
+        if (!_formattingBarOpen && !hasContent) {
+          return const SizedBox.shrink();
+        }
+        return _ComposerIconButton(
+          icon: 'code',
+          tooltip: 'Text formatting',
+          palette: p,
+          height: height,
+          active: _formattingBarOpen,
+          iconSize: 19,
+          onTap: _toggleFormattingBar,
+        );
+      },
+    );
+  }
+
+  Widget _buildModeIconMorph(
+    BuildContext context, {
+    required String keyPrefix,
+    required Widget child,
+  }) {
+    final enabled = ExteraMotion.animationsEnabled(context);
+    return AnimatedSwitcher(
+      duration: enabled ? ExteraSprings.snappyDuration : Duration.zero,
+      reverseDuration:
+          enabled ? const Duration(milliseconds: 120) : Duration.zero,
+      switchInCurve: Curves.linear,
+      switchOutCurve: Curves.linear,
+      transitionBuilder: (c, anim) {
+        final spring = CurvedAnimation(
+          parent: anim,
+          curve: enabled ? ExteraSprings.snappy : Curves.linear,
+          reverseCurve: Curves.easeIn,
+        );
+        return FadeTransition(
+          opacity: CurvedAnimation(
+            parent: anim,
+            curve: Curves.easeOutCubic,
+            reverseCurve: Curves.easeIn,
+          ),
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.72, end: 1.0).animate(spring),
+            child: c,
+          ),
+        );
+      },
+      child: KeyedSubtree(
+        key: ValueKey<String>('${keyPrefix}_${_videoNoteMode ? 'vnote' : 'mic'}'),
+        child: child,
+      ),
+    );
+  }
+
+  void _handleMicHoldStart() {
+    if (_videoNoteMode) {
+      _micHoldTimer?.cancel();
+      _micPointerId = null;
+      _micHoldStarted = false;
+      _voiceLocked = false;
+      widget.onToast
+          ?.call('Video note recording is not yet supported on desktop');
+      return;
+    }
+    setState(() {
+      _micHoldStarted = true;
+      _voiceLocked = false;
+    });
+    widget.onStartVoiceRecord?.call();
+  }
+
   Widget? _buildBotCommandsButton(
     ExteraPalette p, {
     required double rowHeight,
@@ -1771,7 +2042,11 @@ class _ComposerBarState extends State<ComposerBar> {
       return null;
     }
     final peerId = widget.peerInfo?.peerId ?? store.activePeerId;
-    final cmds = peerId != 0 ? store.botCommandsFor(peerId) : const <BotCommandItem>[];
+    final storeCmds =
+        peerId != 0 ? store.botCommandsFor(peerId) : const <BotCommandItem>[];
+    final cmds = storeCmds.isNotEmpty
+        ? storeCmds
+        : (widget.peerInfo?.botCommands ?? const <BotCommandItem>[]);
     if (cmds.isEmpty) {
       return null;
     }
@@ -2001,11 +2276,7 @@ class _ComposerBarState extends State<ComposerBar> {
           if (!mounted || _micPointerId != event.pointer) {
             return;
           }
-          setState(() {
-            _micHoldStarted = true;
-            _voiceLocked = false;
-          });
-          widget.onStartVoiceRecord?.call();
+          _handleMicHoldStart();
         });
       },
       child: child,
@@ -2020,11 +2291,10 @@ class _ComposerBarState extends State<ComposerBar> {
     final dy = event.position.dy - _micOrigin.dy;
     if (!_micHoldStarted && (dx < -14.0 || dy < -14.0)) {
       _micHoldTimer?.cancel();
-      setState(() {
-        _micHoldStarted = true;
-        _voiceLocked = false;
-      });
-      widget.onStartVoiceRecord?.call();
+      _handleMicHoldStart();
+      if (_videoNoteMode) {
+        return;
+      }
     }
     if (_micHoldStarted && !_voiceLocked) {
       if (-dy > 44.0) {
@@ -2070,10 +2340,9 @@ class _ComposerBarState extends State<ComposerBar> {
       widget.onStopVoiceRecord?.call(true);
     } else if (!_micHoldStarted && !widget.voiceRecord.recording) {
       setState(() {
-        _voiceLocked = true;
+        _videoNoteMode = !_videoNoteMode;
         _voiceDragOffset = Offset.zero;
       });
-      widget.onStartVoiceRecord?.call();
     }
   }
 
@@ -2272,13 +2541,7 @@ class _ComposerBarState extends State<ComposerBar> {
                 )
                     case final cmdBtn?)
                   cmdBtn,
-                _ComposerIconButton(
-                  icon: 'attach',
-                  tooltip: 'Attach media',
-                  palette: p,
-                  height: ExteraTokens.classicComposerHeight,
-                  onTap: widget.onPickFile,
-                ),
+                _buildAttachButton(p, height: ExteraTokens.classicComposerHeight),
                 const SizedBox(width: 4),
                 Expanded(
                   child: _buildTextField(p, verticalPadding: 14),
@@ -2290,14 +2553,9 @@ class _ComposerBarState extends State<ComposerBar> {
                 )
                     case final rkBtn?)
                   rkBtn,
-                _ComposerIconButton(
-                  icon: 'code',
-                  tooltip: 'Text formatting',
-                  palette: p,
+                _buildFormattingToggleSlot(
+                  p,
                   height: ExteraTokens.classicComposerHeight,
-                  active: _formattingBarOpen,
-                  iconSize: 19,
-                  onTap: _toggleFormattingBar,
                 ),
                 _ComposerIconButton(
                   icon: 'emoji',
@@ -2356,13 +2614,18 @@ class _ComposerBarState extends State<ComposerBar> {
                                       : null,
                                 )
                               : _wrapMicGesture(
-                                  _ComposerIconButton(
-                                    key: const ValueKey<String>('classic_mic'),
-                                    icon: 'mic',
-                                    tooltip:
-                                        'Tap or hold to record voice message',
-                                    palette: p,
-                                    height: ExteraTokens.classicComposerHeight,
+                                  _buildModeIconMorph(
+                                    context,
+                                    keyPrefix: 'classic',
+                                    child: _ComposerIconButton(
+                                      key: const ValueKey<String>('classic_mic'),
+                                      icon: _videoNoteMode ? 'video' : 'mic',
+                                      tooltip: _videoNoteMode
+                                          ? 'Hold to record video note (tap for voice)'
+                                          : 'Hold to record voice message (tap for video note)',
+                                      palette: p,
+                                      height: ExteraTokens.classicComposerHeight,
+                                    ),
                                   ),
                                 ),
                         ),
@@ -2526,12 +2789,9 @@ class _ComposerBarState extends State<ComposerBar> {
                                 )
                                     case final cmdBtn?)
                                   cmdBtn,
-                                _ComposerIconButton(
-                                  icon: 'attach',
-                                  tooltip: 'Attach media',
-                                  palette: p,
+                                _buildAttachButton(
+                                  p,
                                   height: ExteraTokens.floatingComposerHeight,
-                                  onTap: widget.onPickFile,
                                 ),
                                 Expanded(
                                   child: _buildTextField(
@@ -2545,14 +2805,9 @@ class _ComposerBarState extends State<ComposerBar> {
                                 )
                                     case final rkBtn?)
                                   rkBtn,
-                                _ComposerIconButton(
-                                  icon: 'code',
-                                  tooltip: 'Text formatting',
-                                  palette: p,
+                                _buildFormattingToggleSlot(
+                                  p,
                                   height: ExteraTokens.floatingComposerHeight,
-                                  active: _formattingBarOpen,
-                                  iconSize: 19,
-                                  onTap: _toggleFormattingBar,
                                 ),
                                 _ComposerIconButton(
                                   icon: 'emoji',
@@ -2621,11 +2876,19 @@ class _ComposerBarState extends State<ComposerBar> {
                                       : null,
                                 )
                               : _wrapMicGesture(
-                                  _FloatingMicCircle(
-                                    key: const ValueKey<String>('float_mic'),
-                                    palette: p,
-                                    bgColor: pillBg,
-                                    border: pillBorder,
+                                  _buildModeIconMorph(
+                                    context,
+                                    keyPrefix: 'float',
+                                    child: _FloatingMicCircle(
+                                      key: const ValueKey<String>('float_mic'),
+                                      palette: p,
+                                      bgColor: pillBg,
+                                      border: pillBorder,
+                                      icon: _videoNoteMode ? 'video' : 'mic',
+                                      tooltip: _videoNoteMode
+                                          ? 'Hold to record video note (tap for voice)'
+                                          : 'Hold to record voice message (tap for video note)',
+                                    ),
                                   ),
                                 ),
                         ),
@@ -2658,7 +2921,6 @@ class _ComposerBarState extends State<ComposerBar> {
                 _replyKeyboardExpanded)
             ? 148.0
             : 0.0);
-    final isSpring = config.transitionMode == TransitionMode.spring;
 
     Widget bannerChild = const SizedBox(
       key: ValueKey<String>('blur_dock_empty'),
@@ -2780,13 +3042,10 @@ class _ComposerBarState extends State<ComposerBar> {
                                     )
                                         case final cmdBtn?)
                                       cmdBtn,
-                                    _ComposerIconButton(
-                                      icon: 'attach',
-                                      tooltip: 'Attach media',
-                                      palette: p,
+                                    _buildAttachButton(
+                                      p,
                                       height:
                                           ExteraTokens.floatingComposerHeight,
-                                      onTap: widget.onPickFile,
                                     ),
                                     Expanded(
                                       child: _buildTextField(
@@ -2796,19 +3055,15 @@ class _ComposerBarState extends State<ComposerBar> {
                                     ),
                                     if (_buildReplyKeyboardToggle(
                                       p,
-                                      height: ExteraTokens.floatingComposerHeight,
+                                      height:
+                                          ExteraTokens.floatingComposerHeight,
                                     )
                                         case final rkBtn?)
                                       rkBtn,
-                                    _ComposerIconButton(
-                                      icon: 'code',
-                                      tooltip: 'Text formatting',
-                                      palette: p,
+                                    _buildFormattingToggleSlot(
+                                      p,
                                       height:
                                           ExteraTokens.floatingComposerHeight,
-                                      active: _formattingBarOpen,
-                                      iconSize: 19,
-                                      onTap: _toggleFormattingBar,
                                     ),
                                     _ComposerIconButton(
                                       icon: 'emoji',
@@ -2883,15 +3138,20 @@ class _ComposerBarState extends State<ComposerBar> {
                                           : null,
                                     )
                                   : _wrapMicGesture(
-                                      _GlassActionCircle(
-                                        key: const ValueKey<String>('glass_mic'),
-                                        palette: p,
-                                        config: config,
-                                        icon: 'mic',
-                                        tooltip:
-                                            'Tap or hold to record voice message',
-                                        accentTinted: false,
-                                        onTap: null,
+                                      _buildModeIconMorph(
+                                        context,
+                                        keyPrefix: 'glass',
+                                        child: _GlassActionCircle(
+                                          key: const ValueKey<String>('glass_mic'),
+                                          palette: p,
+                                          config: config,
+                                          icon: _videoNoteMode ? 'video' : 'mic',
+                                          tooltip: _videoNoteMode
+                                              ? 'Hold to record video note (tap for voice)'
+                                              : 'Hold to record voice message (tap for video note)',
+                                          accentTinted: false,
+                                          onTap: null,
+                                        ),
                                       ),
                                     ),
                             ),
@@ -4246,7 +4506,6 @@ class _ReplyDockStrip extends StatelessWidget {
     this.replyQuote = '',
     this.onClearQuote,
     this.hasTopDivider = true,
-    this.floatingBorder,
   });
 
   final ExteraPalette palette;
@@ -4259,7 +4518,6 @@ class _ReplyDockStrip extends StatelessWidget {
   final String replyQuote;
   final VoidCallback? onClearQuote;
   final bool hasTopDivider;
-  final Border? floatingBorder;
 
   @override
   Widget build(BuildContext context) {
@@ -4482,6 +4740,7 @@ class _ComposerIconButton extends StatefulWidget {
     this.active = false,
     this.iconSize = 21,
     this.onTap,
+    this.onSecondaryTapUp,
   });
 
   final String icon;
@@ -4491,6 +4750,7 @@ class _ComposerIconButton extends StatefulWidget {
   final bool active;
   final double iconSize;
   final VoidCallback? onTap;
+  final GestureTapUpCallback? onSecondaryTapUp;
 
   @override
   State<_ComposerIconButton> createState() => _ComposerIconButtonState();
@@ -4516,6 +4776,7 @@ class _ComposerIconButtonState extends State<_ComposerIconButton> {
       child: ExteraSpringTap(
         pressScale: 0.90,
         onTap: widget.onTap,
+        onSecondaryTapUp: widget.onSecondaryTapUp,
         onHoverChanged: (hovered) => setState(() => _hovered = hovered),
         child: SizedBox(
           width: 38,
@@ -4617,13 +4878,15 @@ class _FloatingMicCircle extends StatefulWidget {
     required this.palette,
     required this.bgColor,
     this.border,
-    this.onTap,
+    this.icon = 'mic',
+    this.tooltip = 'Record voice message',
   });
 
   final ExteraPalette palette;
   final Color bgColor;
   final Border? border;
-  final VoidCallback? onTap;
+  final String icon;
+  final String tooltip;
 
   @override
   State<_FloatingMicCircle> createState() => _FloatingMicCircleState();
@@ -4636,10 +4899,9 @@ class _FloatingMicCircleState extends State<_FloatingMicCircle> {
   Widget build(BuildContext context) {
     final p = widget.palette;
     return Tooltip(
-      message: 'Record voice message',
+      message: widget.tooltip,
       child: ExteraSpringTap(
         pressScale: 0.92,
-        onTap: widget.onTap,
         onHoverChanged: (hovered) => setState(() => _hovered = hovered),
         child: AnimatedScale(
           scale: _hovered ? 1.04 : 1.0,
@@ -4668,7 +4930,7 @@ class _FloatingMicCircleState extends State<_FloatingMicCircle> {
                 ),
                 alignment: Alignment.center,
                 child: SolarIcon(
-                  'mic',
+                  widget.icon,
                   size: 20,
                   color: _hovered
                       ? p.textPrimary
@@ -6696,6 +6958,76 @@ class _InlineListRowState extends State<_InlineListRow> {
   }
 }
 
+class _AttachMenuRow extends StatefulWidget {
+  const _AttachMenuRow({
+    required this.icon,
+    required this.label,
+    required this.palette,
+    required this.fontFamily,
+    required this.onTap,
+  });
+
+  final String icon;
+  final String label;
+  final ExteraPalette palette;
+  final String fontFamily;
+  final VoidCallback onTap;
+
+  @override
+  State<_AttachMenuRow> createState() => _AttachMenuRowState();
+}
+
+class _AttachMenuRowState extends State<_AttachMenuRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: Container(
+          height: 36,
+          margin: const EdgeInsets.symmetric(horizontal: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(
+            color: _hovered ? p.hoverRow : Colors.transparent,
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Row(
+            children: <Widget>[
+              SolarIcon(
+                widget.icon,
+                size: 18,
+                color: _hovered ? p.accent : p.iconSecondary,
+              ),
+              const SizedBox(width: 11),
+              Expanded(
+                child: Text(
+                  widget.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: p.textPrimary,
+                    fontSize: 13.3,
+                    fontWeight: FontWeight.w500,
+                    fontFamily: widget.fontFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _SendAsPeerRow extends StatefulWidget {
   const _SendAsPeerRow({
     required this.item,
@@ -6733,12 +7065,49 @@ class _SendAsPeerRowState extends State<_SendAsPeerRow> {
     return parts.map((p) => p[0].toUpperCase()).join();
   }
 
+  static String _formatSubscribers(int count) {
+    if (count == 1) {
+      return '1 subscriber';
+    }
+    if (count >= 1000000) {
+      final m = count / 1000000.0;
+      final str = m >= 10 ? m.toStringAsFixed(0) : m.toStringAsFixed(1);
+      return '${str.endsWith('.0') ? str.substring(0, str.length - 2) : str}M subscribers';
+    }
+    if (count >= 1000) {
+      final k = count / 1000.0;
+      final str = k >= 10 ? k.toStringAsFixed(0) : k.toStringAsFixed(1);
+      return '${str.endsWith('.0') ? str.substring(0, str.length - 2) : str}K subscribers';
+    }
+    return '$count subscribers';
+  }
+
+  String _resolveSubtitle(SendAsPeerItem item) {
+    final selfId = widget.store.session.selfId;
+    if (selfId != 0 && item.peerId == selfId) {
+      return 'Personal account';
+    }
+    final members = widget.store.profileFor(item.peerId)?.membersCount ?? 0;
+    if (members > 0) {
+      return _formatSubscribers(members);
+    }
+    final raw = item.subtitle.trim();
+    final lower = raw.toLowerCase();
+    if (lower.contains('subscriber') || lower.contains('member')) {
+      return raw;
+    }
+    if (raw.isEmpty || raw.startsWith('@')) {
+      return 'Channel';
+    }
+    return raw;
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
     final item = widget.item;
     final title = item.title.trim().isNotEmpty ? item.title.trim() : 'Account';
-    final subtitle = item.subtitle.trim();
+    final subtitle = _resolveSubtitle(item);
 
     return MouseRegion(
       cursor: SystemMouseCursors.click,

@@ -626,19 +626,18 @@ class _FolderItemButtonState extends State<_FolderItemButton> {
     required Color badgeColor,
     required Color cutoutColor,
     required String fontFamily,
-    bool compact = false,
   }) {
-    final pillHeight = compact ? 16.0 : 18.0;
+    const pillHeight = 16.0;
     return Container(
-      padding: EdgeInsets.all(compact ? 1.5 : 2.0),
+      padding: const EdgeInsets.all(2.0),
       decoration: BoxDecoration(
         color: cutoutColor,
         borderRadius: BorderRadius.circular(999),
       ),
       child: Container(
         height: pillHeight,
-        constraints: BoxConstraints(minWidth: pillHeight),
-        padding: EdgeInsets.symmetric(horizontal: compact ? 4.0 : 5.0),
+        constraints: const BoxConstraints(minWidth: pillHeight),
+        padding: const EdgeInsets.symmetric(horizontal: 4.0),
         alignment: Alignment.center,
         decoration: BoxDecoration(
           color: badgeColor,
@@ -652,8 +651,9 @@ class _FolderItemButtonState extends State<_FolderItemButton> {
           ),
           style: TextStyle(
             color: Colors.white,
-            fontSize: compact ? 9.5 : 10.5,
+            fontSize: 9.5,
             fontWeight: FontWeight.w600,
+            height: 1.0,
             fontFamily: fontFamily,
             fontFamilyFallback: ExteraTypography.fallbackChain,
           ),
@@ -798,13 +798,34 @@ class _FolderItemButtonState extends State<_FolderItemButton> {
       );
     }
 
+    final iconWithBadge = Stack(
+      clipBehavior: Clip.none,
+      children: <Widget>[
+        SolarIcon(iconName, size: 24, color: fg),
+        if (badge.count > 0)
+          Positioned(
+            top: -8,
+            left: 11,
+            child: ExteraBouncePop(
+              triggerKey: badge.count,
+              child: _buildBadgePill(
+                count: badge.count,
+                badgeColor: badge.color,
+                cutoutColor: cutoutColor,
+                fontFamily: fontFamily,
+              ),
+            ),
+          ),
+      ],
+    );
+
     Widget content;
     switch (tabMode) {
       case TabIconsMode.iconsAndTitles:
         content = Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            SolarIcon(iconName, size: 24, color: fg),
+            iconWithBadge,
             const SizedBox(height: 4),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -823,7 +844,7 @@ class _FolderItemButtonState extends State<_FolderItemButton> {
           ],
         );
       case TabIconsMode.iconsOnly:
-        content = SolarIcon(iconName, size: 24, color: fg);
+        content = iconWithBadge;
       case TabIconsMode.titlesOnly:
         content = Padding(
           padding: EdgeInsets.fromLTRB(
@@ -899,9 +920,9 @@ class _FolderItemButtonState extends State<_FolderItemButton> {
                       ),
                     ),
                   ),
-                if (badge.count > 0)
+                if (badge.count > 0 && tabMode == TabIconsMode.titlesOnly)
                   Positioned(
-                    top: tabMode == TabIconsMode.titlesOnly ? 2 : 3,
+                    top: 2,
                     right: 2,
                     child: ExteraBouncePop(
                       triggerKey: badge.count,
@@ -910,7 +931,6 @@ class _FolderItemButtonState extends State<_FolderItemButton> {
                         badgeColor: badge.color,
                         cutoutColor: cutoutColor,
                         fontFamily: fontFamily,
-                        compact: tabMode == TabIconsMode.titlesOnly,
                       ),
                     ),
                   ),

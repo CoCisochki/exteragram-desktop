@@ -11,6 +11,7 @@ import '../../theme/extera_motion.dart';
 import '../../theme/extera_theme.dart';
 import '../extera_m3_controls.dart';
 import '../solar_icon.dart';
+import 'premium_3d_hero.dart';
 import 'settings_routes.dart';
 
 String _formatUnixDate(int unixSeconds) {
@@ -2217,9 +2218,7 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
     final locationSub = b.locationAddress.isNotEmpty
         ? b.locationAddress
         : 'Display the location of your business on your account.';
-    final hoursSub = b.hoursTimezoneId.isNotEmpty
-        ? '${b.hoursOpenNow ? 'Open now' : 'Closed'} · ${b.hoursTimezoneId} · ${b.hoursWeekly.length} interval(s)'
-        : 'Show to your customers when you are open for business.';
+    final hoursSub = _formatOpeningHoursSummary(b);
     final quickSub = b.quickReplies.isNotEmpty
         ? '${b.quickReplies.length} shortcut(s) configured.'
         : 'Set up shortcuts with rich text and media to respond to messages faster.';
@@ -2247,7 +2246,8 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
         _BusinessHeroSection(
           palette: p,
           fontFamily: widget.fontFamily,
-          animate: cfg.transitionMode == TransitionMode.spring,
+          animate: widget.store.coreSettings
+              .isAnimationEnabled(PowerSavingBits.animations),
           isPremium: b.isPremium,
         ),
         ExteraSectionCard(
@@ -2416,191 +2416,165 @@ class _BusinessHeroSectionState extends State<_BusinessHeroSection>
         ? const Color(0xFF070713)
         : Color.lerp(p.settingsCanvas, const Color(0xFFEDE8FF), 0.55)!;
 
-    return SizedBox(
-      height: 282,
-      child: Stack(
-        fit: StackFit.expand,
-        children: <Widget>[
-          DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                stops: const <double>[0.0, 0.72, 1.0],
-                colors: <Color>[
-                  topBg,
-                  Color.lerp(topBg, p.settingsCanvas, 0.55)!,
-                  p.settingsCanvas,
-                ],
+    return ClipRect(
+      child: SizedBox(
+        height: 302,
+        child: Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  stops: const <double>[0.0, 0.72, 1.0],
+                  colors: <Color>[
+                    topBg,
+                    Color.lerp(topBg, p.settingsCanvas, 0.55)!,
+                    p.settingsCanvas,
+                  ],
+                ),
               ),
             ),
-          ),
-          AnimatedBuilder(
-            animation: _twinkleCtrl,
-            builder: (context, _) {
-              return CustomPaint(
-                painter: _BusinessStarryPainter(
-                  phase: _twinkleCtrl.value,
-                  isDark: p.isDark,
-                ),
-              );
-            },
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(28, 56, 28, 16),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: <Widget>[
-                _BusinessEmblemBadge(isDark: p.isDark),
-                const SizedBox(height: 16),
-                Text(
-                  'Telegram Business',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: p.textPrimary,
-                    fontSize: 23.0,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: -0.2,
-                    fontFamily: widget.fontFamily,
-                    fontFamilyFallback: ExteraTypography.fallbackChain,
+            AnimatedBuilder(
+              animation: _twinkleCtrl,
+              builder: (context, _) {
+                return CustomPaint(
+                  painter: _BusinessStarryPainter(
+                    phase: _twinkleCtrl.value,
+                    isDark: p.isDark,
                   ),
-                ),
-                const SizedBox(height: 7),
-                Text.rich(
-                  TextSpan(
-                    style: TextStyle(
-                      color: p.textSecondary,
-                      fontSize: 13.5,
-                      height: 1.35,
-                      fontFamily: widget.fontFamily,
-                      fontFamilyFallback: ExteraTypography.fallbackChain,
-                    ),
-                    children: widget.isPremium
-                        ? const <InlineSpan>[
-                            TextSpan(
-                              text:
-                                  'You have now unlocked Telegram Business features. These features are ',
-                            ),
-                            TextSpan(
-                              text: 'temporarily included',
-                              style: TextStyle(fontWeight: FontWeight.w700),
-                            ),
-                            TextSpan(text: ' with your Premium Subscription.'),
-                          ]
-                        : const <InlineSpan>[
-                            TextSpan(
-                              text:
-                                  'Upgrade your account with business features such as location, opening hours and quick replies.',
-                            ),
-                          ],
-                  ),
-                  textAlign: TextAlign.center,
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
+                );
+              },
             ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _BusinessEmblemBadge extends StatelessWidget {
-  const _BusinessEmblemBadge({required this.isDark});
-
-  final bool isDark;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 90,
-      height: 90,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: <Color>[
-            Color(0xFFF472B6),
-            Color(0xFFC084FC),
-            Color(0xFF7DD3FC),
+            TelegramStarParticlesWidget(
+              mode: StarParticleMode.dollar,
+              animationsEnabled: widget.animate,
+              child: SizedBox(
+                width: double.infinity,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(28, 36, 28, 12),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: <Widget>[
+                      Premium3dHeroWidget(
+                        kind: Premium3dKind.businessCoin,
+                        size: 156,
+                        animationsEnabled: widget.animate,
+                        isDark: p.isDark,
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Telegram Business',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: p.textPrimary,
+                          fontSize: 23.0,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: -0.2,
+                          fontFamily: widget.fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                      const SizedBox(height: 7),
+                      Text.rich(
+                        TextSpan(
+                          style: TextStyle(
+                            color: p.textSecondary,
+                            fontSize: 13.5,
+                            height: 1.35,
+                            fontFamily: widget.fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                          children: widget.isPremium
+                              ? const <InlineSpan>[
+                                  TextSpan(
+                                    text:
+                                        'You have now unlocked Telegram Business features. These features are ',
+                                  ),
+                                  TextSpan(
+                                    text: 'temporarily included',
+                                    style: TextStyle(fontWeight: FontWeight.w700),
+                                  ),
+                                  TextSpan(
+                                    text: ' with your Premium Subscription.',
+                                  ),
+                                ]
+                              : const <InlineSpan>[
+                                  TextSpan(
+                                    text:
+                                        'Upgrade your account with business features such as location, opening hours and quick replies.',
+                                  ),
+                                ],
+                        ),
+                        textAlign: TextAlign.center,
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
           ],
         ),
-        boxShadow: <BoxShadow>[
-          BoxShadow(
-            color: const Color(0xFFA855F7).withValues(alpha: isDark ? 0.50 : 0.30),
-            blurRadius: 34,
-            spreadRadius: 3,
-          ),
-        ],
-      ),
-      padding: const EdgeInsets.all(3.0),
-      child: Container(
-        decoration: const BoxDecoration(
-          shape: BoxShape.circle,
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: <Color>[
-              Color(0xFFEC4899),
-              Color(0xFFA855F7),
-              Color(0xFF6366F1),
-            ],
-          ),
-        ),
-        child: CustomPaint(
-          painter: const _BusinessBadgeSparklePainter(),
-          child: const Center(
-            child: Text(
-              '\$',
-              style: TextStyle(
-                color: Colors.white,
-                fontSize: 48.0,
-                fontWeight: FontWeight.w800,
-                height: 1.0,
-              ),
-            ),
-          ),
-        ),
       ),
     );
   }
 }
 
-class _BusinessBadgeSparklePainter extends CustomPainter {
-  const _BusinessBadgeSparklePainter();
-
-  void _drawStar(Canvas canvas, Offset c, double r, Paint paint) {
-    final inner = r * 0.28;
-    final path = Path()
-      ..moveTo(c.dx, c.dy - r)
-      ..lineTo(c.dx + inner, c.dy - inner)
-      ..lineTo(c.dx + r, c.dy)
-      ..lineTo(c.dx + inner, c.dy + inner)
-      ..lineTo(c.dx, c.dy + r)
-      ..lineTo(c.dx - inner, c.dy + inner)
-      ..lineTo(c.dx - r, c.dy)
-      ..lineTo(c.dx - inner, c.dy - inner)
-      ..close();
-    canvas.drawPath(path, paint);
+String _formatOpeningHoursSummary(BusinessStateData b) {
+  final status = b.hoursOpenNow ? 'Open' : 'Closed';
+  if (b.hoursWeekly.isEmpty) {
+    return b.hoursTimezoneId.isNotEmpty
+        ? '$status · ${b.hoursTimezoneId}'
+        : 'Show to your customers when you are open for business.';
+  }
+  const dayNames = <String>['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const daySec = 86400;
+  String fmtMin(int totalMin) {
+    final clamped = totalMin.clamp(0, 1439);
+    final h = (clamped ~/ 60).toString().padLeft(2, '0');
+    final m = (clamped % 60).toString().padLeft(2, '0');
+    return '$h:$m';
   }
 
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = Colors.white.withValues(alpha: 0.45)
-      ..isAntiAlias = true;
-    _drawStar(canvas, Offset(size.width * 0.24, size.height * 0.27), 4.0, paint);
-    _drawStar(canvas, Offset(size.width * 0.77, size.height * 0.28), 3.6, paint);
-    _drawStar(canvas, Offset(size.width * 0.22, size.height * 0.72), 3.4, paint);
-    _drawStar(canvas, Offset(size.width * 0.75, size.height * 0.75), 4.0, paint);
+  final dayRanges = List<String?>.filled(7, null);
+  for (final iv in b.hoursWeekly) {
+    final start = (iv['start'] as num?)?.toInt() ?? 0;
+    final end = (iv['end'] as num?)?.toInt() ?? 0;
+    if (end <= start) continue;
+    for (var d = 0; d < 7; d++) {
+      final ds = d * daySec;
+      final de = (d + 1) * daySec;
+      final ovS = math.max(start, ds);
+      final ovE = math.min(end, de);
+      if (ovE > ovS) {
+        final sMin = (ovS - ds) ~/ 60;
+        final eMin = (ovE - ds) ~/ 60;
+        dayRanges[d] = (eMin >= 1440 && sMin == 0)
+            ? '24 hours'
+            : '${fmtMin(sMin)} – ${fmtMin(eMin >= 1440 ? 1439 : eMin)}';
+      }
+    }
   }
 
-  @override
-  bool shouldRepaint(covariant _BusinessBadgeSparklePainter oldDelegate) =>
-      false;
+  final todayIdx = (DateTime.now().weekday - 1).clamp(0, 6);
+  final todayRange = dayRanges[todayIdx];
+  if (todayRange != null) {
+    return '$status · $todayRange';
+  }
+  for (var step = 1; step <= 7; step++) {
+    final idx = (todayIdx + step) % 7;
+    final range = dayRanges[idx];
+    if (range != null) {
+      final openPart = range == '24 hours' ? '00:00' : range.split(' – ').first;
+      return '$status · Opens ${dayNames[idx]} $openPart';
+    }
+  }
+  return b.hoursTimezoneId.isNotEmpty
+      ? '$status · ${b.hoursTimezoneId}'
+      : status;
 }
 
 class _BusinessStarryPainter extends CustomPainter {

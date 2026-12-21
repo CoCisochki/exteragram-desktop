@@ -3,19 +3,11 @@ import 'package:flutter/material.dart';
 import '../../models/chat_models.dart';
 import '../../state/chat_store.dart';
 import '../../state/extera_config.dart';
-import '../../theme/extera_motion.dart';
 import '../../theme/extera_theme.dart';
-import '../animated_media_frame.dart';
 import '../glass_surface.dart';
+import '../gift_visual_helpers.dart';
 import '../solar_icon.dart';
 import '../star_gift_detail_modal.dart';
-
-Color _giftRgbColor(int rgb, Color fallback) {
-  if (rgb == 0) {
-    return fallback;
-  }
-  return Color(0xFF000000 | (rgb & 0xFFFFFF));
-}
 
 String _formatCompactGiftCount(int count, bool disableRounding) {
   if (count <= 0) {
@@ -32,81 +24,6 @@ String _formatCompactGiftCount(int count, bool disableRounding) {
   final m = count / 1000000.0;
   final formatted = m.toStringAsFixed(1);
   return '${formatted.endsWith('.0') ? formatted.substring(0, formatted.length - 2) : formatted}M';
-}
-
-class _GiftStickerFrame extends StatefulWidget {
-  const _GiftStickerFrame({
-    required this.store,
-    required this.streamKey,
-    required this.docId,
-    required this.size,
-    required this.placeholder,
-  });
-
-  final ChatStore store;
-  final String streamKey;
-  final int docId;
-  final double size;
-  final Widget placeholder;
-
-  @override
-  State<_GiftStickerFrame> createState() => _GiftStickerFrameState();
-}
-
-class _GiftStickerFrameState extends State<_GiftStickerFrame> {
-  @override
-  void initState() {
-    super.initState();
-    if (widget.docId != 0) {
-      widget.store.ensureDocThumbById(widget.docId);
-    }
-  }
-
-  @override
-  void didUpdateWidget(covariant _GiftStickerFrame oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.docId != 0 &&
-        (oldWidget.store != widget.store || oldWidget.docId != widget.docId)) {
-      widget.store.ensureDocThumbById(widget.docId);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (widget.docId == 0) {
-      return widget.placeholder;
-    }
-    return ValueListenableBuilder<int>(
-      valueListenable: widget.store.docThumbByIdNotifier(widget.docId),
-      builder: (context, _, __) {
-        final thumb = widget.store.docThumbById(widget.docId);
-        final fallback = thumb != null
-            ? Image.memory(
-                thumb,
-                width: widget.size,
-                height: widget.size,
-                cacheWidth: (widget.size * 2).round(),
-                cacheHeight: (widget.size * 2).round(),
-                fit: BoxFit.contain,
-                gaplessPlayback: true,
-              )
-            : widget.placeholder;
-        return AnimatedMediaFrame(
-          store: widget.store,
-          streamKey: widget.streamKey,
-          docId: widget.docId,
-          targetSize: (widget.size * 2).round(),
-          loop: true,
-          enabled: true,
-          width: widget.size,
-          height: widget.size,
-          fit: BoxFit.contain,
-          fallbackBytes: thumb,
-          placeholder: fallback,
-        );
-      },
-    );
-  }
 }
 
 class BubbleGiftCard extends StatelessWidget {
@@ -229,7 +146,7 @@ class BubbleGiftCard extends StatelessWidget {
     );
   }
 
-  void _openDetails(BuildContext context) {
+  void _openDetails(BuildContext context, {String? initialPanel}) {
     final item = _toStarGiftItem();
     final selfId = store.session.selfId;
     final ownerId = message.giftOwnerPeerId != 0
@@ -244,6 +161,7 @@ class BubbleGiftCard extends StatelessWidget {
       item,
       peerId: ownerId,
       isOwner: isOwner,
+      initialPanel: initialPanel,
     );
   }
 
@@ -252,17 +170,18 @@ class BubbleGiftCard extends StatelessWidget {
     final p = palette;
     final fontFamily = ExteraTypography.fontFamily(config.fontMode);
     final isUnique = gift.isUnique;
-    final centerColor = _giftRgbColor(
-      gift.backdropCenter,
-      p.accent,
-    );
-    final edgeColor = _giftRgbColor(
+    final centerColor = resolveGiftBackdropRgb(gift.backdropCenter, p.accent);
+    final edgeColor = resolveGiftBackdropRgb(
       gift.backdropEdge,
       Color.lerp(p.accent, Colors.black, 0.42) ?? p.accent,
     );
-    final textOnUnique = gift.backdropText != 0
-        ? _giftRgbColor(gift.backdropText, Colors.white)
-        : Colors.white;
+    final patternColor = resolveGiftBackdropRgb(
+      gift.backdropPattern,
+      gift.backdropText != 0
+          ? resolveGiftBackdropRgb(gift.backdropText, Colors.white)
+          : Colors.white,
+    );
+    final textOnUnique = resolveGiftBackdropRgb(gift.backdropText, Colors.white);
     final titleColor = isUnique ? textOnUnique : p.textPrimary;
     final subColor = isUnique
         ? textOnUnique.withValues(alpha: 0.84)
@@ -271,6 +190,13 @@ class BubbleGiftCard extends StatelessWidget {
     final ribbonText = _resolveRibbonText();
     final title = _resolveTitle();
     final valueLabel = _resolveValueLabel();
+    final canUpgrade =
+        !isUnique && (message.giftCanUpgrade || gift.canUpgrade);
+    final traitParts = <String>[
+      if (gift.modelName.isNotEmpty) gift.modelName,
+      if (gift.backdropName.isNotEmpty) gift.backdropName,
+    ];
+    final traitSummary = traitParts.join(' / ');
     final noteText = gift.message.isNotEmpty
         ? gift.message
         : (gift.giftType == 'premium' && gift.count > 0
@@ -282,19 +208,14 @@ class BubbleGiftCard extends StatelessWidget {
       width: 112,
       height: 112,
       child: !forPreview && gift.stickerDocId != 0
-          ? _GiftStickerFrame(
+          ? TelegramGiftStickerThumb(
               store: store,
               streamKey:
                   'gift:${message.peerId}:${message.msgId}:${gift.stickerDocId}',
               docId: gift.stickerDocId,
               size: 112,
-              placeholder: Center(
-                child: SolarIcon(
-                  'gift',
-                  size: 46,
-                  color: isUnique ? textOnUnique : p.accent,
-                ),
-              ),
+              animate: true,
+              fallbackColor: isUnique ? textOnUnique : p.accent,
             )
           : Center(
               child: SolarIcon(
@@ -305,20 +226,27 @@ class BubbleGiftCard extends StatelessWidget {
             ),
     );
 
+    final ribbonColors = isUnique
+        ? <Color>[
+            edgeColor,
+            Color.lerp(edgeColor, patternColor, 0.35) ?? patternColor,
+          ]
+        : <Color>[
+            p.accent,
+            Color.lerp(p.accent, Colors.black, 0.16) ?? p.accent,
+          ];
+
     final cardBody = Stack(
       clipBehavior: Clip.hardEdge,
       children: <Widget>[
         if (isUnique && message.giftPatternDocId != 0)
           Positioned.fill(
-            child: GiftBackdropPatternOverlay(
+            child: TelegramGiftPatternOverlay(
               store: store,
               patternDocId: message.giftPatternDocId,
-              color: gift.backdropPattern != 0
-                  ? _giftRgbColor(gift.backdropPattern, textOnUnique)
-                  : textOnUnique,
-              opacity: 0.24,
-              scatter: true,
-              fallbackSparkles: false,
+              patternColor: patternColor,
+              small: true,
+              opacityScale: 1.0,
             ),
           ),
         Padding(
@@ -337,7 +265,7 @@ class BubbleGiftCard extends StatelessWidget {
                 style: TextStyle(
                   color: titleColor,
                   fontSize: 14.5,
-                  fontWeight: FontWeight.w500,
+                  fontWeight: FontWeight.w600,
                   height: 1.2,
                   fontFamily: fontFamily,
                   fontFamilyFallback: ExteraTypography.fallbackChain,
@@ -359,7 +287,22 @@ class BubbleGiftCard extends StatelessWidget {
                   ),
                 ),
               ],
-              if (valueLabel.isNotEmpty) ...<Widget>[
+              if (isUnique && traitSummary.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 6),
+                Text(
+                  traitSummary,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: subColor,
+                    fontSize: 11.4,
+                    fontWeight: FontWeight.w500,
+                    fontFamily: fontFamily,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+              ] else if (valueLabel.isNotEmpty) ...<Widget>[
                 const SizedBox(height: 9),
                 Container(
                   padding: const EdgeInsets.symmetric(
@@ -367,26 +310,22 @@ class BubbleGiftCard extends StatelessWidget {
                     vertical: 4,
                   ),
                   decoration: BoxDecoration(
-                    color: isUnique
-                        ? Colors.black.withValues(alpha: 0.24)
-                        : p.accent.withValues(alpha: 0.14),
+                    color: p.accent.withValues(alpha: 0.14),
                     borderRadius: BorderRadius.circular(999),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
-                      SolarIcon(
+                      const SolarIcon(
                         'star',
                         size: 12.5,
-                        color: isUnique
-                            ? const Color(0xFFFFD54F)
-                            : const Color(0xFFFFB300),
+                        color: Color(0xFFFFB300),
                       ),
                       const SizedBox(width: 4.5),
                       Text(
                         valueLabel,
                         style: TextStyle(
-                          color: isUnique ? Colors.white : p.textPrimary,
+                          color: p.textPrimary,
                           fontSize: 11.8,
                           fontWeight: FontWeight.w500,
                           fontFamily: fontFamily,
@@ -398,44 +337,56 @@ class BubbleGiftCard extends StatelessWidget {
                 ),
               ],
               const SizedBox(height: 12),
-              _GiftViewButton(
-                label: 'View',
-                isUnique: isUnique,
-                palette: p,
-                fontFamily: fontFamily,
-                onTap: forPreview ? null : () => _openDetails(context),
-              ),
+              if (canUpgrade) ...<Widget>[
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: _GiftViewButton(
+                        label: 'View',
+                        isUnique: isUnique,
+                        isPrimary: false,
+                        palette: p,
+                        fontFamily: fontFamily,
+                        onTap: forPreview ? null : () => _openDetails(context),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _GiftViewButton(
+                        label: 'Upgrade',
+                        isUnique: isUnique,
+                        isPrimary: true,
+                        palette: p,
+                        fontFamily: fontFamily,
+                        onTap: forPreview
+                            ? null
+                            : () => _openDetails(
+                                  context,
+                                  initialPanel: 'upgrade',
+                                ),
+                      ),
+                    ),
+                  ],
+                ),
+              ] else
+                _GiftViewButton(
+                  label: 'View',
+                  isUnique: isUnique,
+                  isPrimary: false,
+                  palette: p,
+                  fontFamily: fontFamily,
+                  onTap: forPreview ? null : () => _openDetails(context),
+                ),
             ],
           ),
         ),
         if (ribbonText.isNotEmpty)
-          Positioned(
-            top: 14,
-            right: -28,
-            child: Transform.rotate(
-              angle: 0.785398,
-              child: Container(
-                width: 106,
-                padding: const EdgeInsets.symmetric(vertical: 3.5),
-                color: isUnique
-                    ? Colors.black.withValues(alpha: 0.34)
-                    : p.accent.withValues(alpha: 0.88),
-                alignment: Alignment.center,
-                child: Text(
-                  ribbonText,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 10.2,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: 0.2,
-                    fontFamily: fontFamily,
-                    fontFamilyFallback: ExteraTypography.fallbackChain,
-                  ),
-                ),
-              ),
-            ),
+          TelegramDiagonalRibbon(
+            label: ribbonText,
+            gradientColors: ribbonColors,
+            topOffset: 12,
+            fontSize: 9.8,
+            fontFamily: fontFamily,
           ),
       ],
     );
@@ -481,6 +432,7 @@ class _GiftViewButton extends StatefulWidget {
   const _GiftViewButton({
     required this.label,
     required this.isUnique,
+    required this.isPrimary,
     required this.palette,
     required this.fontFamily,
     required this.onTap,
@@ -488,6 +440,7 @@ class _GiftViewButton extends StatefulWidget {
 
   final String label;
   final bool isUnique;
+  final bool isPrimary;
   final ExteraPalette palette;
   final String fontFamily;
   final VoidCallback? onTap;
@@ -502,10 +455,20 @@ class _GiftViewButtonState extends State<_GiftViewButton> {
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
-    final bg = widget.isUnique
-        ? Colors.white.withValues(alpha: _hovered ? 0.26 : 0.18)
-        : p.accent.withValues(alpha: _hovered ? 0.22 : 0.14);
-    final fg = widget.isUnique ? Colors.white : p.accent;
+    final Color bg;
+    final Color fg;
+    if (widget.isPrimary) {
+      bg = _hovered
+          ? (Color.lerp(p.accent, Colors.white, 0.12) ?? p.accent)
+          : p.accent;
+      fg = Colors.white;
+    } else if (widget.isUnique) {
+      bg = Colors.white.withValues(alpha: _hovered ? 0.26 : 0.18);
+      fg = Colors.white;
+    } else {
+      bg = p.accent.withValues(alpha: _hovered ? 0.22 : 0.14);
+      fg = p.accent;
+    }
 
     return MouseRegion(
       cursor:
@@ -529,7 +492,7 @@ class _GiftViewButtonState extends State<_GiftViewButton> {
             style: TextStyle(
               color: fg,
               fontSize: 13.0,
-              fontWeight: FontWeight.w500,
+              fontWeight: FontWeight.w600,
               fontFamily: widget.fontFamily,
               fontFamilyFallback: ExteraTypography.fallbackChain,
             ),
@@ -539,4 +502,3 @@ class _GiftViewButtonState extends State<_GiftViewButton> {
     );
   }
 }
-

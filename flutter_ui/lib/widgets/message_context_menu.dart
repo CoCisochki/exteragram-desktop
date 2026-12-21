@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -10,7 +9,6 @@ import '../data/apple_emoji_catalog.dart';
 import '../kit/extera_kit.dart';
 import '../models/chat_models.dart';
 import '../state/chat_store.dart';
-import '../state/extera_config.dart';
 import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import 'animated_custom_emoji.dart';
@@ -861,14 +859,6 @@ class _MessageContextMenuOverlayState extends State<_MessageContextMenuOverlay>
           hoverColor: p.hoverRow,
           onTap: () => _closeAndRun(widget.onEdit),
         ),
-      if (widget.onTranslate != null)
-        _MenuActionSpec(
-          icon: 'translate',
-          label: 'Translate',
-          color: p.textPrimary,
-          hoverColor: p.hoverRow,
-          onTap: () => _closeAndRun(widget.onTranslate),
-        ),
       if (widget.onEditHistory != null)
         _MenuActionSpec(
           icon: 'history',
@@ -876,6 +866,14 @@ class _MessageContextMenuOverlayState extends State<_MessageContextMenuOverlay>
           color: p.textPrimary,
           hoverColor: p.hoverRow,
           onTap: () => _closeAndRun(widget.onEditHistory),
+        ),
+      if (widget.onTranslate != null)
+        _MenuActionSpec(
+          icon: 'translate',
+          label: 'Translate',
+          color: p.textPrimary,
+          hoverColor: p.hoverRow,
+          onTap: () => _closeAndRun(widget.onTranslate),
         ),
       if (isGif)
         _MenuActionSpec(
@@ -967,72 +965,32 @@ class _MessageContextMenuOverlayState extends State<_MessageContextMenuOverlay>
     final menuHeight = math.min(rawMenuHeight, maxMenuHeight);
     final popupHeight = reactionAreaHeight + _capsuleGap + menuHeight;
 
-    double? liftedLeft;
-    double? liftedTop;
-    double? clampedPreviewMaxHeight;
     double popupLeft;
     double popupTop;
 
-    if (widget.isElevated && widget.bubbleRect != null) {
-      final rect = widget.bubbleRect!;
-      final maxBubbleLeft =
-          math.max(_margin, screen.width - rect.width - _margin);
-      liftedLeft = rect.left.clamp(_margin, maxBubbleLeft);
+    final fitsRight =
+        widget.globalPosition.dx + _menuWidth + _margin <= screen.width;
+    popupLeft = fitsRight
+        ? widget.globalPosition.dx.clamp(
+            _margin,
+            math.max(_margin, screen.width - _menuWidth - _margin),
+          )
+        : (widget.globalPosition.dx - _menuWidth).clamp(
+            _margin,
+            math.max(_margin, screen.width - _menuWidth - _margin),
+          );
 
-      final availVertical = screen.height - (_margin * 2);
-      if (rect.height + _gap + popupHeight <= availVertical) {
-        final maxTop =
-            screen.height - _margin - rect.height - _gap - popupHeight;
-        liftedTop = rect.top.clamp(_margin, math.max(_margin, maxTop));
-        popupTop = liftedTop + rect.height + _gap;
-      } else {
-        liftedTop = _margin;
-        final maxBubbleH = math.max(
-          110.0,
-          availVertical - _gap - popupHeight,
-        );
-        clampedPreviewMaxHeight = maxBubbleH;
-        final maxMenuTop = math.max(_margin, screen.height - _margin - popupHeight);
-        popupTop = (liftedTop + math.min(rect.height, maxBubbleH) + _gap)
-            .clamp(_margin, maxMenuTop);
-      }
-
-      if (widget.message.isOut) {
-        popupLeft = (liftedLeft + rect.width - _menuWidth).clamp(
-          _margin,
-          math.max(_margin, screen.width - _menuWidth - _margin),
-        );
-      } else {
-        popupLeft = liftedLeft.clamp(
-          _margin,
-          math.max(_margin, screen.width - _menuWidth - _margin),
-        );
-      }
-    } else {
-      final fitsRight =
-          widget.globalPosition.dx + _menuWidth + _margin <= screen.width;
-      popupLeft = fitsRight
-          ? widget.globalPosition.dx.clamp(
-              _margin,
-              math.max(_margin, screen.width - _menuWidth - _margin),
-            )
-          : (widget.globalPosition.dx - _menuWidth).clamp(
-              _margin,
-              math.max(_margin, screen.width - _menuWidth - _margin),
-            );
-
-      final fitsBelow =
-          widget.globalPosition.dy + popupHeight + _margin <= screen.height;
-      popupTop = fitsBelow
-          ? widget.globalPosition.dy.clamp(
-              _margin,
-              math.max(_margin, screen.height - popupHeight - _margin),
-            )
-          : (widget.globalPosition.dy - popupHeight).clamp(
-              _margin,
-              math.max(_margin, screen.height - popupHeight - _margin),
-            );
-    }
+    final fitsBelow =
+        widget.globalPosition.dy + popupHeight + _margin <= screen.height;
+    popupTop = fitsBelow
+        ? widget.globalPosition.dy.clamp(
+            _margin,
+            math.max(_margin, screen.height - popupHeight - _margin),
+          )
+        : (widget.globalPosition.dy - popupHeight).clamp(
+            _margin,
+            math.max(_margin, screen.height - popupHeight - _margin),
+          );
 
     final animationsEnabled = ExteraMotion.animationsEnabled(context);
     final curve = ExteraMotion.curve(context, smooth: true);
@@ -1068,22 +1026,16 @@ class _MessageContextMenuOverlayState extends State<_MessageContextMenuOverlay>
         curve: animationsEnabled ? ExteraSprings.snappy : Curves.linear,
       ),
     );
-    final Alignment menuOriginAlignment;
-    if (widget.isElevated) {
-      menuOriginAlignment =
-          widget.message.isOut ? Alignment.topRight : Alignment.topLeft;
-    } else {
-      final relX =
-          ((widget.globalPosition.dx - popupLeft) / _menuWidth * 2.0 - 1.0)
-              .clamp(-1.0, 1.0);
-      final menuTop = popupTop + reactionAreaHeight + _capsuleGap;
-      final relY = ((widget.globalPosition.dy - menuTop) /
-                  math.max(1.0, menuHeight) *
-                  2.0 -
-              1.0)
-          .clamp(-1.0, 1.0);
-      menuOriginAlignment = Alignment(relX, relY);
-    }
+    final relX =
+        ((widget.globalPosition.dx - popupLeft) / _menuWidth * 2.0 - 1.0)
+            .clamp(-1.0, 1.0);
+    final menuTop = popupTop + reactionAreaHeight + _capsuleGap;
+    final relY = ((widget.globalPosition.dy - menuTop) /
+                math.max(1.0, menuHeight) *
+                2.0 -
+            1.0)
+        .clamp(-1.0, 1.0);
+    final Alignment menuOriginAlignment = Alignment(relX, relY);
 
     final reactionCapsule = FadeTransition(
       opacity: reactionOpacityAnim,
@@ -1130,44 +1082,10 @@ class _MessageContextMenuOverlayState extends State<_MessageContextMenuOverlay>
                 onTap: () => Navigator.of(widget.dialogContext).pop(),
                 onSecondaryTap: () => Navigator.of(widget.dialogContext).pop(),
                 child: widget.isElevated
-                    ? ClipRect(
-                        child: BackdropFilter(
-                          filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-                          child: ColoredBox(
-                            color: Colors.black.withValues(alpha: 0.36),
-                          ),
-                        ),
-                      )
+                    ? const ColoredBox(color: Color(0x33000000))
                     : const SizedBox.expand(),
               ),
             ),
-            if (widget.isElevated &&
-                widget.bubbleRect != null &&
-                liftedLeft != null &&
-                liftedTop != null)
-              Positioned(
-                left: liftedLeft,
-                top: liftedTop,
-                width: widget.bubbleRect!.width,
-                child: IgnorePointer(
-                  child: SelectionContainer.disabled(
-                    child: clampedPreviewMaxHeight != null
-                        ? ConstrainedBox(
-                            constraints: BoxConstraints(
-                              maxHeight: clampedPreviewMaxHeight,
-                            ),
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(18),
-                              child: SingleChildScrollView(
-                                physics: const NeverScrollableScrollPhysics(),
-                                child: widget.bubblePreview,
-                              ),
-                            ),
-                          )
-                        : widget.bubblePreview,
-                  ),
-                ),
-              ),
             Positioned(
               left: popupLeft,
               top: popupTop,
@@ -1656,7 +1574,6 @@ class _StarReactionButtonState extends State<_StarReactionButton> {
 
   @override
   Widget build(BuildContext context) {
-    final p = widget.palette;
     const starGold = Color(0xFFF5A623);
     return Tooltip(
       message: 'Star Reaction',
@@ -1668,8 +1585,8 @@ class _StarReactionButtonState extends State<_StarReactionButton> {
           behavior: HitTestBehavior.opaque,
           onTap: widget.onTap,
           child: Container(
-            width: 30,
-            height: 30,
+            width: 32,
+            height: 32,
             decoration: BoxDecoration(
               color: widget.active
                   ? starGold.withValues(alpha: 0.22)
@@ -1681,7 +1598,7 @@ class _StarReactionButtonState extends State<_StarReactionButton> {
             alignment: Alignment.center,
             child: const SolarIcon(
               'star',
-              size: 16,
+              size: 24,
               color: starGold,
             ),
           ),
@@ -1898,12 +1815,12 @@ class _QuickReactionButtonState extends State<_QuickReactionButton> {
                     store: widget.store,
                     docId: item.customId,
                     fallbackEmoji: item.emoji,
-                    size: 22,
+                    size: 24,
                     animate: animateCe,
                   )
                 : AppleEmojiGlyph(
                     emoji: item.emoji,
-                    size: 22,
+                    size: 24,
                   ),
           ),
         ),

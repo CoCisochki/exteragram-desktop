@@ -15,6 +15,7 @@ import '../extera_m3_controls.dart';
 import '../invoice_checkout_modal.dart';
 import '../peer_avatar.dart';
 import '../solar_icon.dart';
+import 'premium_3d_hero.dart';
 
 const List<String> _kShortMonths = <String>[
   'Jan',
@@ -259,70 +260,78 @@ class _EconomyStarryHeroState extends State<_EconomyStarryHero>
             ? Color.lerp(p.settingsCanvas, const Color(0xFFFFF4D6), 0.65)!
             : Color.lerp(p.settingsCanvas, const Color(0xFFEDE8FF), 0.60)!);
 
-    return SizedBox(
-      height: 278,
-      child: Stack(
-        fit: StackFit.expand,
-        children: <Widget>[
-          DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                stops: const <double>[0.0, 0.72, 1.0],
-                colors: <Color>[
-                  topBg,
-                  Color.lerp(topBg, p.settingsCanvas, 0.52)!,
-                  p.settingsCanvas,
-                ],
+    return ClipRect(
+      child: SizedBox(
+        height: 302,
+        child: Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  stops: const <double>[0.0, 0.72, 1.0],
+                  colors: <Color>[
+                    topBg,
+                    Color.lerp(topBg, p.settingsCanvas, 0.52)!,
+                    p.settingsCanvas,
+                  ],
+                ),
               ),
             ),
-          ),
-          AnimatedBuilder(
-            animation: _twinkleCtrl,
-            builder: (context, _) => CustomPaint(
-              painter: _EconomyStarryBgPainter(
-                phase: _twinkleCtrl.value,
-                isDark: p.isDark,
-                isGold: widget.isGold,
+            AnimatedBuilder(
+              animation: _twinkleCtrl,
+              builder: (context, _) => CustomPaint(
+                painter: _EconomyStarryBgPainter(
+                  phase: _twinkleCtrl.value,
+                  isDark: p.isDark,
+                  isGold: widget.isGold,
+                ),
               ),
             ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(26, 48, 26, 12),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: <Widget>[
-                SizedBox(
-                  width: 112,
-                  height: 112,
-                  child: CustomPaint(
-                    painter: _TelegramCurvedStarPainter(
-                      isGold: widget.isGold,
-                      isDark: p.isDark,
-                      drawOrbit: false,
-                    ),
+            TelegramStarParticlesWidget(
+              mode: widget.isGold
+                  ? StarParticleMode.stars
+                  : StarParticleMode.premium,
+              animationsEnabled: widget.animate,
+              child: SizedBox(
+                width: double.infinity,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(26, 36, 26, 12),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: <Widget>[
+                      Premium3dHeroWidget(
+                        kind: widget.isGold
+                            ? Premium3dKind.goldenStar
+                            : Premium3dKind.premiumStar,
+                        size: 156,
+                        animationsEnabled: widget.animate,
+                        isDark: p.isDark,
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        widget.title,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: p.textPrimary,
+                          fontSize: 23.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: -0.25,
+                          fontFamily: widget.fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      widget.subtitle,
+                    ],
                   ),
                 ),
-                const SizedBox(height: 10),
-                Text(
-                  widget.title,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: p.textPrimary,
-                    fontSize: 23.5,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: -0.25,
-                    fontFamily: widget.fontFamily,
-                    fontFamilyFallback: ExteraTypography.fallbackChain,
-                  ),
-                ),
-                const SizedBox(height: 7),
-                widget.subtitle,
-              ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -430,208 +439,6 @@ class _EconomyStarryBgPainter extends CustomPainter {
     return oldDelegate.phase != phase ||
         oldDelegate.isDark != isDark ||
         oldDelegate.isGold != isGold;
-  }
-}
-
-class _TelegramCurvedStarPainter extends CustomPainter {
-  const _TelegramCurvedStarPainter({
-    required this.isGold,
-    required this.isDark,
-    this.drawOrbit = false,
-  });
-
-  final bool isGold;
-  final bool isDark;
-  final bool drawOrbit;
-
-  Path _buildStarPath(Size size) {
-    final sx = size.width / 100.0;
-    final sy = size.height / 100.0;
-    Offset p(double x, double y) => Offset(x * sx, y * sy);
-
-    // Smooth Telegram curved 5-point ribbon star silhouette matching v13.4.6.
-    return Path()
-      ..moveTo(p(50, 9).dx, p(50, 9).dy)
-      ..cubicTo(
-        p(54.5, 9).dx,
-        p(54.5, 9).dy,
-        p(58.5, 19.5).dx,
-        p(58.5, 19.5).dy,
-        p(62.5, 29.0).dx,
-        p(62.5, 29.0).dy,
-      )
-      ..cubicTo(
-        p(72.0, 29.5).dx,
-        p(72.0, 29.5).dy,
-        p(86.5, 31.0).dx,
-        p(86.5, 31.0).dy,
-        p(89.0, 35.8).dx,
-        p(89.0, 35.8).dy,
-      )
-      ..cubicTo(
-        p(91.2, 40.2).dx,
-        p(91.2, 40.2).dy,
-        p(82.0, 49.0).dx,
-        p(82.0, 49.0).dy,
-        p(74.8, 55.5).dx,
-        p(74.8, 55.5).dy,
-      )
-      ..cubicTo(
-        p(76.8, 66.0).dx,
-        p(76.8, 66.0).dy,
-        p(79.5, 80.5).dx,
-        p(79.5, 80.5).dy,
-        p(75.5, 84.5).dx,
-        p(75.5, 84.5).dy,
-      )
-      ..cubicTo(
-        p(71.5, 88.4).dx,
-        p(71.5, 88.4).dy,
-        p(60.0, 81.2).dx,
-        p(60.0, 81.2).dy,
-        p(50.5, 76.2).dx,
-        p(50.5, 76.2).dy,
-      )
-      ..cubicTo(
-        p(41.0, 81.2).dx,
-        p(41.0, 81.2).dy,
-        p(30.0, 88.8).dx,
-        p(30.0, 88.8).dy,
-        p(25.8, 84.8).dx,
-        p(25.8, 84.8).dy,
-      )
-      ..cubicTo(
-        p(21.8, 80.8).dx,
-        p(21.8, 80.8).dy,
-        p(27.0, 65.5).dx,
-        p(27.0, 65.5).dy,
-        p(35.0, 56.5).dx,
-        p(35.0, 56.5).dy,
-      )
-      ..cubicTo(
-        p(40.2, 50.8).dx,
-        p(40.2, 50.8).dy,
-        p(48.8, 45.8).dx,
-        p(48.8, 45.8).dy,
-        p(47.2, 43.4).dx,
-        p(47.2, 43.4).dy,
-      )
-      ..cubicTo(
-        p(45.2, 40.6).dx,
-        p(45.2, 40.6).dy,
-        p(23.5, 45.5).dx,
-        p(23.5, 45.5).dy,
-        p(16.0, 44.2).dx,
-        p(16.0, 44.2).dy,
-      )
-      ..cubicTo(
-        p(10.0, 43.0).dx,
-        p(10.0, 43.0).dy,
-        p(9.5, 37.8).dx,
-        p(9.5, 37.8).dy,
-        p(12.2, 34.4).dx,
-        p(12.2, 34.4).dy,
-      )
-      ..cubicTo(
-        p(15.5, 30.2).dx,
-        p(15.5, 30.2).dy,
-        p(28.5, 29.5).dx,
-        p(28.5, 29.5).dy,
-        p(37.5, 29.0).dx,
-        p(37.5, 29.0).dy,
-      )
-      ..cubicTo(
-        p(41.5, 19.5).dx,
-        p(41.5, 19.5).dy,
-        p(45.5, 9).dx,
-        p(45.5, 9).dy,
-        p(50, 9).dx,
-        p(50, 9).dy,
-      )
-      ..close();
-  }
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rect = Offset.zero & size;
-    final path = _buildStarPath(size);
-
-    if (drawOrbit) {
-      canvas.save();
-      canvas.translate(size.width * 0.5, size.height * 0.5);
-      canvas.rotate(-0.32);
-      canvas.drawOval(
-        Rect.fromCenter(
-          center: Offset.zero,
-          width: size.width * 1.12,
-          height: size.height * 0.34,
-        ),
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.6
-          ..color = const Color(0xFFF5A623).withValues(alpha: 0.48),
-      );
-      canvas.restore();
-    }
-
-    // Soft outer bloom.
-    canvas.drawShadow(
-      path,
-      isGold ? const Color(0xFFF59E0B) : const Color(0xFF7C3AED),
-      isDark ? 16 : 10,
-      false,
-    );
-
-    final bodyPaint = Paint()
-      ..isAntiAlias = true
-      ..shader = LinearGradient(
-        begin: Alignment.topRight,
-        end: Alignment.bottomLeft,
-        stops: const <double>[0.0, 0.42, 0.78, 1.0],
-        colors: isGold
-            ? const <Color>[
-                Color(0xFFFFEE8A),
-                Color(0xFFFFD036),
-                Color(0xFFF5A623),
-                Color(0xFFE07A00),
-              ]
-            : const <Color>[
-                Color(0xFFC77DFF),
-                Color(0xFF9B6BFF),
-                Color(0xFF6B8BFF),
-                Color(0xFF4C9BFF),
-              ],
-      ).createShader(rect);
-    canvas.drawPath(path, bodyPaint);
-
-    // Subtle 3D specular highlight on the upper face.
-    final bevelPaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = size.width * 0.025
-      ..shader = LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: <Color>[
-          Colors.white.withValues(alpha: isGold ? 0.65 : 0.48),
-          Colors.white.withValues(alpha: 0.0),
-        ],
-      ).createShader(rect);
-    canvas.save();
-    canvas.clipPath(path);
-    canvas.drawPath(path, bevelPaint);
-    // Tiny inner glint dots.
-    final glintPaint = Paint()..color = Colors.white.withValues(alpha: 0.55);
-    canvas.drawCircle(Offset(size.width * 0.62, size.height * 0.36), 1.3, glintPaint);
-    canvas.drawCircle(Offset(size.width * 0.44, size.height * 0.25), 1.0, glintPaint);
-    canvas.drawCircle(Offset(size.width * 0.66, size.height * 0.66), 1.1, glintPaint);
-    canvas.restore();
-  }
-
-  @override
-  bool shouldRepaint(covariant _TelegramCurvedStarPainter oldDelegate) {
-    return oldDelegate.isGold != isGold ||
-        oldDelegate.isDark != isDark ||
-        oldDelegate.drawOrbit != drawOrbit;
   }
 }
 
@@ -1424,7 +1231,6 @@ class _TelegramPremiumPageState extends State<TelegramPremiumPage> {
       listenable: widget.store,
       builder: (context, _) {
         final p = widget.palette;
-        final cfg = widget.config;
         final ps = widget.store.premiumStars;
         final opts = ps.options;
         final clampedIdx = opts.isEmpty
@@ -1447,7 +1253,8 @@ class _TelegramPremiumPageState extends State<TelegramPremiumPage> {
                   fontFamily: widget.fontFamily,
                   title: 'Telegram Premium',
                   isGold: false,
-                  animate: cfg.transitionMode == TransitionMode.spring,
+                  animate: widget.store.coreSettings
+                      .isAnimationEnabled(PowerSavingBits.animations),
                   subtitle: Text.rich(
                     TextSpan(
                       style: TextStyle(
@@ -2934,16 +2741,13 @@ class _TelegramStarsPageState extends State<TelegramStarsPage> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.center,
             children: <Widget>[
-              const SizedBox(
-                width: 40,
-                height: 40,
-                child: CustomPaint(
-                  painter: _TelegramCurvedStarPainter(
-                    isGold: true,
-                    isDark: true,
-                    drawOrbit: true,
-                  ),
-                ),
+              Premium3dHeroWidget(
+                kind: Premium3dKind.goldenStar,
+                size: 42,
+                interactive: false,
+                animationsEnabled: widget.store.coreSettings
+                    .isAnimationEnabled(PowerSavingBits.animations),
+                isDark: p.isDark,
               ),
               const SizedBox(width: 10),
               if (!ps.loaded)
@@ -3361,7 +3165,8 @@ class _TelegramStarsPageState extends State<TelegramStarsPage> {
               fontFamily: widget.fontFamily,
               title: 'Telegram Stars',
               isGold: true,
-              animate: cfg.transitionMode == TransitionMode.spring,
+              animate: widget.store.coreSettings
+                  .isAnimationEnabled(PowerSavingBits.animations),
               subtitle: MouseRegion(
                 cursor: SystemMouseCursors.click,
                 child: GestureDetector(

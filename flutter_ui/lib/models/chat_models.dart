@@ -1167,6 +1167,11 @@ class PeerInfo {
     this.botMenuButtonUrl = '',
     this.emojiStatusDocId = 0,
     this.canJoin = false,
+    this.canWrite = true,
+    this.linkedChatId = 0,
+    this.starsRatingLevel = 0,
+    this.starsRatingStars = 0,
+    this.starsRatingNextStars = 0,
     this.isArchived = false,
     this.botCommands = const <BotCommandItem>[],
     this.isSelf = false,
@@ -1244,6 +1249,12 @@ class PeerInfo {
       botMenuButtonUrl: _parseString(json['botMenuButtonUrl']),
       emojiStatusDocId: parseUint64Id(json['emojiStatusDocId']),
       canJoin: _parseBool(json['canJoin']),
+      canWrite:
+          json.containsKey('canWrite') ? _parseBool(json['canWrite']) : true,
+      linkedChatId: parseUint64Id(json['linkedChatId']),
+      starsRatingLevel: _parseInt(json['starsRatingLevel']),
+      starsRatingStars: _parseInt(json['starsRatingStars']),
+      starsRatingNextStars: _parseInt(json['starsRatingNextStars']),
       isArchived: _parseBool(json['isArchived']),
       botCommands: botCommands,
       isSelf: _parseBool(json['isSelf']),
@@ -1319,6 +1330,11 @@ class PeerInfo {
   final String botMenuButtonUrl;
   final int emojiStatusDocId;
   final bool canJoin;
+  final bool canWrite;
+  final int linkedChatId;
+  final int starsRatingLevel;
+  final int starsRatingStars;
+  final int starsRatingNextStars;
   final bool isArchived;
   final List<BotCommandItem> botCommands;
   final bool isSelf;

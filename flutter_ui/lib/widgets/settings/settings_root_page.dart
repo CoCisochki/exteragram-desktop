@@ -9,6 +9,7 @@ import '../apple_emoji_atlas.dart';
 import '../extera_m3_controls.dart';
 import '../instant_view_modal.dart';
 import '../peer_avatar.dart';
+import '../peer_badges_row.dart';
 import '../solar_icon.dart';
 import '../star_gift_shop_modal.dart';
 import '../wallet_modal.dart';
@@ -269,32 +270,62 @@ class SettingsRootPage extends StatelessWidget {
         const SizedBox(height: 12),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 24),
-          child: RichText(
-            textAlign: TextAlign.center,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            text: TextSpan(
-              style: TextStyle(
-                color: p.textPrimary,
-                fontSize: 22.0,
-                fontWeight: FontWeight.w600,
-                height: 1.2,
-                fontFamily: fontFamily,
-                fontFamilyFallback: ExteraTypography.fallbackChain,
-              ),
-              children: buildAppleEmojiSpans(
-                selfName,
-                style: TextStyle(
-                  color: p.textPrimary,
-                  fontSize: 22.0,
-                  fontWeight: FontWeight.w600,
-                  height: 1.2,
-                  fontFamily: fontFamily,
-                  fontFamilyFallback: ExteraTypography.fallbackChain,
-                ),
-                emojiSize: 24.0,
-              ),
-            ),
+          child: Builder(
+            builder: (_) {
+              final selfProfile = session.selfId != 0
+                  ? store.profileFor(session.selfId)
+                  : null;
+              return Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Flexible(
+                    child: RichText(
+                      textAlign: TextAlign.center,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      text: TextSpan(
+                        style: TextStyle(
+                          color: p.textPrimary,
+                          fontSize: 22.0,
+                          fontWeight: FontWeight.w600,
+                          height: 1.2,
+                          fontFamily: fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                        children: buildAppleEmojiSpans(
+                          selfName,
+                          style: TextStyle(
+                            color: p.textPrimary,
+                            fontSize: 22.0,
+                            fontWeight: FontWeight.w600,
+                            height: 1.2,
+                            fontFamily: fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                          emojiSize: 24.0,
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (session.selfId != 0) ...<Widget>[
+                    const SizedBox(width: 5),
+                    PeerBadgesRow(
+                      store: store,
+                      peerId: session.selfId,
+                      size: 18.0,
+                      isVerified: selfProfile?.isVerified ?? false,
+                      isPremium:
+                          selfProfile?.isPremium ?? session.selfIsPremium,
+                      isScam: selfProfile?.isScam ?? false,
+                      isFake: selfProfile?.isFake ?? false,
+                      emojiStatusDocId: selfProfile?.emojiStatusDocId ?? 0,
+                      color: p.accent,
+                    ),
+                  ],
+                ],
+              );
+            },
           ),
         ),
         if (subtitleText.isNotEmpty) ...<Widget>[

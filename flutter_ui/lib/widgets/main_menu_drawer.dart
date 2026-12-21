@@ -320,10 +320,11 @@ class _MainMenuDrawerState extends State<MainMenuDrawer> {
         : 'T';
     final displayName = self.selfName.isNotEmpty ? self.selfName : 'Account';
     final secondaryLine = _formatSecondaryHandle(
-      self.selfUsername,
-      self.selfPhone,
-      config,
-    );
+          self.selfUsername,
+          self.selfPhone,
+          config,
+        ) ??
+        (config.hidePhoneNumber ? 'Phone hidden' : null);
 
     final Widget headerBlock = ValueListenableBuilder<int>(
       valueListenable: store.avatarNotifier(self.selfId),
@@ -335,8 +336,6 @@ class _MainMenuDrawerState extends State<MainMenuDrawer> {
         final headerSubColor = useBlurredHeader
             ? Colors.white.withValues(alpha: 0.76)
             : p.textSecondary;
-        final headerLinkColor =
-            useBlurredHeader ? const Color(0xFF7CB7FF) : p.accent;
         final headerIconColor = useBlurredHeader
             ? Colors.white.withValues(alpha: 0.88)
             : p.textSecondary;
@@ -547,20 +546,6 @@ class _MainMenuDrawerState extends State<MainMenuDrawer> {
                                       ),
                                     ),
                                   ),
-                                  const SizedBox(height: 3),
-                                  _HeaderQuickLink(
-                                    label: 'AyuGram Preferences',
-                                    color: headerLinkColor,
-                                    fontFamily: fontFamily,
-                                    onTap: () {
-                                      store.closeDrawer();
-                                      showExteraSettingsModal(
-                                        context,
-                                        store,
-                                        initialPage: 'ayu',
-                                      );
-                                    },
-                                  ),
                                 ],
                               ),
                             ),
@@ -762,7 +747,7 @@ class _MainMenuDrawerState extends State<MainMenuDrawer> {
                     Padding(
                       padding: const EdgeInsets.fromLTRB(20, 10, 20, 16),
                       child: Text(
-                        'exteraGram Desktop · v0.1.0',
+                        'exteraGram Desktop 13.4.6',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -779,62 +764,6 @@ class _MainMenuDrawerState extends State<MainMenuDrawer> {
               ),
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-class _HeaderQuickLink extends StatefulWidget {
-  const _HeaderQuickLink({
-    required this.label,
-    required this.color,
-    required this.fontFamily,
-    required this.onTap,
-  });
-
-  final String label;
-  final Color color;
-  final String fontFamily;
-  final VoidCallback onTap;
-
-  @override
-  State<_HeaderQuickLink> createState() => _HeaderQuickLinkState();
-}
-
-class _HeaderQuickLinkState extends State<_HeaderQuickLink> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 2),
-          child: Text(
-            widget.label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: _hovered
-                  ? (Color.lerp(widget.color, Colors.white, 0.16) ??
-                      widget.color)
-                  : widget.color,
-              fontSize: 12.5,
-              fontWeight: FontWeight.w500,
-              height: 1.2,
-              decoration:
-                  _hovered ? TextDecoration.underline : TextDecoration.none,
-              decorationColor: widget.color,
-              fontFamily: widget.fontFamily,
-              fontFamilyFallback: ExteraTypography.fallbackChain,
-            ),
-          ),
         ),
       ),
     );

@@ -24,6 +24,7 @@ flutter:
     - assets/icons/devices/
     - assets/wallpapers/
     - assets/emoji/
+    - assets/models/
   shaders:
     - shaders/liquid_glass.frag
   fonts:

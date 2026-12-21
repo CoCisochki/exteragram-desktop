@@ -43,17 +43,22 @@ String formatMediaFileSize(int bytes) {
   return '${gb.toStringAsFixed(2)} GB';
 }
 
-Size computeVisualMediaSize(int mediaWidth, int mediaHeight) {
+Size computeVisualMediaSize(
+  int mediaWidth,
+  int mediaHeight, {
+  double maxWidth = 430.0,
+}) {
+  final safeMaxW = maxWidth.clamp(210.0, 430.0);
   final ratio = (mediaWidth > 0 && mediaHeight > 0)
-      ? (mediaWidth / mediaHeight).clamp(0.55, 2.2)
+      ? (mediaWidth / mediaHeight).clamp(0.45, 3.0)
       : 1.35;
   if (ratio >= 1.0) {
-    const w = 320.0;
-    final h = (w / ratio).clamp(130.0, 320.0);
+    final w = safeMaxW;
+    final h = (w / ratio).clamp(120.0, 400.0);
     return Size(w, h);
   }
-  const h = 320.0;
-  final w = (h * ratio).clamp(210.0, 320.0);
+  const h = 400.0;
+  final w = (h * ratio).clamp(math.min(210.0, safeMaxW), safeMaxW).toDouble();
   return Size(w, h);
 }
 
@@ -189,6 +194,12 @@ class _BubbleVisualMediaFrameState extends State<BubbleVisualMediaFrame> {
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final cacheW = math.max(64, (visualSize.width * dpr).round());
 
+    final p = widget.palette;
+    final frameBg = Color.alphaBlend(
+      Colors.black.withValues(alpha: p.isDark ? 0.30 : 0.08),
+      widget.isOut ? p.outBubble : p.inBubble,
+    );
+
     return SelectionContainer.disabled(
       child: Padding(
         padding: EdgeInsets.fromLTRB(
@@ -224,81 +235,84 @@ class _BubbleVisualMediaFrameState extends State<BubbleVisualMediaFrame> {
                 hasHeaderAbove: hasHeaderAbove,
                 hasFooterBelow: hasFooterBelow,
               ),
-              child: Stack(
-                children: <Widget>[
-                  SizedBox(
-                    width: visualSize.width,
-                    height: visualSize.height,
-                    child: ValueListenableBuilder<int>(
-                      valueListenable: mediaListenable,
-                      builder: (context, _, __) {
-                        final mediaBytes = isPhoto
-                            ? store.photoFor(msg.peerId, msg.msgId)
-                            : store.docThumbFor(msg.peerId, msg.msgId);
-                        if (animateVisual) {
-                          return AnimatedMediaFrame(
-                            store: store,
-                            streamKey: 'msg:${msg.peerId}:${msg.msgId}',
-                            peerId: msg.peerId,
-                            msgId: msg.msgId,
-                            targetSize: math.max(
-                              visualSize.width.round(),
-                              visualSize.height.round(),
-                            ),
-                            loop: true,
-                            enabled: true,
-                            fallbackBytes: mediaBytes,
-                            width: visualSize.width,
-                            height: visualSize.height,
-                            fit: BoxFit.cover,
-                            placeholder: ColoredBox(
-                              color: textColor.withValues(alpha: 0.1),
-                              child: Center(
-                                child: SolarIcon(
-                                  isGif ? 'gif' : 'video',
-                                  size: 30,
-                                  color: textColor.withValues(alpha: 0.65),
+              child: ColoredBox(
+                color: frameBg,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: <Widget>[
+                    SizedBox(
+                      width: visualSize.width,
+                      height: visualSize.height,
+                      child: ValueListenableBuilder<int>(
+                        valueListenable: mediaListenable,
+                        builder: (context, _, __) {
+                          final mediaBytes = isPhoto
+                              ? store.photoFor(msg.peerId, msg.msgId)
+                              : store.docThumbFor(msg.peerId, msg.msgId);
+                          if (animateVisual) {
+                            return AnimatedMediaFrame(
+                              store: store,
+                              streamKey: 'msg:${msg.peerId}:${msg.msgId}',
+                              peerId: msg.peerId,
+                              msgId: msg.msgId,
+                              targetSize: math.max(
+                                visualSize.width.round(),
+                                visualSize.height.round(),
+                              ),
+                              loop: true,
+                              enabled: true,
+                              fallbackBytes: mediaBytes,
+                              width: visualSize.width,
+                              height: visualSize.height,
+                              fit: BoxFit.contain,
+                              placeholder: ColoredBox(
+                                color: textColor.withValues(alpha: 0.1),
+                                child: Center(
+                                  child: SolarIcon(
+                                    isGif ? 'gif' : 'video',
+                                    size: 30,
+                                    color: textColor.withValues(alpha: 0.65),
+                                  ),
                                 ),
+                              ),
+                            );
+                          }
+                          if (mediaBytes != null) {
+                            return Image.memory(
+                              mediaBytes,
+                              width: visualSize.width,
+                              height: visualSize.height,
+                              cacheWidth: cacheW,
+                              fit: BoxFit.contain,
+                              gaplessPlayback: true,
+                              errorBuilder: (_, __, ___) => ColoredBox(
+                                color: textColor.withValues(alpha: 0.1),
+                                child: Center(
+                                  child: SolarIcon(
+                                    isPhoto
+                                        ? 'photo'
+                                        : (isGif ? 'gif' : 'video'),
+                                    size: 30,
+                                    color: textColor.withValues(alpha: 0.35),
+                                  ),
+                                ),
+                              ),
+                            );
+                          }
+                          return ColoredBox(
+                            color: textColor.withValues(alpha: 0.1),
+                            child: Center(
+                              child: SolarIcon(
+                                isPhoto ? 'photo' : (isGif ? 'gif' : 'video'),
+                                size: 30,
+                                color: textColor.withValues(alpha: 0.65),
                               ),
                             ),
                           );
-                        }
-                        if (mediaBytes != null) {
-                          return Image.memory(
-                            mediaBytes,
-                            width: visualSize.width,
-                            height: visualSize.height,
-                            cacheWidth: cacheW,
-                            fit: BoxFit.cover,
-                            gaplessPlayback: true,
-                            errorBuilder: (_, __, ___) => ColoredBox(
-                              color: textColor.withValues(alpha: 0.1),
-                              child: Center(
-                                child: SolarIcon(
-                                  isPhoto
-                                      ? 'photo'
-                                      : (isGif ? 'gif' : 'video'),
-                                  size: 30,
-                                  color: textColor.withValues(alpha: 0.35),
-                                ),
-                              ),
-                            ),
-                          );
-                        }
-                        return ColoredBox(
-                          color: textColor.withValues(alpha: 0.1),
-                          child: Center(
-                            child: SolarIcon(
-                              isPhoto ? 'photo' : (isGif ? 'gif' : 'video'),
-                              size: 30,
-                              color: textColor.withValues(alpha: 0.65),
-                            ),
-                          ),
-                        );
-                      },
+                        },
+                      ),
                     ),
-                  ),
-                  if (isGif || isVideo) ...<Widget>[
+                    if (isGif || isVideo) ...<Widget>[
                     Positioned(
                       left: 7,
                       top: 7,
@@ -413,7 +427,8 @@ class _BubbleVisualMediaFrameState extends State<BubbleVisualMediaFrame> {
                         ),
                       ),
                     ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),

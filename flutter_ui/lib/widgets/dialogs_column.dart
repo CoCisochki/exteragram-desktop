@@ -3395,26 +3395,14 @@ class _ForumRecentTopicsStrip extends StatelessWidget {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
-                    if (visible[i].iconEmojiId != 0)
-                      AnimatedCustomEmoji(
-                        store: store,
-                        docId: visible[i].iconEmojiId,
-                        size: 13,
-                        animate: animateCe,
-                      )
-                    else
-                      Text(
-                        '#',
-                        style: TextStyle(
-                          color: selectedSolid
-                              ? Colors.white
-                              : forumTopicColorFor(visible[i].iconColor),
-                          fontSize: 12.0,
-                          fontWeight: FontWeight.w700,
-                          height: 1.0,
-                          fontFamily: fontFamily,
-                        ),
-                      ),
+                    _ForumTopicPillIcon(
+                      store: store,
+                      iconEmojiId: visible[i].iconEmojiId,
+                      iconColor: visible[i].iconColor,
+                      selectedSolid: selectedSolid,
+                      animate: animateCe,
+                      fontFamily: fontFamily,
+                    ),
                     const SizedBox(width: 3),
                     Flexible(
                       child: Text(
@@ -3444,6 +3432,59 @@ class _ForumRecentTopicsStrip extends StatelessWidget {
   }
 }
 
+class _ForumTopicPillIcon extends StatelessWidget {
+  const _ForumTopicPillIcon({
+    required this.store,
+    required this.iconEmojiId,
+    required this.iconColor,
+    required this.selectedSolid,
+    required this.animate,
+    required this.fontFamily,
+  });
+
+  final ChatStore store;
+  final int iconEmojiId;
+  final int iconColor;
+  final bool selectedSolid;
+  final bool animate;
+  final String? fontFamily;
+
+  Widget _buildHash() {
+    return Text(
+      '#',
+      style: TextStyle(
+        color: selectedSolid ? Colors.white : forumTopicColorFor(iconColor),
+        fontSize: 12.0,
+        fontWeight: FontWeight.w700,
+        height: 1.0,
+        fontFamily: fontFamily,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (iconEmojiId == 0) {
+      return _buildHash();
+    }
+    return ValueListenableBuilder<int>(
+      valueListenable: store.customEmojiNotifier(iconEmojiId),
+      builder: (context, _, __) {
+        final frame = store.customEmojiFrameFor(iconEmojiId, sizePx: 64);
+        if (frame == null) {
+          return _buildHash();
+        }
+        return AnimatedCustomEmoji(
+          store: store,
+          docId: iconEmojiId,
+          size: 13,
+          animate: animate,
+        );
+      },
+    );
+  }
+}
+
 class _ForumRecentChatsRail extends StatelessWidget {
   const _ForumRecentChatsRail({
     required this.store,
@@ -3461,7 +3502,7 @@ class _ForumRecentChatsRail extends StatelessWidget {
   Widget build(BuildContext context) {
     final dialogs = store.dialogs;
     return Container(
-      width: 58.0,
+      width: 62.0,
       decoration: BoxDecoration(
         color: palette.windowBg,
         border: Border(
@@ -3530,13 +3571,13 @@ class _ForumRecentChatsRail extends StatelessWidget {
                         ),
                         if (badgeCount > 0)
                           Positioned(
-                            right: -2,
-                            bottom: 0,
+                            right: -6,
+                            bottom: -2,
                             child: Container(
-                              height: 16,
-                              constraints: const BoxConstraints(minWidth: 16),
+                              height: 15,
+                              constraints: const BoxConstraints(minWidth: 15),
                               padding:
-                                  const EdgeInsets.symmetric(horizontal: 4),
+                                  const EdgeInsets.symmetric(horizontal: 3.5),
                               decoration: BoxDecoration(
                                 color: badgeColor,
                                 borderRadius: BorderRadius.circular(8),
@@ -3554,7 +3595,7 @@ class _ForumRecentChatsRail extends StatelessWidget {
                                 ),
                                 style: TextStyle(
                                   color: Colors.white,
-                                  fontSize: 9.0,
+                                  fontSize: 8.5,
                                   fontWeight: FontWeight.w600,
                                   height: 1.0,
                                   fontFamily: fontFamily,

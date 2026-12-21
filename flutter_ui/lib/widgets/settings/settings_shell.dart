@@ -691,7 +691,9 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
   static bool _isHeroPage(SettingsPageId page) {
     return page == SettingsPageId.root ||
         page == SettingsPageId.exteraMenu ||
-        page == SettingsPageId.business;
+        page == SettingsPageId.business ||
+        page == SettingsPageId.premium ||
+        page == SettingsPageId.stars;
   }
 
   double _headerTitleOpacity(SettingsPageId page) {
@@ -700,6 +702,11 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
     }
     if (page == SettingsPageId.root && _searchActive) {
       return 1.0;
+    }
+    if (page == SettingsPageId.premium ||
+        page == SettingsPageId.stars ||
+        page == SettingsPageId.business) {
+      return ((_currentScrollOffset - 100.0) / 36.0).clamp(0.0, 1.0);
     }
     return ((_currentScrollOffset - 72.0) / 36.0).clamp(0.0, 1.0);
   }
@@ -1394,8 +1401,8 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
     ExteraConfig config,
     String fontFamily,
   ) {
-    final useBlur = config.headerBlurStyle != HeaderBlurStyle.solid &&
-        _currentScrollOffset > 4.0;
+    final isSolid = config.headerBlurStyle == HeaderBlurStyle.solid;
+    final useBlur = !isSolid && _currentScrollOffset > 4.0;
     final titleOpacity = _headerTitleOpacity(SettingsPageId.root);
     return SizedBox(
       height: 72,
@@ -1407,16 +1414,12 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
               fit: StackFit.expand,
               children: <Widget>[
                 if (useBlur)
-                  Positioned(
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    height: 40,
+                  Positioned.fill(
                     child: ClipRect(
                       child: BackdropFilter(
                         filter: ui.ImageFilter.blur(
-                          sigmaX: 12.0,
-                          sigmaY: 12.0,
+                          sigmaX: 16.0,
+                          sigmaY: 16.0,
                           tileMode: TileMode.clamp,
                         ),
                         child: const SizedBox.expand(),
@@ -1428,13 +1431,20 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
                     gradient: LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
-                      stops: const <double>[0.0, 0.48, 0.78, 1.0],
-                      colors: <Color>[
-                        p.settingsCanvas,
-                        p.settingsCanvas.withValues(alpha: 0.94),
-                        p.settingsCanvas.withValues(alpha: 0.52),
-                        p.settingsCanvas.withValues(alpha: 0.0),
-                      ],
+                      stops: const <double>[0.0, 0.66, 0.86, 1.0],
+                      colors: isSolid
+                          ? <Color>[
+                              p.settingsCanvas,
+                              p.settingsCanvas,
+                              p.settingsCanvas.withValues(alpha: 0.88),
+                              p.settingsCanvas.withValues(alpha: 0.0),
+                            ]
+                          : <Color>[
+                              p.settingsCanvas,
+                              p.settingsCanvas.withValues(alpha: 0.96),
+                              p.settingsCanvas.withValues(alpha: 0.72),
+                              p.settingsCanvas.withValues(alpha: 0.0),
+                            ],
                     ),
                   ),
                 ),

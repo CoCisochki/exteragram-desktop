@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -13,8 +14,11 @@ import '../theme/extera_theme.dart';
 import 'animated_media_frame.dart';
 import 'apple_emoji_atlas.dart';
 import 'extera_m3_controls.dart';
+import 'gift_visual_helpers.dart';
 import 'glass_surface.dart';
 import 'peer_avatar.dart';
+import 'settings/premium_3d_hero.dart'
+    show StarParticleMode, TelegramStarParticlesWidget;
 import 'solar_icon.dart';
 import 'star_gift_detail_modal.dart';
 
@@ -69,6 +73,8 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
   final TextEditingController _bidMsgCtrl = TextEditingController();
   final TextEditingController _peerSearchCtrl = TextEditingController();
   final FocusNode _dialogFocus = FocusNode();
+  final ValueNotifier<double> _catalogScrimProgress =
+      ValueNotifier<double>(0.0);
 
   _ShopTab _tab = _ShopTab.catalog;
 
@@ -140,6 +146,7 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
     _bidMsgCtrl.dispose();
     _peerSearchCtrl.dispose();
     _dialogFocus.dispose();
+    _catalogScrimProgress.dispose();
     super.dispose();
   }
 
@@ -223,6 +230,9 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
       _actionError = '';
     });
     _countdownTimer?.cancel();
+    if (next != _ShopTab.catalog) {
+      _catalogScrimProgress.value = 0.0;
+    }
     if (next == _ShopTab.marketplace) {
       _ensureResaleLoaded();
     } else if (next == _ShopTab.auctions) {
@@ -623,6 +633,56 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
                                               ),
                                           },
                       ),
+                      if (!_pickingRecipient &&
+                          _selectedGift == null &&
+                          _selectedResaleGift == null &&
+                          _selectedAuction == null &&
+                          _tab == _ShopTab.catalog)
+                        Positioned(
+                          top: 0,
+                          left: 0,
+                          right: 0,
+                          height: 62,
+                          child: IgnorePointer(
+                            child: ValueListenableBuilder<double>(
+                              valueListenable: _catalogScrimProgress,
+                              builder: (context, t, _) {
+                                if (t <= 0.001) {
+                                  return const SizedBox.shrink();
+                                }
+                                return ClipRect(
+                                  child: BackdropFilter(
+                                    filter: ui.ImageFilter.blur(
+                                      sigmaX: 10.0 * t,
+                                      sigmaY: 10.0 * t,
+                                    ),
+                                    child: DecoratedBox(
+                                      decoration: BoxDecoration(
+                                        gradient: LinearGradient(
+                                          begin: Alignment.topCenter,
+                                          end: Alignment.bottomCenter,
+                                          stops: const <double>[
+                                            0.0,
+                                            0.72,
+                                            1.0,
+                                          ],
+                                          colors: <Color>[
+                                            p.settingsCanvas
+                                                .withValues(alpha: 0.94 * t),
+                                            p.settingsCanvas
+                                                .withValues(alpha: 0.80 * t),
+                                            p.settingsCanvas
+                                                .withValues(alpha: 0.0),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                        ),
                       Positioned(
                         top: 12,
                         left: 14,
@@ -749,17 +809,14 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
             child: Tooltip(
               message: 'Switch recipient',
               child: SizedBox(
-                width: 196,
-                height: 112,
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: <Widget>[
-                    const Positioned.fill(
-                      child: CustomPaint(
-                        painter: _GoldenSparklesPainter(),
-                      ),
-                    ),
-                    ValueListenableBuilder<int>(
+                width: double.infinity,
+                height: 152,
+                child: TelegramStarParticlesWidget(
+                  mode: StarParticleMode.stars,
+                  animationsEnabled: store.coreSettings
+                      .isAnimationEnabled(PowerSavingBits.stickersPanel),
+                  child: Center(
+                    child: ValueListenableBuilder<int>(
                       valueListenable: store.avatarNotifier(targetId),
                       builder: (context, _, __) {
                         final bytes = store.avatarFor(
@@ -767,18 +824,18 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
                           hasAvatar: peerDialog?.hasAvatar ?? true,
                         );
                         return PeerAvatar(
-                          size: 78,
+                          size: 80,
                           colorIndex: peerDialog?.colorIndex ?? 0,
                           initials: peerDialog?.initials ??
                               (_recipientLabel().isNotEmpty
                                   ? _recipientLabel()[0].toUpperCase()
                                   : '?'),
                           imageBytes: bytes,
-                          avatarCorners: 39,
+                          avatarCorners: 40,
                         );
                       },
                     ),
-                  ],
+                  ),
                 ),
               ),
             ),
@@ -1172,7 +1229,21 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
     required List<StarGiftCatalogItem> catalog,
     required bool animateStickers,
   }) {
-    return CustomScrollView(
+    return NotificationListener<ScrollNotification>(
+      onNotification: (notification) {
+        if (notification.depth == 0 &&
+            notification.metrics.axis == Axis.vertical) {
+          final t = ((notification.metrics.pixels - 4.0) / 32.0)
+              .clamp(0.0, 1.0);
+          if ((t - _catalogScrimProgress.value).abs() > 0.01 ||
+              (t == 0.0 && _catalogScrimProgress.value != 0.0) ||
+              (t == 1.0 && _catalogScrimProgress.value != 1.0)) {
+            _catalogScrimProgress.value = t;
+          }
+        }
+        return false;
+      },
+      child: CustomScrollView(
       key: const ValueKey<String>('catalog'),
       slivers: <Widget>[
         SliverToBoxAdapter(
@@ -1231,6 +1302,7 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
             ),
           ),
       ],
+      ),
     );
   }
 
@@ -2501,10 +2573,30 @@ class _ResaleGiftTileState extends State<_ResaleGiftTile> {
     final numVal = item.num > 0 ? item.num : item.number;
     final hasBackdrop = item.isUnique &&
         (item.backdropCenterColor != 0 || item.backdropCenter != 0);
-    final priceLabel = item.resaleTonOnly ||
-            (item.resaleStars <= 0 && item.resaleNanoTon > 0)
-        ? '${_StarGiftShopModalState._formatTon(item.resaleNanoTon)} TON'
-        : '${_StarGiftShopModalState._formatCount(item.resaleStars)} Stars';
+    final isTonPrice = item.resaleTonOnly ||
+        (item.resaleStars <= 0 && item.resaleNanoTon > 0);
+    final priceText = isTonPrice
+        ? _StarGiftShopModalState._formatTon(item.resaleNanoTon)
+        : _StarGiftShopModalState._formatCount(item.resaleStars);
+    final patternColor = item.backdropPattern != 0
+        ? _resolveBgColor(item.backdropPattern)
+        : Colors.white;
+    final edgeColor = item.backdropEdgeColor != 0
+        ? _resolveBgColor(item.backdropEdgeColor)
+        : (item.backdropEdge != 0
+            ? _resolveBgColor(item.backdropEdge)
+            : p.accent);
+    final ribbonLabel = numVal > 0
+        ? '#$numVal'
+        : (item.resaleStars > 0 || item.resaleNanoTon > 0
+            ? 'resale'
+            : '');
+    final ribbonColors = numVal > 0
+        ? <Color>[
+            edgeColor,
+            Color.lerp(edgeColor, patternColor, 0.35) ?? patternColor,
+          ]
+        : const <Color>[Color(0xFF2ECC71), Color(0xFF1F9D55)];
 
     return ExteraSpringTap(
       onTap: widget.onTap,
@@ -2512,79 +2604,98 @@ class _ResaleGiftTileState extends State<_ResaleGiftTile> {
       child: AnimatedScale(
         scale: _hovered ? 1.03 : 1.0,
         duration: const Duration(milliseconds: 120),
-        child: Container(
-          decoration: _uniqueDecoration(item, p, radius: 16),
-          clipBehavior: Clip.antiAlias,
-          child: Stack(
-            children: <Widget>[
-              if (item.patternDocId != 0)
-                Positioned.fill(
-                  child: GiftBackdropPatternOverlay(
-                    store: widget.store,
-                    patternDocId: item.patternDocId,
-                    color: item.backdropPattern != 0
-                        ? _resolveBgColor(item.backdropPattern)
-                        : Colors.white,
-                    opacity: 0.22,
-                    scatter: false,
-                    fallbackSparkles: false,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(12),
+          child: Container(
+            decoration: _uniqueDecoration(item, p, radius: 12),
+            child: Stack(
+              children: <Widget>[
+                if (item.patternDocId != 0)
+                  Positioned.fill(
+                    child: TelegramGiftPatternOverlay(
+                      store: widget.store,
+                      patternDocId: item.patternDocId,
+                      patternColor: patternColor,
+                      small: true,
+                      opacityScale: 0.92,
+                    ),
+                  ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 12, 8, 9),
+                  child: Column(
+                    children: <Widget>[
+                      Expanded(
+                        child: Center(
+                          child: _CatalogStickerPreview(
+                            store: widget.store,
+                            docId: item.docId,
+                            size: 70,
+                            animate: widget.animate,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3.5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: hasBackdrop
+                              ? Colors.black.withValues(alpha: 0.34)
+                              : (isTonPrice
+                                  ? _kTonBlue.withValues(alpha: 0.16)
+                                  : _kStarGold.withValues(alpha: 0.16)),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            if (isTonPrice)
+                              TonDiamondIcon(
+                                size: 11.5,
+                                color: hasBackdrop
+                                    ? Colors.white
+                                    : _kTonBlue,
+                              )
+                            else
+                              const SolarIcon(
+                                'star',
+                                size: 11.5,
+                                color: _kStarGold,
+                              ),
+                            const SizedBox(width: 4),
+                            Flexible(
+                              child: Text(
+                                priceText,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: hasBackdrop
+                                      ? Colors.white
+                                      : (isTonPrice ? _kTonBlue : _kStarGold),
+                                  fontSize: 10.8,
+                                  fontWeight: FontWeight.w700,
+                                  fontFamily: widget.fontFamily,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              Padding(
-                padding: const EdgeInsets.all(8),
-                child: Column(
-                  children: <Widget>[
-                    Expanded(
-                      child: Center(
-                        child: _CatalogStickerPreview(
-                          store: widget.store,
-                          docId: item.docId,
-                          size: 64,
-                          animate: widget.animate,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      numVal > 0 ? '#$numVal' : item.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: hasBackdrop ? Colors.white : p.textPrimary,
-                        fontSize: 11.2,
-                        fontWeight: FontWeight.w600,
-                        fontFamily: widget.fontFamily,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 7,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: (item.resaleTonOnly ? _kTonBlue : _kStarGold)
-                            .withValues(alpha: hasBackdrop ? 0.35 : 0.16),
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Text(
-                        priceLabel,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: hasBackdrop
-                              ? Colors.white
-                              : (item.resaleTonOnly ? _kTonBlue : _kStarGold),
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w700,
-                          fontFamily: widget.fontFamily,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+                if (ribbonLabel.isNotEmpty)
+                  TelegramDiagonalRibbon(
+                    label: ribbonLabel,
+                    gradientColors: ribbonColors,
+                    topOffset: 10,
+                    fontSize: 9.2,
+                    fontFamily: widget.fontFamily,
+                  ),
+              ],
+            ),
           ),
         ),
       ),
@@ -2749,7 +2860,7 @@ class _GiftCatalogTileState extends State<_GiftCatalogTile> {
       ribbonColor = const Color(0xFF34C759);
     } else if (soldOut) {
       ribbonText = 'sold out';
-      ribbonColor = const Color(0xFF6E747E);
+      ribbonColor = const Color(0xFFD9383A);
     } else if (item.limited && item.availabilityTotal > 0) {
       ribbonText =
           '${_StarGiftShopModalState._compactCount(item.availabilityRemains)} of ${_StarGiftShopModalState._compactCount(item.availabilityTotal)}';
@@ -2855,53 +2966,17 @@ class _GiftCatalogTileState extends State<_GiftCatalogTile> {
                   ),
                 ),
                 if (ribbonText != null && ribbonColor != null)
-                  _DiagonalCornerRibbon(
+                  TelegramDiagonalRibbon(
                     label: ribbonText,
-                    color: ribbonColor,
+                    gradientColors: <Color>[
+                      ribbonColor,
+                      Color.lerp(ribbonColor, Colors.black, 0.16) ?? ribbonColor,
+                    ],
+                    topOffset: 10,
+                    fontSize: 9.5,
                     fontFamily: widget.fontFamily,
                   ),
               ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _DiagonalCornerRibbon extends StatelessWidget {
-  const _DiagonalCornerRibbon({
-    required this.label,
-    required this.color,
-    required this.fontFamily,
-  });
-
-  final String label;
-  final Color color;
-  final String fontFamily;
-
-  @override
-  Widget build(BuildContext context) {
-    return Positioned(
-      top: 12,
-      right: -28,
-      child: Transform.rotate(
-        angle: math.pi / 4,
-        child: Container(
-          width: 96,
-          padding: const EdgeInsets.symmetric(vertical: 2.5),
-          color: color,
-          alignment: Alignment.center,
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: Colors.white,
-              fontSize: 9.5,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 0.2,
-              fontFamily: fontFamily,
             ),
           ),
         ),
@@ -3080,69 +3155,6 @@ class _TonDiamondPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _TonDiamondPainter oldDelegate) =>
       oldDelegate.color != color;
-}
-
-class _GoldenSparklesPainter extends CustomPainter {
-  const _GoldenSparklesPainter();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final cx = size.width * 0.5;
-    final cy = size.height * 0.5;
-    const points = <({double dx, double dy, double r, double a})>[
-      (dx: -78, dy: -22, r: 9.0, a: 0.75),
-      (dx: -62, dy: 24, r: 11.5, a: 0.95),
-      (dx: -84, dy: 6, r: 6.0, a: 0.55),
-      (dx: -48, dy: -38, r: 8.5, a: 0.85),
-      (dx: -54, dy: 4, r: 10.5, a: 0.90),
-      (dx: -42, dy: 34, r: 6.5, a: 0.65),
-      (dx: -26, dy: -46, r: 5.5, a: 0.70),
-      (dx: 28, dy: -44, r: 6.5, a: 0.72),
-      (dx: 50, dy: -34, r: 9.5, a: 0.88),
-      (dx: 68, dy: -16, r: 11.0, a: 0.92),
-      (dx: 84, dy: 4, r: 7.0, a: 0.65),
-      (dx: 56, dy: 14, r: 10.0, a: 0.95),
-      (dx: 74, dy: 30, r: 8.5, a: 0.80),
-      (dx: 42, dy: 38, r: 7.5, a: 0.78),
-      (dx: -10, dy: -50, r: 5.0, a: 0.55),
-      (dx: 12, dy: 48, r: 5.5, a: 0.55),
-    ];
-
-    for (final pt in points) {
-      final paint = Paint()
-        ..color = Color.lerp(
-          const Color(0xFFF5B73E),
-          const Color(0xFFFF8A00),
-          (pt.r - 5.0) / 7.0,
-        )!
-            .withValues(alpha: pt.a);
-      _drawFourPointStar(canvas, Offset(cx + pt.dx, cy + pt.dy), pt.r, paint);
-    }
-  }
-
-  static void _drawFourPointStar(
-    Canvas canvas,
-    Offset center,
-    double r,
-    Paint paint,
-  ) {
-    final inner = r * 0.28;
-    final path = Path()
-      ..moveTo(center.dx, center.dy - r)
-      ..quadraticBezierTo(
-          center.dx + inner * 0.6, center.dy - inner * 0.6, center.dx + r, center.dy)
-      ..quadraticBezierTo(
-          center.dx + inner * 0.6, center.dy + inner * 0.6, center.dx, center.dy + r)
-      ..quadraticBezierTo(
-          center.dx - inner * 0.6, center.dy + inner * 0.6, center.dx - r, center.dy)
-      ..quadraticBezierTo(
-          center.dx - inner * 0.6, center.dy - inner * 0.6, center.dx, center.dy - r)
-      ..close();
-    canvas.drawPath(path, paint);
-  }
-
-  @override
-  bool shouldRepaint(covariant _GoldenSparklesPainter oldDelegate) => false;
 }
 
 class _RecipientPeerCard extends StatelessWidget {

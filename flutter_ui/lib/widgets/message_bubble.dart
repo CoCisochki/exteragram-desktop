@@ -960,22 +960,14 @@ class _MessageBubbleState extends State<MessageBubble>
     }
 
     final isOut = msg.isOut;
-    final bubbleCore = KeyedSubtree(
-      key: _bubbleKey,
-      child: Listener(
-        behavior: HitTestBehavior.translucent,
-        onPointerDown: (event) {
-          if (event.kind == PointerDeviceKind.mouse &&
-              (event.buttons & kSecondaryMouseButton) != 0) {
-            _openContextMenuAt(event.position, config);
-          }
-        },
-        child: GestureDetector(
-          onTap: widget.selectionMode ? widget.onToggleSelect : null,
-          child: _buildBubbleCore(config, forPreview: false),
-        ),
-      ),
-    );
+    final hasGroupAvatar = widget.isGroup && !widget.isChannel && !isOut;
+    final tailsEnabled = !config.removeMessageTail;
+    final isVideoNote =
+        msg.mediaType == 'video_note' || msg.mediaType == 'round';
+    final hasTailPad = tailsEnabled &&
+        !msg.isSticker &&
+        !(isVideoNote && msg.text.isEmpty) &&
+        msg.mediaType != 'dice';
 
     // 1.7px gap between consecutive same-sender bubbles; 6.0px between senders.
     final topPadding = widget.isFirstInGroup ? 3.0 : 0.85;
@@ -984,107 +976,187 @@ class _MessageBubbleState extends State<MessageBubble>
     final forceLeft = config.desktopLeftAlign &&
         MediaQuery.sizeOf(context).width > 960;
     final alignRight = isOut && !forceLeft;
-    final Widget bubbleWithButtons;
-    if (msg.inlineButtons.isNotEmpty) {
-      final tailsEnabled = !config.removeMessageTail;
-      final isVideoNote =
-          msg.mediaType == 'video_note' || msg.mediaType == 'round';
-      final hasTailPad = tailsEnabled &&
-          !msg.isSticker &&
-          !(isVideoNote && msg.text.isEmpty) &&
-          msg.mediaType != 'dice';
+
+    Widget buildWithWidth(double rowWidth) {
+      final availBubbleW = math.max(
+        220.0,
+        rowWidth - (hasGroupAvatar ? 38.0 : 0.0) - (hasTailPad ? 8.0 : 0.0),
+      );
       final isVisualMedia = msg.mediaType == 'photo' ||
           msg.mediaType == 'gif' ||
           msg.mediaType == 'video';
-      final visualSize = isVisualMedia
-          ? computeVisualMediaSize(msg.mediaWidth, msg.mediaHeight)
-          : null;
       final photoPad = config.photoBorder ? 2.0 : 0.0;
-      final maxContainerWidth = visualSize != null
-          ? math.min(340.0, visualSize.width + (photoPad * 2))
-          : (config.wideChat ? 760.0 : ExteraTokens.maxBubbleWidth);
-      bubbleWithButtons = ConstrainedBox(
-        constraints: BoxConstraints(
-          maxWidth: maxContainerWidth + (hasTailPad ? 8.0 : 0.0),
-        ),
-        child: IntrinsicWidth(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              bubbleCore,
-              Padding(
-                padding: EdgeInsets.only(
-                  top: 4,
-                  left: hasTailPad && !isOut ? 8.0 : 0.0,
-                  right: hasTailPad && isOut ? 8.0 : 0.0,
-                ),
-                child: InlineButtonsStrip(
-                  rows: msg.inlineButtons,
-                  store: widget.store,
-                  chatPeerId: msg.peerId,
-                  botPeerId: msg.viaBotId != 0
-                      ? msg.viaBotId
-                      : (msg.fromId != 0 ? msg.fromId : msg.peerId),
-                  msgId: msg.msgId,
-                  palette: p,
-                  fontFamily: ExteraTypography.fontFamily(config.fontMode),
-                  onSwitchInline: widget.onSwitchInline,
-                ),
-              ),
-            ],
+      final visualSize = isVisualMedia
+          ? computeVisualMediaSize(
+              msg.mediaWidth,
+              msg.mediaHeight,
+              maxWidth: math.min(430.0, availBubbleW - (photoPad * 2)),
+            )
+          : null;
+      final baseMaxW = _computeBubbleMaxContainerWidth(
+        msg,
+        config,
+        availableWidth: availBubbleW,
+        visualSize: visualSize,
+      );
+      final hasInlineButtons = msg.inlineButtons.isNotEmpty;
+      final isCompactInline = hasInlineButtons &&
+          (msg.isSticker ||
+              isVideoNote ||
+              msg.mediaType == 'dice' ||
+              (msg.text.length < 160 &&
+                  msg.webpageTitle.isEmpty &&
+                  msg.webpageSite.isEmpty &&
+                  msg.todoList == null &&
+                  msg.paidMedia == null &&
+                  msg.invoiceTitle.isEmpty &&
+                  !msg.isGiveaway &&
+                  msg.giftOfferSlug.isEmpty));
+      final effectiveMaxW = hasInlineButtons
+          ? (isCompactInline
+              ? math.min(
+                  baseMaxW,
+                  (msg.isSticker || isVideoNote || msg.mediaType == 'dice')
+                      ? 260.0
+                      : 430.0,
+                )
+              : baseMaxW)
+          : baseMaxW;
+
+      final bubbleCore = KeyedSubtree(
+        key: _bubbleKey,
+        child: Listener(
+          behavior: HitTestBehavior.translucent,
+          onPointerDown: (event) {
+            if (event.kind == PointerDeviceKind.mouse &&
+                (event.buttons & kSecondaryMouseButton) != 0) {
+              _openContextMenuAt(event.position, config);
+            }
+          },
+          child: GestureDetector(
+            onTap: widget.selectionMode ? widget.onToggleSelect : null,
+            child: _buildBubbleCore(
+              config,
+              forPreview: false,
+              availableWidth: availBubbleW,
+              maxWidthOverride: hasInlineButtons ? effectiveMaxW : null,
+            ),
           ),
         ),
       );
-    } else {
-      bubbleWithButtons = bubbleCore;
-    }
 
-    final Widget alignedContent = Align(
-      alignment: alignRight ? Alignment.centerRight : Alignment.centerLeft,
-      child: widget.isGroup && !widget.isChannel && !isOut
-          ? Row(
+      final Widget bubbleWithButtons;
+      if (hasInlineButtons) {
+        final intrinsicUnsafe =
+            msg.mediaType == 'voice' || msg.mediaType == 'audio';
+        final strip = Padding(
+          padding: EdgeInsets.only(
+            top: 4,
+            left: hasTailPad && !isOut ? 8.0 : 0.0,
+            right: hasTailPad && isOut ? 8.0 : 0.0,
+          ),
+          child: InlineButtonsStrip(
+            rows: msg.inlineButtons,
+            store: widget.store,
+            chatPeerId: msg.peerId,
+            botPeerId: msg.viaBotId != 0
+                ? msg.viaBotId
+                : (msg.fromId != 0 ? msg.fromId : msg.peerId),
+            msgId: msg.msgId,
+            palette: p,
+            fontFamily: ExteraTypography.fontFamily(config.fontMode),
+            onSwitchInline: widget.onSwitchInline,
+          ),
+        );
+        if (intrinsicUnsafe) {
+          bubbleWithButtons = ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: math.min(effectiveMaxW, 340.0) + (hasTailPad ? 8.0 : 0.0),
+            ),
+            child: Column(
               mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.end,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
-                SelectionContainer.disabled(
-                  child: SizedBox(
-                    width: 38,
-                    child: widget.isLastInGroup
-                        ? Align(
-                            alignment: Alignment.bottomLeft,
-                            child: MouseRegion(
-                              cursor: msg.fromId != 0
-                                  ? SystemMouseCursors.click
-                                  : MouseCursor.defer,
-                              child: GestureDetector(
-                                behavior: HitTestBehavior.opaque,
-                                onTap: msg.fromId != 0
-                                    ? () => showPeerProfileModal(
-                                          context,
-                                          widget.store,
-                                          peerId: msg.fromId,
-                                        )
-                                    : null,
-                                child: PeerAvatar(
-                                  size: 32,
-                                  colorIndex: msg.fromColorIndex,
-                                  initials: _initialsFor(msg.fromName),
-                                  store: widget.store,
-                                  peerId: msg.fromId,
-                                  hasAvatar: msg.fromHasAvatar,
-                                  avatarCorners: config.avatarCorners,
+                bubbleCore,
+                strip,
+              ],
+            ),
+          );
+        } else {
+          bubbleWithButtons = ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: effectiveMaxW + (hasTailPad ? 8.0 : 0.0),
+            ),
+            child: IntrinsicWidth(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  bubbleCore,
+                  strip,
+                ],
+              ),
+            ),
+          );
+        }
+      } else {
+        bubbleWithButtons = bubbleCore;
+      }
+
+      return Align(
+        alignment: alignRight ? Alignment.centerRight : Alignment.centerLeft,
+        child: hasGroupAvatar
+            ? Row(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: <Widget>[
+                  SelectionContainer.disabled(
+                    child: SizedBox(
+                      width: 38,
+                      child: widget.isLastInGroup
+                          ? Align(
+                              alignment: Alignment.bottomLeft,
+                              child: MouseRegion(
+                                cursor: msg.fromId != 0
+                                    ? SystemMouseCursors.click
+                                    : MouseCursor.defer,
+                                child: GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: msg.fromId != 0
+                                      ? () => showPeerProfileModal(
+                                            context,
+                                            widget.store,
+                                            peerId: msg.fromId,
+                                          )
+                                      : null,
+                                  child: PeerAvatar(
+                                    size: 32,
+                                    colorIndex: msg.fromColorIndex,
+                                    initials: _initialsFor(msg.fromName),
+                                    store: widget.store,
+                                    peerId: msg.fromId,
+                                    hasAvatar: msg.fromHasAvatar,
+                                    avatarCorners: config.avatarCorners,
+                                  ),
                                 ),
                               ),
-                            ),
-                          )
-                        : null,
+                            )
+                          : null,
+                    ),
                   ),
-                ),
-                Flexible(child: bubbleWithButtons),
-              ],
-            )
-          : bubbleWithButtons,
+                  Flexible(child: bubbleWithButtons),
+                ],
+              )
+            : bubbleWithButtons,
+      );
+    }
+
+    final Widget alignedContent = LayoutBuilder(
+      builder: (context, constraints) => buildWithWidth(
+        constraints.maxWidth.isFinite
+            ? constraints.maxWidth
+            : MediaQuery.sizeOf(context).width,
+      ),
     );
 
     final Widget contentWithSwipe = _wrapSwipeAction(
@@ -1252,7 +1324,34 @@ class _MessageBubbleState extends State<MessageBubble>
     );
   }
 
-  Widget _buildBubbleCore(ExteraConfig config, {required bool forPreview}) {
+  double _computeBubbleMaxContainerWidth(
+    ChatMessage msg,
+    ExteraConfig config, {
+    required double availableWidth,
+    required Size? visualSize,
+  }) {
+    final safeAvail = math.max(220.0, availableWidth);
+    final photoPad = config.photoBorder ? 2.0 : 0.0;
+    if (visualSize != null) {
+      final hasLongCaption = msg.text.length >= 45;
+      final target = hasLongCaption
+          ? math.max(
+              visualSize.width + (photoPad * 2),
+              math.min(safeAvail, 430.0),
+            )
+          : visualSize.width + (photoPad * 2);
+      return math.min(safeAvail, math.min(430.0, target));
+    }
+    final baseMax = config.wideChat ? 760.0 : ExteraTokens.maxBubbleWidth;
+    return math.min(safeAvail, baseMax);
+  }
+
+  Widget _buildBubbleCore(
+    ExteraConfig config, {
+    required bool forPreview,
+    double availableWidth = 760.0,
+    double? maxWidthOverride,
+  }) {
     final msg = widget.message;
     if (msg.isSticker) {
       return _wrapDeletedOpacity(
@@ -1372,13 +1471,23 @@ class _MessageBubbleState extends State<MessageBubble>
       hasCommentsFooter: hasCommentsFooter,
     );
     final bubbleRadius = _bubbleBorderRadius(config, isOut, hasTail);
-    final visualSize = isVisualMedia
-        ? computeVisualMediaSize(msg.mediaWidth, msg.mediaHeight)
-        : null;
     final photoPad = config.photoBorder ? 2.0 : 0.0;
-    final maxContainerWidth = visualSize != null
-        ? math.min(340.0, visualSize.width + (photoPad * 2))
-        : (config.wideChat ? 760.0 : ExteraTokens.maxBubbleWidth);
+    final visualSize = isVisualMedia
+        ? computeVisualMediaSize(
+            msg.mediaWidth,
+            msg.mediaHeight,
+            maxWidth: math.min(430.0, availableWidth - (photoPad * 2)),
+          )
+        : null;
+    final computedMaxW = _computeBubbleMaxContainerWidth(
+      msg,
+      config,
+      availableWidth: availableWidth,
+      visualSize: visualSize,
+    );
+    final maxContainerWidth = maxWidthOverride != null
+        ? math.min(computedMaxW, maxWidthOverride)
+        : computedMaxW;
     final maxInnerWidth = maxContainerWidth - 20.0;
 
     final segments = hasText ? _getOrSegmentMessage(msg) : const <_MessageSegment>[];
@@ -1993,9 +2102,23 @@ class _MessageBubbleState extends State<MessageBubble>
                   !hasFactcheck &&
                   !hasWebpage &&
                   !hasAnyReactions)
-                SizedBox(
-                  width: metaReserveWidth + 20,
-                  height: 28,
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    10,
+                    7,
+                    metaReserveWidth + 10,
+                    7,
+                  ),
+                  child: Text(
+                    'Unsupported message',
+                    style: TextStyle(
+                      color: isOut ? p.outTime : p.textMuted,
+                      fontSize: config.messageFontSize - 0.5,
+                      fontStyle: FontStyle.italic,
+                      fontFamily: fontFamily,
+                      fontFamilyFallback: ExteraTypography.fallbackChain,
+                    ),
+                  ),
                 ),
               if (hasReactions)
                 TickerMode(

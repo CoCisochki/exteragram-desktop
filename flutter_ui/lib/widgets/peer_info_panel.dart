@@ -18,6 +18,7 @@ import 'chat_admin_modal.dart';
 import 'chat_export_modal.dart';
 import 'csd_window_frame.dart';
 import 'extera_m3_controls.dart';
+import 'gift_visual_helpers.dart';
 import 'media_viewer_dialog.dart';
 import 'mini_app_launcher.dart';
 import 'peer_avatar.dart';
@@ -717,6 +718,7 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
     final isBlocked = info != null && _isPeerBlocked(info.peerId);
     final maskSensitive =
         (config.hidePhoneNumber || config.ayuStreamerMode) && !_revealSensitive;
+    final maskId = config.ayuStreamerMode && !_revealSensitive;
 
     final infoRows = <Widget>[];
     if (info != null) {
@@ -844,11 +846,11 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
           ExteraSettingsRow(
             palette: p,
             fontFamily: fontFamily,
-            title: maskSensitive ? '••••••••' : rawDisplayId,
+            title: maskId ? '••••••••' : rawDisplayId,
             subtitle:
-                maskSensitive ? '$baseIdSub · Tap to reveal' : baseIdSub,
+                maskId ? '$baseIdSub · Tap to reveal' : baseIdSub,
             onTap: () {
-              if (maskSensitive) {
+              if (maskId) {
                 setState(() => _revealSensitive = true);
               } else {
                 _copyText(
@@ -862,7 +864,7 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
               duration: const Duration(milliseconds: 150),
               child: isIdCopied
                   ? _buildCopiedBadge(p, fontFamily)
-                  : (config.hidePhoneNumber || config.ayuStreamerMode)
+                  : config.ayuStreamerMode
                       ? _InlineActionIconButton(
                           key: ValueKey<bool>(_revealSensitive),
                           tooltip: _revealSensitive ? 'Hide ID' : 'Reveal ID',
@@ -941,6 +943,25 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
             fontFamily: fontFamily,
             summary: info.businessWorkHoursSummary.trim(),
             isOpen: info.businessIsOpen,
+          ),
+        );
+      }
+
+      if (info.businessLocationAddress.trim().isNotEmpty) {
+        final addr = info.businessLocationAddress.trim();
+        infoRows.add(
+          ExteraSettingsRow(
+            palette: p,
+            fontFamily: fontFamily,
+            title: addr,
+            subtitle: 'Business Location',
+            leading: LocationPinIcon(size: 18, color: p.iconSecondary),
+            trailing: SolarIcon('copy', size: 15, color: p.iconSecondary),
+            onTap: () => _copyText(
+              addr,
+              peerId: info.peerId,
+              target: _CopyTarget.bio,
+            ),
           ),
         );
       }
@@ -1161,6 +1182,7 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
                             subscribersCount: info.personalChannelSubscribers,
                             preview: info.personalChannelPreview,
                             dateUnix: info.personalChannelDate,
+                            photoId: info.personalChannelPhotoId,
                             colorIndex: info.colorIndex,
                             margin: const EdgeInsets.symmetric(
                               horizontal: 12,
@@ -1502,19 +1524,33 @@ class _ProfileHeroHeader extends StatelessWidget {
                 if (collectibleCenter != null && collectibleEdge != null)
                   DecoratedBox(
                     decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        stops: const <double>[0.0, 0.56, 1.0],
+                      gradient: RadialGradient(
+                        center: const Alignment(0, -0.35),
+                        radius: 1.05,
                         colors: <Color>[
                           collectibleCenter.withValues(
-                            alpha: p.isDark ? 0.55 : 0.42,
+                            alpha: p.isDark ? 0.72 : 0.48,
                           ),
                           collectibleEdge.withValues(
-                            alpha: p.isDark ? 0.45 : 0.28,
+                            alpha: p.isDark ? 0.56 : 0.34,
                           ),
-                          p.settingsCanvas,
                         ],
+                      ),
+                    ),
+                    child: Align(
+                      alignment: Alignment.bottomCenter,
+                      child: Container(
+                        height: 64,
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: <Color>[
+                              p.settingsCanvas.withValues(alpha: 0.0),
+                              p.settingsCanvas,
+                            ],
+                          ),
+                        ),
                       ),
                     ),
                   )
@@ -1566,15 +1602,15 @@ class _ProfileHeroHeader extends StatelessWidget {
                   ),
                 ],
                 if (heroPatternDocId != 0)
-                  GiftBackdropPatternOverlay(
+                  TelegramProfileAvatarPatternOverlay(
                     store: store,
                     patternDocId: heroPatternDocId,
-                    color: heroPatternColor != 0
+                    patternColor: heroPatternColor != 0
                         ? resolveRgb(heroPatternColor)
                         : (p.isDark ? Colors.white : peerTint),
-                    opacity: 0.22,
-                    scatter: true,
-                    fallbackSparkles: false,
+                    avatarSize: 88,
+                    avatarTop: 18,
+                    scrollProgress: 0.0,
                   )
                 else if (info.profileBackgroundEmojiId != 0)
                   ProfileBackgroundEmojiLayer(
@@ -1582,6 +1618,27 @@ class _ProfileHeroHeader extends StatelessWidget {
                     emojiId: info.profileBackgroundEmojiId,
                     heroCenter: collectibleCenter ?? peerTint,
                     heroEdge: p.settingsCanvas,
+                  ),
+                if (orbitingGifts.isNotEmpty)
+                  Positioned.fill(
+                    child: TelegramOrbitingGiftsLayer(
+                      gifts: orbitingGifts,
+                      store: store,
+                      avatarSize: 88,
+                      avatarTop: 18,
+                      centerColor: collectibleCenter ?? peerTint,
+                      edgeColor: collectibleEdge ?? p.settingsCanvas,
+                      scrollProgress: 0.0,
+                      animate: animateGifts,
+                      surfaceKey: 'panel_orbit:${info.peerId}',
+                      onTapGift: (g) => StarGiftDetailModal.show(
+                        context,
+                        store,
+                        g,
+                        peerId: info.peerId,
+                        isOwner: isSelf,
+                      ),
+                    ),
                   ),
               ],
             ),
@@ -1591,24 +1648,12 @@ class _ProfileHeroHeader extends StatelessWidget {
             child: Column(
               children: <Widget>[
                 SizedBox(
-                  width: double.infinity,
-                  height: badgeGift != null ? 106 : 92,
+                  width: 88,
+                  height: 88,
                   child: Stack(
                     clipBehavior: Clip.none,
-                    alignment: Alignment.topCenter,
+                    alignment: Alignment.center,
                     children: <Widget>[
-                      if (orbitingGifts.isNotEmpty)
-                        Positioned.fill(
-                          child: ProfileFloatingGiftsOverlay(
-                            store: store,
-                            gifts: orbitingGifts,
-                            animate: animateGifts,
-                            palette: p,
-                            peerId: info.peerId,
-                            isOwner: isSelf,
-                            surfaceKey: 'panel_orbit:${info.peerId}',
-                          ),
-                        ),
                       MouseRegion(
                         cursor: SystemMouseCursors.click,
                         child: GestureDetector(
@@ -1682,28 +1727,24 @@ class _ProfileHeroHeader extends StatelessWidget {
                           ),
                         ),
                       ),
-                      if (badgeGift != null)
-                        Positioned(
-                          bottom: 0,
-                          child: Transform.translate(
-                            offset: const Offset(40, 0),
-                            child: ProfilePinnedGiftBadge(
-                              gift: badgeGift,
-                              fontFamily: fontFamily,
-                              onTap: () => StarGiftDetailModal.show(
-                                context,
-                                store,
-                                badgeGift,
-                                peerId: info.peerId,
-                                isOwner: isSelf,
-                              ),
-                            ),
-                          ),
-                        ),
                     ],
                   ),
                 ),
-                const SizedBox(height: 13),
+                if (badgeGift != null) ...<Widget>[
+                  const SizedBox(height: 8),
+                  ProfilePinnedGiftBadge(
+                    gift: badgeGift,
+                    fontFamily: fontFamily,
+                    onTap: () => StarGiftDetailModal.show(
+                      context,
+                      store,
+                      badgeGift,
+                      peerId: info.peerId,
+                      isOwner: isSelf,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 10),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 8),
                   child: Row(
@@ -1762,22 +1803,39 @@ class _ProfileHeroHeader extends StatelessWidget {
                     }
                     return Padding(
                       padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
-                      child: Text(
-                        subtitle,
-                        textAlign: TextAlign.center,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: (isOnline || subtitle == 'online')
-                              ? p.onlineDot
-                              : p.textSecondary,
-                          fontSize: 12.5,
-                          fontWeight: (isOnline || subtitle == 'online')
-                              ? FontWeight.w500
-                              : FontWeight.w400,
-                          fontFamily: fontFamily,
-                          fontFamilyFallback: ExteraTypography.fallbackChain,
-                        ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: <Widget>[
+                          if (info.starsRatingLevel != 0) ...<Widget>[
+                            TelegramStarLevelBadge(
+                              level: info.starsRatingLevel,
+                              accentColor: p.accent,
+                              fontFamily: fontFamily,
+                            ),
+                            const SizedBox(width: 5),
+                          ],
+                          Flexible(
+                            child: Text(
+                              subtitle,
+                              textAlign: TextAlign.center,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: (isOnline || subtitle == 'online')
+                                    ? p.onlineDot
+                                    : p.textSecondary,
+                                fontSize: 12.5,
+                                fontWeight: (isOnline || subtitle == 'online')
+                                    ? FontWeight.w500
+                                    : FontWeight.w400,
+                                fontFamily: fontFamily,
+                                fontFamilyFallback:
+                                    ExteraTypography.fallbackChain,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     );
                   },
@@ -3505,11 +3563,14 @@ class _SlidingMediaTabBar extends StatefulWidget {
 }
 
 class _SlidingMediaTabBarState extends State<_SlidingMediaTabBar> {
+  final ScrollController _scrollCtrl = ScrollController();
   final GlobalKey _rowKey = GlobalKey();
   final Map<_SharedMediaTab, GlobalKey> _tabKeys =
       <_SharedMediaTab, GlobalKey>{};
   double _pillLeft = 0.0;
   double _pillWidth = 0.0;
+  bool _fadeLeft = false;
+  bool _fadeRight = false;
 
   GlobalKey _keyFor(_SharedMediaTab tab) =>
       _tabKeys.putIfAbsent(tab, GlobalKey.new);
@@ -3517,7 +3578,18 @@ class _SlidingMediaTabBarState extends State<_SlidingMediaTabBar> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _syncPill());
+    _scrollCtrl.addListener(_syncFade);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _syncPill();
+      _syncFade();
+    });
+  }
+
+  @override
+  void dispose() {
+    _scrollCtrl.removeListener(_syncFade);
+    _scrollCtrl.dispose();
+    super.dispose();
   }
 
   @override
@@ -3526,8 +3598,43 @@ class _SlidingMediaTabBarState extends State<_SlidingMediaTabBar> {
     if (oldWidget.activeTab != widget.activeTab ||
         oldWidget.tabs.length != widget.tabs.length ||
         oldWidget.fontFamily != widget.fontFamily) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _syncPill());
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _syncPill();
+        _ensureSelectedVisible();
+        _syncFade();
+      });
     }
+  }
+
+  void _syncFade() {
+    if (!mounted || !_scrollCtrl.hasClients) {
+      return;
+    }
+    final pos = _scrollCtrl.position;
+    final nextLeft = pos.pixels > 4.0;
+    final nextRight = pos.pixels < (pos.maxScrollExtent - 4.0);
+    if (nextLeft != _fadeLeft || nextRight != _fadeRight) {
+      setState(() {
+        _fadeLeft = nextLeft;
+        _fadeRight = nextRight;
+      });
+    }
+  }
+
+  void _ensureSelectedVisible() {
+    final tabCtx = _keyFor(widget.activeTab).currentContext;
+    if (tabCtx == null) {
+      return;
+    }
+    Scrollable.ensureVisible(
+      tabCtx,
+      duration: ExteraMotion.duration(
+        context,
+        const Duration(milliseconds: 220),
+      ),
+      curve: Curves.easeOutCubic,
+      alignment: 0.5,
+    );
   }
 
   void _syncPill() {
@@ -3557,9 +3664,10 @@ class _SlidingMediaTabBarState extends State<_SlidingMediaTabBar> {
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
-    return SingleChildScrollView(
+    final scrollChild = SingleChildScrollView(
+      controller: _scrollCtrl,
       scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.fromLTRB(10, 12, 10, 8),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
       child: Stack(
         children: <Widget>[
           if (_pillWidth > 0.0)
@@ -3600,6 +3708,24 @@ class _SlidingMediaTabBarState extends State<_SlidingMediaTabBar> {
           ),
         ],
       ),
+    );
+    if (!_fadeLeft && !_fadeRight) {
+      return scrollChild;
+    }
+    return ShaderMask(
+      blendMode: BlendMode.dstIn,
+      shaderCallback: (bounds) => LinearGradient(
+        begin: Alignment.centerLeft,
+        end: Alignment.centerRight,
+        colors: <Color>[
+          _fadeLeft ? Colors.transparent : Colors.white,
+          Colors.white,
+          Colors.white,
+          _fadeRight ? Colors.transparent : Colors.white,
+        ],
+        stops: const <double>[0.0, 0.08, 0.92, 1.0],
+      ).createShader(bounds),
+      child: scrollChild,
     );
   }
 }

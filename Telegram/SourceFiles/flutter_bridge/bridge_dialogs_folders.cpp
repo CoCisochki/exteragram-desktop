@@ -1267,6 +1267,16 @@ QJsonObject CoreBridgeController::BuildPeerInfoObject(
 	const auto *peerHistory = _session->data().historyLoaded(peer->id);
 	obj[u"isArchived"_q] = (peerHistory && peerHistory->folder() != nullptr);
 	obj[u"canJoin"_q] = (channel != nullptr && !channel->amIn());
+	obj[u"canWrite"_q] = channel
+		? (channel->isBroadcast() ? channel->canPostMessages() : true)
+		: true;
+	const auto *disc = channel ? channel->discussionLink() : nullptr;
+	obj[u"linkedChatId"_q] = QString::number(
+		static_cast<qulonglong>(disc ? disc->id.value : 0));
+	const auto rating = peer->starsRating();
+	obj[u"starsRatingLevel"_q] = rating.level;
+	obj[u"starsRatingStars"_q] = rating.stars;
+	obj[u"starsRatingNextStars"_q] = rating.nextLevelStars;
 	obj[u"slowmodeSeconds"_q] = channel ? channel->slowmodeSeconds() : 0;
 	obj[u"slowmodeSecondsLeft"_q] = peer->slowmodeSecondsLeft();
 	const auto emojiStatus = peer->emojiStatusId();
