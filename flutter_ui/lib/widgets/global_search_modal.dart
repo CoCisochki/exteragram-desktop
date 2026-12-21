@@ -157,17 +157,19 @@ class _GlobalSearchDialogState extends State<_GlobalSearchDialog> {
 
   String _backendTabFor(String tab) {
     switch (tab) {
-      case 'chats':
+      case 'channels':
+      case 'apps':
       case 'posts':
-        return 'all';
-      case 'downloads':
-        return 'files';
+      case 'photos':
+      case 'videos':
       case 'media':
       case 'links':
       case 'files':
       case 'music':
       case 'voice':
         return tab;
+      case 'downloads':
+        return 'files';
       default:
         return 'all';
     }
@@ -178,7 +180,6 @@ class _GlobalSearchDialogState extends State<_GlobalSearchDialog> {
       return raw;
     }
     if (raw == 'all') return 'chats';
-    if (raw == 'photos' || raw == 'videos') return 'media';
     return 'chats';
   }
 
@@ -224,12 +225,22 @@ class _GlobalSearchDialogState extends State<_GlobalSearchDialog> {
 
   void _dispatchSearch(String text) {
     final trimmed = text.trim();
+    if (_tab == 'downloads') {
+      widget.store.loadDownloads();
+      if (trimmed.length >= 2) {
+        widget.store.globalSearchTabbed('files', trimmed);
+      } else {
+        widget.store.clearGlobalSearchTabbed();
+      }
+      return;
+    }
     if (_isPeerTab) {
       if (trimmed.isNotEmpty) {
         widget.store.searchGlobalDebounced(trimmed);
       }
-      if (_tab == 'chats' && trimmed.isNotEmpty) {
-        widget.store.globalSearchTabbed('all', trimmed);
+      if ((_tab == 'chats' || _tab == 'channels' || _tab == 'apps') &&
+          trimmed.isNotEmpty) {
+        widget.store.globalSearchTabbed(_backendTabFor(_tab), trimmed);
       } else {
         widget.store.clearGlobalSearchTabbed();
       }
@@ -667,6 +678,24 @@ class _GlobalSearchDialogState extends State<_GlobalSearchDialog> {
           ));
         }
       }
+      if (_tab == 'channels' || _tab == 'apps') {
+        for (final item in store.globalSearchTabbedItems) {
+          if (item.peerId != 0 && seen.add(item.peerId)) {
+            peers.add((
+              peerId: item.peerId,
+              title: item.peerTitle,
+              subtitle: item.senderName.isNotEmpty
+                  ? item.senderName
+                  : (_tab == 'apps' ? 'Mini App / Bot' : 'Channel'),
+              peerKind: _tab == 'apps' ? 'bot' : 'channel',
+              colorIndex: item.colorIndex,
+              initials: item.initials,
+              hasAvatar: item.hasAvatar,
+              isVerified: false,
+            ));
+          }
+        }
+      }
     }
 
     final msgItems = _tab == 'chats' && query.isNotEmpty
@@ -965,6 +994,173 @@ class _GlobalSearchDialogState extends State<_GlobalSearchDialog> {
   ) {
     if (_isPeerTab) {
       return _buildPeerResults(store, p, fontFamily, avatarCorners, cardRadius);
+    }
+
+    if (_tab == 'downloads') {
+      final q = _controller.text.trim().toLowerCase();
+      final downloads = store.downloads.where((d) {
+        if (q.isEmpty) return true;
+        return d.fileName.toLowerCase().contains(q) ||
+            d.peerTitle.toLowerCase().contains(q);
+      }).toList(growable: false);
+      if (downloads.isEmpty && store.globalSearchTabbedItems.isEmpty) {
+        return _buildEmptyOrStatus(
+          p: p,
+          fontFamily: fontFamily,
+          icon: 'download',
+          message: 'No active or completed downloads',
+        );
+      }
+      if (downloads.isNotEmpty) {
+        final dividerColor = p.divider.withValues(alpha: p.isDark ? 0.36 : 0.72);
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+          child: Container(
+            decoration: BoxDecoration(
+              color: p.settingsCard,
+              borderRadius: BorderRadius.circular(cardRadius),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: ListView(
+              controller: _scrollController,
+              padding: EdgeInsets.zero,
+              children: <Widget>[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
+                  child: Row(
+                    children: <Widget>[
+                      Text(
+                        'Downloads',
+                        style: TextStyle(
+                          color: p.accent,
+                          fontSize: 11.8,
+                          fontWeight: FontWeight.w600,
+                          fontFamily: fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                      const Spacer(),
+                      if (downloads.any((d) => d.done))
+                        MouseRegion(
+                          cursor: SystemMouseCursors.click,
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () => store.loadDownloads(clearFinished: true),
+                            child: Text(
+                              'Clear Finished',
+                              style: TextStyle(
+                                color: p.accent,
+                                fontSize: 12.0,
+                                fontWeight: FontWeight.w500,
+                                fontFamily: fontFamily,
+                                fontFamilyFallback:
+                                    ExteraTypography.fallbackChain,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                for (var i = 0; i < downloads.length; i++) ...<Widget>[
+                  MouseRegion(
+                    cursor: downloads[i].peerId != 0
+                        ? SystemMouseCursors.click
+                        : SystemMouseCursors.basic,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: downloads[i].peerId == 0
+                          ? null
+                          : () {
+                              if (downloads[i].msgId != 0) {
+                                store.jumpToMessage(
+                                  downloads[i].peerId,
+                                  downloads[i].msgId,
+                                );
+                              } else {
+                                store.openChat(downloads[i].peerId);
+                              }
+                              Navigator.of(context).pop();
+                            },
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
+                        child: Row(
+                          children: <Widget>[
+                            Container(
+                              width: 34,
+                              height: 34,
+                              decoration: BoxDecoration(
+                                color: p.accent.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Center(
+                                child: SolarIcon(
+                                  downloads[i].done ? 'file' : 'download',
+                                  size: 17,
+                                  color: p.accent,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  Text(
+                                    downloads[i].fileName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: p.textPrimary,
+                                      fontSize: 13.4,
+                                      fontWeight: FontWeight.w500,
+                                      fontFamily: fontFamily,
+                                      fontFamilyFallback:
+                                          ExteraTypography.fallbackChain,
+                                    ),
+                                  ),
+                                  if (downloads[i].peerTitle.isNotEmpty)
+                                    Text(
+                                      downloads[i].peerTitle,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: p.textSecondary,
+                                        fontSize: 12.0,
+                                        fontFamily: fontFamily,
+                                        fontFamilyFallback:
+                                            ExteraTypography.fallbackChain,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (i < downloads.length - 1)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 58),
+                      child: ColoredBox(
+                        color: dividerColor,
+                        child: const SizedBox(
+                          width: double.infinity,
+                          height: 0.75,
+                        ),
+                      ),
+                    ),
+                ],
+              ],
+            ),
+          ),
+        );
+      }
     }
 
     final rawItems = store.globalSearchTabbedItems;

@@ -2,6 +2,8 @@
 #include "data/stickers/data_custom_emoji.h"
 #include "storage/localimageloader.h"
 
+#include <QtCore/QSet>
+
 namespace FlutterBridge::detail {
 namespace {
 
@@ -19,8 +21,8 @@ void EmitRgbaFrame(
 			Qt::KeepAspectRatio,
 			Qt::SmoothTransformation);
 	}
-	if (img.format() != QImage::Format_RGBA8888) {
-		img = img.convertToFormat(QImage::Format_RGBA8888);
+	if (img.format() != QImage::Format_RGBA8888_Premultiplied) {
+		img = img.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
 	}
 	const uint32_t w = static_cast<uint32_t>(img.width());
 	const uint32_t h = static_cast<uint32_t>(img.height());
@@ -1197,6 +1199,11 @@ void CoreBridgeController::RequestAvatar(int64_t peerIdRaw, int32_t sizePx) {
 	}
 	const auto clampedSize = std::clamp<int>(sizePx, 24, 256);
 	if (!peer->hasUserpic()) {
+		_avatarViews.erase(raw);
+		_pendingAvatars.erase(raw);
+		QJsonObject cleared;
+		cleared[u"peerId"_q] = QString::number(raw);
+		PostJsonEvent("avatar_cleared", ToUtf8Json(cleared));
 		return;
 	}
 	auto &entry = TouchAvatarEntry(raw, peer);
@@ -1400,6 +1407,44 @@ void CoreBridgeController::StartMediaStream(
 		_mediaStreamOrder.push_back(streamKey);
 		_mediaStreams.emplace(streamKey, std::move(entry));
 		return;
+	}
+
+	// Bundled Qt resource fallback for interactive dice animations while the
+	// server dice pack finishes downloading or when offline.
+	if (peerIdRaw == 0
+			&& msgId == 0
+			&& streamKey.rfind("dice_res:", 0) == 0) {
+		QString resKey = QString::fromStdString(streamKey.substr(9));
+		const auto colonIdx = resKey.indexOf(':');
+		if (colonIdx >= 0) {
+			resKey = resKey.left(colonIdx);
+		}
+		static const QSet<QString> kAllowedDiceRes = {
+			u"dice_idle"_q,
+			u"dice_6"_q,
+			u"dart_idle"_q,
+			u"bball_idle"_q,
+			u"fball_idle"_q,
+			u"slot_pull"_q,
+			u"winners"_q,
+		};
+		if (kAllowedDiceRes.contains(resKey)) {
+			const auto resPath = QStringLiteral(":/gui/animations/dice/%1.tgs").arg(resKey);
+			QFile f(resPath);
+			if (f.open(QIODevice::ReadOnly)) {
+				const auto bytes = Lottie::ReadContent(f.readAll(), resPath);
+				if (!bytes.isEmpty()) {
+					entry->generator =
+						std::make_unique<Lottie::FrameGenerator>(bytes);
+					if (entry->generator) {
+						_mediaStreamOrder.push_back(streamKey);
+						_mediaStreams.emplace(streamKey, std::move(entry));
+						TickMediaStream(streamKey);
+						return;
+					}
+				}
+			}
+		}
 	}
 
 	// Fallback for deleted animated stickers / videos archived in ayu_media/.
@@ -1654,19 +1699,40 @@ void CoreBridgeController::RequestPhoto(int64_t peerIdRaw, int64_t msgId, bool f
 		return;
 	}
 	auto &entry = TouchPhotoEntry(fullId, photo);
-	// Always fetch Large so chat bubbles are sharp; use Thumbnail only as placeholder.
-	entry.media->wanted(Data::PhotoSize::Large, fullId);
 	if (fullSize) {
 		entry.fullRequested = true;
+		entry.media->wanted(Data::PhotoSize::Large, fullId);
+		Image *img = entry.media->image(Data::PhotoSize::Large);
+		if (!img) {
+			img = entry.media->image(Data::PhotoSize::Thumbnail);
+			if (!img) {
+				img = entry.media->image(Data::PhotoSize::Small);
+			}
+			if (!img) {
+				img = entry.media->thumbnailInline();
+			}
+			_pendingPhotos[fullId] = true;
+		}
+		if (img) {
+			const auto jpg = EncodePhotoForBridge(img->original(), true);
+			if (!jpg.isEmpty()) {
+				const auto key = "photo:"
+					+ std::to_string(static_cast<uint64>(peerIdRaw))
+					+ ":"
+					+ std::to_string(msgId);
+				PostMediaBytesEvent(
+					key,
+					reinterpret_cast<const uint8_t*>(jpg.constData()),
+					static_cast<size_t>(jpg.size()));
+			}
+		}
+		return;
 	}
 
-	Image *img = entry.media->image(Data::PhotoSize::Large);
-	if (!img) {
-		img = entry.media->image(Data::PhotoSize::Thumbnail);
-		_pendingPhotos[fullId] = fullSize;
-	}
-	if (img) {
-		const auto jpg = EncodePhotoForBridge(img->original(), fullSize);
+	// Fast path for chat bubble thumbnails: reuse Large/Thumbnail if cached,
+	// otherwise serve Small/inline immediately and fetch Thumbnail (not Large).
+	if (Image *img = entry.media->image(Data::PhotoSize::Large)) {
+		const auto jpg = EncodePhotoForBridge(img->original(), false);
 		if (!jpg.isEmpty()) {
 			const auto key = "photo:"
 				+ std::to_string(static_cast<uint64>(peerIdRaw))
@@ -1677,7 +1743,52 @@ void CoreBridgeController::RequestPhoto(int64_t peerIdRaw, int64_t msgId, bool f
 				reinterpret_cast<const uint8_t*>(jpg.constData()),
 				static_cast<size_t>(jpg.size()));
 		}
+		return;
 	}
+	if (Image *thumb = entry.media->image(Data::PhotoSize::Thumbnail)) {
+		const auto jpg = EncodePhotoForBridge(thumb->original(), false);
+		if (!jpg.isEmpty()) {
+			const auto key = "photo:"
+				+ std::to_string(static_cast<uint64>(peerIdRaw))
+				+ ":"
+				+ std::to_string(msgId);
+			PostMediaBytesEvent(
+				key,
+				reinterpret_cast<const uint8_t*>(jpg.constData()),
+				static_cast<size_t>(jpg.size()));
+		}
+		return;
+	}
+	entry.media->wanted(Data::PhotoSize::Thumbnail, fullId);
+	if (Image *small = entry.media->image(Data::PhotoSize::Small)) {
+		const auto jpg = EncodePhotoForBridge(small->original(), false);
+		if (!jpg.isEmpty()) {
+			const auto key = "photo:"
+				+ std::to_string(static_cast<uint64>(peerIdRaw))
+				+ ":"
+				+ std::to_string(msgId);
+			PostMediaBytesEvent(
+				key,
+				reinterpret_cast<const uint8_t*>(jpg.constData()),
+				static_cast<size_t>(jpg.size()));
+		}
+	} else {
+		entry.media->wanted(Data::PhotoSize::Small, fullId);
+		if (Image *inl = entry.media->thumbnailInline()) {
+			const auto jpg = EncodePhotoForBridge(inl->original(), false);
+			if (!jpg.isEmpty()) {
+				const auto key = "photo:"
+					+ std::to_string(static_cast<uint64>(peerIdRaw))
+					+ ":"
+					+ std::to_string(msgId);
+				PostMediaBytesEvent(
+					key,
+					reinterpret_cast<const uint8_t*>(jpg.constData()),
+					static_cast<size_t>(jpg.size()));
+			}
+		}
+	}
+	_pendingPhotos.try_emplace(fullId, false);
 }
 
 void CoreBridgeController::SendExistingDoc(
@@ -2856,47 +2967,71 @@ void CoreBridgeController::FlushPendingMedia() {
 	if (!_session) {
 		return;
 	}
-	constexpr int kMaxItemsPerFlush = 4;
-	int processed = 0;
+	constexpr int kMaxAvatarsPerFlush = 10;
+	constexpr int kMaxDocThumbsPerFlush = 8;
+	constexpr int kMaxPhotosPerFlush = 6;
 	bool anyMadeProgress = false;
 
-	if (!_pendingAvatars.empty() && processed < kMaxItemsPerFlush) {
+	if (!_pendingAvatars.empty()) {
 		std::vector<std::pair<uint64, int32_t>> snapshot(
 			_pendingAvatars.begin(),
 			_pendingAvatars.end());
 		_pendingAvatars.clear();
+		int avatarsProcessed = 0;
 		for (size_t i = 0; i < snapshot.size(); ++i) {
 			const auto raw = snapshot[i].first;
 			const auto sizePx = snapshot[i].second;
-			if (processed >= kMaxItemsPerFlush) {
+			if (avatarsProcessed >= kMaxAvatarsPerFlush) {
 				_pendingAvatars[raw] = sizePx;
+				continue;
+			}
+			auto *peer = _session->data().peerLoaded(PeerId(raw));
+			if (!peer || !peer->hasUserpic()) {
+				_avatarViews.erase(raw);
 				continue;
 			}
 			RequestAvatar(static_cast<int64_t>(raw), sizePx);
 			if (_pendingAvatars.find(raw) == _pendingAvatars.end()) {
 				anyMadeProgress = true;
-				processed++;
+				avatarsProcessed++;
 			}
 		}
 	}
-	if (!_pendingPhotos.empty() && processed < kMaxItemsPerFlush) {
+	if (!_pendingPhotos.empty()) {
+		int photosProcessed = 0;
 		std::vector<std::pair<FullMsgId, bool>> unready;
-		while (!_pendingPhotos.empty() && processed < kMaxItemsPerFlush) {
+		while (!_pendingPhotos.empty()) {
 			auto qIt = _pendingPhotos.begin();
 			const FullMsgId fullId = qIt->first;
 			const bool fullSize = qIt->second;
+			if (photosProcessed >= kMaxPhotosPerFlush) {
+				break;
+			}
 			_pendingPhotos.erase(qIt);
 			auto *item = _session->data().message(fullId);
 			auto *photo = item ? ResolveItemPhoto(item) : nullptr;
-			if (!item || !photo) {
+			if (!item || !photo || photo->isNull() || photo->cancelled()) {
 				continue;
 			}
 			auto it = _photoViews.find(fullId);
 			if (it == _photoViews.end()) {
 				continue;
 			}
-			if (Image *img = it->second.media->image(Data::PhotoSize::Large)) {
-				const bool needArchive = (_autoCachePending.erase(fullId) > 0);
+			const bool needArchive = _autoCachePending.contains(fullId);
+			const bool needSave = _pendingSavePhotos.contains(fullId);
+			const bool wantLarge = fullSize
+				|| it->second.fullRequested
+				|| needArchive
+				|| needSave;
+			Image *img = it->second.media->image(Data::PhotoSize::Large);
+			if (!img && !wantLarge) {
+				img = it->second.media->image(Data::PhotoSize::Thumbnail);
+				if (!img && !photo->loading()) {
+					img = it->second.media->image(Data::PhotoSize::Small);
+				}
+			}
+			if (img) {
+				_autoCachePending.erase(fullId);
 				const QByteArray fullJpg = (needArchive || fullSize)
 					? EncodePhotoForBridge(img->original(), true)
 					: QByteArray();
@@ -2926,7 +3061,7 @@ void CoreBridgeController::FlushPendingMedia() {
 						static_cast<size_t>(jpg.size()));
 				}
 				anyMadeProgress = true;
-				processed++;
+				photosProcessed++;
 			} else {
 				unready.emplace_back(fullId, fullSize);
 			}
@@ -2935,9 +3070,10 @@ void CoreBridgeController::FlushPendingMedia() {
 			_pendingPhotos[fullId] = fullSize;
 		}
 	}
-	if (!_pendingDocs.empty() && processed < kMaxItemsPerFlush) {
+	if (!_pendingDocs.empty()) {
+		int docsProcessed = 0;
 		std::vector<FullMsgId> unready;
-		while (!_pendingDocs.empty() && processed < kMaxItemsPerFlush) {
+		while (!_pendingDocs.empty() && docsProcessed < kMaxDocThumbsPerFlush) {
 			auto qIt = _pendingDocs.begin();
 			const FullMsgId fullId = *qIt;
 			_pendingDocs.erase(qIt);
@@ -2966,7 +3102,7 @@ void CoreBridgeController::FlushPendingMedia() {
 					it->second,
 					false)) {
 				anyMadeProgress = true;
-				processed++;
+				docsProcessed++;
 			} else {
 				unready.push_back(fullId);
 			}
@@ -2975,9 +3111,11 @@ void CoreBridgeController::FlushPendingMedia() {
 			_pendingDocs.insert(fullId);
 		}
 	}
-	if (!_pendingStoryMedia.empty() && processed < kMaxItemsPerFlush) {
+	if (!_pendingStoryMedia.empty()) {
+		int storyProcessed = 0;
 		std::vector<std::pair<std::string, FullStoryId>> unready;
-		while (!_pendingStoryMedia.empty() && processed < kMaxItemsPerFlush) {
+		while (!_pendingStoryMedia.empty()
+				&& storyProcessed < kMaxPhotosPerFlush) {
 			auto qIt = _pendingStoryMedia.begin();
 			const std::string key = qIt->first;
 			const FullStoryId fullId = qIt->second;
@@ -3004,7 +3142,7 @@ void CoreBridgeController::FlushPendingMedia() {
 							static_cast<size_t>(bytes.size()));
 					}
 					anyMadeProgress = true;
-					processed++;
+					storyProcessed++;
 				} else {
 					unready.emplace_back(key, fullId);
 				}
@@ -3022,7 +3160,7 @@ void CoreBridgeController::FlushPendingMedia() {
 							static_cast<size_t>(bytes.size()));
 					}
 					anyMadeProgress = true;
-					processed++;
+					storyProcessed++;
 				} else {
 					unready.emplace_back(key, fullId);
 				}
@@ -3051,9 +3189,11 @@ void CoreBridgeController::FlushPendingMedia() {
 			ScheduleHistoryEmit();
 		}
 	}
-	if (!_pendingPickerDocs.empty() && processed < kMaxItemsPerFlush) {
+	if (!_pendingPickerDocs.empty()) {
+		int pickerProcessed = 0;
 		std::vector<DocumentId> unready;
-		while (!_pendingPickerDocs.empty() && processed < kMaxItemsPerFlush) {
+		while (!_pendingPickerDocs.empty()
+				&& pickerProcessed < kMaxDocThumbsPerFlush) {
 			auto qIt = _pendingPickerDocs.begin();
 			const DocumentId docId = *qIt;
 			_pendingPickerDocs.erase(qIt);
@@ -3081,7 +3221,7 @@ void CoreBridgeController::FlushPendingMedia() {
 				unready.push_back(docId);
 			} else {
 				anyMadeProgress = true;
-				processed++;
+				pickerProcessed++;
 			}
 		}
 		for (const auto docId : unready) {
@@ -3161,10 +3301,11 @@ void CoreBridgeController::FlushPendingMedia() {
 			}
 		}
 	}
-	if (!_pendingPeerPhotos.empty() && processed < kMaxItemsPerFlush) {
+	if (!_pendingPeerPhotos.empty()) {
+		int peerPhotosProcessed = 0;
 		std::vector<std::string> doneKeys;
 		for (auto &[key, pending] : _pendingPeerPhotos) {
-			if (processed >= kMaxItemsPerFlush) {
+			if (peerPhotosProcessed >= kMaxPhotosPerFlush) {
 				break;
 			}
 			if (!pending.media) {
@@ -3181,23 +3322,21 @@ void CoreBridgeController::FlushPendingMedia() {
 				}
 				doneKeys.push_back(key);
 				anyMadeProgress = true;
-				processed++;
+				peerPhotosProcessed++;
 			}
 		}
 		for (const auto &k : doneKeys) {
 			_pendingPeerPhotos.erase(k);
 		}
 	}
-	if (anyMadeProgress && processed >= kMaxItemsPerFlush && !_flushMediaTimer.isActive()) {
-		const bool hasMoreReady = !_pendingAvatars.empty()
-			|| !_pendingPhotos.empty()
-			|| !_pendingDocs.empty()
-			|| !_pendingStoryMedia.empty()
-			|| !_pendingPickerDocs.empty()
-			|| !_pendingPeerPhotos.empty();
-		if (hasMoreReady) {
-			_flushMediaTimer.callOnce(0);
-		}
+	const bool hasMorePending = !_pendingAvatars.empty()
+		|| !_pendingPhotos.empty()
+		|| !_pendingDocs.empty()
+		|| !_pendingStoryMedia.empty()
+		|| !_pendingPickerDocs.empty()
+		|| !_pendingPeerPhotos.empty();
+	if (anyMadeProgress && hasMorePending) {
+		_flushMediaTimer.callOnce(4);
 	}
 }
 

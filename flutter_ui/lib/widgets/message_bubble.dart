@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import '../data/apple_emoji_catalog.dart';
 import '../kit/extera_kit.dart';
 import '../models/chat_models.dart';
+import '../services/currency_converter_service.dart';
 import '../state/chat_store.dart';
 import '../state/extera_config.dart';
 import '../theme/extera_motion.dart';
@@ -236,6 +237,9 @@ class _MessageBubbleState extends State<MessageBubble>
   int _segEntitiesLen = -1;
   List<_MessageSegment> _cachedSegments = const <_MessageSegment>[];
 
+  OverlayEntry? _currencyTooltipEntry;
+  bool _currencyListening = false;
+
   Object? _spanCacheKey;
   final Map<String, TextSpan> _cachedSliceSpans = <String, TextSpan>{};
 
@@ -340,13 +344,153 @@ class _MessageBubbleState extends State<MessageBubble>
         }
       });
     _evaluateEntranceAnimation(initial: true);
+    _syncCurrencyListener();
+  }
+
+  void _syncCurrencyListener() {
+    final shouldListen = widget.message.text.isNotEmpty;
+    if (shouldListen && !_currencyListening) {
+      _currencyListening = true;
+      CurrencyConverterService.instance.addListener(_onCurrencyRatesChanged);
+    } else if (!shouldListen && _currencyListening) {
+      _currencyListening = false;
+      CurrencyConverterService.instance.removeListener(_onCurrencyRatesChanged);
+    }
+  }
+
+  void _onCurrencyRatesChanged() {
+    if (!mounted) {
+      return;
+    }
+    final cfg = widget.store.config;
+    if (cfg.inlineCurrencyEnabled && cfg.inlineHighlightMessages) {
+      _invalidateSpanCache();
+      setState(() {});
+    }
+  }
+
+  void _dismissCurrencyTooltip() {
+    _currencyTooltipEntry?.remove();
+    _currencyTooltipEntry = null;
+  }
+
+  void _showCurrencyTooltip(Rect anchorRect, CurrencyMatch match) {
+    _dismissCurrencyTooltip();
+    final overlay = Overlay.maybeOf(context, rootOverlay: true);
+    if (overlay == null) {
+      return;
+    }
+    final p = widget.palette;
+    final config = widget.store.config;
+    final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final surfaceStyle = config.glassSurfaceStyle == GlassSurfaceStyle.solid
+        ? GlassSurfaceStyle.frosted
+        : config.glassSurfaceStyle;
+    final outlineStyle = config.glassOutlineStyle == GlassOutlineStyle.hidden
+        ? GlassOutlineStyle.glare
+        : config.glassOutlineStyle;
+    final screen = MediaQuery.sizeOf(context);
+    final copyVal =
+        match.formattedResult.replaceFirst(RegExp(r'^≈\s*'), '').trim();
+
+    const approxHeight = 40.0;
+    final showAbove = anchorRect.top > approxHeight + 20.0;
+    final top = showAbove
+        ? (anchorRect.top - approxHeight - 6.0)
+        : (anchorRect.bottom + 6.0);
+    final centerX = anchorRect.center.dx.clamp(96.0, screen.width - 96.0);
+
+    late final OverlayEntry entry;
+    entry = OverlayEntry(
+      builder: (overlayCtx) => Stack(
+        children: <Widget>[
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTap: _dismissCurrencyTooltip,
+              onSecondaryTap: _dismissCurrencyTooltip,
+            ),
+          ),
+          Positioned(
+            left: (centerX - 140.0).clamp(12.0, screen.width - 292.0),
+            top: top.clamp(12.0, screen.height - approxHeight - 12.0),
+            width: 280.0,
+            child: Align(
+              alignment:
+                  showAbove ? Alignment.bottomCenter : Alignment.topCenter,
+              child: Material(
+                type: MaterialType.transparency,
+                child: MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {
+                      Clipboard.setData(ClipboardData(text: copyVal));
+                      widget.store.showToast('Copied $copyVal');
+                      _dismissCurrencyTooltip();
+                    },
+                    child: GlassSurface(
+                      palette: p,
+                      baseColor: p.elevatedBg,
+                      surfaceStyle: surfaceStyle,
+                      outlineStyle: outlineStyle,
+                      borderRadius: BorderRadius.circular(14),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 7,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          SolarIcon(
+                            'filter_money',
+                            size: 14.5,
+                            color: p.accent,
+                          ),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              match.formattedResult,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: p.textPrimary,
+                                fontSize: 13.0,
+                                fontWeight: FontWeight.w600,
+                                fontFamily: fontFamily,
+                                fontFamilyFallback:
+                                    ExteraTypography.fallbackChain,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          SolarIcon(
+                            'copy',
+                            size: 13.5,
+                            color: p.accent,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    _currencyTooltipEntry = entry;
+    overlay.insert(entry);
   }
 
   @override
   void didUpdateWidget(covariant MessageBubble oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _syncCurrencyListener();
     if (oldWidget.message.msgId != widget.message.msgId ||
         oldWidget.message.peerId != widget.message.peerId) {
+      _dismissCurrencyTooltip();
       _hoveredLinkEntityIndex = null;
       _revealedSpoilers.clear();
       _spoilerGeneration++;
@@ -371,6 +515,11 @@ class _MessageBubbleState extends State<MessageBubble>
 
   @override
   void dispose() {
+    _dismissCurrencyTooltip();
+    if (_currencyListening) {
+      _currencyListening = false;
+      CurrencyConverterService.instance.removeListener(_onCurrencyRatesChanged);
+    }
     _enterCtrl.dispose();
     _swipeCtrl.dispose();
     _cachedSliceSpans.clear();
@@ -432,7 +581,7 @@ class _MessageBubbleState extends State<MessageBubble>
         : _buildBubbleCore(config, forPreview: true);
 
     final isPinned = widget.store
-        .pinnedMessagesFor(msg.peerId)
+        .pinnedMessagesFor(msg.peerId, topicRootId: msg.topicRootId)
         .any((m) => m.msgId == msg.msgId);
 
     showMessageContextMenu(
@@ -1585,10 +1734,28 @@ class _MessageBubbleState extends State<MessageBubble>
                 const SizedBox(width: 4),
               ],
               if (showMetaReplies) ...<Widget>[
-                SolarIcon('reply', size: 10.5, color: metaAccentColor),
-                const SizedBox(width: 2),
-                Text('${msg.repliesCount}', style: metaCountStyle),
-                const SizedBox(width: 5),
+                MouseRegion(
+                  cursor: forPreview
+                      ? MouseCursor.defer
+                      : SystemMouseCursors.click,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: forPreview
+                        ? null
+                        : () => widget.store.openDiscussion(msg),
+                    child: Padding(
+                      padding: const EdgeInsets.only(right: 5),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          SolarIcon('reply', size: 10.5, color: metaAccentColor),
+                          const SizedBox(width: 2),
+                          Text('${msg.repliesCount}', style: metaCountStyle),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
               ],
               if (showMetaStars) ...<Widget>[
                 SolarIcon('star', size: 10.5, color: metaAccentColor),
@@ -2759,7 +2926,9 @@ class _MessageBubbleState extends State<MessageBubble>
                         child: Text.rich(
                           TextSpan(
                             children: buildAppleEmojiSpans(
-                              msg.fromName,
+                              config.filterZalgo
+                                  ? stripZalgo(msg.fromName)
+                                  : msg.fromName,
                               style: TextStyle(
                                 color: ExteraTokens.peerColor(
                                   msg.fromColorIndex,
@@ -3369,6 +3538,17 @@ class _MessageBubbleState extends State<MessageBubble>
     final text = msg.text;
     final safeStart = rangeStart.clamp(0, text.length);
     final safeEnd = rangeEnd.clamp(safeStart, text.length);
+    final currencyEnabled = !forPreview &&
+        config.inlineCurrencyEnabled &&
+        config.inlineHighlightMessages &&
+        text.isNotEmpty;
+    if (currencyEnabled) {
+      final tonUsd = widget.store.walletState.tonUsdRate;
+      CurrencyConverterService.instance.ensureFresh(
+        tonUsd: tonUsd > 0 ? tonUsd : null,
+      );
+    }
+
     final spanKey = (
       msg.peerId,
       msg.msgId,
@@ -3385,6 +3565,10 @@ class _MessageBubbleState extends State<MessageBubble>
       _hoveredLinkEntityIndex,
       _spoilerGeneration,
       widget.store.coreSettings.powerSavingFlags,
+      config.filterZalgo,
+      currencyEnabled,
+      config.inlineDefaultCurrency,
+      currencyEnabled ? CurrencyConverterService.instance.lastUpdatedAt : null,
     );
     if (_spanCacheKey != spanKey) {
       _cachedSliceSpans.clear();
@@ -3400,20 +3584,47 @@ class _MessageBubbleState extends State<MessageBubble>
     final cuts = <int>{safeStart, safeEnd};
 
     final customEmojiRanges = <({int start, int end})>[];
+    final blockedCurrencyRanges = <({int start, int end})>[];
     for (final e in msg.entities) {
+      final start = e.offset.clamp(safeStart, safeEnd);
+      final end = (e.offset + e.length).clamp(start, safeEnd);
+      if (end <= start) {
+        continue;
+      }
       if (e.type == 'custom_emoji' && parseUint64Id(e.data) != 0) {
-        final start = e.offset.clamp(safeStart, safeEnd);
-        final end = (e.offset + e.length).clamp(start, safeEnd);
-        if (end > start) {
-          customEmojiRanges.add((start: start, end: end));
-          cuts.add(start);
-          cuts.add(end);
-        }
+        customEmojiRanges.add((start: start, end: end));
+        cuts.add(start);
+        cuts.add(end);
+      }
+      if (e.type == 'custom_emoji' ||
+          e.type == 'spoiler' ||
+          e.type == 'url' ||
+          e.type == 'custom_url' ||
+          e.type == 'text_url' ||
+          e.type == 'code' ||
+          e.type == 'pre' ||
+          e.type == 'mention' ||
+          e.type == 'mention_name' ||
+          e.type == 'hashtag' ||
+          e.type == 'bot_command' ||
+          e.type == 'cashtag' ||
+          e.type == 'email' ||
+          e.type == 'phone') {
+        blockedCurrencyRanges.add((start: start, end: end));
       }
     }
     bool insideCustomEmoji(int pos) {
       for (final ce in customEmojiRanges) {
         if (pos > ce.start && pos < ce.end) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    bool overlapsBlockedForCurrency(int s, int e) {
+      for (final r in blockedCurrencyRanges) {
+        if (s < r.end && e > r.start) {
           return true;
         }
       }
@@ -3429,6 +3640,29 @@ class _MessageBubbleState extends State<MessageBubble>
         }
         if (!insideCustomEmoji(end)) {
           cuts.add(end);
+        }
+      }
+    }
+
+    final currencyMatches = <CurrencyMatch>[];
+    if (currencyEnabled) {
+      final targetCurr = CurrencyConverterService.instance.resolveTargetCurrency(
+        config,
+        selfPhone: widget.store.session.selfPhone,
+      );
+      final detected = CurrencyConverterService.instance.findMatchesInText(
+        text,
+        targetCurrency: targetCurr,
+      );
+      for (final m in detected) {
+        if (m.start >= safeStart &&
+            m.end <= safeEnd &&
+            m.end > m.start &&
+            !overlapsBlockedForCurrency(m.start, m.end) &&
+            !currencyMatches.any((x) => m.start < x.end && m.end > x.start)) {
+          currencyMatches.add(m);
+          cuts.add(m.start);
+          cuts.add(m.end);
         }
       }
     }
@@ -3697,6 +3931,44 @@ class _MessageBubbleState extends State<MessageBubble>
         continue;
       }
 
+      CurrencyMatch? matchedCurrency;
+      if (currencyMatches.isNotEmpty) {
+        for (final cm in currencyMatches) {
+          if (cm.start <= start && cm.end >= end) {
+            matchedCurrency = cm;
+            break;
+          }
+        }
+      }
+      if (matchedCurrency != null && !hiddenSpoiler && !forPreview) {
+        final capturedMatch = matchedCurrency;
+        spans.add(
+          WidgetSpan(
+            alignment: PlaceholderAlignment.baseline,
+            baseline: TextBaseline.alphabetic,
+            child: _InlineCurrencyHighlightPill(
+              text: text.substring(start, end),
+              match: capturedMatch,
+              palette: p,
+              isOut: isOut,
+              textStyle: TextStyle(
+                fontWeight: weight == FontWeight.normal
+                    ? FontWeight.w500
+                    : weight,
+                fontStyle: fontStyle,
+                color: isOut ? Colors.white : p.accent,
+                fontSize: fontSize ?? config.messageFontSize,
+                height: 1.20,
+                fontFamily: fontFamily ?? defaultFamily,
+                fontFamilyFallback: ExteraTypography.fallbackChain,
+              ),
+              onTapRect: (rect) => _showCurrencyTooltip(rect, capturedMatch),
+            ),
+          ),
+        );
+        continue;
+      }
+
       final spanStyle = TextStyle(
         fontWeight: weight,
         fontStyle: fontStyle,
@@ -3709,9 +3981,12 @@ class _MessageBubbleState extends State<MessageBubble>
         fontFamilyFallback: ExteraTypography.fallbackChain,
         backgroundColor: bgColor,
       );
+      final sliceText = config.filterZalgo
+          ? stripZalgo(text.substring(start, end))
+          : text.substring(start, end);
       spans.addAll(
         buildAppleEmojiSpans(
-          text.substring(start, end),
+          sliceText,
           style: spanStyle,
           emojiSize: (fontSize ?? config.messageFontSize) * 1.15,
           recognizer: recognizer,
@@ -4383,7 +4658,9 @@ class _AnimatedBubbleReactionsRow extends StatelessWidget {
                             message,
                             r.customId != 0 ? 'custom:${r.customId}' : r.emoji,
                           ),
-                  onLongPress: forPreview || message.msgId <= 0
+                  onLongPress: (forPreview ||
+                          message.msgId <= 0 ||
+                          !message.canViewReactions)
                       ? null
                       : () => showMessageReactionsModal(
                             context,
@@ -4392,7 +4669,9 @@ class _AnimatedBubbleReactionsRow extends StatelessWidget {
                             initialEmoji: r.customId != 0 ? '' : r.emoji,
                             initialDocId: r.customId,
                           ),
-                  onSecondaryTapUp: forPreview || message.msgId <= 0
+                  onSecondaryTapUp: (forPreview ||
+                          message.msgId <= 0 ||
+                          !message.canViewReactions)
                       ? null
                       : (_) => showMessageReactionsModal(
                             context,
@@ -4943,4 +5222,74 @@ class _SpoilerNoiseFieldPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _SpoilerNoiseFieldPainter oldDelegate) =>
       oldDelegate.color != color || oldDelegate.seed != seed;
+}
+
+class _InlineCurrencyHighlightPill extends StatefulWidget {
+  const _InlineCurrencyHighlightPill({
+    required this.text,
+    required this.match,
+    required this.palette,
+    required this.isOut,
+    required this.textStyle,
+    required this.onTapRect,
+  });
+
+  final String text;
+  final CurrencyMatch match;
+  final ExteraPalette palette;
+  final bool isOut;
+  final TextStyle textStyle;
+  final ValueChanged<Rect> onTapRect;
+
+  @override
+  State<_InlineCurrencyHighlightPill> createState() =>
+      _InlineCurrencyHighlightPillState();
+}
+
+class _InlineCurrencyHighlightPillState
+    extends State<_InlineCurrencyHighlightPill> {
+  bool _hovered = false;
+
+  void _handleTap() {
+    final ro = context.findRenderObject();
+    if (ro is RenderBox && ro.hasSize) {
+      final topLeft = ro.localToGlobal(Offset.zero);
+      widget.onTapRect(topLeft & ro.size);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final bgAlpha = widget.isOut
+        ? (_hovered ? 0.26 : 0.16)
+        : (_hovered ? 0.20 : 0.11);
+    final pillBg = (widget.isOut ? Colors.white : p.accent)
+        .withValues(alpha: bgAlpha);
+
+    return Tooltip(
+      message: widget.match.formattedResult,
+      waitDuration: const Duration(milliseconds: 500),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: _handleTap,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 0.5),
+            decoration: BoxDecoration(
+              color: pillBg,
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Text(
+              widget.text,
+              style: widget.textStyle,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

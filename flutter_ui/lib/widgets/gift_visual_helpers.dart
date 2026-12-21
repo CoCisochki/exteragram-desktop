@@ -1134,24 +1134,91 @@ class _StarRatingDialogBody extends StatefulWidget {
   State<_StarRatingDialogBody> createState() => _StarRatingDialogBodyState();
 }
 
-class _StarRatingDialogBodyState extends State<_StarRatingDialogBody> {
+class _StarRatingDialogBodyState extends State<_StarRatingDialogBody>
+    with TickerProviderStateMixin {
   bool _previewPending = false;
+  bool _initialized = false;
+
+  late final AnimationController _entranceCtrl;
+  late final AnimationController _barCtrl;
+  late final AnimationController _shimmerCtrl;
+
+  double _fromProgress = 0.0;
+  double _toProgress = 0.0;
+  double _direction = 1.0;
+  int _fromStars = 0;
+  int _toStars = 0;
 
   @override
-  Widget build(BuildContext context) {
-    final p = widget.palette;
-    final ff = widget.fontFamily;
-    final activeLevel = _previewPending && widget.pendingLevel > 0
+  void initState() {
+    super.initState();
+    _entranceCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 760),
+    );
+    _barCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 650),
+    );
+    _shimmerCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2400),
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_initialized) {
+      return;
+    }
+    _initialized = true;
+    final metrics = _computeMetrics(_previewPending);
+    _fromProgress = 0.0;
+    _toProgress = metrics.progress;
+    _fromStars = 0;
+    _toStars = metrics.activeStars;
+    _direction = 1.0;
+    final reduceMotion = ExteraMotion.duration(
+          context,
+          const Duration(milliseconds: 650),
+        ) ==
+        Duration.zero;
+    if (reduceMotion) {
+      _entranceCtrl.value = 1.0;
+      _barCtrl.value = 1.0;
+    } else {
+      _entranceCtrl.forward();
+      _barCtrl.forward();
+      _shimmerCtrl.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _entranceCtrl.dispose();
+    _barCtrl.dispose();
+    _shimmerCtrl.dispose();
+    super.dispose();
+  }
+
+  ({
+    int activeLevel,
+    int activeStars,
+    int activeNextStars,
+    double progress,
+  }) _computeMetrics(bool previewPending) {
+    final activeLevel = previewPending && widget.pendingLevel > 0
         ? widget.pendingLevel
         : widget.level;
-    final activeStars = _previewPending && widget.pendingStars > 0
+    final activeStars = previewPending && widget.pendingStars > 0
         ? widget.pendingStars
         : widget.stars;
-    final activeNextStars = _previewPending && widget.pendingNextStars > 0
+    final activeNextStars = previewPending && widget.pendingNextStars > 0
         ? widget.pendingNextStars
         : widget.nextStars;
     final int activeMinStars;
-    if (!_previewPending) {
+    if (!previewPending) {
       activeMinStars = widget.thisLevelStars;
     } else if (activeLevel == widget.level) {
       activeMinStars = widget.thisLevelStars;
@@ -1160,7 +1227,6 @@ class _StarRatingDialogBodyState extends State<_StarRatingDialogBody> {
     } else {
       activeMinStars = 0;
     }
-
     final double progress;
     if (activeNextStars > activeMinStars) {
       progress = ((activeStars - activeMinStars) /
@@ -1171,10 +1237,91 @@ class _StarRatingDialogBodyState extends State<_StarRatingDialogBody> {
     } else {
       progress = 1.0;
     }
+    return (
+      activeLevel: activeLevel,
+      activeStars: activeStars,
+      activeNextStars: activeNextStars,
+      progress: progress,
+    );
+  }
 
-    final pillLabel = activeNextStars > 0
-        ? '${_formatCompactRating(activeStars)}/${_formatCompactRating(activeNextStars)}'
-        : _formatCompactRating(activeStars);
+  void _togglePreview() {
+    final eased = Curves.easeOutCubic.transform(_barCtrl.value);
+    final curProg =
+        ui.lerpDouble(_fromProgress, _toProgress, eased) ?? _toProgress;
+    final curStars =
+        (_fromStars + (_toStars - _fromStars) * eased).round();
+    final nextPreview = !_previewPending;
+    final nextMetrics = _computeMetrics(nextPreview);
+    setState(() {
+      _previewPending = nextPreview;
+      _fromProgress = curProg;
+      _toProgress = nextMetrics.progress;
+      _fromStars = curStars;
+      _toStars = nextMetrics.activeStars;
+      _direction = (nextMetrics.progress >= curProg) ? 1.0 : -1.0;
+    });
+    final dur = ExteraMotion.duration(
+      context,
+      const Duration(milliseconds: 650),
+    );
+    if (dur == Duration.zero) {
+      _barCtrl.value = 1.0;
+    } else {
+      _barCtrl.forward(from: 0.0);
+    }
+  }
+
+  double _measurePillWidth(String label, String? fontFamily) {
+    final tp = TextPainter(
+      text: TextSpan(
+        text: label,
+        style: TextStyle(
+          fontSize: 13.0,
+          fontWeight: FontWeight.w700,
+          height: 1.1,
+          fontFamily: fontFamily,
+          fontFamilyFallback: ExteraTypography.fallbackChain,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout();
+    return tp.width + 22.0 + 14.0 + 5.0;
+  }
+
+  Widget _staggeredReveal({
+    required double start,
+    required double end,
+    required Widget child,
+  }) {
+    final anim = CurvedAnimation(
+      parent: _entranceCtrl,
+      curve: Interval(start, end, curve: Curves.easeOutCubic),
+    );
+    return AnimatedBuilder(
+      animation: anim,
+      builder: (context, inner) {
+        final t = anim.value;
+        return Opacity(
+          opacity: t.clamp(0.0, 1.0),
+          child: Transform.translate(
+            offset: Offset(0.0, (1.0 - t) * 14.0),
+            child: inner,
+          ),
+        );
+      },
+      child: child,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final ff = widget.fontFamily;
+    final metrics = _computeMetrics(_previewPending);
+    final activeLevel = metrics.activeLevel;
+    final activeNextStars = metrics.activeNextStars;
 
     final hasPending = widget.pendingDate > 0;
     final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
@@ -1193,251 +1340,349 @@ class _StarRatingDialogBodyState extends State<_StarRatingDialogBody> {
         ? 'This rating reflects your activity on Telegram. It is based on:'
         : 'This rating reflects ${widget.peerName.trim()}\'s activity on Telegram. It is based on:';
 
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(22, 0, 22, 20),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final barW = constraints.maxWidth;
-              return TweenAnimationBuilder<double>(
-                tween: Tween<double>(end: progress),
-                duration: const Duration(milliseconds: 260),
-                curve: Curves.easeOutCubic,
-                builder: (context, animProgress, _) {
-                  final fillW =
-                      (barW * animProgress).clamp(0.0, barW);
-                  final tipX =
-                      (barW * animProgress).clamp(24.0, barW - 24.0);
-                  final alignX =
-                      (animProgress * 2.0 - 1.0).clamp(-1.0, 1.0);
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      SizedBox(
-                        height: 40,
-                        child: Stack(
-                          clipBehavior: Clip.none,
-                          children: <Widget>[
-                            Align(
-                              alignment: Alignment(alignX, -1.0),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 11,
-                                  vertical: 5.5,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: _kRatingBlue,
-                                  borderRadius: BorderRadius.circular(18),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: <Widget>[
-                                    const SolarIcon(
-                                      'filter_crown',
-                                      size: 14,
-                                      color: Colors.white,
-                                    ),
-                                    const SizedBox(width: 5),
-                                    Text(
-                                      pillLabel,
-                                      style: TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 13.0,
-                                        fontWeight: FontWeight.w700,
-                                        height: 1.1,
-                                        fontFamily: ff,
-                                        fontFamilyFallback:
-                                            ExteraTypography.fallbackChain,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            Positioned(
-                              top: 26,
-                              left: tipX - 6,
-                              child: const CustomPaint(
-                                size: Size(12, 6),
-                                painter: _TriangleDownPainter(
-                                  color: _kRatingBlue,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(15),
-                        child: SizedBox(
-                          height: 30,
-                          width: barW,
+    final cardAnim = CurvedAnimation(
+      parent: _entranceCtrl,
+      curve: const Interval(0.0, 0.45, curve: Curves.easeOutCubic),
+    );
+
+    return AnimatedBuilder(
+      animation: cardAnim,
+      builder: (context, child) {
+        final t = cardAnim.value;
+        return Opacity(
+          opacity: t.clamp(0.0, 1.0),
+          child: Transform.scale(
+            scale: 0.95 + 0.05 * t,
+            child: child,
+          ),
+        );
+      },
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(22, 0, 22, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final barW = constraints.maxWidth;
+                return AnimatedBuilder(
+                  animation: Listenable.merge(<Listenable>[
+                    _barCtrl,
+                    _shimmerCtrl,
+                  ]),
+                  builder: (context, _) {
+                    final rawT = _barCtrl.value;
+                    final easedT = Curves.easeOutCubic.transform(rawT);
+                    final animProgress = (ui.lerpDouble(
+                              _fromProgress,
+                              _toProgress,
+                              easedT,
+                            ) ??
+                            _toProgress)
+                        .clamp(0.0, 1.0);
+                    final animStars = (_fromStars +
+                            (_toStars - _fromStars) * easedT)
+                        .round();
+                    final pillLabel = activeNextStars > 0
+                        ? '${_formatCompactRating(animStars)}/${_formatCompactRating(activeNextStars)}'
+                        : _formatCompactRating(animStars);
+                    final double pillW = _measurePillWidth(pillLabel, ff)
+                        .clamp(60.0, math.max(60.0, barW))
+                        .toDouble();
+
+                    final double fillW =
+                        (barW * animProgress).clamp(0.0, barW).toDouble();
+                    final double tipX =
+                        fillW.clamp(12.0, math.max(12.0, barW - 12.0)).toDouble();
+                    final double pillLeft = (tipX - pillW * 0.5)
+                        .clamp(0.0, math.max(0.0, barW - pillW))
+                        .toDouble();
+
+                    final double tilt = _barCtrl.isAnimating
+                        ? math.sin(rawT * math.pi * 2.2) *
+                            (1.0 - rawT) *
+                            _direction *
+                            0.14
+                        : 0.0;
+                    final double bounceY = _barCtrl.isAnimating
+                        ? -math.sin(rawT * math.pi) * 2.6
+                        : 0.0;
+                    final double bubbleScale = _barCtrl.isAnimating
+                        ? 1.0 + math.sin(rawT * math.pi) * 0.045
+                        : 1.0;
+
+                    final shimmerPhase = _shimmerCtrl.value;
+                    final double crownPulse = _shimmerCtrl.isAnimating
+                        ? 1.0 +
+                            0.06 *
+                                math
+                                    .sin(shimmerPhase * math.pi * 2.0)
+                                    .clamp(0.0, 1.0)
+                        : 1.0;
+
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        SizedBox(
+                          height: 40,
                           child: Stack(
-                            fit: StackFit.expand,
+                            clipBehavior: Clip.none,
                             children: <Widget>[
-                              ColoredBox(color: trackBg),
-                              _RatingBarLabels(
-                                leftText: 'Level $activeLevel',
-                                rightText: 'Level ${activeLevel + 1}',
-                                leftColor: p.textPrimary,
-                                rightColor: p.textSecondary,
-                                fontFamily: ff,
-                              ),
-                              ClipRect(
-                                clipper: _WidthClipper(width: fillW),
-                                child: DecoratedBox(
-                                  decoration: const BoxDecoration(
-                                    color: _kRatingBlue,
-                                  ),
-                                  child: _RatingBarLabels(
-                                    leftText: 'Level $activeLevel',
-                                    rightText: 'Level ${activeLevel + 1}',
-                                    leftColor: Colors.white,
-                                    rightColor: Colors.white,
-                                    fontFamily: ff,
+                              Positioned(
+                                left: pillLeft,
+                                top: 0,
+                                child: Transform(
+                                  alignment: Alignment.bottomCenter,
+                                  transform: Matrix4.identity()
+                                    ..translate(0.0, bounceY)
+                                    ..rotateZ(tilt)
+                                    ..scale(bubbleScale),
+                                  child: SizedBox(
+                                    width: pillW,
+                                    height: 34,
+                                    child: Stack(
+                                      clipBehavior: Clip.none,
+                                      children: <Widget>[
+                                        Positioned(
+                                          left: 0,
+                                          right: 0,
+                                          top: 0,
+                                          height: 28,
+                                          child: ClipRRect(
+                                            borderRadius:
+                                                BorderRadius.circular(18),
+                                            child: DecoratedBox(
+                                              decoration: const BoxDecoration(
+                                                color: _kRatingBlue,
+                                              ),
+                                              child: Stack(
+                                                alignment: Alignment.center,
+                                                children: <Widget>[
+                                                  if (_shimmerCtrl.isAnimating)
+                                                    Positioned.fill(
+                                                      child: FractionalTranslation(
+                                                        translation: Offset(
+                                                          -1.4 +
+                                                              shimmerPhase *
+                                                                  2.8,
+                                                          0.0,
+                                                        ),
+                                                        child: DecoratedBox(
+                                                          decoration:
+                                                              BoxDecoration(
+                                                            gradient:
+                                                                LinearGradient(
+                                                              begin: Alignment
+                                                                  .centerLeft,
+                                                              end: Alignment
+                                                                  .centerRight,
+                                                              colors: <Color>[
+                                                                Colors.white
+                                                                    .withValues(
+                                                                  alpha: 0.0,
+                                                                ),
+                                                                Colors.white
+                                                                    .withValues(
+                                                                  alpha: 0.22,
+                                                                ),
+                                                                Colors.white
+                                                                    .withValues(
+                                                                  alpha: 0.0,
+                                                                ),
+                                                              ],
+                                                            ),
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  Padding(
+                                                    padding: const EdgeInsets
+                                                        .symmetric(
+                                                      horizontal: 11,
+                                                      vertical: 5.5,
+                                                    ),
+                                                    child: Row(
+                                                      mainAxisSize:
+                                                          MainAxisSize.min,
+                                                      children: <Widget>[
+                                                        Transform.scale(
+                                                          scale: crownPulse,
+                                                          child:
+                                                              const SolarIcon(
+                                                            'filter_crown',
+                                                            size: 14,
+                                                            color: Colors.white,
+                                                          ),
+                                                        ),
+                                                        const SizedBox(
+                                                            width: 5),
+                                                        Text(
+                                                          pillLabel,
+                                                          style: TextStyle(
+                                                            color: Colors.white,
+                                                            fontSize: 13.0,
+                                                            fontWeight:
+                                                                FontWeight.w700,
+                                                            height: 1.1,
+                                                            fontFamily: ff,
+                                                            fontFamilyFallback:
+                                                                ExteraTypography
+                                                                    .fallbackChain,
+                                                          ),
+                                                        ),
+                                                      ],
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                        Positioned(
+                                          top: 26,
+                                          left: (tipX - pillLeft - 6.0).clamp(
+                                            8.0,
+                                            math.max(8.0, pillW - 20.0),
+                                          ),
+                                          child: const CustomPaint(
+                                            size: Size(12, 6),
+                                            painter: _TriangleDownPainter(
+                                              color: _kRatingBlue,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 ),
                               ),
                             ],
                           ),
                         ),
-                      ),
-                    ],
-                  );
-                },
-              );
-            },
-          ),
-          if (hasPending) ...<Widget>[
-            const SizedBox(height: 12),
-            Text.rich(
-              TextSpan(
-                style: TextStyle(
-                  color: p.textSecondary,
-                  fontSize: 12.6,
-                  height: 1.38,
-                  fontFamily: ff,
-                  fontFamilyFallback: ExteraTypography.fallbackChain,
-                ),
-                children: <InlineSpan>[
-                  TextSpan(
-                    text:
-                        'This rating will update in $daysLeft ${daysLeft == 1 ? 'day' : 'days'}.\n$pendingDelta ${pendingDelta == 1 ? 'point is' : 'points are'} pending. ',
-                  ),
-                  WidgetSpan(
-                    alignment: PlaceholderAlignment.baseline,
-                    baseline: TextBaseline.alphabetic,
-                    child: MouseRegion(
-                      cursor: SystemMouseCursors.click,
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () => setState(
-                          () => _previewPending = !_previewPending,
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(15),
+                          child: SizedBox(
+                            height: 30,
+                            width: barW,
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: <Widget>[
+                                ColoredBox(color: trackBg),
+                                _RatingBarLabels(
+                                  leftText: 'Level $activeLevel',
+                                  rightText: 'Level ${activeLevel + 1}',
+                                  leftColor: p.textPrimary,
+                                  rightColor: p.textSecondary,
+                                  fontFamily: ff,
+                                ),
+                                ClipRect(
+                                  clipper: _WidthClipper(width: fillW),
+                                  child: DecoratedBox(
+                                    decoration: const BoxDecoration(
+                                      color: _kRatingBlue,
+                                    ),
+                                    child: _RatingBarLabels(
+                                      leftText: 'Level $activeLevel',
+                                      rightText: 'Level ${activeLevel + 1}',
+                                      leftColor: Colors.white,
+                                      rightColor: Colors.white,
+                                      fontFamily: ff,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
-                        child: Text(
-                          _previewPending ? 'Back >' : 'Preview >',
-                          style: TextStyle(
-                            color: _kRatingBlue,
-                            fontSize: 12.6,
-                            fontWeight: FontWeight.w600,
-                            fontFamily: ff,
-                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ],
+                    );
+                  },
+                );
+              },
+            ),
+            if (hasPending) ...<Widget>[
+              const SizedBox(height: 12),
+              _staggeredReveal(
+                start: 0.12,
+                end: 0.48,
+                child: Text.rich(
+                  TextSpan(
+                    style: TextStyle(
+                      color: p.textSecondary,
+                      fontSize: 12.6,
+                      height: 1.38,
+                      fontFamily: ff,
+                      fontFamilyFallback: ExteraTypography.fallbackChain,
+                    ),
+                    children: <InlineSpan>[
+                      TextSpan(
+                        text:
+                            'This rating will update in $daysLeft ${daysLeft == 1 ? 'day' : 'days'}.\n$pendingDelta ${pendingDelta == 1 ? 'point is' : 'points are'} pending. ',
+                      ),
+                      WidgetSpan(
+                        alignment: PlaceholderAlignment.baseline,
+                        baseline: TextBaseline.alphabetic,
+                        child: MouseRegion(
+                          cursor: SystemMouseCursors.click,
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: _togglePreview,
+                            child: Text(
+                              _previewPending ? 'Back >' : 'Preview >',
+                              style: TextStyle(
+                                color: _kRatingBlue,
+                                fontSize: 12.6,
+                                fontWeight: FontWeight.w600,
+                                fontFamily: ff,
+                                fontFamilyFallback:
+                                    ExteraTypography.fallbackChain,
+                              ),
+                            ),
                           ),
                         ),
                       ),
-                    ),
+                    ],
                   ),
-                ],
+                  textAlign: TextAlign.center,
+                ),
               ),
-              textAlign: TextAlign.center,
-            ),
-          ],
-          const SizedBox(height: 16),
-          Text(
-            'Rating',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              color: p.textPrimary,
-              fontSize: 20.0,
-              fontWeight: FontWeight.w600,
-              fontFamily: ff,
-              fontFamilyFallback: ExteraTypography.fallbackChain,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            aboutCopy,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              color: p.textSecondary,
-              fontSize: 13.0,
-              height: 1.35,
-              fontFamily: ff,
-              fontFamilyFallback: ExteraTypography.fallbackChain,
-            ),
-          ),
-          const SizedBox(height: 16),
-          _RatingRuleRow(
-            palette: p,
-            fontFamily: ff,
-            icon: 'gift',
-            title: 'Gifts from Telegram',
-            pillLabel: 'ADDED',
-            pillColor: _kRatingBlue,
-            description:
-                '100% of the Stars spent on gifts purchased from Telegram.',
-          ),
-          const SizedBox(height: 12),
-          _RatingRuleRow(
-            palette: p,
-            fontFamily: ff,
-            icon: 'settings_stars',
-            title: 'Gifts and Posts from Users',
-            pillLabel: 'ADDED',
-            pillColor: _kRatingBlue,
-            description:
-                '20% of the Stars spent on resold gifts, paid messages and channel posts.',
-          ),
-          const SizedBox(height: 12),
-          _RatingRuleRow(
-            palette: p,
-            fontFamily: ff,
-            icon: 'history',
-            title: 'Refunds and Conversions',
-            pillLabel: 'DEDUCTED',
-            pillColor: deductedColor,
-            description:
-                '10x refunded Stars and 85% of gifts converted back to Stars.',
-          ),
-          const SizedBox(height: 20),
-          ExteraSpringTap(
-            onTap: widget.onClose,
-            child: Container(
-              height: 44,
-              decoration: BoxDecoration(
-                color: _kRatingBlue,
-                borderRadius: BorderRadius.circular(22),
-              ),
-              alignment: Alignment.center,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
+            ],
+            const SizedBox(height: 16),
+            _staggeredReveal(
+              start: 0.16,
+              end: 0.54,
+              child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
-                  const SolarIcon(
-                    'check_circle',
-                    size: 17,
-                    color: Colors.white,
+                  AnimatedSwitcher(
+                    duration: ExteraMotion.duration(
+                      context,
+                      const Duration(milliseconds: 220),
+                    ),
+                    switchInCurve: Curves.easeOutCubic,
+                    switchOutCurve: Curves.easeIn,
+                    child: Text(
+                      _previewPending ? 'Future Rating' : 'Rating',
+                      key: ValueKey<bool>(_previewPending),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: p.textPrimary,
+                        fontSize: 20.0,
+                        fontWeight: FontWeight.w600,
+                        fontFamily: ff,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
                   ),
-                  const SizedBox(width: 7),
+                  const SizedBox(height: 6),
                   Text(
-                    'Understood',
+                    aboutCopy,
+                    textAlign: TextAlign.center,
                     style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 14.0,
-                      fontWeight: FontWeight.w600,
+                      color: p.textSecondary,
+                      fontSize: 13.0,
+                      height: 1.35,
                       fontFamily: ff,
                       fontFamilyFallback: ExteraTypography.fallbackChain,
                     ),
@@ -1445,8 +1690,91 @@ class _StarRatingDialogBodyState extends State<_StarRatingDialogBody> {
                 ],
               ),
             ),
-          ),
-        ],
+            const SizedBox(height: 16),
+            _staggeredReveal(
+              start: 0.24,
+              end: 0.62,
+              child: _RatingRuleRow(
+                palette: p,
+                fontFamily: ff,
+                icon: 'gift',
+                title: 'Gifts from Telegram',
+                pillLabel: 'ADDED',
+                pillColor: _kRatingBlue,
+                description:
+                    '100% of the Stars spent on gifts purchased from Telegram.',
+              ),
+            ),
+            const SizedBox(height: 12),
+            _staggeredReveal(
+              start: 0.34,
+              end: 0.72,
+              child: _RatingRuleRow(
+                palette: p,
+                fontFamily: ff,
+                icon: 'settings_stars',
+                title: 'Gifts and Posts from Users',
+                pillLabel: 'ADDED',
+                pillColor: _kRatingBlue,
+                description:
+                    '20% of the Stars spent on resold gifts, paid messages and channel posts.',
+              ),
+            ),
+            const SizedBox(height: 12),
+            _staggeredReveal(
+              start: 0.44,
+              end: 0.82,
+              child: _RatingRuleRow(
+                palette: p,
+                fontFamily: ff,
+                icon: 'history',
+                title: 'Refunds and Conversions',
+                pillLabel: 'DEDUCTED',
+                pillColor: deductedColor,
+                description:
+                    '10x refunded Stars and 85% of gifts converted back to Stars.',
+              ),
+            ),
+            const SizedBox(height: 20),
+            _staggeredReveal(
+              start: 0.52,
+              end: 0.92,
+              child: ExteraSpringTap(
+                onTap: widget.onClose,
+                child: Container(
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: _kRatingBlue,
+                    borderRadius: BorderRadius.circular(22),
+                  ),
+                  alignment: Alignment.center,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      const SolarIcon(
+                        'check_circle',
+                        size: 17,
+                        color: Colors.white,
+                      ),
+                      const SizedBox(width: 7),
+                      Text(
+                        'Understood',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 14.0,
+                          fontWeight: FontWeight.w600,
+                          fontFamily: ff,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -2100,4 +2428,328 @@ class _LocationPinPainter extends CustomPainter {
     label: 'Unknown',
     detail: 'Unable to estimate registration date.',
   );
+}
+
+/// Subtle diagonal specular sheen sweep for unique collectible gift surfaces.
+class GiftSheenOverlay extends StatefulWidget {
+  const GiftSheenOverlay({
+    super.key,
+    this.enabled = true,
+    this.opacity = 0.14,
+  });
+
+  final bool enabled;
+  final double opacity;
+
+  @override
+  State<GiftSheenOverlay> createState() => _GiftSheenOverlayState();
+}
+
+class _GiftSheenOverlayState extends State<GiftSheenOverlay>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  bool _running = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 4400),
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncRunning();
+  }
+
+  @override
+  void didUpdateWidget(covariant GiftSheenOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.enabled != widget.enabled) {
+      _syncRunning();
+    }
+  }
+
+  void _syncRunning() {
+    final allow = widget.enabled &&
+        ExteraMotion.duration(context, const Duration(milliseconds: 300)) !=
+            Duration.zero;
+    if (allow && !_running) {
+      _running = true;
+      _ctrl.repeat();
+    } else if (!allow && _running) {
+      _running = false;
+      _ctrl.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_running) {
+      return const SizedBox.shrink();
+    }
+    return IgnorePointer(
+      child: RepaintBoundary(
+        child: CustomPaint(
+          painter: _GiftSheenPainter(
+            animation: _ctrl,
+            maxOpacity: widget.opacity,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _GiftSheenPainter extends CustomPainter {
+  _GiftSheenPainter({
+    required this.animation,
+    required this.maxOpacity,
+  }) : super(repaint: animation);
+
+  final Animation<double> animation;
+  final double maxOpacity;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final raw = animation.value;
+    // Sweep across during the first 26% of the cycle; rest cleanly afterwards.
+    if (raw > 0.26 || size.isEmpty) {
+      return;
+    }
+    final t = Curves.easeInOutCubic.transform((raw / 0.26).clamp(0.0, 1.0));
+    final envelope = math.sin(t * math.pi).clamp(0.0, 1.0);
+    final alpha = maxOpacity * envelope;
+    if (alpha <= 0.005) {
+      return;
+    }
+    final diag = size.width + size.height;
+    final bandX = -size.height * 0.6 + diag * 1.4 * t;
+    final bandW = math.max(54.0, size.width * 0.34);
+    final rect = Offset.zero & size;
+    final grad = ui.Gradient.linear(
+      Offset(bandX - bandW, 0),
+      Offset(bandX + bandW, size.height * 0.65),
+      <Color>[
+        Colors.white.withValues(alpha: 0.0),
+        Colors.white.withValues(alpha: alpha),
+        Colors.white.withValues(alpha: 0.0),
+      ],
+      const <double>[0.0, 0.5, 1.0],
+    );
+    canvas.drawRect(rect, Paint()..shader = grad);
+  }
+
+  @override
+  bool shouldRepaint(covariant _GiftSheenPainter oldDelegate) =>
+      oldDelegate.maxOpacity != maxOpacity;
+}
+
+/// Non-blocking celebratory burst/confetti overlay after buying, selling, upgrading, or sending gifts.
+class GiftCelebrationOverlay {
+  const GiftCelebrationOverlay._();
+
+  static void show(
+    BuildContext context, {
+    Color primaryColor = const Color(0xFFF5B73E),
+    Color secondaryColor = const Color(0xFF3390EC),
+  }) {
+    final overlay = Overlay.maybeOf(context, rootOverlay: true);
+    if (overlay == null) {
+      return;
+    }
+    if (ExteraMotion.duration(context, const Duration(milliseconds: 300)) ==
+        Duration.zero) {
+      return;
+    }
+    late final OverlayEntry entry;
+    var removed = false;
+    void finish() {
+      if (removed) {
+        return;
+      }
+      removed = true;
+      entry.remove();
+    }
+
+    entry = OverlayEntry(
+      builder: (_) => IgnorePointer(
+        child: _GiftCelebrationBurst(
+          primaryColor: primaryColor,
+          secondaryColor: secondaryColor,
+          onDone: finish,
+        ),
+      ),
+    );
+    overlay.insert(entry);
+  }
+}
+
+class _CelebrationParticle {
+  const _CelebrationParticle({
+    required this.angle,
+    required this.speed,
+    required this.size,
+    required this.spin,
+    required this.color,
+    required this.isStar,
+  });
+
+  final double angle;
+  final double speed;
+  final double size;
+  final double spin;
+  final Color color;
+  final bool isStar;
+}
+
+class _GiftCelebrationBurst extends StatefulWidget {
+  const _GiftCelebrationBurst({
+    required this.primaryColor,
+    required this.secondaryColor,
+    required this.onDone,
+  });
+
+  final Color primaryColor;
+  final Color secondaryColor;
+  final VoidCallback onDone;
+
+  @override
+  State<_GiftCelebrationBurst> createState() => _GiftCelebrationBurstState();
+}
+
+class _GiftCelebrationBurstState extends State<_GiftCelebrationBurst>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  late final List<_CelebrationParticle> _particles;
+
+  @override
+  void initState() {
+    super.initState();
+    final rng = math.Random(DateTime.now().microsecondsSinceEpoch & 0xFFFF);
+    final colors = <Color>[
+      widget.primaryColor,
+      widget.secondaryColor,
+      const Color(0xFF34C759),
+      const Color(0xFFFF6B8B),
+      Colors.white,
+    ];
+    _particles = List<_CelebrationParticle>.generate(28, (i) {
+      final baseAngle = (i / 28.0) * math.pi * 2.0;
+      return _CelebrationParticle(
+        angle: baseAngle + (rng.nextDouble() - 0.5) * 0.28,
+        speed: 110.0 + rng.nextDouble() * 190.0,
+        size: 4.5 + rng.nextDouble() * 4.5,
+        spin: (rng.nextDouble() - 0.5) * 7.0,
+        color: colors[i % colors.length],
+        isStar: i.isEven,
+      );
+    }, growable: false);
+
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 920),
+    )..addStatusListener((status) {
+        if (status == AnimationStatus.completed) {
+          widget.onDone();
+        }
+      });
+    _ctrl.forward();
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return RepaintBoundary(
+      child: CustomPaint(
+        size: Size.infinite,
+        painter: _CelebrationPainter(
+          animation: _ctrl,
+          particles: _particles,
+        ),
+      ),
+    );
+  }
+}
+
+class _CelebrationPainter extends CustomPainter {
+  _CelebrationPainter({
+    required this.animation,
+    required this.particles,
+  }) : super(repaint: animation);
+
+  final Animation<double> animation;
+  final List<_CelebrationParticle> particles;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final t = animation.value;
+    if (t >= 1.0 || size.isEmpty) {
+      return;
+    }
+    final origin = Offset(size.width * 0.5, size.height * 0.44);
+    final travelT = Curves.easeOutCubic.transform(t);
+    final alpha = t < 0.65
+        ? 1.0
+        : (1.0 - ((t - 0.65) / 0.35)).clamp(0.0, 1.0);
+    if (alpha <= 0.01) {
+      return;
+    }
+    final gravity = 240.0 * t * t;
+    final paint = Paint()..style = PaintingStyle.fill;
+
+    for (final p in particles) {
+      final dx = math.cos(p.angle) * p.speed * travelT;
+      final dy = math.sin(p.angle) * p.speed * travelT + gravity;
+      final pos = origin + Offset(dx, dy);
+      paint.color = p.color.withValues(alpha: alpha);
+      canvas.save();
+      canvas.translate(pos.dx, pos.dy);
+      canvas.rotate(p.spin * t);
+      if (p.isStar) {
+        final s = p.size * (0.75 + 0.35 * (1.0 - t));
+        final path = Path()
+          ..moveTo(0, -s)
+          ..lineTo(s * 0.34, -s * 0.34)
+          ..lineTo(s, 0)
+          ..lineTo(s * 0.34, s * 0.34)
+          ..lineTo(0, s)
+          ..lineTo(-s * 0.34, s * 0.34)
+          ..lineTo(-s, 0)
+          ..lineTo(-s * 0.34, -s * 0.34)
+          ..close();
+        canvas.drawPath(path, paint);
+      } else {
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromCenter(
+              center: Offset.zero,
+              width: p.size * 1.4,
+              height: p.size * 0.72,
+            ),
+            const Radius.circular(2.0),
+          ),
+          paint,
+        );
+      }
+      canvas.restore();
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _CelebrationPainter oldDelegate) => false;
 }

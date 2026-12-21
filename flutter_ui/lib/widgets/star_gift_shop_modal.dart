@@ -45,7 +45,7 @@ Future<void> showSendStarGiftModal(
   );
 }
 
-enum _ShopTab { catalog, marketplace, auctions, craft }
+enum _ShopTab { catalog, myGifts, marketplace, auctions }
 
 enum _ResaleSort { price, num }
 
@@ -106,9 +106,10 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
   bool _bidHideName = false;
   Timer? _countdownTimer;
 
-  // Craft
-  int _craftBaseGiftId = 0;
-  final Set<String> _craftSelectedIds = <String>{};
+  // My Gifts (transfer owned collectible)
+  StarGiftItem? _selectedOwnedGift;
+  bool _transferPayStars = true;
+  bool _myGiftsLoaded = false;
 
   // Shared gift action feedback
   bool _actionBusy = false;
@@ -160,6 +161,7 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
       return;
     }
     if (res.ok) {
+      GiftCelebrationOverlay.show(context);
       setState(() {
         _sending = false;
         _sendError = '';
@@ -190,6 +192,10 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
     _lastGiftActionSeq = seq;
     final ok = res['ok'] as bool? ?? false;
     final err = res['error'] as String? ?? '';
+    final action = res['action'] as String? ?? '';
+    if (ok && (action == 'buy_resale' || action == 'transfer')) {
+      GiftCelebrationOverlay.show(context);
+    }
     setState(() {
       _actionBusy = false;
       if (ok) {
@@ -198,13 +204,11 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
           _selectedResaleGift = null;
           _loadResaleForCurrentModel();
         }
-        if (_tab == _ShopTab.craft && _craftSelectedIds.isNotEmpty) {
-          _craftSelectedIds.clear();
-          if (_craftBaseGiftId != 0) {
-            widget.store.starGiftCraftAction(<String, dynamic>{
-              'action': 'load',
-              'giftId': _craftBaseGiftId.toString(),
-            });
+        if (_selectedOwnedGift != null && action == 'transfer') {
+          _selectedOwnedGift = null;
+          final selfId = widget.store.session.selfId;
+          if (selfId != 0) {
+            widget.store.loadStarGifts(peerId: selfId);
           }
         }
         if (_selectedAuction != null) {
@@ -224,6 +228,7 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
     setState(() {
       _tab = next;
       _selectedGift = null;
+      _selectedOwnedGift = null;
       _selectedResaleGift = null;
       _selectedAuction = null;
       _pickingRecipient = false;
@@ -233,14 +238,18 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
     if (next != _ShopTab.catalog) {
       _catalogScrimProgress.value = 0.0;
     }
-    if (next == _ShopTab.marketplace) {
+    if (next == _ShopTab.myGifts) {
+      final selfId = widget.store.session.selfId;
+      if (!_myGiftsLoaded && selfId != 0) {
+        _myGiftsLoaded = true;
+        widget.store.loadStarGifts(peerId: selfId);
+      }
+    } else if (next == _ShopTab.marketplace) {
       _ensureResaleLoaded();
     } else if (next == _ShopTab.auctions) {
       widget.store.starGiftAuctionAction(
         const <String, dynamic>{'action': 'load_active'},
       );
-    } else if (next == _ShopTab.craft) {
-      _ensureCraftLoaded();
     }
   }
 
@@ -278,25 +287,6 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
       tonOnly: _resaleCurrency == _ResaleCurrency.ton,
       offset: offset,
     );
-  }
-
-  void _ensureCraftLoaded() {
-    if (_craftBaseGiftId == 0) {
-      final catalog = widget.store.starGiftCatalog;
-      final candidates = catalog
-          .where((g) => g.upgradeStars > 0 || g.limited)
-          .toList(growable: false);
-      final list = candidates.isNotEmpty ? candidates : catalog;
-      if (list.isNotEmpty) {
-        _craftBaseGiftId = list.first.id;
-      }
-    }
-    if (_craftBaseGiftId != 0) {
-      widget.store.starGiftCraftAction(<String, dynamic>{
-        'action': 'load',
-        'giftId': _craftBaseGiftId.toString(),
-      });
-    }
   }
 
   void _openAuctionDetail(StarGiftAuctionState auction) {
@@ -349,6 +339,7 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
   bool get _inSubView =>
       _pickingRecipient ||
       _selectedGift != null ||
+      _selectedOwnedGift != null ||
       _selectedResaleGift != null ||
       _selectedAuction != null;
 
@@ -357,7 +348,11 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
       return;
     }
     if (_pickingRecipient) {
-      if (widget.peerId == 0) {
+      if (widget.peerId == 0 &&
+          _selectedOwnedGift == null &&
+          _selectedGift == null &&
+          _selectedResaleGift == null &&
+          _selectedAuction == null) {
         Navigator.of(context).pop();
       } else {
         setState(() {
@@ -372,6 +367,9 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
       if (_selectedGift != null) {
         _selectedGift = null;
         _sendError = '';
+      } else if (_selectedOwnedGift != null) {
+        _selectedOwnedGift = null;
+        _actionError = '';
       } else if (_selectedResaleGift != null) {
         _selectedResaleGift = null;
         _actionError = '';
@@ -416,17 +414,7 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
     );
   }
 
-  static String _formatCount(int value) {
-    final s = value.abs().toString();
-    final buf = StringBuffer();
-    for (var i = 0; i < s.length; i++) {
-      if (i > 0 && (s.length - i) % 3 == 0) {
-        buf.write(',');
-      }
-      buf.write(s[i]);
-    }
-    return value < 0 ? '-${buf.toString()}' : buf.toString();
-  }
+  static String _formatCount(int value) => formatGroupedInt(value);
 
   static String _formatTon(int nano) {
     if (nano <= 0) {
@@ -484,10 +472,15 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
       final gt = _selectedGift!.title.trim();
       return gt.isNotEmpty ? gt : 'Send Star Gift';
     }
+    if (_selectedOwnedGift != null) {
+      final g = _selectedOwnedGift!;
+      final n = g.num > 0 ? g.num : g.number;
+      return n > 0 ? '${g.title} #${formatGroupedInt(n)}' : g.title;
+    }
     if (_selectedResaleGift != null) {
       final g = _selectedResaleGift!;
       final n = g.num > 0 ? g.num : g.number;
-      return n > 0 ? '${g.title} #$n' : g.title;
+      return n > 0 ? '${g.title} #${formatGroupedInt(n)}' : g.title;
     }
     if (_selectedAuction != null) {
       return _selectedAuction!.title.isNotEmpty
@@ -517,31 +510,12 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
             }
             return KeyEventResult.ignored;
           },
-          child: ListenableBuilder(
-            listenable: widget.store,
-            builder: (context, _) {
+          child: Builder(
+            builder: (context) {
               final store = widget.store;
               final p = store.palette;
               final config = store.config;
               final fontFamily = ExteraTypography.fontFamily(config.fontMode);
-              final starsBalance = store.premiumStars.starsBalance;
-              final tonBalanceNano = store.walletState.balanceNano;
-              final catalog = store.starGiftCatalog;
-              if (_tab == _ShopTab.marketplace &&
-                  _resaleModelGiftId == 0 &&
-                  catalog.isNotEmpty &&
-                  !_resaleAutoLoadPending) {
-                _resaleAutoLoadPending = true;
-                WidgetsBinding.instance.addPostFrameCallback((_) {
-                  _resaleAutoLoadPending = false;
-                  if (mounted &&
-                      _tab == _ShopTab.marketplace &&
-                      _resaleModelGiftId == 0 &&
-                      widget.store.starGiftCatalog.isNotEmpty) {
-                    setState(_ensureResaleLoaded);
-                  }
-                });
-              }
               final animateStickers = store.coreSettings
                   .isAnimationEnabled(PowerSavingBits.stickersPanel);
               final screen = MediaQuery.sizeOf(context);
@@ -549,7 +523,12 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
               final modalHeight = math.min(760.0, screen.height * 0.90);
 
               final showBackInHeader = _inSubView || widget.peerId == 0;
-              final leftIcon = (_pickingRecipient && widget.peerId == 0)
+              final leftIcon = (_pickingRecipient &&
+                      widget.peerId == 0 &&
+                      _selectedOwnedGift == null &&
+                      _selectedGift == null &&
+                      _selectedResaleGift == null &&
+                      _selectedAuction == null)
                   ? 'close'
                   : (showBackInHeader ? 'back' : 'close');
               final leftTooltip = leftIcon == 'close' ? 'Close (Esc)' : 'Back';
@@ -570,71 +549,189 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
                     children: <Widget>[
                       Positioned.fill(
                         child: _pickingRecipient
-                            ? _buildRecipientPicker(p, config, fontFamily)
+                            ? _RecipientPickerScope(
+                                store: store,
+                                builder: () =>
+                                    _buildRecipientPicker(p, config, fontFamily),
+                              )
                             : _selectedGift != null
-                                ? _buildSendSheet(
-                                    p: p,
-                                    config: config,
-                                    fontFamily: fontFamily,
-                                    gift: _selectedGift!,
-                                    starsBalance: starsBalance,
-                                    animateStickers: animateStickers,
+                                ? _ShopSliceScope<int>(
+                                    store: store,
+                                    selector: (s) => s.premiumStars.starsBalance,
+                                    builder: (context, starsBalance) =>
+                                        _buildSendSheet(
+                                      p: p,
+                                      config: config,
+                                      fontFamily: fontFamily,
+                                      gift: _selectedGift!,
+                                      starsBalance: starsBalance,
+                                      animateStickers: animateStickers,
+                                    ),
                                   )
-                                : _selectedResaleGift != null
-                                    ? _buildBuyResaleSheet(
-                                        p: p,
-                                        config: config,
-                                        fontFamily: fontFamily,
-                                        gift: _selectedResaleGift!,
-                                        animateStickers: animateStickers,
+                                : _selectedOwnedGift != null
+                                    ? _ShopSliceScope<
+                                        (List<StarGiftItem>, int)>(
+                                        store: store,
+                                        selector: (s) => (
+                                          s.starGiftsFor(s.session.selfId),
+                                          s.premiumStars.starsBalance,
+                                        ),
+                                        builder: (context, _) =>
+                                            _buildSendOwnedGiftSheet(
+                                          p: p,
+                                          config: config,
+                                          fontFamily: fontFamily,
+                                          gift: _selectedOwnedGift!,
+                                          animateStickers: animateStickers,
+                                        ),
                                       )
-                                    : _selectedAuction != null
-                                        ? _buildAuctionBidSheet(
-                                            p: p,
-                                            config: config,
-                                            fontFamily: fontFamily,
-                                            fallbackAuction: _selectedAuction!,
-                                            animateStickers: animateStickers,
+                                    : _selectedResaleGift != null
+                                        ? _ShopSliceScope<(int, int)>(
+                                            store: store,
+                                            selector: (s) => (
+                                              s.premiumStars.starsBalance,
+                                              s.walletState.balanceNano,
+                                            ),
+                                            builder: (context, _) =>
+                                                _buildBuyResaleSheet(
+                                              p: p,
+                                              config: config,
+                                              fontFamily: fontFamily,
+                                              gift: _selectedResaleGift!,
+                                              animateStickers: animateStickers,
+                                            ),
                                           )
-                                        : switch (_tab) {
-                                            _ShopTab.catalog =>
-                                              _buildCatalogView(
-                                                p: p,
-                                                config: config,
-                                                fontFamily: fontFamily,
-                                                catalog: catalog,
-                                                animateStickers:
-                                                    animateStickers,
-                                              ),
-                                            _ShopTab.marketplace =>
-                                              _buildMarketplaceView(
-                                                p: p,
-                                                config: config,
-                                                fontFamily: fontFamily,
-                                                catalog: catalog,
-                                                animateStickers:
-                                                    animateStickers,
-                                              ),
-                                            _ShopTab.auctions =>
-                                              _buildAuctionsView(
-                                                p: p,
-                                                config: config,
-                                                fontFamily: fontFamily,
-                                                animateStickers:
-                                                    animateStickers,
-                                              ),
-                                            _ShopTab.craft => _buildCraftView(
-                                                p: p,
-                                                config: config,
-                                                fontFamily: fontFamily,
-                                                catalog: catalog,
-                                                animateStickers:
-                                                    animateStickers,
-                                              ),
-                                          },
+                                        : _selectedAuction != null
+                                            ? _ShopSliceScope<
+                                                (
+                                                  List<StarGiftAuctionState>,
+                                                  StarGiftAuctionState?,
+                                                )>(
+                                                store: store,
+                                                selector: (s) => (
+                                                  s.activeStarGiftAuctions,
+                                                  s.starGiftAuctionState,
+                                                ),
+                                                builder: (context, _) =>
+                                                    _buildAuctionBidSheet(
+                                                  p: p,
+                                                  config: config,
+                                                  fontFamily: fontFamily,
+                                                  fallbackAuction:
+                                                      _selectedAuction!,
+                                                  animateStickers:
+                                                      animateStickers,
+                                                ),
+                                              )
+                                            : switch (_tab) {
+                                                _ShopTab.catalog =>
+                                                  _ShopSliceScope<
+                                                      List<StarGiftCatalogItem>>(
+                                                    store: store,
+                                                    selector: (s) =>
+                                                        s.starGiftCatalog,
+                                                    builder:
+                                                        (context, catalog) =>
+                                                            _buildCatalogView(
+                                                      p: p,
+                                                      config: config,
+                                                      fontFamily: fontFamily,
+                                                      catalog: catalog,
+                                                      animateStickers:
+                                                          animateStickers,
+                                                    ),
+                                                  ),
+                                                _ShopTab.myGifts =>
+                                                  _ShopSliceScope<
+                                                      List<StarGiftItem>>(
+                                                    store: store,
+                                                    selector: (s) =>
+                                                        s.starGiftsFor(
+                                                      s.session.selfId,
+                                                    ),
+                                                    builder: (context, _) =>
+                                                        _buildMyGiftsView(
+                                                      p: p,
+                                                      config: config,
+                                                      fontFamily: fontFamily,
+                                                      animateStickers:
+                                                          animateStickers,
+                                                    ),
+                                                  ),
+                                                _ShopTab.marketplace =>
+                                                  _ShopSliceScope<
+                                                      (
+                                                        List<StarGiftCatalogItem>,
+                                                        List<StarGiftItem>,
+                                                        bool,
+                                                      )>(
+                                                    store: store,
+                                                    selector: (s) => (
+                                                      s.starGiftCatalog,
+                                                      s.resaleStarGifts,
+                                                      s.resaleStarGiftsHasMore,
+                                                    ),
+                                                    builder: (context, slice) {
+                                                      final catalog = slice.$1;
+                                                      if (_resaleModelGiftId ==
+                                                              0 &&
+                                                          catalog.isNotEmpty &&
+                                                          !_resaleAutoLoadPending) {
+                                                        _resaleAutoLoadPending =
+                                                            true;
+                                                        WidgetsBinding.instance
+                                                            .addPostFrameCallback(
+                                                          (_) {
+                                                            _resaleAutoLoadPending =
+                                                                false;
+                                                            if (mounted &&
+                                                                _tab ==
+                                                                    _ShopTab
+                                                                        .marketplace &&
+                                                                _resaleModelGiftId ==
+                                                                    0 &&
+                                                                widget
+                                                                    .store
+                                                                    .starGiftCatalog
+                                                                    .isNotEmpty) {
+                                                              setState(
+                                                                _ensureResaleLoaded,
+                                                              );
+                                                            }
+                                                          },
+                                                        );
+                                                      }
+                                                      return _buildMarketplaceView(
+                                                        p: p,
+                                                        config: config,
+                                                        fontFamily: fontFamily,
+                                                        catalog: catalog,
+                                                        animateStickers:
+                                                            animateStickers,
+                                                      );
+                                                    },
+                                                  ),
+                                                _ShopTab.auctions =>
+                                                  _ShopSliceScope<
+                                                      List<
+                                                          StarGiftAuctionState>>(
+                                                    store: store,
+                                                    selector: (s) =>
+                                                        s.activeStarGiftAuctions,
+                                                    builder: (context, _) =>
+                                                        _buildAuctionsView(
+                                                      p: p,
+                                                      config: config,
+                                                      fontFamily: fontFamily,
+                                                      animateStickers:
+                                                          animateStickers,
+                                                    ),
+                                                  ),
+                                              },
                       ),
                       if (!_pickingRecipient &&
                           _selectedGift == null &&
+                          _selectedOwnedGift == null &&
                           _selectedResaleGift == null &&
                           _selectedAuction == null &&
                           _tab == _ShopTab.catalog)
@@ -730,6 +827,7 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
                               ),
                             ] else ...<Widget>[
                               if (_selectedGift != null ||
+                                  _selectedOwnedGift != null ||
                                   _selectedResaleGift != null ||
                                   _selectedAuction != null) ...<Widget>[
                                 const SizedBox(width: 12),
@@ -750,11 +848,18 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
                                 ),
                               ] else
                                 const Spacer(),
-                              _DualBalancePill(
-                                palette: p,
-                                fontFamily: fontFamily,
-                                starsBalance: starsBalance,
-                                tonBalanceNano: tonBalanceNano,
+                              _ShopSliceScope<(int, int)>(
+                                store: store,
+                                selector: (s) => (
+                                  s.premiumStars.starsBalance,
+                                  s.walletState.balanceNano,
+                                ),
+                                builder: (context, bal) => _DualBalancePill(
+                                  palette: p,
+                                  fontFamily: fontFamily,
+                                  starsBalance: bal.$1,
+                                  tonBalanceNano: bal.$2,
+                                ),
                               ),
                             ],
                           ],
@@ -1617,51 +1722,58 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
                     ],
                   ),
                 )
-              : ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                  children: <Widget>[
-                    GridView.builder(
-                      shrinkWrap: true,
-                      physics: const NeverScrollableScrollPhysics(),
-                      gridDelegate:
-                          const SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: 3,
-                        crossAxisSpacing: 10,
-                        mainAxisSpacing: 10,
-                        childAspectRatio: 0.76,
-                      ),
-                      itemCount: resale.length,
-                      itemBuilder: (_, idx) {
-                        final item = resale[idx];
-                        return _ResaleGiftTile(
-                          store: store,
-                          palette: p,
-                          item: item,
-                          animate: animateStickers,
-                          fontFamily: fontFamily,
-                          onTap: () => setState(() {
-                            _selectedResaleGift = item;
-                            _resalePayTon = item.resaleTonOnly ||
-                                (item.resaleStars <= 0 &&
-                                    item.resaleNanoTon > 0);
-                            _resaleShowName = true;
-                            _resaleMsgCtrl.clear();
-                            _actionError = '';
-                          }),
-                        );
-                      },
-                    ),
-                    if (store.resaleStarGiftsHasMore) ...<Widget>[
-                      const SizedBox(height: 12),
-                      ExteraTonalButton(
-                        palette: p,
-                        fontFamily: fontFamily,
-                        label: 'Load More Listings',
-                        onTap: () => _loadResaleForCurrentModel(
-                          offset: store.resaleStarGiftsNextOffset,
+              : CustomScrollView(
+                  slivers: <Widget>[
+                    SliverPadding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                      sliver: SliverGrid(
+                        gridDelegate:
+                            const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 3,
+                          crossAxisSpacing: 10,
+                          mainAxisSpacing: 10,
+                          childAspectRatio: 0.76,
+                        ),
+                        delegate: SliverChildBuilderDelegate(
+                          (_, idx) {
+                            final item = resale[idx];
+                            return _ResaleGiftTile(
+                              store: store,
+                              palette: p,
+                              item: item,
+                              animate: animateStickers,
+                              fontFamily: fontFamily,
+                              onTap: () => setState(() {
+                                _selectedResaleGift = item;
+                                _resalePayTon = item.resaleTonOnly ||
+                                    (item.resaleStars <= 0 &&
+                                        item.resaleNanoTon > 0);
+                                _resaleShowName = true;
+                                _resaleMsgCtrl.clear();
+                                _actionError = '';
+                              }),
+                            );
+                          },
+                          childCount: resale.length,
                         ),
                       ),
-                    ],
+                    ),
+                    if (store.resaleStarGiftsHasMore)
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                          child: ExteraTonalButton(
+                            palette: p,
+                            fontFamily: fontFamily,
+                            label: 'Load More Listings',
+                            onTap: () => _loadResaleForCurrentModel(
+                              offset: store.resaleStarGiftsNextOffset,
+                            ),
+                          ),
+                        ),
+                      )
+                    else
+                      const SliverToBoxAdapter(child: SizedBox(height: 16)),
                   ],
                 ),
         ),
@@ -1703,6 +1815,10 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
                     scatter: true,
                     fallbackSparkles: false,
                   ),
+                ),
+              if (animateStickers)
+                const Positioned.fill(
+                  child: GiftSheenOverlay(enabled: true, opacity: 0.14),
                 ),
               Padding(
                 padding: const EdgeInsets.all(16),
@@ -1919,25 +2035,28 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
                   itemCount: auctions.length,
                   itemBuilder: (_, idx) {
                     final a = auctions[idx];
-                    return GestureDetector(
-                      onTap: () => _openAuctionDetail(a),
-                      child: Container(
-                        margin: const EdgeInsets.only(bottom: 8),
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: p.isDark
-                              ? Colors.white.withValues(alpha: 0.05)
-                              : Colors.black.withValues(alpha: 0.035),
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                        child: Row(
-                          children: <Widget>[
-                            _CatalogStickerPreview(
-                              store: store,
-                              docId: a.docId,
-                              size: 54,
-                              animate: animateStickers,
-                            ),
+                    return RepaintBoundary(
+                      child: GestureDetector(
+                        onTap: () => _openAuctionDetail(a),
+                        child: Container(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: p.isDark
+                                ? Colors.white.withValues(alpha: 0.05)
+                                : Colors.black.withValues(alpha: 0.035),
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          child: Row(
+                            children: <Widget>[
+                              TelegramGiftStickerThumb(
+                                store: store,
+                                docId: a.docId,
+                                size: 54,
+                                animate: false,
+                                streamKey: 'auction_row:${a.giftId}:${a.docId}',
+                                fallbackColor: _kStarGold,
+                              ),
                             const SizedBox(width: 12),
                             Expanded(
                               child: Column(
@@ -2014,6 +2133,7 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
                           ],
                         ),
                       ),
+                    ),
                     );
                   },
                 ),
@@ -2250,30 +2370,23 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
     );
   }
 
-  Widget _buildCraftView({
+  Widget _buildMyGiftsView({
     required ExteraPalette p,
     required ExteraConfig config,
     required String fontFamily,
-    required List<StarGiftCatalogItem> catalog,
     required bool animateStickers,
   }) {
     final store = widget.store;
-    final candidates = catalog
-        .where((g) => g.upgradeStars > 0 || g.limited)
+    final selfId = store.session.selfId;
+    final owned = store
+        .starGiftsFor(selfId)
+        .where(
+          (g) => g.isUnique && !g.refunded && !g.burned && g.savedId.isNotEmpty,
+        )
         .toList(growable: false);
-    final bases = candidates.isNotEmpty ? candidates : catalog;
-    final eligible = store.craftEligibleGifts;
-
-    var combinedChance = 0;
-    for (final g in eligible) {
-      if (_craftSelectedIds.contains(g.savedId)) {
-        combinedChance += g.craftChancePermille;
-      }
-    }
-    combinedChance = combinedChance.clamp(0, 1000);
 
     return Column(
-      key: const ValueKey<String>('craft'),
+      key: const ValueKey<String>('myGifts'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         const SizedBox(height: 58),
@@ -2286,214 +2399,332 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
           ),
         ),
         const SizedBox(height: 12),
-        if (bases.isNotEmpty)
-          SizedBox(
-            height: 58,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              itemCount: bases.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 8),
-              itemBuilder: (_, idx) {
-                final m = bases[idx];
-                final selected = m.id == _craftBaseGiftId;
-                return GestureDetector(
-                  onTap: () {
-                    setState(() {
-                      _craftBaseGiftId = m.id;
-                      _craftSelectedIds.clear();
-                      _actionError = '';
-                    });
-                    store.starGiftCraftAction(<String, dynamic>{
-                      'action': 'load',
-                      'giftId': m.id.toString(),
-                    });
-                  },
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 6,
-                    ),
-                    decoration: BoxDecoration(
-                      color: selected
-                          ? p.accent.withValues(alpha: 0.20)
-                          : p.settingsCard,
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: Row(
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          child: Row(
+            children: <Widget>[
+              Text(
+                'Your Collectible Gifts',
+                style: TextStyle(
+                  color: p.textSecondary,
+                  fontSize: 12.2,
+                  fontWeight: FontWeight.w500,
+                  fontFamily: fontFamily,
+                ),
+              ),
+              const Spacer(),
+              GestureDetector(
+                onTap: () {
+                  if (selfId != 0) {
+                    store.loadStarGifts(peerId: selfId);
+                  }
+                },
+                child: Text(
+                  'Refresh',
+                  style: TextStyle(
+                    color: p.accent,
+                    fontSize: 12.2,
+                    fontWeight: FontWeight.w600,
+                    fontFamily: fontFamily,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: owned.isEmpty
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 28),
+                    child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: <Widget>[
-                        _CatalogStickerPreview(
-                          store: store,
-                          docId: m.docId,
-                          size: 28,
-                          animate: false,
-                        ),
-                        const SizedBox(width: 6),
+                        SolarIcon('gift', size: 34, color: p.textMuted),
+                        const SizedBox(height: 10),
                         Text(
-                          m.title.isNotEmpty ? m.title : 'Gift',
+                          'No collectible gifts to send',
+                          textAlign: TextAlign.center,
                           style: TextStyle(
                             color: p.textPrimary,
-                            fontSize: 11.8,
+                            fontSize: 14.0,
                             fontWeight: FontWeight.w600,
+                            fontFamily: fontFamily,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Upgrade a limited gift or buy a collectible to transfer it to friends.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: p.textSecondary,
+                            fontSize: 12.4,
+                            height: 1.35,
                             fontFamily: fontFamily,
                           ),
                         ),
                       ],
                     ),
                   ),
-                );
-              },
-            ),
-          ),
-        Expanded(
-          child: eligible.isEmpty
-              ? Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      SolarIcon('settings_gift', size: 32, color: p.textMuted),
-                      const SizedBox(height: 10),
+                )
+              : CustomScrollView(
+                  slivers: <Widget>[
+                    SliverPadding(
+                      padding: const EdgeInsets.fromLTRB(16, 2, 16, 12),
+                      sliver: SliverGrid(
+                        gridDelegate:
+                            const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 3,
+                          crossAxisSpacing: 10,
+                          mainAxisSpacing: 10,
+                          childAspectRatio: 0.78,
+                        ),
+                        delegate: SliverChildBuilderDelegate(
+                          (_, idx) {
+                            final g = owned[idx];
+                            return _MyGiftTile(
+                              store: store,
+                              palette: p,
+                              item: g,
+                              animate: animateStickers,
+                              fontFamily: fontFamily,
+                              onTap: () => setState(() {
+                                _selectedOwnedGift = g;
+                                _transferPayStars = true;
+                                _actionError = '';
+                              }),
+                            );
+                          },
+                          childCount: owned.length,
+                        ),
+                      ),
+                    ),
+                    if (selfId != 0 && store.hasMoreStarGiftsFor(selfId))
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                          child: store.starGiftsLoadingMoreFor(selfId)
+                              ? Center(
+                                  child: Padding(
+                                    padding:
+                                        const EdgeInsets.symmetric(vertical: 8),
+                                    child: ExteraM3Loader(
+                                      color: p.accent,
+                                      size: 24,
+                                      enabled: config.newLoadingStyle,
+                                    ),
+                                  ),
+                                )
+                              : ExteraTonalButton(
+                                  palette: p,
+                                  fontFamily: fontFamily,
+                                  label: 'Load More Gifts',
+                                  onTap: () => store.loadMoreStarGifts(selfId),
+                                ),
+                        ),
+                      )
+                    else
+                      const SliverToBoxAdapter(child: SizedBox(height: 16)),
+                  ],
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSendOwnedGiftSheet({
+    required ExteraPalette p,
+    required ExteraConfig config,
+    required String fontFamily,
+    required StarGiftItem gift,
+    required bool animateStickers,
+  }) {
+    final store = widget.store;
+    final selfId = store.session.selfId;
+    final isTonNft = gift.ownerAddress.isNotEmpty;
+    final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final canTransfer =
+        !isTonNft && (gift.canTransferAt == 0 || gift.canTransferAt <= nowSec);
+    final needPickRecipient =
+        _recipientPeerId == 0 || _recipientPeerId == selfId;
+    final numVal = gift.num > 0 ? gift.num : gift.number;
+    final transferStars = gift.transferStars;
+    final remSec = gift.canTransferAt > nowSec ? gift.canTransferAt - nowSec : 0;
+    final remDays = remSec ~/ 86400;
+    final remHours = (remSec % 86400) ~/ 3600;
+    final cooldownLabel = remDays > 0
+        ? (remHours > 0 ? 'in ${remDays}d ${remHours}h' : 'in ${remDays}d')
+        : 'in ${math.max(1, remSec ~/ 60)}m';
+
+    return ListView(
+      key: ValueKey<String>('owned_${gift.savedId}_${gift.docId}'),
+      padding: const EdgeInsets.fromLTRB(16, 62, 16, 20),
+      children: <Widget>[
+        Container(
+          decoration: _uniqueDecoration(gift, p, radius: 20),
+          clipBehavior: Clip.antiAlias,
+          child: Stack(
+            children: <Widget>[
+              if (gift.patternDocId != 0)
+                Positioned.fill(
+                  child: GiftBackdropPatternOverlay(
+                    store: store,
+                    patternDocId: gift.patternDocId,
+                    color: gift.backdropPattern != 0
+                        ? _resolveBgColor(gift.backdropPattern)
+                        : Colors.white,
+                    opacity: 0.24,
+                    scatter: true,
+                    fallbackSparkles: false,
+                  ),
+                ),
+              if (animateStickers)
+                const Positioned.fill(
+                  child: GiftSheenOverlay(enabled: true, opacity: 0.14),
+                ),
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  children: <Widget>[
+                    TelegramGiftStickerThumb(
+                      store: store,
+                      docId: gift.docId,
+                      size: 96,
+                      animate: animateStickers,
+                      streamKey: 'owned_sheet:${gift.savedId}:${gift.docId}',
+                      fallbackColor: Colors.white,
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      numVal > 0
+                          ? '${gift.title} #${formatGroupedInt(numVal)}'
+                          : gift.title,
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 16.5,
+                        fontWeight: FontWeight.w700,
+                        fontFamily: fontFamily,
+                      ),
+                    ),
+                    if (gift.modelName.isNotEmpty ||
+                        gift.backdropName.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 4),
                       Text(
-                        'No eligible gifts available for crafting',
+                        [
+                          if (gift.modelName.isNotEmpty) gift.modelName,
+                          if (gift.patternName.isNotEmpty) gift.patternName,
+                          if (gift.backdropName.isNotEmpty) gift.backdropName,
+                        ].join(' · '),
+                        textAlign: TextAlign.center,
                         style: TextStyle(
-                          color: p.textSecondary,
-                          fontSize: 13.0,
+                          color: Colors.white.withValues(alpha: 0.85),
+                          fontSize: 11.8,
                           fontFamily: fontFamily,
                         ),
                       ),
                     ],
-                  ),
-                )
-              : GridView.builder(
-                  padding: const EdgeInsets.fromLTRB(16, 2, 16, 12),
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 3,
-                    crossAxisSpacing: 10,
-                    mainAxisSpacing: 10,
-                    childAspectRatio: 0.80,
-                  ),
-                  itemCount: eligible.length,
-                  itemBuilder: (_, idx) {
-                    final g = eligible[idx];
-                    final selected = g.savedId.isNotEmpty &&
-                        _craftSelectedIds.contains(g.savedId);
-                    final numVal = g.num > 0 ? g.num : g.number;
-                    return ExteraSpringTap(
-                      enabled: g.savedId.isNotEmpty,
-                      onTap: g.savedId.isEmpty
-                          ? null
-                          : () {
-                              setState(() {
-                                if (selected) {
-                                  _craftSelectedIds.remove(g.savedId);
-                                } else {
-                                  _craftSelectedIds.add(g.savedId);
-                                }
-                              });
-                            },
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 120),
-                        padding: const EdgeInsets.all(8),
-                        decoration: _uniqueDecoration(g, p, radius: 16).copyWith(
-                          color: selected
-                              ? p.accent.withValues(alpha: 0.20)
-                              : null,
-                        ),
-                        child: Stack(
-                          children: <Widget>[
-                            Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: <Widget>[
-                                Expanded(
-                                  child: Center(
-                                    child: _CatalogStickerPreview(
-                                      store: store,
-                                      docId: g.docId,
-                                      size: 62,
-                                      animate: animateStickers,
-                                    ),
-                                  ),
-                                ),
-                                Text(
-                                  numVal > 0
-                                      ? '${g.title} #$numVal'
-                                      : g.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    color: g.isUnique
-                                        ? Colors.white
-                                        : p.textPrimary,
-                                    fontSize: 10.8,
-                                    fontWeight: FontWeight.w600,
-                                    fontFamily: fontFamily,
-                                  ),
-                                ),
-                                if (g.craftChancePermille > 0)
-                                  Text(
-                                    '+${(g.craftChancePermille / 10.0).toStringAsFixed(1)}%',
-                                    style: TextStyle(
-                                      color: _kStarGold,
-                                      fontSize: 10.0,
-                                      fontWeight: FontWeight.w700,
-                                      fontFamily: fontFamily,
-                                    ),
-                                  ),
-                              ],
-                            ),
-                            if (selected)
-                              Positioned(
-                                top: 0,
-                                right: 0,
-                                child: SolarIcon(
-                                  'check_circle',
-                                  size: 18,
-                                  color: p.accent,
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                    );
-                  },
+                  ],
                 ),
-        ),
-        if (_actionError.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: _ErrorBox(
-              palette: p,
-              fontFamily: fontFamily,
-              text: _actionError,
-            ),
+              ),
+            ],
           ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-          child: ExteraPrimaryButton(
+        ),
+        const SizedBox(height: 12),
+        _buildRecipientRow(p, config, fontFamily),
+        if (isTonNft) ...<Widget>[
+          const SizedBox(height: 10),
+          _ErrorBox(
             palette: p,
             fontFamily: fontFamily,
-            icon: 'settings_gift',
-            label: _actionBusy
-                ? 'Crafting...'
-                : (_craftSelectedIds.isEmpty
-                    ? 'Select Gifts to Craft'
-                    : 'Craft (${_craftSelectedIds.length} selected'
-                        '${combinedChance > 0 ? ' · ${(combinedChance / 10.0).toStringAsFixed(1)}%' : ''})'),
-            onTap: _actionBusy || _craftSelectedIds.isEmpty
-                ? null
-                : () {
-                    setState(() {
-                      _actionBusy = true;
-                      _actionError = '';
-                    });
-                    store.starGiftCraftAction(<String, dynamic>{
-                      'action': 'craft',
-                      'savedIds': _craftSelectedIds.toList(growable: false),
-                    });
-                  },
+            text: 'TON Blockchain gifts must be transferred via TON.',
           ),
+        ] else if (!canTransfer) ...<Widget>[
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            decoration: BoxDecoration(
+              color: _kStarGold.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Text(
+              'Transfer available $cooldownLabel',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: _kStarGold,
+                fontSize: 12.2,
+                fontWeight: FontWeight.w600,
+                fontFamily: fontFamily,
+              ),
+            ),
+          ),
+        ] else if (needPickRecipient) ...<Widget>[
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            decoration: BoxDecoration(
+              color: p.accentSoft,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Text(
+              'Choose a recipient above to send this collectible.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: p.accent,
+                fontSize: 12.2,
+                fontWeight: FontWeight.w500,
+                fontFamily: fontFamily,
+              ),
+            ),
+          ),
+        ],
+        if (_actionError.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 10),
+          _ErrorBox(palette: p, fontFamily: fontFamily, text: _actionError),
+        ],
+        const SizedBox(height: 12),
+        ExteraTonalButton(
+          palette: p,
+          fontFamily: fontFamily,
+          icon: 'info',
+          label: 'View Details & Manage',
+          onTap: () => StarGiftDetailModal.show(
+            context,
+            store,
+            gift,
+            peerId: selfId,
+            isOwner: true,
+          ),
+        ),
+        const SizedBox(height: 8),
+        ExteraPrimaryButton(
+          palette: p,
+          fontFamily: fontFamily,
+          icon: 'forward',
+          label: _actionBusy
+              ? 'Sending Gift...'
+              : (needPickRecipient
+                  ? 'Choose Recipient'
+                  : (transferStars > 0
+                      ? 'Send to ${_recipientLabel()} · ${formatGroupedInt(transferStars)} Stars'
+                      : 'Send to ${_recipientLabel()}')),
+          onTap: _actionBusy || !canTransfer
+              ? null
+              : () {
+                  if (needPickRecipient) {
+                    store.loadContacts();
+                    setState(() => _pickingRecipient = true);
+                    return;
+                  }
+                  setState(() {
+                    _actionBusy = true;
+                    _actionError = '';
+                  });
+                  store.transferStarGift(
+                    gift.savedId,
+                    _recipientPeerId,
+                    payStars: _transferPayStars,
+                  );
+                },
         ),
       ],
     );
@@ -2600,42 +2831,47 @@ class _ResaleGiftTileState extends State<_ResaleGiftTile> {
           ]
         : const <Color>[Color(0xFF2ECC71), Color(0xFF1F9D55)];
 
-    return ExteraSpringTap(
-      onTap: widget.onTap,
-      onHoverChanged: (hovered) => setState(() => _hovered = hovered),
-      child: AnimatedScale(
-        scale: _hovered ? 1.03 : 1.0,
-        duration: const Duration(milliseconds: 120),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(12),
-          child: Container(
-            decoration: _uniqueDecoration(item, p, radius: 12),
-            child: Stack(
-              children: <Widget>[
-                if (item.patternDocId != 0)
-                  Positioned.fill(
-                    child: TelegramGiftPatternOverlay(
-                      store: widget.store,
-                      patternDocId: item.patternDocId,
-                      patternColor: patternColor,
-                      small: true,
-                      opacityScale: 0.92,
+    return RepaintBoundary(
+      child: ExteraSpringTap(
+        onTap: widget.onTap,
+        onHoverChanged: (hovered) => setState(() => _hovered = hovered),
+        child: AnimatedScale(
+          scale: _hovered ? 1.03 : 1.0,
+          duration: const Duration(milliseconds: 120),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: Container(
+              decoration: _uniqueDecoration(item, p, radius: 12),
+              child: Stack(
+                children: <Widget>[
+                  if (item.patternDocId != 0)
+                    Positioned.fill(
+                      child: TelegramGiftPatternOverlay(
+                        store: widget.store,
+                        patternDocId: item.patternDocId,
+                        patternColor: patternColor,
+                        small: true,
+                        opacityScale: 0.92,
+                      ),
                     ),
-                  ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(8, 12, 8, 9),
-                  child: Column(
-                    children: <Widget>[
-                      Expanded(
-                        child: Center(
-                          child: _CatalogStickerPreview(
-                            store: widget.store,
-                            docId: item.docId,
-                            size: 70,
-                            animate: widget.animate,
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(8, 12, 8, 9),
+                    child: Column(
+                      children: <Widget>[
+                        Expanded(
+                          child: Center(
+                            child: TelegramGiftStickerThumb(
+                              store: widget.store,
+                              docId: item.docId,
+                              size: 70,
+                              animate: widget.animate && _hovered,
+                              streamKey:
+                                  'resale_tile:${item.slug.isNotEmpty ? item.slug : item.docId}',
+                              fallbackColor:
+                                  hasBackdrop ? Colors.white : _kStarGold,
+                            ),
                           ),
                         ),
-                      ),
                       const SizedBox(height: 6),
                       Container(
                         padding: const EdgeInsets.symmetric(
@@ -2701,6 +2937,7 @@ class _ResaleGiftTileState extends State<_ResaleGiftTile> {
           ),
         ),
       ),
+    ),
     );
   }
 }
@@ -2874,49 +3111,55 @@ class _GiftCatalogTileState extends State<_GiftCatalogTile> {
 
     final clickable = !soldOut || item.resellCount > 0 || item.isAuction;
 
-    return ExteraSpringTap(
-      enabled: clickable,
-      onTap: clickable ? widget.onTap : null,
-      onHoverChanged: (hovered) => setState(() => _hovered = hovered),
-      child: AnimatedScale(
-        scale: (clickable && _hovered) ? 1.03 : 1.0,
-        duration: const Duration(milliseconds: 120),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(16),
-          child: Container(
-            decoration: BoxDecoration(
-              color: _hovered && clickable
-                  ? (Color.lerp(
-                        p.settingsCard,
-                        p.isDark ? Colors.white : Colors.black,
-                        0.04,
-                      ) ??
-                      p.settingsCard)
-                  : p.settingsCard,
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: Stack(
-              children: <Widget>[
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(8, 12, 8, 10),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: <Widget>[
-                      Expanded(
-                        child: Center(
-                          child: Opacity(
-                            opacity: soldOut && item.resellCount == 0
-                                ? 0.55
-                                : 1.0,
-                            child: _CatalogStickerPreview(
-                              store: widget.store,
-                              docId: item.docId,
-                              size: 72,
-                              animate: widget.animate && !soldOut,
+    return RepaintBoundary(
+      child: ExteraSpringTap(
+        enabled: clickable,
+        onTap: clickable ? widget.onTap : null,
+        onHoverChanged: (hovered) => setState(() => _hovered = hovered),
+        child: AnimatedScale(
+          scale: (clickable && _hovered) ? 1.03 : 1.0,
+          duration: const Duration(milliseconds: 120),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(16),
+            child: Container(
+              decoration: BoxDecoration(
+                color: _hovered && clickable
+                    ? (Color.lerp(
+                          p.settingsCard,
+                          p.isDark ? Colors.white : Colors.black,
+                          0.04,
+                        ) ??
+                        p.settingsCard)
+                    : p.settingsCard,
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Stack(
+                children: <Widget>[
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(8, 12, 8, 10),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: <Widget>[
+                        Expanded(
+                          child: Center(
+                            child: Opacity(
+                              opacity: soldOut && item.resellCount == 0
+                                  ? 0.55
+                                  : 1.0,
+                              child: TelegramGiftStickerThumb(
+                                store: widget.store,
+                                docId: item.docId,
+                                size: 72,
+                                animate: widget.animate &&
+                                    _hovered &&
+                                    clickable &&
+                                    !soldOut,
+                                streamKey: 'cat_tile:${item.id}:${item.docId}',
+                                fallbackColor: _kStarGold,
+                              ),
                             ),
                           ),
                         ),
-                      ),
                       const SizedBox(height: 6),
                       Container(
                         padding: const EdgeInsets.symmetric(
@@ -2983,6 +3226,7 @@ class _GiftCatalogTileState extends State<_GiftCatalogTile> {
           ),
         ),
       ),
+    ),
     );
   }
 }
@@ -3084,12 +3328,12 @@ class _ShopSegmentedPillBar extends StatelessWidget {
     final p = palette;
     const tabs = <ExteraPillTabItem<_ShopTab>>[
       ExteraPillTabItem<_ShopTab>(value: _ShopTab.catalog, label: 'All Gifts'),
+      ExteraPillTabItem<_ShopTab>(value: _ShopTab.myGifts, label: 'My Gifts'),
       ExteraPillTabItem<_ShopTab>(
         value: _ShopTab.marketplace,
         label: 'Collectibles',
       ),
       ExteraPillTabItem<_ShopTab>(value: _ShopTab.auctions, label: 'Auctions'),
-      ExteraPillTabItem<_ShopTab>(value: _ShopTab.craft, label: 'Craft'),
     ];
 
     final bar = ExteraSlidingPillBar<_ShopTab>(
@@ -3478,6 +3722,266 @@ class _CircleHeaderButtonState extends State<_CircleHeaderButton> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _MyGiftTile extends StatefulWidget {
+  const _MyGiftTile({
+    required this.store,
+    required this.palette,
+    required this.item,
+    required this.animate,
+    required this.fontFamily,
+    required this.onTap,
+  });
+
+  final ChatStore store;
+  final ExteraPalette palette;
+  final StarGiftItem item;
+  final bool animate;
+  final String fontFamily;
+  final VoidCallback onTap;
+
+  @override
+  State<_MyGiftTile> createState() => _MyGiftTileState();
+}
+
+class _MyGiftTileState extends State<_MyGiftTile> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final item = widget.item;
+    final numVal = item.num > 0 ? item.num : item.number;
+    final hasBackdrop = item.isUnique &&
+        (item.backdropCenterColor != 0 || item.backdropCenter != 0);
+    final patternColor = item.backdropPattern != 0
+        ? _resolveBgColor(item.backdropPattern)
+        : Colors.white;
+    final edgeColor = item.backdropEdgeColor != 0
+        ? _resolveBgColor(item.backdropEdgeColor)
+        : (item.backdropEdge != 0
+            ? _resolveBgColor(item.backdropEdge)
+            : p.accent);
+    final ribbonLabel = numVal > 0 ? '#${formatGroupedInt(numVal)}' : '';
+    final ribbonColors = <Color>[
+      edgeColor,
+      Color.lerp(edgeColor, patternColor, 0.35) ?? patternColor,
+    ];
+    final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final isLocked = item.ownerAddress.isNotEmpty ||
+        (item.canTransferAt > nowSec);
+
+    return RepaintBoundary(
+      child: ExteraSpringTap(
+        onTap: widget.onTap,
+        onHoverChanged: (hovered) => setState(() => _hovered = hovered),
+        child: AnimatedScale(
+          scale: _hovered ? 1.03 : 1.0,
+          duration: const Duration(milliseconds: 120),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: Container(
+              decoration: _uniqueDecoration(item, p, radius: 12),
+              child: Stack(
+                children: <Widget>[
+                  if (item.patternDocId != 0)
+                    Positioned.fill(
+                      child: TelegramGiftPatternOverlay(
+                        store: widget.store,
+                        patternDocId: item.patternDocId,
+                        patternColor: patternColor,
+                        small: true,
+                        opacityScale: 0.92,
+                      ),
+                    ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(8, 12, 8, 9),
+                    child: Column(
+                      children: <Widget>[
+                        Expanded(
+                          child: Center(
+                            child: TelegramGiftStickerThumb(
+                              store: widget.store,
+                              docId: item.docId,
+                              size: 70,
+                              animate: widget.animate && _hovered,
+                              streamKey:
+                                  'my_gift_tile:${item.savedId}:${item.docId}',
+                              fallbackColor:
+                                  hasBackdrop ? Colors.white : _kStarGold,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          item.title.isNotEmpty ? item.title : 'Collectible',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: hasBackdrop ? Colors.white : p.textPrimary,
+                            fontSize: 10.8,
+                            fontWeight: FontWeight.w600,
+                            fontFamily: widget.fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (ribbonLabel.isNotEmpty)
+                    TelegramDiagonalRibbon(
+                      label: ribbonLabel,
+                      gradientColors: ribbonColors,
+                      topOffset: 10,
+                      fontSize: 9.2,
+                      fontFamily: widget.fontFamily,
+                    ),
+                  if (isLocked)
+                    Positioned(
+                      left: 6,
+                      top: 6,
+                      child: Container(
+                        width: 18,
+                        height: 18,
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.45),
+                          shape: BoxShape.circle,
+                        ),
+                        alignment: Alignment.center,
+                        child: const SolarIcon(
+                          'history',
+                          size: 10.5,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Scoped listener that triggers rebuilds ONLY when the selected store slice changes.
+class _ShopSliceScope<T> extends StatefulWidget {
+  const _ShopSliceScope({
+    required this.store,
+    required this.selector,
+    required this.builder,
+  });
+
+  final ChatStore store;
+  final T Function(ChatStore store) selector;
+  final Widget Function(BuildContext context, T value) builder;
+
+  @override
+  State<_ShopSliceScope<T>> createState() => _ShopSliceScopeState<T>();
+}
+
+class _ShopSliceScopeState<T> extends State<_ShopSliceScope<T>> {
+  late T _lastValue;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastValue = widget.selector(widget.store);
+    widget.store.addListener(_onStoreChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant _ShopSliceScope<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.store != widget.store) {
+      oldWidget.store.removeListener(_onStoreChanged);
+      _lastValue = widget.selector(widget.store);
+      widget.store.addListener(_onStoreChanged);
+    }
+  }
+
+  void _onStoreChanged() {
+    if (!mounted) {
+      return;
+    }
+    final next = widget.selector(widget.store);
+    if (next != _lastValue) {
+      _lastValue = next;
+      setState(() {});
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.store.removeListener(_onStoreChanged);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, _lastValue);
+}
+
+/// Scoped listener for recipient picker updating on dialogs/search/contacts without root store coupling.
+class _RecipientPickerScope extends StatefulWidget {
+  const _RecipientPickerScope({
+    required this.store,
+    required this.builder,
+  });
+
+  final ChatStore store;
+  final Widget Function() builder;
+
+  @override
+  State<_RecipientPickerScope> createState() => _RecipientPickerScopeState();
+}
+
+class _RecipientPickerScopeState extends State<_RecipientPickerScope> {
+  List<ContactPeerItem> _lastContacts = const <ContactPeerItem>[];
+
+  @override
+  void initState() {
+    super.initState();
+    _lastContacts = widget.store.contacts;
+    widget.store.addListener(_onContactsChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant _RecipientPickerScope oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.store != widget.store) {
+      oldWidget.store.removeListener(_onContactsChanged);
+      _lastContacts = widget.store.contacts;
+      widget.store.addListener(_onContactsChanged);
+    }
+  }
+
+  void _onContactsChanged() {
+    if (!mounted) {
+      return;
+    }
+    final next = widget.store.contacts;
+    if (!identical(next, _lastContacts)) {
+      _lastContacts = next;
+      setState(() {});
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.store.removeListener(_onContactsChanged);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: widget.store.dialogsTick,
+      builder: (context, _) => widget.builder(),
     );
   }
 }

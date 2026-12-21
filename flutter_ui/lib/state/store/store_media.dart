@@ -270,13 +270,20 @@ extension ChatStoreMedia on ChatStore {
     return null;
   }
 
+  static const Duration _avatarRetryCooldown = Duration(seconds: 5);
+
   Uint8List? avatarFor(int peerId, {bool hasAvatar = true}) {
     final existing = _avatarBytes[peerId];
     if (existing != null) {
       return existing;
     }
-    if (hasAvatar && peerId != 0 && _requestedAvatars.add(peerId)) {
-      bridge.requestAvatar(peerId, sizePx: 88);
+    if (hasAvatar && peerId != 0) {
+      final now = DateTime.now();
+      final lastAt = _requestedAvatarAt[peerId];
+      if (lastAt == null || now.difference(lastAt) >= _avatarRetryCooldown) {
+        _requestedAvatarAt[peerId] = now;
+        bridge.requestAvatar(peerId, sizePx: 88);
+      }
     }
     return null;
   }

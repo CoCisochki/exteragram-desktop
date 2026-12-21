@@ -462,6 +462,25 @@ class ChatSettingsPage extends StatelessWidget {
               settingKey: 'adaptiveForWide',
               value: core.adaptiveForWide,
             ),
+            ExteraSettingsPickerRow<String>(
+              palette: p,
+              config: config,
+              fontFamily: ff,
+              icon: 'archive',
+              iconColor: p.textSecondary,
+              title: 'Chat List Quick Action',
+              subtitle: 'Swipe left or middle-click on a chat row',
+              value: config.swipeChatAction,
+              options: const <ExteraPickerOption<String>>[
+                ExteraPickerOption(value: 'archive', label: 'Archive'),
+                ExteraPickerOption(value: 'mute', label: 'Mute / Unmute'),
+                ExteraPickerOption(value: 'pin', label: 'Pin / Unpin'),
+                ExteraPickerOption(value: 'read', label: 'Read / Unread'),
+                ExteraPickerOption(value: 'none', label: 'Off'),
+              ],
+              onChanged: (v) =>
+                  store.updateConfig((c) => c.copyWith(swipeChatAction: v)),
+            ),
           ],
         ),
         ExteraSectionHeader(

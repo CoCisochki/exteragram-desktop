@@ -1,9 +1,12 @@
 #include "flutter_bridge/bridge_controller.h"
 
+#include "chat_helpers/stickers_dice_pack.h"
 #include "chat_helpers/stickers_gift_box_pack.h"
+#include "data/data_auto_download.h"
 #include "data/data_birthday.h"
 #include "data/data_saved_music.h"
 #include "export/export_controller.h"
+#include "main/main_session_settings.h"
 #include "ui/widgets/fields/input_field.h"
 #include "window/window_controller.h"
 
@@ -265,7 +268,38 @@ CoreBridgeController::CoreBridgeController()
 		ScheduleHistoryEmit();
 	}
 })
-, _authRefreshTimer([this] { AuthStartQr(); }) {
+, _forumTopicsTimer([this] {
+	if (_activeForumPeerId) {
+		EmitForumTopics(_activeForumPeerId);
+	}
+})
+, _peerInfoTimer([this] {
+	if (!_session) {
+		return;
+	}
+	if (_activePeerId) {
+		EmitPeerInfo();
+	}
+	if (_profilePeerId) {
+		if (auto *peer = _session->data().peerLoaded(_profilePeerId)) {
+			const auto payload = ToUtf8Json(
+				BuildPeerInfoObject(peer, _profileTopicRootId));
+			if (_profileTopicRootId > 0) {
+				PostJsonEvent("topic_info", payload);
+			}
+			PostJsonEvent("profile_info", payload);
+		}
+	}
+})
+, _authRefreshTimer([this] { AuthStartQr(); })
+, _micTestTimer([this] {
+	if (_micTestTester) {
+		QJsonObject o;
+		o[u"level"_q] = static_cast<double>(
+			std::clamp(_micTestTester->getAndResetLevel(), 0.0f, 1.0f));
+		PostJsonEvent("mic_test_level", ToUtf8Json(o));
+	}
+}) {
 }
 
 CoreBridgeController::~CoreBridgeController() {
@@ -410,6 +444,30 @@ void CoreBridgeController::SetCoreSetting(const std::string &key, const std::str
 		s.setTranslateButtonEnabled(ParseBoolValue(value));
 	} else if (key == "translateChatEnabled") {
 		s.setTranslateChatEnabled(ParseBoolValue(value));
+	} else if (key == "autoDownloadPrivate"
+			|| key == "autoDownloadGroups"
+			|| key == "autoDownloadChannels") {
+		if (!_session) {
+			changed = false;
+		} else {
+			using Source = Data::AutoDownload::Source;
+			const auto source = (key == "autoDownloadPrivate")
+				? Source::User
+				: ((key == "autoDownloadGroups")
+					? Source::Group
+					: Source::Channel);
+			const bool enable = ParseBoolValue(value);
+			auto &data = _session->settings().autoDownload();
+			if (enable) {
+				Data::AutoDownload::SetDefaultsForSource(data, source);
+				_session->data().photoLoadSettingsChanged();
+				_session->data().documentLoadSettingsChanged();
+			} else {
+				Data::AutoDownload::SetDisabledForSource(data, source);
+				_session->data().checkPlayingAnimations();
+			}
+			_session->saveSettingsDelayed();
+		}
 	} else if (key == "powerSavingFlags") {
 		bool ok = false;
 		const auto raw = QString::fromStdString(value).toUInt(&ok);
@@ -455,6 +513,22 @@ void CoreBridgeController::EmitCoreSettings() {
 	obj[u"hardwareAcceleratedVideo"_q] = s.hardwareAcceleratedVideo();
 	obj[u"translateButtonEnabled"_q] = s.translateButtonEnabled();
 	obj[u"translateChatEnabled"_q] = s.translateChatEnabled();
+	using AutoSource = Data::AutoDownload::Source;
+	obj[u"autoDownloadPrivate"_q] = _session
+		? Data::AutoDownload::HasEnabledTypes(
+			_session->settings().autoDownload(),
+			AutoSource::User)
+		: true;
+	obj[u"autoDownloadGroups"_q] = _session
+		? Data::AutoDownload::HasEnabledTypes(
+			_session->settings().autoDownload(),
+			AutoSource::Group)
+		: true;
+	obj[u"autoDownloadChannels"_q] = _session
+		? Data::AutoDownload::HasEnabledTypes(
+			_session->settings().autoDownload(),
+			AutoSource::Channel)
+		: true;
 	obj[u"powerSavingFlags"_q] = static_cast<qint64>(
 		PowerSaving::Current().value());
 	PostJsonEvent("core_settings", ToUtf8Json(obj));
@@ -525,9 +599,17 @@ void CoreBridgeController::Shutdown() {
 	_connectionTimer.cancel();
 	_flushMediaTimer.cancel();
 	_stickerRefreshTimer.cancel();
+	_forumTopicsTimer.cancel();
+	_peerInfoTimer.cancel();
 	_authRefreshTimer.cancel();
+	_micTestTimer.cancel();
+	_micTestTester.reset();
+	_micTestDeviceId.reset();
+	_diceRefreshAttempts = 0;
 	_profilePeerLifetime.destroy();
 	_profilePeerId = PeerId();
+	_profileTopicRootId = 0;
+	_fullInfoRequestedPeers.clear();
 	_docById.clear();
 	InvalidateDocLocalPath(0);
 	_emittedDialogPeers.clear();
@@ -714,9 +796,17 @@ void CoreBridgeController::OnSessionChanged(Main::Session *session) {
 	_connectionTimer.cancel();
 	_flushMediaTimer.cancel();
 	_stickerRefreshTimer.cancel();
+	_forumTopicsTimer.cancel();
+	_peerInfoTimer.cancel();
 	_authRefreshTimer.cancel();
+	_micTestTimer.cancel();
+	_micTestTester.reset();
+	_micTestDeviceId.reset();
+	_diceRefreshAttempts = 0;
 	_profilePeerLifetime.destroy();
 	_profilePeerId = PeerId();
+	_profileTopicRootId = 0;
+	_fullInfoRequestedPeers.clear();
 	_docById.clear();
 	InvalidateDocLocalPath(0);
 	_emittedDialogPeers.clear();
@@ -921,6 +1011,14 @@ void CoreBridgeController::OnSessionChanged(Main::Session *session) {
 			ScheduleDialogsEmit();
 		}, _sessionLifetime);
 
+		// Pre-warm interactive dice Lottie sticker sets in background.
+		auto &dicePacks = _session->diceStickersPacks();
+		(void)dicePacks.lookup(Stickers::DicePacks::kDiceString, 0);
+		(void)dicePacks.lookup(Stickers::DicePacks::kDartString, 0);
+		(void)dicePacks.lookup(Stickers::DicePacks::kSlotString, 0);
+		(void)dicePacks.lookup(Stickers::DicePacks::kFballString, 0);
+		(void)dicePacks.lookup(Stickers::DicePacks::kBballString, 0);
+
 		_session->data().chatsListChanges(
 		) | rpl::on_next([this](Data::Folder*) {
 			ScheduleDialogsEmit();
@@ -1050,9 +1148,13 @@ void CoreBridgeController::OnSessionChanged(Main::Session *session) {
 			_avatarViews.erase(raw);
 			const auto it = _pendingAvatars.find(raw);
 			const auto sizePx = (it != _pendingAvatars.end()) ? it->second : 88;
+			_pendingAvatars.erase(raw);
 			RequestAvatar(static_cast<int64_t>(raw), sizePx);
 			if (_activePeerId == update.peer->id) {
 				EmitPeerInfo();
+			}
+			if (_activeHistory) {
+				ScheduleHistoryEmit();
 			}
 			ScheduleDialogsEmit();
 		}, _sessionLifetime);
@@ -1061,8 +1163,28 @@ void CoreBridgeController::OnSessionChanged(Main::Session *session) {
 			Data::PeerUpdate::Flag::FullInfo
 				| Data::PeerUpdate::Flag::BotCommands
 		) | rpl::on_next([this](const Data::PeerUpdate &update) {
+			_fullInfoRequestedPeers.erase(update.peer->id.value);
 			if (_activePeerId == update.peer->id) {
 				EmitPeerInfo();
+			}
+		}, _sessionLifetime);
+
+		_session->storage().sharedMediaSliceUpdated(
+		) | rpl::on_next([this](const Storage::SharedMediaSliceUpdate &update) {
+			if (!update.data.count.has_value()) {
+				return;
+			}
+			bool matches = (_activePeerId == update.peerId
+				|| _profilePeerId == update.peerId);
+			if (!matches && _activePeerId) {
+				if (auto *activePeer = _session->data().peerLoaded(_activePeerId)) {
+					if (const auto migrated = activePeer->migrateFrom()) {
+						matches = (migrated->id == update.peerId);
+					}
+				}
+			}
+			if (matches) {
+				SchedulePeerInfoEmit();
 			}
 		}, _sessionLifetime);
 

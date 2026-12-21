@@ -102,10 +102,13 @@ extension ChatStoreDialogs on ChatStore {
         break;
       }
     }
-    if (_activePeerId == peerId && _activeTopicRootId == 0) {
+    if (_activePeerId == peerId &&
+        _activeTopicRootId == 0 &&
+        _activeSavedSublistPeerId == 0) {
       if (!suppressRead && !hasUnread) {
         bridge.markChatRead(peerId);
       }
+      chatJumpTick.value++;
       return;
     }
     _recordNavTransition(peerId, 0);
@@ -113,8 +116,11 @@ extension ChatStoreDialogs on ChatStore {
     _activeTopicRootId = 0;
     _activeTopicTitle = '';
     _activeTopicColorId = 0;
+    _activeSavedSublistPeerId = 0;
     _messages = const <ChatMessage>[];
     _readInboxMaxId = 0;
+    _inboxReadTillId = 0;
+    _firstUnreadMsgId = 0;
     _hasMoreOlder = false;
     _replyingTo = null;
     _editingMessage = null;
@@ -131,7 +137,7 @@ extension ChatStoreDialogs on ChatStore {
     _inChatSearchQuery = '';
     _chatSearchResults = const <ChatMessage>[];
     bridge.openChat(peerId);
-    bridge.loadPinnedMessages(peerId);
+    loadPinnedMessages(peerId);
     bridge.loadAvailableReactions(peerId);
     if (!suppressRead && !hasUnread) {
       bridge.markChatRead(peerId);
@@ -174,8 +180,33 @@ extension ChatStoreDialogs on ChatStore {
     }
   }
 
-  void openForumTopic(int peerId, ForumTopicItem topic) {
+  void openForumTopic(int peerId, Object topicOrRootId) {
     if (peerId == 0) {
+      return;
+    }
+    final ForumTopicItem topic;
+    if (topicOrRootId is ForumTopicItem) {
+      topic = topicOrRootId;
+    } else if (topicOrRootId is int) {
+      final match =
+          forumTopicsFor(peerId).where((t) => t.rootId == topicOrRootId);
+      topic = match.isNotEmpty
+          ? match.first
+          : ForumTopicItem(
+              rootId: topicOrRootId,
+              title: '',
+              colorId: 0,
+              iconId: 0,
+              isGeneral: topicOrRootId == 1,
+              closed: false,
+              isPinned: false,
+              unreadCount: 0,
+              isMuted: false,
+              lastPreview: '',
+              lastDate: 0,
+              lastFromName: '',
+            );
+    } else {
       return;
     }
     _mruPeers.remove(peerId);
@@ -183,13 +214,22 @@ extension ChatStoreDialogs on ChatStore {
     if (_mruPeers.length > 32) {
       _mruPeers.removeLast();
     }
+    if (peerId == _activePeerId &&
+        topic.rootId == _activeTopicRootId &&
+        _activeSavedSublistPeerId == 0) {
+      chatJumpTick.value++;
+      return;
+    }
     _recordNavTransition(peerId, topic.rootId);
     _activePeerId = peerId;
     _activeTopicRootId = topic.rootId;
     _activeTopicTitle = topic.title;
     _activeTopicColorId = topic.colorId;
+    _activeSavedSublistPeerId = 0;
     _messages = const <ChatMessage>[];
     _readInboxMaxId = 0;
+    _inboxReadTillId = 0;
+    _firstUnreadMsgId = 0;
     _hasMoreOlder = false;
     _replyingTo = null;
     _editingMessage = null;
@@ -205,7 +245,7 @@ extension ChatStoreDialogs on ChatStore {
     _inChatSearchQuery = '';
     _chatSearchResults = const <ChatMessage>[];
     bridge.openForumTopic(peerId, topic.rootId);
-    bridge.loadPinnedMessages(peerId);
+    loadPinnedMessages(peerId, topicRootId: topic.rootId);
     bridge.loadAvailableReactions(peerId);
     if (_infoPanelOpen) {
       loadSharedMedia(peerId, 'photos');
@@ -217,13 +257,22 @@ extension ChatStoreDialogs on ChatStore {
     if (peerId == 0) {
       return;
     }
+    if (peerId == _activePeerId &&
+        _activeTopicRootId == 0 &&
+        _activeSavedSublistPeerId == 0) {
+      chatJumpTick.value++;
+      return;
+    }
     _recordNavTransition(peerId, 0);
     _activePeerId = peerId;
     _activeTopicRootId = 0;
     _activeTopicTitle = '';
     _activeTopicColorId = 0;
+    _activeSavedSublistPeerId = 0;
     _messages = const <ChatMessage>[];
     _readInboxMaxId = 0;
+    _inboxReadTillId = 0;
+    _firstUnreadMsgId = 0;
     _hasMoreOlder = false;
     _hasMoreNewer = false;
     _replyKeyboard = const <List<String>>[];
@@ -232,7 +281,35 @@ extension ChatStoreDialogs on ChatStore {
     _activeDraftReplyId = 0;
     _draftPendingForActiveThread = true;
     bridge.openForumTopic(peerId, 0);
+    loadPinnedMessages(peerId);
     _notify();
+  }
+
+  void markTopicRead(int peerId, int topicRootId) {
+    if (peerId == 0 || topicRootId <= 0) {
+      return;
+    }
+    bridge.messageExtraAction(<String, dynamic>{
+      'action': 'mark_topic_read',
+      'peerId': ChatStore._u64(peerId),
+      'arg1': '$topicRootId',
+    });
+    _clearLocalTopicUnread(peerId, topicRootId);
+  }
+
+  void addChatMembersByIds(int peerId, List<int> userIds) {
+    final ids =
+        userIds.where((id) => id != 0).toSet().toList(growable: false);
+    if (peerId == 0 || ids.isEmpty) {
+      return;
+    }
+    bridge.updateChatAdmin(<String, dynamic>{
+      'peerId': ChatStore._u64(peerId),
+      'action': 'add_members_by_ids',
+      'userIds': ids.map(ChatStore._u64).toList(growable: false),
+      'userPeerIds': ids.map(ChatStore._u64).toList(growable: false),
+      'arg1': ids.map(ChatStore._u64).join(','),
+    });
   }
 
   void openSavedMessages() {
@@ -249,8 +326,11 @@ extension ChatStoreDialogs on ChatStore {
     _activeTopicRootId = 0;
     _activeTopicTitle = '';
     _activeTopicColorId = 0;
+    _activeSavedSublistPeerId = 0;
     _messages = const <ChatMessage>[];
     _readInboxMaxId = 0;
+    _inboxReadTillId = 0;
+    _firstUnreadMsgId = 0;
     _hasMoreOlder = false;
     _hasMoreNewer = false;
     _replyKeyboard = const <List<String>>[];

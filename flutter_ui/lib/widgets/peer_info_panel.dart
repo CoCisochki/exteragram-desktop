@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -11,6 +12,7 @@ import '../state/chat_store.dart';
 import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import '../utils/url_launcher.dart';
+import 'animated_custom_emoji.dart';
 import 'apple_emoji_atlas.dart';
 import 'boosts_modal.dart';
 import 'channel_stats_modal.dart';
@@ -86,6 +88,11 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
   int _requestedGiftsPeerId = 0;
   int _requestedCommonGroupsPeerId = 0;
   int _requestedWalletSelfId = 0;
+  int _requestedTopicsPeerId = 0;
+  int _lastTopicRootId = 0;
+  int _groupInfoForTopicId = 0;
+  List<ForumTopicItem> _lastTopicsSnapshot = const <ForumTopicItem>[];
+  final Map<int, bool> _topicMuteOverrides = <int, bool>{};
   int _selectedGiftCollectionId = 0;
   bool _wasPanelOpen = false;
   bool _revealSensitive = false;
@@ -99,6 +106,33 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
   void initState() {
     super.initState();
     _scrollCtrl.addListener(_onPanelScroll);
+    widget.store.addListener(_onStoreTopicChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant PeerInfoPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.store != widget.store) {
+      oldWidget.store.removeListener(_onStoreTopicChanged);
+      widget.store.addListener(_onStoreTopicChanged);
+    }
+  }
+
+  void _onStoreTopicChanged() {
+    if (!mounted || !widget.store.infoPanelOpen) {
+      return;
+    }
+    final pid = widget.store.peerInfo?.peerId ?? _activePeerId;
+    if (pid == 0) {
+      return;
+    }
+    final topics = widget.store.forumTopicsFor(pid);
+    final topicId = widget.store.activeTopicRootId;
+    if (topicId != _lastTopicRootId ||
+        !identical(topics, _lastTopicsSnapshot)) {
+      _lastTopicsSnapshot = topics;
+      setState(() {});
+    }
   }
 
   void _onPanelScroll() {
@@ -109,6 +143,7 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
 
   @override
   void dispose() {
+    widget.store.removeListener(_onStoreTopicChanged);
     _scrollCtrl.removeListener(_onPanelScroll);
     _scrollCtrl.dispose();
     _copyFeedbackTimer?.cancel();
@@ -826,14 +861,9 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
           )
         else
           _ProfileActionSpec(
-            icon: 'search',
-            label: 'Search',
-            active: store.inChatSearchOpen,
-            onTap: () {
-              if (!store.inChatSearchOpen) {
-                store.toggleInChatSearch();
-              }
-            },
+            icon: 'settings_premium',
+            label: 'Boost',
+            onTap: () => showBoostsModal(context, store, info.peerId),
           ),
         if (info.peerKind == 'channel')
           _ProfileActionSpec(
@@ -954,6 +984,10 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
       _requestedAdminPeerId = 0;
       _requestedParticipantsPeerId = 0;
       _requestedSimilarPeerId = 0;
+      _requestedTopicsPeerId = 0;
+      _lastTopicRootId = 0;
+      _groupInfoForTopicId = 0;
+      _topicMuteOverrides.clear();
     } else {
       if (_copiedPeerId != 0 && _copiedPeerId != info.peerId) {
         _copiedTarget = null;
@@ -975,11 +1009,33 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
         _requestedParticipantsPeerId = 0;
         _requestedSimilarPeerId = 0;
         _requestedCommonGroupsPeerId = 0;
+        _requestedTopicsPeerId = 0;
+        _lastTopicRootId = 0;
+        _groupInfoForTopicId = 0;
+        _topicMuteOverrides.clear();
         _selectedGiftCollectionId = 0;
       } else if (panelJustOpened &&
           info.peerKind == 'group' &&
           _mediaTab == _SharedMediaTab.media) {
         _mediaTab = _SharedMediaTab.members;
+      }
+      if (_lastTopicRootId != store.activeTopicRootId) {
+        _lastTopicRootId = store.activeTopicRootId;
+        _groupInfoForTopicId = 0;
+      }
+      if (info.isForum &&
+          store.activeTopicRootId != 0 &&
+          _requestedTopicsPeerId != info.peerId &&
+          store.forumTopicsFor(info.peerId).isEmpty) {
+        _requestedTopicsPeerId = info.peerId;
+        final pid = info.peerId;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted &&
+              widget.store.infoPanelOpen &&
+              widget.store.peerInfo?.peerId == pid) {
+            widget.store.bridge.loadForumTopics(pid);
+          }
+        });
       }
       _wasPanelOpen = true;
       if (peerChanged || panelJustOpened) {
@@ -1061,18 +1117,49 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
             : null;
     final isGroupOrChannel =
         info != null && (info.peerKind == 'group' || info.peerKind == 'channel');
+    final activeTopicId =
+        (info != null && info.isForum) ? store.activeTopicRootId : 0;
+    ForumTopicItem? activeTopic;
+    if (info != null && activeTopicId != 0) {
+      for (final t in store.forumTopicsFor(info.peerId)) {
+        if (t.rootId == activeTopicId) {
+          activeTopic = t;
+          break;
+        }
+      }
+      if (activeTopic == null && store.activeTopicTitle.trim().isNotEmpty) {
+        activeTopic = ForumTopicItem(
+          rootId: activeTopicId,
+          title: store.activeTopicTitle.trim(),
+          colorId: store.activeTopicColorId,
+          iconId: 0,
+          isGeneral: activeTopicId == 1,
+          closed: false,
+          isPinned: false,
+          unreadCount: 0,
+          isMuted: false,
+          lastPreview: '',
+          lastDate: 0,
+          lastFromName: '',
+        );
+      }
+    }
+    final inTopicMode =
+        activeTopic != null && _groupInfoForTopicId != activeTopic.rootId;
+
     final isGroupOrChannelAdmin = admin != null &&
         (admin.canEditInfo ||
             admin.canManageAdmins ||
             admin.canBanUsers ||
             admin.canInvite);
-    final showMembersTab = info != null &&
+    final showMembersTabBase = info != null &&
+        !inTopicMode &&
         (info.peerKind == 'group' ||
             (info.peerKind == 'channel' &&
                 (isGroupOrChannelAdmin || (admin?.isMegagroup ?? false))));
     if (info != null &&
         store.infoPanelOpen &&
-        showMembersTab &&
+        showMembersTabBase &&
         _requestedParticipantsPeerId != info.peerId) {
       _requestedParticipantsPeerId = info.peerId;
       final pid = info.peerId;
@@ -1084,24 +1171,73 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
         }
       });
     }
+    final participants = (info != null && showMembersTabBase)
+        ? store.chatParticipantsFor(info.peerId, 'recent')
+        : const <ChatParticipantItem>[];
+    final showMembersTab = showMembersTabBase &&
+        (participants.isNotEmpty || info.membersCount != 0);
     final peerGifts = info != null
         ? store.starGiftsFor(info.peerId)
         : const <StarGiftItem>[];
     final showGiftsTab = info != null &&
-        (info.peerKind == 'user' ||
-            info.peerKind == 'channel' ||
-            peerGifts.isNotEmpty ||
-            info.giftsCount > 0);
-    if (!showGiftsTab && _mediaTab == _SharedMediaTab.gifts) {
-      _mediaTab = showMembersTab ? _SharedMediaTab.members : _SharedMediaTab.media;
+        !inTopicMode &&
+        (peerGifts.isNotEmpty ||
+            (info.giftsCount != 0 &&
+                (info.giftsCount > 0 ||
+                    info.peerKind == 'user' ||
+                    info.peerKind == 'channel')));
+
+    List<ChatMessage> mediaItemsFor(String kind) {
+      if (info == null) {
+        return const <ChatMessage>[];
+      }
+      final raw = store.sharedMediaFor(info.peerId, kind);
+      if (!inTopicMode || activeTopic == null) {
+        return raw;
+      }
+      return raw
+          .where((m) =>
+              m.topicRootId == activeTopic!.rootId ||
+              (activeTopic.isGeneral && m.topicRootId == 0))
+          .toList(growable: false);
     }
-    if (!showMembersTab && _mediaTab == _SharedMediaTab.members) {
-      _mediaTab = _SharedMediaTab.media;
+
+    final showMediaTab = info != null &&
+        (mediaItemsFor('media').isNotEmpty || info.sharedMediaCount != 0);
+    final showFilesTab = info != null &&
+        (mediaItemsFor('files').isNotEmpty || info.sharedFilesCount != 0);
+    final showLinksTab = info != null &&
+        (mediaItemsFor('links').isNotEmpty || info.sharedLinksCount != 0);
+    final showMusicTab = info != null &&
+        (mediaItemsFor('music').isNotEmpty || info.sharedMusicCount != 0);
+    final showVoiceTab = info != null &&
+        (mediaItemsFor('voice').isNotEmpty || info.sharedVoiceCount != 0);
+    final showGifsTab = info != null &&
+        (mediaItemsFor('gifs').isNotEmpty || info.sharedGifsCount != 0);
+
+    final visibleTabOrder = <_SharedMediaTab>[
+      if (showMembersTab) _SharedMediaTab.members,
+      if (showMediaTab) _SharedMediaTab.media,
+      if (showFilesTab) _SharedMediaTab.files,
+      if (showLinksTab) _SharedMediaTab.links,
+      if (showMusicTab) _SharedMediaTab.music,
+      if (showVoiceTab) _SharedMediaTab.voice,
+      if (showGifsTab) _SharedMediaTab.gifs,
+      if (showGiftsTab) _SharedMediaTab.gifts,
+    ];
+    if (visibleTabOrder.isNotEmpty && !visibleTabOrder.contains(_mediaTab)) {
+      _mediaTab = visibleTabOrder.first;
+      if (info != null &&
+          _mediaTab != _SharedMediaTab.members &&
+          _mediaTab != _SharedMediaTab.gifts) {
+        _requestSharedMediaIfNeeded(
+          info.peerId,
+          _tabKey(_mediaTab),
+          deferToPostFrame: true,
+        );
+      }
     }
     final canEditChat = (info?.canEditInfo ?? false) || (admin?.canEditInfo ?? false);
-    final participants = (info != null && showMembersTab)
-        ? store.chatParticipantsFor(info.peerId, 'recent')
-        : const <ChatParticipantItem>[];
     final similarChannels = info != null && info.peerKind == 'channel'
         ? store.similarChannelsFor(info.peerId)
         : const <SimilarChannelItem>[];
@@ -1370,7 +1506,7 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
                             isSelf: isSelfPeer,
                           ),
                           child: Padding(
-                            padding: const EdgeInsets.all(5),
+                            padding: const EdgeInsets.all(8),
                             child: CalendarOutlineIcon(
                               size: 16,
                               color: p.accent,
@@ -1422,9 +1558,10 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
       }
 
       final commonGroupsList = store.commonGroupsFor(info.peerId);
-      final commonCount = info.commonChatsCount > commonGroupsList.length
-          ? info.commonChatsCount
-          : commonGroupsList.length;
+      final rawCommonCount = info.commonGroupsCount >= 0
+          ? info.commonGroupsCount
+          : info.commonChatsCount;
+      final commonCount = math.max(rawCommonCount, commonGroupsList.length);
       if (!isSelfPeer && info.peerKind == 'user' && commonCount > 0) {
         infoRows.add(
           ExteraSettingsRow(
@@ -1433,7 +1570,7 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
             icon: 'group',
             title: commonCount == 1
                 ? '1 Group in Common'
-                : '$commonCount Groups in Common',
+                : '${formatGroupedInt(commonCount)} Groups in Common',
             subtitle: 'View shared groups',
             trailing: SolarIcon(
               'chevron_right',
@@ -1450,9 +1587,9 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
         );
       }
 
-      if (info.businessWorkHoursSummary.trim().isNotEmpty ||
-          info.businessHoursWeek.isNotEmpty ||
-          info.businessIsOpen != null) {
+      if (info.peerKind == 'user' &&
+          (info.businessWorkHoursSummary.trim().isNotEmpty ||
+              info.businessHoursWeek.isNotEmpty)) {
         infoRows.add(
           ProfileBusinessHoursRow(
             palette: p,
@@ -1776,125 +1913,182 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
                       controller: _scrollCtrl,
                       padding: const EdgeInsets.only(bottom: 20),
                       children: <Widget>[
-                        _ProfileHeroHeader(
-                          store: store,
-                          info: info,
-                          palette: p,
-                          avatarCorners: config.avatarCorners,
-                          cardRadius: cardRadius,
-                          actionsStyle: config.profileActionsStyle,
-                          transitionMode: config.transitionMode,
-                          fontFamily: fontFamily,
-                          actions: _buildActionSpecs(
-                            context,
-                            info,
-                            isMuted,
-                            copyableId,
-                            canEditChat,
-                          ),
-                          avatarExpanded: _avatarExpanded,
-                          nameBadgesKey: _nameBadgesKey,
-                          onCollapseAvatar: () =>
-                              setState(() => _avatarExpanded = false),
-                          onTapExpandedHero: () => showPeerAvatarGallery(
-                            context,
-                            store,
-                            peerId: info.peerId,
-                            title: info.title,
-                            colorIndex: info.colorIndex,
-                            initials: info.initials,
-                            hasAvatar: info.hasAvatar,
-                            isSelf: isSelfPeer,
-                            avatarCorners: config.avatarCorners,
-                          ),
-                          onTapAvatar: () {
-                            setState(() => _avatarExpanded = true);
-                            store.loadPeerPhotos(info.peerId);
-                          },
-                          onTapEmojiStatus: isSelfPeer
-                              ? () {
-                                  final box = _nameBadgesKey.currentContext
-                                      ?.findRenderObject() as RenderBox?;
-                                  final anchor = box != null
-                                      ? box.localToGlobal(
-                                          Offset(
-                                            box.size.width * 0.5,
-                                            box.size.height,
-                                          ),
-                                        )
-                                      : const Offset(280, 220);
-                                  showEmojiStatusPopover(
-                                    context,
-                                    store,
-                                    anchorGlobal: anchor,
-                                    peerId: info.peerId,
-                                    currentDocId: info.emojiStatusDocId,
-                                  );
-                                }
-                              : null,
-                          onTapExteraBadge: () =>
-                              showExteraBadgePerksModal(context, store),
-                        ),
-                        const SizedBox(height: 6),
-                        if (info.savedMusic.isNotEmpty)
-                          Builder(
-                            builder: (context) {
-                              final collectible = resolvePeerCollectiblePattern(
-                                info,
-                                store.starGiftsFor(info.peerId),
-                              );
-                              return ProfileSavedMusicCard(
-                                store: store,
-                                palette: p,
-                                fontFamily: fontFamily,
-                                peerId: info.peerId,
-                                tracks: info.savedMusic,
-                                hasCollectible: collectible.hasCollectible,
-                                patternDocId: collectible.patternDocId,
-                                patternColor: collectible.patternColor,
-                                compact: true,
-                                margin: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 5,
-                                ),
-                                radius: cardRadius,
-                              );
-                            },
-                          ),
-                        if (info.personalChannelId != 0)
-                          PersonalChannelCard(
+                        if (inTopicMode && activeTopic != null) ...<Widget>[
+                          _TopicInfoHeaderCard(
                             store: store,
                             palette: p,
                             fontFamily: fontFamily,
-                            channelId: info.personalChannelId,
-                            title: info.personalChannelTitle.trim().isNotEmpty
-                                ? info.personalChannelTitle.trim()
-                                : 'Personal Channel',
-                            subscribersCount: info.personalChannelSubscribers,
-                            preview: info.personalChannelPreview,
-                            dateUnix: info.personalChannelDate,
-                            photoId: info.personalChannelPhotoId,
-                            postMsgId: info.personalChannelPostMsgId,
-                            colorIndex: info.colorIndex,
+                            cardRadius: cardRadius,
+                            forumPeerId: info.peerId,
+                            groupTitle: info.title,
+                            topic: activeTopic,
+                            isMuted: _topicMuteOverrides[activeTopic.rootId] ??
+                                activeTopic.isMuted,
+                            onToggleMute: () {
+                              final currentMuted =
+                                  _topicMuteOverrides[activeTopic!.rootId] ??
+                                      activeTopic.isMuted;
+                              final nextMuted = !currentMuted;
+                              setState(() {
+                                _topicMuteOverrides[activeTopic!.rootId] =
+                                    nextMuted;
+                              });
+                              store.setForumTopicMuted(
+                                info.peerId,
+                                activeTopic.rootId,
+                                nextMuted,
+                              );
+                              store.showToast(
+                                nextMuted ? 'Topic muted' : 'Topic unmuted',
+                              );
+                            },
+                            onViewGroupInfo: () => setState(() {
+                              _groupInfoForTopicId = activeTopic!.rootId;
+                            }),
+                            onOpenGroupModal: () => showPeerProfileModal(
+                              context,
+                              store,
+                              peerId: info.peerId,
+                            ),
+                          ),
+                        ] else ...<Widget>[
+                          if (activeTopic != null)
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(12, 8, 12, 2),
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: _CompactHeaderPillButton(
+                                  palette: p,
+                                  icon: 'back',
+                                  label: 'Back to Topic: ${activeTopic.title}',
+                                  fontFamily: fontFamily,
+                                  onTap: () => setState(
+                                    () => _groupInfoForTopicId = 0,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          _ProfileHeroHeader(
+                            store: store,
+                            info: info,
+                            palette: p,
+                            avatarCorners: config.avatarCorners,
+                            cardRadius: cardRadius,
+                            actionsStyle: config.profileActionsStyle,
+                            transitionMode: config.transitionMode,
+                            fontFamily: fontFamily,
+                            actions: _buildActionSpecs(
+                              context,
+                              info,
+                              isMuted,
+                              copyableId,
+                              canEditChat,
+                            ),
+                            avatarExpanded: _avatarExpanded,
+                            nameBadgesKey: _nameBadgesKey,
+                            onCollapseAvatar: () =>
+                                setState(() => _avatarExpanded = false),
+                            onTapExpandedHero: () => showPeerAvatarGallery(
+                              context,
+                              store,
+                              peerId: info.peerId,
+                              title: info.title,
+                              colorIndex: info.colorIndex,
+                              initials: info.initials,
+                              hasAvatar: info.hasAvatar,
+                              isSelf: isSelfPeer,
+                              avatarCorners: config.avatarCorners,
+                            ),
+                            onTapAvatar: () {
+                              setState(() => _avatarExpanded = true);
+                              store.loadPeerPhotos(info.peerId);
+                            },
+                            onTapEmojiStatus: isSelfPeer
+                                ? () {
+                                    final box = _nameBadgesKey.currentContext
+                                        ?.findRenderObject() as RenderBox?;
+                                    final anchor = box != null
+                                        ? box.localToGlobal(
+                                            Offset(
+                                              box.size.width * 0.5,
+                                              box.size.height,
+                                            ),
+                                          )
+                                        : const Offset(280, 220);
+                                    showEmojiStatusPopover(
+                                      context,
+                                      store,
+                                      anchorGlobal: anchor,
+                                      peerId: info.peerId,
+                                      currentDocId: info.emojiStatusDocId,
+                                    );
+                                  }
+                                : null,
+                            onTapExteraBadge: () =>
+                                showExteraBadgePerksModal(context, store),
+                          ),
+                          const SizedBox(height: 6),
+                          if (info.savedMusic.isNotEmpty)
+                            Builder(
+                              builder: (context) {
+                                final collectible = resolvePeerCollectiblePattern(
+                                  info,
+                                  store.starGiftsFor(info.peerId),
+                                );
+                                return ProfileSavedMusicCard(
+                                  store: store,
+                                  palette: p,
+                                  fontFamily: fontFamily,
+                                  peerId: info.peerId,
+                                  tracks: info.savedMusic,
+                                  hasCollectible: collectible.hasCollectible,
+                                  patternDocId: collectible.patternDocId,
+                                  patternColor: collectible.patternColor,
+                                  compact: true,
+                                  margin: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 5,
+                                  ),
+                                  radius: cardRadius,
+                                );
+                              },
+                            ),
+                          if (info.personalChannelId != 0)
+                            PersonalChannelCard(
+                              store: store,
+                              palette: p,
+                              fontFamily: fontFamily,
+                              channelId: info.personalChannelId,
+                              title: info.personalChannelTitle.trim().isNotEmpty
+                                  ? info.personalChannelTitle.trim()
+                                  : 'Personal Channel',
+                              subscribersCount: info.personalChannelSubscribers,
+                              preview: info.personalChannelPreview,
+                              dateUnix: info.personalChannelDate,
+                              photoId: info.personalChannelPhotoId,
+                              postMsgId: info.personalChannelPostMsgId,
+                              colorIndex: info.colorIndex,
+                              margin: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 5,
+                              ),
+                              radius: cardRadius,
+                              onTap: () => store.openChat(info.personalChannelId),
+                            ),
+                          ExteraSectionCard(
+                            palette: p,
                             margin: const EdgeInsets.symmetric(
                               horizontal: 12,
                               vertical: 5,
                             ),
                             radius: cardRadius,
-                            onTap: () => store.openChat(info.personalChannelId),
+                            showDividers: showLineDivider,
+                            dividerIndent: 16.0,
+                            children: infoRows,
                           ),
-                        ExteraSectionCard(
-                          palette: p,
-                          margin: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 5,
-                          ),
-                          radius: cardRadius,
-                          showDividers: showLineDivider,
-                          dividerIndent: 16.0,
-                          children: infoRows,
-                        ),
-                        if (admin != null &&
+                        ],
+                        if (!inTopicMode &&
+                            admin != null &&
                             (admin.canEditInfo || admin.historyTtl > 0))
                           ProfileAutoDeleteTtlCard(
                             palette: p,
@@ -1910,7 +2104,8 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
                               );
                             },
                           ),
-                        if (admin != null &&
+                        if (!inTopicMode &&
+                            admin != null &&
                             (isGroupOrChannelAdmin || admin.canGetStatistics))
                           ExteraSectionCard(
                             palette: p,
@@ -2036,7 +2231,8 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
                               isEdit: false,
                             ),
                           ),
-                        if (info.peerKind == 'group' &&
+                        if (!inTopicMode &&
+                            info.peerKind == 'group' &&
                             participants.isNotEmpty &&
                             participants.length <= 15)
                           ProfileInlineMembersCard(
@@ -2046,8 +2242,7 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
                             cardRadius: cardRadius,
                             avatarCorners: config.avatarCorners,
                             members: participants,
-                            canAddMembers: info.peerKind == 'group' ||
-                                (admin?.canInvite ?? false),
+                            canAddMembers: admin?.canInvite ?? false,
                             margin: const EdgeInsets.symmetric(
                               horizontal: 12,
                               vertical: 5,
@@ -2056,7 +2251,7 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
                               context,
                               store,
                               info.peerId,
-                              initialTab: 5,
+                              initialTab: 1,
                             ),
                             onTapMember: (participant) => showPeerProfileModal(
                               context,
@@ -2064,84 +2259,87 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
                               peerId: participant.peerId,
                             ),
                           ),
-                        ExteraSectionCard(
-                          palette: p,
-                          margin: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 5,
-                          ),
-                          radius: cardRadius,
-                          showDividers: false,
-                          children: <Widget>[
-                            _SharedMediaSection(
-                              store: store,
-                              palette: p,
-                              dividerStyle: config.dividerStyle,
-                              transitionMode: config.transitionMode,
-                              fontFamily: fontFamily,
-                              avatarCorners: config.avatarCorners,
-                              activeTab: _mediaTab,
-                              tabSwitchDir: _tabSwitchDir,
-                              peerId: info.peerId,
-                              isSelf: isSelfPeer,
-                              showMembersTab: showMembersTab,
-                              showGiftsTab: showGiftsTab,
-                              disableNumberRounding:
-                                  config.disableNumberRounding,
-                              newLoadingStyle: config.newLoadingStyle,
-                              selectedGiftCollectionId:
-                                  _selectedGiftCollectionId,
-                              onSelectGiftCollection: (colId) => setState(
-                                () => _selectedGiftCollectionId = colId,
-                              ),
-                              canAddMembers: info.peerKind == 'group' ||
-                                  (admin?.canInvite ?? false),
-                              participants: participants,
-                              items: store.sharedMediaFor(
-                                info.peerId,
-                                _tabKey(_mediaTab),
-                              ),
-                              onSelectTab: (tab, dir) {
-                                setState(() {
-                                  _tabSwitchDir = dir;
-                                  _mediaTab = tab;
-                                });
-                                if (tab == _SharedMediaTab.members) {
-                                  store.loadChatParticipants(
-                                    info.peerId,
-                                    'recent',
-                                  );
-                                } else if (tab == _SharedMediaTab.gifts) {
-                                  store.loadStarGifts(peerId: info.peerId);
-                                  store.starGiftCollectionsAction(
-                                    <String, dynamic>{
-                                      'action': 'load',
-                                      'peerId': info.peerId.toString(),
-                                    },
-                                  );
-                                } else {
-                                  _requestSharedMediaIfNeeded(
-                                    info.peerId,
-                                    _tabKey(tab),
-                                    forceIfUnrequested: true,
-                                  );
-                                }
-                              },
-                              onAddMembers: () => showChatAdminModal(
-                                context,
-                                store,
-                                info.peerId,
-                                initialTab: 5,
-                              ),
-                              onTapParticipant: (participant) =>
-                                  showPeerProfileModal(
-                                context,
-                                store,
-                                peerId: participant.peerId,
-                              ),
+                        if (visibleTabOrder.isNotEmpty)
+                          ExteraSectionCard(
+                            palette: p,
+                            margin: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 5,
                             ),
-                          ],
-                        ),
+                            radius: cardRadius,
+                            showDividers: false,
+                            children: <Widget>[
+                              _SharedMediaSection(
+                                store: store,
+                                palette: p,
+                                dividerStyle: config.dividerStyle,
+                                transitionMode: config.transitionMode,
+                                fontFamily: fontFamily,
+                                avatarCorners: config.avatarCorners,
+                                activeTab: _mediaTab,
+                                tabSwitchDir: _tabSwitchDir,
+                                peerId: info.peerId,
+                                isSelf: isSelfPeer,
+                                showMembersTab: showMembersTab,
+                                showGiftsTab: showGiftsTab,
+                                showMediaTab: showMediaTab,
+                                showFilesTab: showFilesTab,
+                                showLinksTab: showLinksTab,
+                                showMusicTab: showMusicTab,
+                                showVoiceTab: showVoiceTab,
+                                showGifsTab: showGifsTab,
+                                disableNumberRounding:
+                                    config.disableNumberRounding,
+                                newLoadingStyle: config.newLoadingStyle,
+                                selectedGiftCollectionId:
+                                    _selectedGiftCollectionId,
+                                onSelectGiftCollection: (colId) => setState(
+                                  () => _selectedGiftCollectionId = colId,
+                                ),
+                                canAddMembers: admin?.canInvite ?? false,
+                                participants: participants,
+                                items: mediaItemsFor(_tabKey(_mediaTab)),
+                                onSelectTab: (tab, dir) {
+                                  setState(() {
+                                    _tabSwitchDir = dir;
+                                    _mediaTab = tab;
+                                  });
+                                  if (tab == _SharedMediaTab.members) {
+                                    store.loadChatParticipants(
+                                      info.peerId,
+                                      'recent',
+                                    );
+                                  } else if (tab == _SharedMediaTab.gifts) {
+                                    store.loadStarGifts(peerId: info.peerId);
+                                    store.starGiftCollectionsAction(
+                                      <String, dynamic>{
+                                        'action': 'load',
+                                        'peerId': info.peerId.toString(),
+                                      },
+                                    );
+                                  } else {
+                                    _requestSharedMediaIfNeeded(
+                                      info.peerId,
+                                      _tabKey(tab),
+                                      forceIfUnrequested: true,
+                                    );
+                                  }
+                                },
+                                onAddMembers: () => showChatAdminModal(
+                                  context,
+                                  store,
+                                  info.peerId,
+                                  initialTab: 1,
+                                ),
+                                onTapParticipant: (participant) =>
+                                    showPeerProfileModal(
+                                  context,
+                                  store,
+                                  peerId: participant.peerId,
+                                ),
+                              ),
+                            ],
+                          ),
                         if (canBlockPeer)
                           ExteraSectionCard(
                             palette: p,
@@ -2776,14 +2974,18 @@ class _ProfileHeroHeader extends StatelessWidget {
                 ValueListenableBuilder<({bool isOnline, String onlineText})>(
                   valueListenable: store.onlineNotifier(info.peerId),
                   builder: (context, _, __) {
+                    final isGroupOrChannel =
+                        info.peerKind == 'group' || info.peerKind == 'channel';
                     final isOnline = store.isPeerOnline(
                       info.peerId,
                       fallback: info.isOnline,
                     );
-                    final subtitle = store.onlineTextFor(
-                      info.peerId,
-                      fallback: info.subtitle,
-                    );
+                    final subtitle = (isGroupOrChannel && info.membersCount > 0)
+                        ? '${formatGroupedInt(info.membersCount)} ${info.peerKind == 'channel' ? (info.membersCount == 1 ? 'subscriber' : 'subscribers') : (info.membersCount == 1 ? 'member' : 'members')}'
+                        : store.onlineTextFor(
+                            info.peerId,
+                            fallback: info.subtitle,
+                          );
                     if (subtitle.isEmpty) {
                       return const SizedBox.shrink();
                     }
@@ -2882,20 +3084,39 @@ class _ProfileHeroHeader extends StatelessWidget {
               ),
             ),
           if (badgeGift != null)
-            Positioned(
-              top: 110,
-              right: 10,
-              child: ProfilePinnedGiftBadge(
-                gift: badgeGift,
-                fontFamily: fontFamily,
-                maxWidth: 124,
-                onTap: () => StarGiftDetailModal.show(
-                  context,
-                  store,
-                  badgeGift,
-                  peerId: info.peerId,
-                  isOwner: isSelf,
-                ),
+            Positioned.fill(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final w = constraints.maxWidth;
+                  final badgeMaxW = math.min(
+                    132.0,
+                    math.max(80.0, w - 20.0),
+                  );
+                  final double left = (w * 0.5 + 16.0)
+                      .clamp(10.0, math.max(10.0, w - badgeMaxW - 10.0))
+                      .toDouble();
+                  return Stack(
+                    clipBehavior: Clip.none,
+                    children: <Widget>[
+                      Positioned(
+                        top: 106,
+                        left: left,
+                        child: ProfilePinnedGiftBadge(
+                          gift: badgeGift,
+                          fontFamily: fontFamily,
+                          maxWidth: badgeMaxW,
+                          onTap: () => StarGiftDetailModal.show(
+                            context,
+                            store,
+                            badgeGift,
+                            peerId: info.peerId,
+                            isOwner: isSelf,
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                },
               ),
             ),
         ],
@@ -3192,6 +3413,250 @@ class _ExpressiveActionPillState extends State<_ExpressiveActionPill>
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TopicInfoHeaderCard extends StatefulWidget {
+  const _TopicInfoHeaderCard({
+    required this.store,
+    required this.palette,
+    required this.fontFamily,
+    required this.cardRadius,
+    required this.forumPeerId,
+    required this.groupTitle,
+    required this.topic,
+    required this.isMuted,
+    required this.onToggleMute,
+    required this.onViewGroupInfo,
+    required this.onOpenGroupModal,
+  });
+
+  final ChatStore store;
+  final ExteraPalette palette;
+  final String fontFamily;
+  final double cardRadius;
+  final int forumPeerId;
+  final String groupTitle;
+  final ForumTopicItem topic;
+  final bool isMuted;
+  final VoidCallback onToggleMute;
+  final VoidCallback onViewGroupInfo;
+  final VoidCallback onOpenGroupModal;
+
+  @override
+  State<_TopicInfoHeaderCard> createState() => _TopicInfoHeaderCardState();
+}
+
+class _TopicInfoHeaderCardState extends State<_TopicInfoHeaderCard> {
+  static const List<Color> _topicPalette = <Color>[
+    Color(0xFF6FB9F0),
+    Color(0xFFFFD67E),
+    Color(0xFFCB86DB),
+    Color(0xFF8EEE98),
+    Color(0xFFFF93B2),
+    Color(0xFFFB6F5F),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final t = widget.topic;
+    final topicColor = t.isGeneral
+        ? p.accent
+        : _topicPalette[t.colorId.abs() % _topicPalette.length];
+    final letter = t.title.trim().isNotEmpty
+        ? t.title.trim().characters.first.toUpperCase()
+        : '#';
+
+    Widget iconWidget;
+    if (t.isGeneral) {
+      iconWidget = Text(
+        '#',
+        style: TextStyle(
+          color: topicColor,
+          fontSize: 22,
+          fontWeight: FontWeight.w700,
+          height: 1.0,
+          fontFamily: widget.fontFamily,
+        ),
+      );
+    } else if (t.iconId != 0) {
+      iconWidget = AnimatedCustomEmoji(
+        store: widget.store,
+        docId: t.iconId,
+        fallbackEmoji: letter,
+        size: 26,
+        animate: widget.store.coreSettings
+            .isAnimationEnabled(PowerSavingBits.emojiChat),
+        color: topicColor,
+      );
+    } else {
+      iconWidget = Text(
+        letter,
+        style: TextStyle(
+          color: Colors.white,
+          fontSize: 18,
+          fontWeight: FontWeight.w700,
+          height: 1.0,
+          fontFamily: widget.fontFamily,
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: p.settingsCard,
+          borderRadius: BorderRadius.circular(widget.cardRadius),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Container(
+                  width: 46,
+                  height: 46,
+                  decoration: BoxDecoration(
+                    color: (t.isGeneral || t.iconId != 0)
+                        ? topicColor.withValues(alpha: 0.16)
+                        : topicColor,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  alignment: Alignment.center,
+                  child: iconWidget,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Row(
+                        children: <Widget>[
+                          Flexible(
+                            child: Text.rich(
+                              TextSpan(
+                                children: buildAppleEmojiSpans(
+                                  t.title.isNotEmpty ? t.title : 'Topic',
+                                  style: TextStyle(
+                                    color: p.textPrimary,
+                                    fontSize: 15.5,
+                                    fontWeight: FontWeight.w700,
+                                    fontFamily: widget.fontFamily,
+                                    fontFamilyFallback:
+                                        ExteraTypography.fallbackChain,
+                                  ),
+                                ),
+                              ),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          if (t.closed) ...<Widget>[
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: p.danger.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                'Closed',
+                                style: TextStyle(
+                                  color: p.danger,
+                                  fontSize: 10.2,
+                                  fontWeight: FontWeight.w600,
+                                  fontFamily: widget.fontFamily,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        widget.groupTitle.isNotEmpty
+                            ? 'Topic in ${widget.groupTitle}'
+                            : 'Forum Topic',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: p.textSecondary,
+                          fontSize: 12.2,
+                          fontFamily: widget.fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: ExteraTonalButton(
+                    palette: p,
+                    fontFamily: widget.fontFamily,
+                    height: 36,
+                    radius: 12,
+                    icon: widget.isMuted ? 'unmute' : 'mute',
+                    label: widget.isMuted ? 'Unmute' : 'Mute',
+                    onTap: widget.onToggleMute,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: ExteraPrimaryButton(
+                    palette: p,
+                    fontFamily: widget.fontFamily,
+                    height: 36,
+                    radius: 12,
+                    icon: 'group',
+                    label: 'Group',
+                    onTap: widget.onViewGroupInfo,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: widget.onOpenGroupModal,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: <Widget>[
+                      SolarIcon('external', size: 13, color: p.accent),
+                      const SizedBox(width: 5),
+                      Text(
+                        'Open Group Profile',
+                        style: TextStyle(
+                          color: p.accent,
+                          fontSize: 12.0,
+                          fontWeight: FontWeight.w600,
+                          fontFamily: widget.fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -3536,6 +4001,12 @@ class _SharedMediaSection extends StatelessWidget {
     required this.isSelf,
     required this.showMembersTab,
     required this.showGiftsTab,
+    this.showMediaTab = true,
+    this.showFilesTab = true,
+    this.showLinksTab = true,
+    this.showMusicTab = true,
+    this.showVoiceTab = true,
+    this.showGifsTab = true,
     required this.disableNumberRounding,
     required this.newLoadingStyle,
     required this.selectedGiftCollectionId,
@@ -3560,6 +4031,12 @@ class _SharedMediaSection extends StatelessWidget {
   final bool isSelf;
   final bool showMembersTab;
   final bool showGiftsTab;
+  final bool showMediaTab;
+  final bool showFilesTab;
+  final bool showLinksTab;
+  final bool showMusicTab;
+  final bool showVoiceTab;
+  final bool showGifsTab;
   final bool disableNumberRounding;
   final bool newLoadingStyle;
   final int selectedGiftCollectionId;
@@ -3635,11 +4112,21 @@ class _SharedMediaSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = palette;
-    final visibleTabs = _tabs
-        .where((e) =>
-            (e.tab != _SharedMediaTab.members || showMembersTab) &&
-            (e.tab != _SharedMediaTab.gifts || showGiftsTab))
-        .toList(growable: false);
+    final visibleTabs = _tabs.where((e) {
+      return switch (e.tab) {
+        _SharedMediaTab.members => showMembersTab,
+        _SharedMediaTab.media => showMediaTab,
+        _SharedMediaTab.files => showFilesTab,
+        _SharedMediaTab.links => showLinksTab,
+        _SharedMediaTab.music => showMusicTab,
+        _SharedMediaTab.voice => showVoiceTab,
+        _SharedMediaTab.gifs => showGifsTab,
+        _SharedMediaTab.gifts => showGiftsTab,
+      };
+    }).toList(growable: false);
+    if (visibleTabs.isEmpty) {
+      return const SizedBox.shrink();
+    }
     final activeSpec = visibleTabs.firstWhere(
       (e) => e.tab == activeTab,
       orElse: () => visibleTabs.first,
@@ -3649,7 +4136,7 @@ class _SharedMediaSection extends StatelessWidget {
     final peerGiftsAll = store.starGiftsFor(peerId);
     final giftThumbDocIds = peerGiftsAll
         .where((g) => g.docId != 0)
-        .take(3)
+        .take(1)
         .map((g) => g.docId)
         .toList(growable: false);
     final allGifts = isGiftsTab ? peerGiftsAll : const <StarGiftItem>[];
@@ -3701,7 +4188,7 @@ class _SharedMediaSection extends StatelessWidget {
                 Text(
                   participants.isEmpty
                       ? 'Members'
-                      : '${participants.length} ${participants.length == 1 ? 'member' : 'members'}',
+                      : '${formatGroupedInt(participants.length)} ${participants.length == 1 ? 'member' : 'members'}',
                   style: TextStyle(
                     color: p.textSecondary,
                     fontSize: 12.0,
@@ -4059,6 +4546,7 @@ class _SharedMediaSection extends StatelessWidget {
                     palette: palette,
                     gift: gift,
                     animate: animateGifts,
+                    autoAnimate: index < 9,
                     fontFamily: fontFamily,
                     disableNumberRounding: disableNumberRounding,
                     streamKey:

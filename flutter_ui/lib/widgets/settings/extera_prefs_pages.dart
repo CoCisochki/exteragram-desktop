@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../../bridge/native_bridge.dart';
 import '../../kit/extera_kit.dart';
+import '../../services/currency_converter_service.dart';
 import '../../state/chat_store.dart';
 import '../../state/extera_config.dart';
 import '../../theme/attheme_codec.dart';
@@ -376,6 +377,17 @@ class ExteraGeneralPage extends StatelessWidget {
                 (c) => c.copyWith(formatTimeWithSeconds: v),
               ),
             ),
+            _switchRow(
+              palette: p,
+              config: config,
+              fontFamily: fontFamily,
+              title: 'Filter "Zalgo"',
+              subtitle: 'Strip stacked diacritic spam from messages and titles',
+              value: config.filterZalgo,
+              onChanged: (v) => store.updateConfig(
+                (c) => c.copyWith(filterZalgo: v),
+              ),
+            ),
           ],
         ),
         ExteraSectionHeader(
@@ -445,6 +457,29 @@ class ExteraGeneralPage extends StatelessWidget {
                 store.updateConfig((c) => c.copyWith(downloadBoostLevel: level));
                 store.setDownloadBoost(level);
               },
+            ),
+          ],
+        ),
+        ExteraSectionHeader(
+          title: 'Notifications',
+          palette: p,
+          fontFamily: fontFamily,
+        ),
+        ExteraSectionCard(
+          palette: p,
+          radius: radius,
+          dividerIndent: 16,
+          children: <Widget>[
+            _switchRow(
+              palette: p,
+              config: config,
+              fontFamily: fontFamily,
+              title: 'Disable Notification Delay',
+              subtitle: 'Show incoming message banners immediately',
+              value: config.disableNotificationDelay,
+              onChanged: (v) => store.updateConfig(
+                (c) => c.copyWith(disableNotificationDelay: v),
+              ),
             ),
           ],
         ),
@@ -2186,6 +2221,17 @@ class ExteraChatsPage extends StatelessWidget {
                 (c) => c.copyWith(squareFab: v),
               ),
             ),
+            _switchRow(
+              palette: p,
+              config: config,
+              fontFamily: fontFamily,
+              title: 'Hide Keyboard on Scroll',
+              subtitle: 'Unfocus input box when scrolling message history',
+              value: config.hideKeyboardOnScroll,
+              onChanged: (v) => store.updateConfig(
+                (c) => c.copyWith(hideKeyboardOnScroll: v),
+              ),
+            ),
           ],
         ),
         ExteraSectionHeader(
@@ -2219,11 +2265,213 @@ class ExteraChatsPage extends StatelessWidget {
             ),
           ],
         ),
+        ExteraSectionHeader(
+          title: 'Inline Currencies & Calculator',
+          palette: p,
+          fontFamily: fontFamily,
+        ),
+        ExteraSectionCard(
+          palette: p,
+          radius: radius,
+          dividerIndent: 16,
+          children: <Widget>[
+            _switchRow(
+              palette: p,
+              config: config,
+              fontFamily: fontFamily,
+              title: 'Currency & Math Converter',
+              subtitle: "Show live conversion after '=' in input box",
+              value: config.inlineCurrencyEnabled,
+              onChanged: (v) => store.updateConfig(
+                (c) => c.copyWith(inlineCurrencyEnabled: v),
+              ),
+            ),
+            _switchRow(
+              palette: p,
+              config: config,
+              fontFamily: fontFamily,
+              title: 'Highlight Prices in Messages',
+              subtitle: 'Tap any price to convert & copy',
+              value: config.inlineHighlightMessages,
+              onChanged: (v) => store.updateConfig(
+                (c) => c.copyWith(inlineHighlightMessages: v),
+              ),
+            ),
+            Builder(
+              builder: (context) {
+                const codes = CurrencyConverterService.defaultCurrencyOptions;
+                final currentValue = codes.contains(config.inlineDefaultCurrency)
+                    ? config.inlineDefaultCurrency
+                    : 'auto';
+                final resolved =
+                    CurrencyConverterService.instance.resolveTargetCurrency(
+                  config,
+                  selfPhone: store.session.selfPhone,
+                );
+                return ExteraSettingsPickerRow<String>(
+                  palette: p,
+                  config: config,
+                  fontFamily: fontFamily,
+                  title: 'Default Currency',
+                  subtitle: currentValue == 'auto'
+                      ? 'Auto ($resolved)'
+                      : 'Target currency for inline & tapped prices',
+                  value: currentValue,
+                  valueLabel: currentValue == 'auto' ? 'Auto' : currentValue,
+                  options: codes
+                      .map(
+                        (code) => ExteraPickerOption<String>(
+                          value: code,
+                          label: code == 'auto' ? 'Auto' : code,
+                        ),
+                      )
+                      .toList(growable: false),
+                  onChanged: (next) => store.updateConfig(
+                    (c) => c.copyWith(inlineDefaultCurrency: next),
+                  ),
+                );
+              },
+            ),
+            _CurrencyRatesStatusRow(
+              store: store,
+              palette: p,
+              config: config,
+              fontFamily: fontFamily,
+            ),
+          ],
+        ),
+        ExteraSectionCaption(
+          text:
+              "Type an amount or expression ending with '=' in the composer (e.g. 100 usd =), or tap highlighted prices in messages.",
+          palette: p,
+          fontFamily: fontFamily,
+        ),
       ],
     );
   }
 
   static ExteraConfig cfgOrDefault(ExteraConfig c) => c;
+}
+
+class _CurrencyRatesStatusRow extends StatefulWidget {
+  const _CurrencyRatesStatusRow({
+    required this.store,
+    required this.palette,
+    required this.config,
+    required this.fontFamily,
+  });
+
+  final ChatStore store;
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final String? fontFamily;
+
+  @override
+  State<_CurrencyRatesStatusRow> createState() =>
+      _CurrencyRatesStatusRowState();
+}
+
+class _CurrencyRatesStatusRowState extends State<_CurrencyRatesStatusRow> {
+  Timer? _pollTimer;
+
+  double? get _tonUsd {
+    final rate = widget.store.walletState.tonUsdRate;
+    return rate > 0 ? rate : null;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    final svc = CurrencyConverterService.instance;
+    if (svc.lastUpdatedAt == null && !svc.isRefreshing) {
+      svc.ensureFresh(tonUsd: _tonUsd);
+    }
+    if (svc.isRefreshing) {
+      _startPolling();
+    }
+  }
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    super.dispose();
+  }
+
+  void _startPolling() {
+    _pollTimer?.cancel();
+    var ticks = 0;
+    _pollTimer = Timer.periodic(const Duration(milliseconds: 220), (timer) {
+      ticks++;
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      final svc = CurrencyConverterService.instance;
+      if (!svc.isRefreshing || ticks >= 45) {
+        timer.cancel();
+        if (!svc.isRefreshing && svc.lastUpdatedAt != null) {
+          widget.store.showToast('Exchange rates updated');
+        }
+      }
+      setState(() {});
+    });
+  }
+
+  void _triggerRefresh() {
+    final svc = CurrencyConverterService.instance;
+    svc.ensureFresh(tonUsd: _tonUsd, force: true);
+    setState(() {});
+    _startPolling();
+  }
+
+  static String _formatUpdated(DateTime? dt) {
+    if (dt == null) {
+      return 'Rates not yet synced · Tap to fetch';
+    }
+    final diff = DateTime.now().difference(dt);
+    if (diff.inSeconds < 60) {
+      return 'Updated just now';
+    }
+    if (diff.inMinutes < 60) {
+      return 'Updated ${diff.inMinutes}m ago';
+    }
+    final local = dt.toLocal();
+    final hh = local.hour.toString().padLeft(2, '0');
+    final mm = local.minute.toString().padLeft(2, '0');
+    return 'Updated $hh:$mm';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final svc = CurrencyConverterService.instance;
+    final refreshing = svc.isRefreshing;
+    return ExteraSettingsRow(
+      palette: p,
+      fontFamily: widget.fontFamily,
+      title: 'Refresh Rates',
+      subtitle: refreshing
+          ? 'Updating live fiat & TON/Stars rates…'
+          : _formatUpdated(svc.lastUpdatedAt),
+      trailing: refreshing
+          ? ExteraM3Loader(
+              color: p.accent,
+              size: 18,
+              enabled: widget.config.newLoadingStyle,
+            )
+          : Text(
+              'Refresh',
+              style: TextStyle(
+                color: p.accent,
+                fontSize: 14.5,
+                fontWeight: FontWeight.w500,
+                fontFamily: widget.fontFamily,
+                fontFamilyFallback: ExteraTypography.fallbackChain,
+              ),
+            ),
+      onTap: refreshing ? null : _triggerRefresh,
+    );
+  }
 }
 
 class _StickerLiveWallpaperPreview extends StatelessWidget {

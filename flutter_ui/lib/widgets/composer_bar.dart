@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../models/chat_models.dart';
+import '../services/currency_converter_service.dart';
 import '../state/chat_store.dart';
 import '../state/extera_config.dart';
 import '../theme/extera_motion.dart';
@@ -137,6 +138,9 @@ class _ComposerBarState extends State<ComposerBar> {
   String _dismissedSpellcheckWord = '';
   bool _spellcheckMisspelled = false;
 
+  InlineEvalResult? _inlineCurrencyResult;
+  String _dismissedInlineCurrencyText = '';
+
   MessageEffectItem? _selectedEffect;
 
   int? _micPointerId;
@@ -150,6 +154,7 @@ class _ComposerBarState extends State<ComposerBar> {
   void initState() {
     super.initState();
     widget.controller.addListener(_onControllerChangedForInline);
+    CurrencyConverterService.instance.addListener(_onCurrencyRatesUpdated);
     widget.store?.spellcheckSuggestionsNotifier
         .addListener(_onSpellcheckSuggestions);
     _syncSlowmodeFromPeerInfo(force: true);
@@ -474,6 +479,7 @@ class _ComposerBarState extends State<ComposerBar> {
   @override
   void dispose() {
     widget.controller.removeListener(_onControllerChangedForInline);
+    CurrencyConverterService.instance.removeListener(_onCurrencyRatesUpdated);
     widget.store?.spellcheckSuggestionsNotifier
         .removeListener(_onSpellcheckSuggestions);
     _slowmodeTimer?.cancel();
@@ -846,7 +852,72 @@ class _ComposerBarState extends State<ComposerBar> {
     );
   }
 
+  void _onCurrencyRatesUpdated() {
+    if (!mounted) {
+      return;
+    }
+    _evaluateInlineCurrency();
+  }
+
+  void _evaluateInlineCurrency() {
+    final cfg = widget.config;
+    final text = widget.controller.text;
+    if (!cfg.inlineCurrencyEnabled ||
+        widget.editingMessage != null ||
+        text.isEmpty ||
+        text == _dismissedInlineCurrencyText ||
+        !text.trimRight().endsWith('=')) {
+      if (_inlineCurrencyResult != null) {
+        setState(() => _inlineCurrencyResult = null);
+      }
+      return;
+    }
+    final tonUsd = widget.store?.walletState.tonUsdRate ?? 0.0;
+    CurrencyConverterService.instance.ensureFresh(
+      tonUsd: tonUsd > 0 ? tonUsd : null,
+    );
+    final targetCurr = CurrencyConverterService.instance.resolveTargetCurrency(
+      cfg,
+      selfPhone: widget.store?.session.selfPhone,
+    );
+    final nextEval =
+        CurrencyConverterService.instance.evaluateComposerTrailingEquals(
+      text,
+      targetCurrency: targetCurr,
+    );
+    if (nextEval?.formattedResult != _inlineCurrencyResult?.formattedResult ||
+        nextEval?.expressionStart != _inlineCurrencyResult?.expressionStart ||
+        nextEval?.expressionEnd != _inlineCurrencyResult?.expressionEnd ||
+        nextEval?.insertText != _inlineCurrencyResult?.insertText) {
+      setState(() => _inlineCurrencyResult = nextEval);
+    }
+  }
+
+  void _applyInlineCurrencyEval(InlineEvalResult eval) {
+    final text = widget.controller.text;
+    final start = eval.expressionStart.clamp(0, text.length);
+    final end = eval.expressionEnd.clamp(start, text.length);
+    final hasTrailingEq = end > start && text[end - 1] == '=';
+    final replaceStart =
+        (hasTrailingEq && eval.insertText.startsWith('=')) ? end - 1 : start;
+    final nextText = text.replaceRange(replaceStart, end, eval.insertText);
+    final nextOffset = replaceStart + eval.insertText.length;
+    widget.controller.value = TextEditingValue(
+      text: nextText,
+      selection: TextSelection.collapsed(offset: nextOffset),
+    );
+    setState(() {
+      _inlineCurrencyResult = null;
+      _dismissedInlineCurrencyText = nextText;
+    });
+    widget.focusNode.requestFocus();
+  }
+
   void _onControllerChangedForInline() {
+    if (widget.controller.text != _dismissedInlineCurrencyText) {
+      _dismissedInlineCurrencyText = '';
+    }
+    _evaluateInlineCurrency();
     _scheduleSpellcheck();
     final store = widget.store;
     final peerId = widget.peerInfo?.peerId ?? store?.activePeerId ?? 0;
@@ -1023,6 +1094,31 @@ class _ComposerBarState extends State<ComposerBar> {
   KeyEventResult _handleAutocompleteKey(KeyEvent event) {
     if (event is! KeyDownEvent) {
       return KeyEventResult.ignored;
+    }
+    final inlineEval = _inlineCurrencyResult;
+    if (inlineEval != null) {
+      final pk = event.physicalKey;
+      final hw = HardwareKeyboard.instance;
+      if (pk == PhysicalKeyboardKey.space &&
+          !hw.isControlPressed &&
+          !hw.isMetaPressed &&
+          !hw.isAltPressed) {
+        final val = widget.controller.value;
+        final caret = val.selection.isValid && val.selection.isCollapsed
+            ? val.selection.start
+            : val.text.length;
+        if (caret == val.text.length && val.text.trimRight().endsWith('=')) {
+          _applyInlineCurrencyEval(inlineEval);
+          return KeyEventResult.handled;
+        }
+      }
+      if (pk == PhysicalKeyboardKey.escape) {
+        setState(() {
+          _dismissedInlineCurrencyText = widget.controller.text;
+          _inlineCurrencyResult = null;
+        });
+        return KeyEventResult.handled;
+      }
     }
     final tok = _ComposerAutocompleteHelper.match(
       widget.controller.value.text,
@@ -2921,6 +3017,14 @@ class _ComposerBarState extends State<ComposerBar> {
     Curve animCurve,
   ) {
     final config = widget.config;
+    final pillSurfaceStyle =
+        config.glassSurfaceStyle == GlassSurfaceStyle.solid
+            ? GlassSurfaceStyle.frosted
+            : config.glassSurfaceStyle;
+    final pillOutlineStyle =
+        config.glassOutlineStyle == GlassOutlineStyle.hidden
+            ? GlassOutlineStyle.glare
+            : config.glassOutlineStyle;
     final isEditing = widget.editingMessage != null;
     final hasTopStrip = widget.replyingTo != null || isEditing;
     final fadeHeight = (hasTopStrip ? 120.0 : 76.0) +
@@ -2981,7 +3085,7 @@ class _ComposerBarState extends State<ComposerBar> {
                   child: _buildFormattingBar(
                     p,
                     floating: true,
-                    skipBackdropBlur: true,
+                    skipBackdropBlur: false,
                   ),
                 ),
                 AnimatedSize(
@@ -2993,7 +3097,7 @@ class _ComposerBarState extends State<ComposerBar> {
                       : _buildPendingStrip(
                           p,
                           floating: true,
-                          skipBackdropBlur: true,
+                          skipBackdropBlur: false,
                         ),
                 ),
                 Row(
@@ -3003,10 +3107,10 @@ class _ComposerBarState extends State<ComposerBar> {
                       child: GlassSurface(
                         palette: p,
                         baseColor: p.composerBg,
-                        surfaceStyle: config.glassSurfaceStyle,
-                        outlineStyle: config.glassOutlineStyle,
+                        surfaceStyle: pillSurfaceStyle,
+                        outlineStyle: pillOutlineStyle,
                         borderRadius: BorderRadius.circular(24),
-                        skipBackdropBlur: true,
+                        skipBackdropBlur: false,
                         child: ConstrainedBox(
                           constraints: const BoxConstraints(
                             minHeight: ExteraTokens.floatingComposerHeight,
@@ -3142,7 +3246,9 @@ class _ComposerBarState extends State<ComposerBar> {
                                               : 'Send (right-click for options)'),
                                       accentTinted:
                                           !(_slowmodeRemaining > 0 && !isEditing),
-                                      skipBackdropBlur: true,
+                                      surfaceStyleOverride: pillSurfaceStyle,
+                                      outlineStyleOverride: pillOutlineStyle,
+                                      skipBackdropBlur: false,
                                       onTap: (_slowmodeRemaining > 0 &&
                                               !isEditing)
                                           ? null
@@ -3170,7 +3276,9 @@ class _ComposerBarState extends State<ComposerBar> {
                                               ? 'Hold to record video note (tap for voice)'
                                               : 'Hold to record voice message (tap for video note)',
                                           accentTinted: false,
-                                          skipBackdropBlur: true,
+                                          surfaceStyleOverride: pillSurfaceStyle,
+                                          outlineStyleOverride: pillOutlineStyle,
+                                          skipBackdropBlur: false,
                                           onTap: null,
                                         ),
                                       ),
@@ -3322,6 +3430,33 @@ class _ComposerBarState extends State<ComposerBar> {
       child: ValueListenableBuilder<TextEditingValue>(
       valueListenable: widget.controller,
       builder: (context, value, child) {
+        final evalResult = _inlineCurrencyResult;
+        final Widget? inlineCurrencyBanner = evalResult != null
+            ? _InlineCurrencyEvalBanner(
+                palette: p,
+                config: config,
+                result: evalResult,
+                floating: config.composerStyle != ComposerStyle.classic,
+                onApply: () => _applyInlineCurrencyEval(evalResult),
+                onDismiss: () {
+                  setState(() {
+                    _dismissedInlineCurrencyText = widget.controller.text;
+                    _inlineCurrencyResult = null;
+                  });
+                },
+              )
+            : null;
+        final Widget effectiveChild = inlineCurrencyBanner != null
+            ? Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  inlineCurrencyBanner,
+                  child!,
+                ],
+              )
+            : child!;
+
         final store = widget.store;
         final inlineMatch = _kInlineBotPattern.firstMatch(value.text);
         final inlineState = store?.inlineBotResults;
@@ -3387,7 +3522,7 @@ class _ComposerBarState extends State<ComposerBar> {
                   ),
                 ),
               ),
-              child!,
+              effectiveChild,
             ],
           );
         }
@@ -3412,18 +3547,18 @@ class _ComposerBarState extends State<ComposerBar> {
                 selectedIndex: _autocompleteIndex.clamp(0, acItems.length - 1),
                 onPick: (item) => _applyAutocompleteItem(tok, item),
               ),
-              child!,
+              effectiveChild,
             ],
           );
         }
 
         if (!widget.suggestEmoji) {
-          return child!;
+          return effectiveChild;
         }
         final suggestions =
             _EmojiSuggestionHelper.match(value.text, value.selection);
         if (suggestions.isEmpty) {
-          return child!;
+          return effectiveChild;
         }
         return Column(
           mainAxisSize: MainAxisSize.min,
@@ -3438,7 +3573,7 @@ class _ComposerBarState extends State<ComposerBar> {
                 widget.focusNode.requestFocus();
               },
             ),
-            child!,
+            effectiveChild,
           ],
         );
       },
@@ -4683,6 +4818,8 @@ class _GlassActionCircle extends StatefulWidget {
     this.onLongPress,
     this.onSecondaryTapUp,
     this.skipBackdropBlur = false,
+    this.surfaceStyleOverride,
+    this.outlineStyleOverride,
   });
 
   final ExteraPalette palette;
@@ -4694,6 +4831,8 @@ class _GlassActionCircle extends StatefulWidget {
   final VoidCallback? onLongPress;
   final GestureTapUpCallback? onSecondaryTapUp;
   final bool skipBackdropBlur;
+  final GlassSurfaceStyle? surfaceStyleOverride;
+  final GlassOutlineStyle? outlineStyleOverride;
 
   @override
   State<_GlassActionCircle> createState() => _GlassActionCircleState();
@@ -4734,8 +4873,10 @@ class _GlassActionCircleState extends State<_GlassActionCircle> {
           child: GlassSurface(
             palette: p,
             baseColor: baseBg,
-            surfaceStyle: widget.config.glassSurfaceStyle,
-            outlineStyle: widget.config.glassOutlineStyle,
+            surfaceStyle:
+                widget.surfaceStyleOverride ?? widget.config.glassSurfaceStyle,
+            outlineStyle:
+                widget.outlineStyleOverride ?? widget.config.glassOutlineStyle,
             borderRadius: BorderRadius.circular(22),
             width: 44,
             height: 44,
@@ -4795,39 +4936,44 @@ class _ComposerIconButtonState extends State<_ComposerIconButton> {
             ? p.textPrimary
             : Color.lerp(p.textPrimary, p.textSecondary, 0.32)!);
 
-    return Tooltip(
-      message: widget.tooltip,
-      child: ExteraSpringTap(
-        pressScale: 0.90,
-        onTap: widget.onTap,
-        onSecondaryTapUp: widget.onSecondaryTapUp,
-        onHoverChanged: (hovered) => setState(() => _hovered = hovered),
-        child: SizedBox(
-          width: 38,
-          height: widget.height,
-          child: Center(
-            child: AnimatedContainer(
-              duration: ExteraMotion.duration(
-                context,
-                const Duration(milliseconds: 130),
-              ),
-              curve: Curves.easeOutCubic,
-              width: 34,
-              height: 34,
-              decoration: BoxDecoration(
-                color: bgColor,
-                shape: BoxShape.circle,
-              ),
-              alignment: Alignment.center,
-              child: SolarIcon(
-                widget.icon,
-                size: widget.iconSize,
-                color: iconColor,
-              ),
+    final tapChild = ExteraSpringTap(
+      pressScale: 0.90,
+      onTap: widget.onTap,
+      onSecondaryTapUp: widget.onSecondaryTapUp,
+      onHoverChanged: (hovered) => setState(() => _hovered = hovered),
+      child: SizedBox(
+        width: 38,
+        height: widget.height,
+        child: Center(
+          child: AnimatedContainer(
+            duration: ExteraMotion.duration(
+              context,
+              const Duration(milliseconds: 130),
+            ),
+            curve: Curves.easeOutCubic,
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(
+              color: bgColor,
+              shape: BoxShape.circle,
+            ),
+            alignment: Alignment.center,
+            child: SolarIcon(
+              widget.icon,
+              size: widget.iconSize,
+              color: iconColor,
             ),
           ),
         ),
       ),
+    );
+
+    if (widget.active || widget.tooltip.isEmpty) {
+      return tapChild;
+    }
+    return Tooltip(
+      message: widget.tooltip,
+      child: tapChild,
     );
   }
 }
@@ -7230,6 +7376,121 @@ class _SendAsPeerRowState extends State<_SendAsPeerRow> {
               ],
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _InlineCurrencyEvalBanner extends StatefulWidget {
+  const _InlineCurrencyEvalBanner({
+    required this.palette,
+    required this.config,
+    required this.result,
+    required this.floating,
+    required this.onApply,
+    required this.onDismiss,
+  });
+
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final InlineEvalResult result;
+  final bool floating;
+  final VoidCallback onApply;
+  final VoidCallback onDismiss;
+
+  @override
+  State<_InlineCurrencyEvalBanner> createState() =>
+      _InlineCurrencyEvalBannerState();
+}
+
+class _InlineCurrencyEvalBannerState extends State<_InlineCurrencyEvalBanner> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final cfg = widget.config;
+    final ff = ExteraTypography.fontFamily(cfg.fontMode);
+    final surfaceStyle = cfg.glassSurfaceStyle == GlassSurfaceStyle.solid
+        ? GlassSurfaceStyle.frosted
+        : cfg.glassSurfaceStyle;
+    final outlineStyle = cfg.glassOutlineStyle == GlassOutlineStyle.hidden
+        ? GlassOutlineStyle.glare
+        : cfg.glassOutlineStyle;
+
+    final pill = MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onApply,
+        child: GlassSurface(
+          palette: p,
+          baseColor: _hovered
+              ? Color.lerp(p.elevatedBg, p.accent, 0.12)!
+              : p.elevatedBg,
+          surfaceStyle: surfaceStyle,
+          outlineStyle: outlineStyle,
+          borderRadius: BorderRadius.circular(16),
+          padding: const EdgeInsets.fromLTRB(11, 6, 8, 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              SolarIcon('filter_money', size: 15, color: p.accent),
+              const SizedBox(width: 7),
+              Flexible(
+                child: Text(
+                  '= ${widget.result.formattedResult}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: p.textPrimary,
+                    fontSize: 13.0,
+                    fontWeight: FontWeight.w600,
+                    fontFamily: ff,
+                    fontFamilyFallback: ExteraTypography.fallbackChain,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                'Space / Click to insert',
+                style: TextStyle(
+                  color: p.textSecondary,
+                  fontSize: 11.4,
+                  fontWeight: FontWeight.w500,
+                  fontFamily: ff,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+              const SizedBox(width: 6),
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: widget.onDismiss,
+                child: Padding(
+                  padding: const EdgeInsets.all(2),
+                  child: SolarIcon('close', size: 13, color: p.textSecondary),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    return SelectionContainer.disabled(
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          widget.floating ? 14 : 10,
+          0,
+          widget.floating ? 14 : 10,
+          6,
+        ),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: pill,
         ),
       ),
     );

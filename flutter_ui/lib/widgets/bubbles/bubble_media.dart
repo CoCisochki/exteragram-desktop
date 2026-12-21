@@ -218,13 +218,28 @@ class _BubbleVisualMediaFrameState extends State<BubbleVisualMediaFrame> {
                       setState(() => _spoilerRevealed = true);
                       return;
                     }
-                    if (isPhoto) {
+                    if (isPhoto || isVideo) {
                       widget.onOpenPhoto();
                     } else {
+                      final groupedGallery = msg.groupedId != 0
+                          ? (store.visibleMessages
+                              .where((m) =>
+                                  !m.isService &&
+                                  m.groupedId == msg.groupedId &&
+                                  (m.mediaType == 'photo' ||
+                                      m.mediaType == 'video' ||
+                                      m.mediaType == 'gif'))
+                              .toList()
+                            ..sort((a, b) => a.msgId.compareTo(b.msgId)))
+                          : null;
                       showMediaViewerDialog(
                         context,
                         store,
                         initialMessage: msg,
+                        galleryMessages:
+                            (groupedGallery != null && groupedGallery.length > 1)
+                                ? groupedGallery
+                                : null,
                       );
                     }
                   },
@@ -1724,6 +1739,29 @@ class _BubbleDiceStickerState extends State<BubbleDiceSticker>
         height: 156,
         fit: BoxFit.contain,
         placeholder: _buildDocThumbFallback(singleDocId, fallback),
+      );
+    } else if (!widget.forPreview) {
+      final resKey = switch (_emoji) {
+        '🎯' => 'dart_idle',
+        '🏀' => 'bball_idle',
+        '⚽' => 'fball_idle',
+        '🎰' => 'slot_pull',
+        _ => 'dice_idle',
+      };
+      stickerVisual = AnimatedMediaFrame(
+        key: ValueKey<String>(
+          'dice_res:${msg.peerId}:${msg.msgId}:$resKey:$_replayCount',
+        ),
+        store: widget.store,
+        streamKey: 'dice_res:$resKey:r$_replayCount',
+        docId: 0,
+        targetSize: 156,
+        loop: isRolling,
+        enabled: true,
+        width: 156,
+        height: 156,
+        fit: BoxFit.contain,
+        placeholder: fallback,
       );
     } else {
       stickerVisual = fallback;

@@ -97,8 +97,8 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog>
 
   late List<ChatMessage> _items;
   late int _index;
+  late final PageController _pageCtrl;
   int _quarterTurns = 0;
-  int _slideDirection = 1;
   double _dismissDragY = 0.0;
   bool _isZoomed = false;
   Size _viewportSize = Size.zero;
@@ -151,6 +151,7 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog>
     if (_index < 0) {
       _index = 0;
     }
+    _pageCtrl = PageController(initialPage: _index);
     _prefetchCurrent();
     _syncVideoViewerForCurrent();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -165,6 +166,7 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog>
     _disposeCaptionRecognizers();
     _cancelSavePicker();
     _closeVideoViewerIfNeeded();
+    _pageCtrl.dispose();
     _zoomCtrl.dispose();
     _swipeReturnCtrl.dispose();
     _transformCtrl.removeListener(_onTransformChanged);
@@ -376,7 +378,7 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog>
     }
   }
 
-  void _selectIndex(int nextIndex) {
+  void _selectIndex(int nextIndex, {bool fromPageView = false}) {
     if (_items.isEmpty) {
       return;
     }
@@ -384,17 +386,28 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog>
     if (clamped == _index) {
       return;
     }
-    final dir = clamped > _index ? 1 : -1;
+    final prevIndex = _index;
     _zoomCtrl.stop();
     _swipeReturnCtrl.stop();
     setState(() {
-      _slideDirection = dir;
       _dismissDragY = 0.0;
       _isZoomed = false;
       _index = clamped;
       _quarterTurns = 0;
       _transformCtrl.value = Matrix4.identity();
     });
+    if (!fromPageView && _pageCtrl.hasClients) {
+      final isAdjacent = (clamped - prevIndex).abs() == 1;
+      if (isAdjacent && ExteraMotion.animationsEnabled(context)) {
+        _pageCtrl.animateToPage(
+          clamped,
+          duration: ExteraSprings.snappyDuration,
+          curve: ExteraSprings.snappy,
+        );
+      } else {
+        _pageCtrl.jumpToPage(clamped);
+      }
+    }
     _prefetchCurrent();
     _syncVideoViewerForCurrent();
   }
@@ -605,6 +618,9 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog>
       _closeVideoViewerIfNeeded();
       Navigator.of(context).pop();
     } else {
+      if (_pageCtrl.hasClients) {
+        _pageCtrl.jumpToPage(_index);
+      }
       _prefetchCurrent();
       _syncVideoViewerForCurrent();
     }
@@ -911,13 +927,7 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog>
                     ? GlassOutlineStyle.glare
                     : config.glassOutlineStyle;
 
-            final fullBytes = msg.mediaType == 'photo'
-                ? store.photoFor(msg.peerId, msg.msgId, fullSize: true)
-                : null;
-            final mediaKey = msg.mediaType != 'photo'
-                ? store.docThumbNotifier(msg.peerId, msg.msgId)
-                : store.photoNotifier(msg.peerId, msg.msgId);
-
+            final isVideoMsg = _isStreamingVideo(msg);
             final senderName = msg.fromName.isNotEmpty
                 ? msg.fromName
                 : (store.peerInfo?.title ?? 'Media');
@@ -932,7 +942,6 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog>
             return LayoutBuilder(
               builder: (context, constraints) {
                 _viewportSize = constraints.biggest;
-                final isVideoMsg = _isStreamingVideo(msg);
                 final hasStrip = _items.length > 1;
                 final bottomPadding = (isVideoMsg ? 62.0 : 0.0) +
                     (hasStrip ? 64.0 : 0.0) +
@@ -960,353 +969,375 @@ class _MediaViewerDialogState extends State<_MediaViewerDialog>
                             _zoomAt(factor, signal.localPosition);
                           }
                         },
-                        child: InteractiveViewer(
-                          transformationController: _transformCtrl,
-                          minScale: 0.8,
-                          maxScale: 5.0,
-                          scaleEnabled: true,
-                          boundaryMargin: const EdgeInsets.all(240),
-                          onInteractionEnd: (_) {
-                            if (_transformCtrl.value.getMaxScaleOnAxis() < 0.99) {
-                              _animateTransformTo(Matrix4.identity());
-                            }
-                          },
-                          child: SizedBox(
-                            width: constraints.maxWidth,
-                            height: constraints.maxHeight,
-                            child: Stack(
-                              fit: StackFit.expand,
-                              children: <Widget>[
-                                Positioned.fill(
-                                  child: GestureDetector(
-                                    behavior: HitTestBehavior.opaque,
-                                    onTap: () => Navigator.of(context).pop(),
-                                    child: const SizedBox.expand(),
-                                  ),
-                                ),
-                                Center(
-                                  child: Transform.translate(
-                                    offset: Offset(0, _dismissDragY),
-                                    child: Transform.scale(
-                                      scale: dragScale,
-                                      child: Padding(
-                                        padding: EdgeInsets.fromLTRB(
-                                          76,
-                                          80,
-                                          76,
-                                          math.max(84.0, 28.0 + bottomPadding),
+                        child: PageView.builder(
+                          controller: _pageCtrl,
+                          physics: _isZoomed || _items.length <= 1
+                              ? const NeverScrollableScrollPhysics()
+                              : const PageScrollPhysics(),
+                          itemCount: _items.length,
+                          onPageChanged: (page) =>
+                              _selectIndex(page, fromPageView: true),
+                          itemBuilder: (context, pageIdx) {
+                            final item = _items[pageIdx];
+                            final isCurrentPage = pageIdx == _index;
+                            final itemIsVideo = _isStreamingVideo(item);
+                            final itemMediaKey = item.mediaType != 'photo'
+                                ? store.docThumbNotifier(
+                                    item.peerId,
+                                    item.msgId,
+                                  )
+                                : store.photoNotifier(item.peerId, item.msgId);
+
+                            Widget pageMedia = ValueListenableBuilder<int>(
+                              valueListenable: itemMediaKey,
+                              builder: (context, _, __) {
+                                final latestFull = item.mediaType == 'photo'
+                                    ? store.photoFor(
+                                        item.peerId,
+                                        item.msgId,
+                                        fullSize: true,
+                                      )
+                                    : null;
+                                final latestThumb = item.mediaType != 'photo'
+                                    ? store.docThumbFor(item.peerId, item.msgId)
+                                    : store.photoFor(
+                                        item.peerId,
+                                        item.msgId,
+                                        fullSize: false,
+                                      );
+                                final displayBytes = latestFull ?? latestThumb;
+                                final isFullPhotoLoading =
+                                    item.mediaType == 'photo' &&
+                                        latestFull == null;
+
+                                if (itemIsVideo) {
+                                  final isRound =
+                                      item.mediaType == 'video_note' ||
+                                          item.mediaType == 'round';
+                                  if (!isCurrentPage) {
+                                    return ClipRRect(
+                                      borderRadius: BorderRadius.circular(
+                                        isRound ? 999 : 14,
+                                      ),
+                                      child: ConstrainedBox(
+                                        constraints: const BoxConstraints(
+                                          maxWidth: 960,
+                                          maxHeight: 680,
                                         ),
-                                        child: GestureDetector(
-                                          behavior: HitTestBehavior.opaque,
-                                          onTap: isVideoMsg
-                                              ? () => store
-                                                  .videoViewerControl('toggle')
-                                              : () {},
-                                          onDoubleTapDown: (d) =>
-                                              _doubleTapPos = d.localPosition,
-                                          onDoubleTap: _toggleDoubleTapZoom,
-                                          onVerticalDragStart: _isZoomed
-                                              ? null
-                                              : (_) => _onVerticalSwipeStart(),
-                                          onVerticalDragUpdate: _isZoomed
-                                              ? null
-                                              : _onVerticalSwipeUpdate,
-                                          onVerticalDragEnd: _isZoomed
-                                              ? null
-                                              : _onVerticalSwipeEnd,
-                                          onVerticalDragCancel: _isZoomed
-                                              ? null
-                                              : () {
-                                                  if (mounted) {
-                                                    setState(() =>
-                                                        _dismissDragY = 0.0);
-                                                  }
-                                                },
-                                          child: AnimatedSwitcher(
-                                            duration: ExteraMotion.duration(
-                                              context,
-                                              ExteraSprings.snappyDuration,
-                                            ),
-                                            switchInCurve: Curves.linear,
-                                            switchOutCurve: Curves.linear,
-                                            transitionBuilder:
-                                                (child, animation) {
-                                              final isIncoming = child.key ==
-                                                  ValueKey<String>(
-                                                    '${msg.peerId}:${msg.msgId}',
-                                                  );
-                                              final offsetBegin = isIncoming
-                                                  ? Offset(
-                                                      0.16 * _slideDirection,
-                                                      0,
-                                                    )
-                                                  : Offset(
-                                                      -0.16 * _slideDirection,
-                                                      0,
-                                                    );
-                                              final slideCurve =
-                                                  CurvedAnimation(
-                                                parent: animation,
-                                                curve: ExteraSprings.snappy,
-                                                reverseCurve: Curves.easeIn,
-                                              );
-                                              return FadeTransition(
-                                                opacity: CurvedAnimation(
-                                                  parent: animation,
-                                                  curve: Curves.easeOutCubic,
-                                                  reverseCurve: Curves.easeIn,
+                                        child: displayBytes != null
+                                            ? Image.memory(
+                                                displayBytes,
+                                                fit: BoxFit.contain,
+                                                gaplessPlayback: true,
+                                              )
+                                            : SizedBox(
+                                                width: 320,
+                                                height: 220,
+                                                child: ColoredBox(
+                                                  color: Colors.black
+                                                      .withValues(alpha: 0.4),
                                                 ),
-                                                child: SlideTransition(
-                                                  position: Tween<Offset>(
-                                                    begin: offsetBegin,
-                                                    end: Offset.zero,
-                                                  ).animate(slideCurve),
-                                                  child: child,
-                                                ),
-                                              );
-                                            },
-                                            child: KeyedSubtree(
-                                              key: ValueKey<String>(
-                                                '${msg.peerId}:${msg.msgId}',
                                               ),
-                                              child: RotatedBox(
-                                                quarterTurns: _quarterTurns,
-                                        child: ValueListenableBuilder<int>(
-                                  valueListenable: mediaKey,
-                                  builder: (context, _, __) {
-                                    final latestFull = msg.mediaType == 'photo'
-                                        ? store.photoFor(
-                                            msg.peerId,
-                                            msg.msgId,
-                                            fullSize: true,
-                                          )
-                                        : null;
-                                    final latestThumb = msg.mediaType != 'photo'
-                                        ? store.docThumbFor(msg.peerId, msg.msgId)
-                                        : store.photoFor(
-                                            msg.peerId,
-                                            msg.msgId,
-                                            fullSize: false,
-                                          );
-                                    final displayBytes =
-                                        latestFull ?? fullBytes ?? latestThumb;
-                                    final isFullPhotoLoading =
-                                        msg.mediaType == 'photo' &&
-                                            (latestFull ?? fullBytes) == null;
-
-                                    if (isVideoMsg) {
-                                      final isRound =
-                                          msg.mediaType == 'video_note' ||
-                                              msg.mediaType == 'round';
-                                      return ClipRRect(
-                                        borderRadius: BorderRadius.circular(
-                                          isRound ? 999 : 14,
-                                        ),
-                                        child: ConstrainedBox(
-                                          constraints: const BoxConstraints(
-                                            maxWidth: 960,
-                                            maxHeight: 680,
-                                          ),
-                                          child: ValueListenableBuilder<int>(
-                                            valueListenable: store
-                                                .streamFrameNotifier('vview'),
-                                            builder: (context, _, __) {
-                                              final frame = store
-                                                  .streamFrameFor('vview');
-                                              return ValueListenableBuilder<
-                                                  VideoViewerState>(
-                                                valueListenable: store
-                                                    .videoViewerStateNotifier,
-                                                builder: (context, vs, _) {
-                                                  Widget mediaBody;
-                                                  if (frame != null) {
-                                                    mediaBody = RawImage(
-                                                      image: frame,
-                                                      fit: BoxFit.contain,
-                                                      filterQuality:
-                                                          FilterQuality.medium,
-                                                    );
-                                                  } else if (displayBytes !=
-                                                      null) {
-                                                    mediaBody = Image.memory(
-                                                      displayBytes,
-                                                      fit: BoxFit.contain,
-                                                      gaplessPlayback: true,
-                                                    );
-                                                  } else {
-                                                    mediaBody = SizedBox(
-                                                      width: 320,
-                                                      height: 220,
-                                                      child: ColoredBox(
-                                                        color: Colors.black
-                                                            .withValues(
-                                                          alpha: 0.4,
-                                                        ),
-                                                      ),
-                                                    );
-                                                  }
-                                                  return Stack(
-                                                    alignment: Alignment.center,
-                                                    children: <Widget>[
-                                                      mediaBody,
-                                                      if (frame == null ||
-                                                          vs.buffering)
-                                                        GlassSurface(
-                                                          palette: p,
-                                                          surfaceStyle:
-                                                              glassSurfaceStyle,
-                                                          outlineStyle:
-                                                              outlineStyle,
-                                                          borderRadius:
-                                                              BorderRadius
-                                                                  .circular(
-                                                            999,
-                                                          ),
-                                                          padding:
-                                                              const EdgeInsets
-                                                                  .all(10),
-                                                          child: ExteraM3Loader(
-                                                            color: p.accent,
-                                                            size: 26,
-                                                            enabled: config
-                                                                .newLoadingStyle,
-                                                          ),
-                                                        ),
-                                                      if (vs.error.isNotEmpty)
-                                                        Positioned(
-                                                          bottom: 12,
-                                                          child: GlassSurface(
-                                                            palette: p,
-                                                            surfaceStyle:
-                                                                glassSurfaceStyle,
-                                                            outlineStyle:
-                                                                outlineStyle,
-                                                            borderRadius:
-                                                                BorderRadius
-                                                                    .circular(
-                                                              12,
-                                                            ),
-                                                            padding:
-                                                                const EdgeInsets
-                                                                    .symmetric(
-                                                              horizontal: 12,
-                                                              vertical: 6,
-                                                            ),
-                                                            child: Text(
-                                                              vs.error,
-                                                              style: TextStyle(
-                                                                color: p.danger,
-                                                                fontSize: 12,
-                                                                fontFamily:
-                                                                    fontFamily,
-                                                              ),
-                                                            ),
-                                                          ),
-                                                        ),
-                                                    ],
-                                                  );
-                                                },
-                                              );
-                                            },
-                                          ),
-                                        ),
-                                      );
-                                    }
-
-                                    if (msg.mediaType == 'gif' ||
-                                        msg.mediaType == 'sticker_tgs' ||
-                                        msg.mediaType == 'sticker_webm') {
-                                      return ClipRRect(
-                                        borderRadius: BorderRadius.circular(14),
-                                        child: ConstrainedBox(
-                                          constraints: const BoxConstraints(
-                                            maxWidth: 640,
-                                            maxHeight: 640,
-                                          ),
-                                          child: AnimatedMediaFrame(
-                                            store: store,
-                                            streamKey:
-                                                'lb:${msg.peerId}:${msg.msgId}',
-                                            peerId: msg.peerId,
-                                            msgId: msg.msgId,
-                                            targetSize: 640,
-                                            loop: true,
-                                            enabled: true,
-                                            fallbackBytes: displayBytes,
-                                            fit: BoxFit.contain,
-                                          ),
-                                        ),
-                                      );
-                                    }
-                                  if (displayBytes != null) {
-                                    return Stack(
-                                      alignment: Alignment.center,
-                                      children: <Widget>[
-                                        ClipRRect(
-                                          borderRadius:
-                                              BorderRadius.circular(14),
-                                          child: Image.memory(
-                                            displayBytes,
-                                            fit: BoxFit.contain,
-                                            filterQuality: FilterQuality.high,
-                                            gaplessPlayback: true,
-                                          ),
-                                        ),
-                                        if (isFullPhotoLoading)
-                                          GlassSurface(
-                                            palette: p,
-                                            surfaceStyle: glassSurfaceStyle,
-                                            outlineStyle: outlineStyle,
-                                            borderRadius:
-                                                BorderRadius.circular(999),
-                                            padding: const EdgeInsets.all(10),
-                                            child: ExteraM3Loader(
-                                              color: p.accent,
-                                              size: 24,
-                                              enabled: config.newLoadingStyle,
-                                            ),
-                                          ),
-                                      ],
+                                      ),
                                     );
                                   }
-                                  return Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: <Widget>[
-                                      ExteraM3Loader(
-                                        color: p.accent,
-                                        size: 40,
-                                        enabled: config.newLoadingStyle,
+                                  return ClipRRect(
+                                    borderRadius: BorderRadius.circular(
+                                      isRound ? 999 : 14,
+                                    ),
+                                    child: ConstrainedBox(
+                                      constraints: const BoxConstraints(
+                                        maxWidth: 960,
+                                        maxHeight: 680,
                                       ),
-                                      if (msg.mediaLabel.isNotEmpty) ...<Widget>[
-                                        const SizedBox(height: 12),
-                                        Text(
-                                          msg.mediaLabel,
-                                          style: TextStyle(
-                                            color: Colors.white
-                                                .withValues(alpha: 0.82),
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w500,
-                                            fontFamily: fontFamily,
-                                            fontFamilyFallback:
-                                                ExteraTypography.fallbackChain,
+                                      child: ValueListenableBuilder<int>(
+                                        valueListenable:
+                                            store.streamFrameNotifier('vview'),
+                                        builder: (context, _, __) {
+                                          final frame =
+                                              store.streamFrameFor('vview');
+                                          return ValueListenableBuilder<
+                                              VideoViewerState>(
+                                            valueListenable: store
+                                                .videoViewerStateNotifier,
+                                            builder: (context, vs, _) {
+                                              Widget mediaBody;
+                                              if (frame != null) {
+                                                mediaBody = RawImage(
+                                                  image: frame,
+                                                  fit: BoxFit.contain,
+                                                  filterQuality:
+                                                      FilterQuality.medium,
+                                                );
+                                              } else if (displayBytes != null) {
+                                                mediaBody = Image.memory(
+                                                  displayBytes,
+                                                  fit: BoxFit.contain,
+                                                  gaplessPlayback: true,
+                                                );
+                                              } else {
+                                                mediaBody = SizedBox(
+                                                  width: 320,
+                                                  height: 220,
+                                                  child: ColoredBox(
+                                                    color: Colors.black
+                                                        .withValues(alpha: 0.4),
+                                                  ),
+                                                );
+                                              }
+                                              return Stack(
+                                                alignment: Alignment.center,
+                                                children: <Widget>[
+                                                  mediaBody,
+                                                  if (frame == null ||
+                                                      vs.buffering)
+                                                    GlassSurface(
+                                                      palette: p,
+                                                      surfaceStyle:
+                                                          glassSurfaceStyle,
+                                                      outlineStyle:
+                                                          outlineStyle,
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                        999,
+                                                      ),
+                                                      padding:
+                                                          const EdgeInsets.all(
+                                                        10,
+                                                      ),
+                                                      child: ExteraM3Loader(
+                                                        color: p.accent,
+                                                        size: 26,
+                                                        enabled: config
+                                                            .newLoadingStyle,
+                                                      ),
+                                                    ),
+                                                  if (vs.error.isNotEmpty)
+                                                    Positioned(
+                                                      bottom: 12,
+                                                      child: GlassSurface(
+                                                        palette: p,
+                                                        surfaceStyle:
+                                                            glassSurfaceStyle,
+                                                        outlineStyle:
+                                                            outlineStyle,
+                                                        borderRadius:
+                                                            BorderRadius
+                                                                .circular(
+                                                          12,
+                                                        ),
+                                                        padding:
+                                                            const EdgeInsets
+                                                                .symmetric(
+                                                          horizontal: 12,
+                                                          vertical: 6,
+                                                        ),
+                                                        child: Text(
+                                                          vs.error,
+                                                          style: TextStyle(
+                                                            color: p.danger,
+                                                            fontSize: 12,
+                                                            fontFamily:
+                                                                fontFamily,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    ),
+                                                ],
+                                              );
+                                            },
+                                          );
+                                        },
+                                      ),
+                                    ),
+                                  );
+                                }
+
+                                if (item.mediaType == 'gif' ||
+                                    item.mediaType == 'sticker_tgs' ||
+                                    item.mediaType == 'sticker_webm') {
+                                  return ClipRRect(
+                                    borderRadius: BorderRadius.circular(14),
+                                    child: ConstrainedBox(
+                                      constraints: const BoxConstraints(
+                                        maxWidth: 640,
+                                        maxHeight: 640,
+                                      ),
+                                      child: AnimatedMediaFrame(
+                                        store: store,
+                                        streamKey:
+                                            'lb:${item.peerId}:${item.msgId}',
+                                        peerId: item.peerId,
+                                        msgId: item.msgId,
+                                        targetSize: 640,
+                                        loop: true,
+                                        enabled: isCurrentPage,
+                                        fallbackBytes: displayBytes,
+                                        fit: BoxFit.contain,
+                                      ),
+                                    ),
+                                  );
+                                }
+                                if (displayBytes != null) {
+                                  return Stack(
+                                    alignment: Alignment.center,
+                                    children: <Widget>[
+                                      ClipRRect(
+                                        borderRadius: BorderRadius.circular(14),
+                                        child: Image.memory(
+                                          displayBytes,
+                                          fit: BoxFit.contain,
+                                          filterQuality: FilterQuality.high,
+                                          gaplessPlayback: true,
+                                        ),
+                                      ),
+                                      if (isFullPhotoLoading)
+                                        GlassSurface(
+                                          palette: p,
+                                          surfaceStyle: glassSurfaceStyle,
+                                          outlineStyle: outlineStyle,
+                                          borderRadius: BorderRadius.circular(
+                                            999,
+                                          ),
+                                          padding: const EdgeInsets.all(10),
+                                          child: ExteraM3Loader(
+                                            color: p.accent,
+                                            size: 24,
+                                            enabled: config.newLoadingStyle,
                                           ),
                                         ),
-                                      ],
                                     ],
                                   );
-                                },
+                                }
+                                return Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: <Widget>[
+                                    ExteraM3Loader(
+                                      color: p.accent,
+                                      size: 40,
+                                      enabled: config.newLoadingStyle,
+                                    ),
+                                    if (item.mediaLabel.isNotEmpty) ...<Widget>[
+                                      const SizedBox(height: 12),
+                                      Text(
+                                        item.mediaLabel,
+                                        style: TextStyle(
+                                          color: Colors.white
+                                              .withValues(alpha: 0.82),
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w500,
+                                          fontFamily: fontFamily,
+                                          fontFamilyFallback:
+                                              ExteraTypography.fallbackChain,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                );
+                              },
+                            );
+
+                            if (isCurrentPage && _quarterTurns != 0) {
+                              pageMedia = RotatedBox(
+                                quarterTurns: _quarterTurns,
+                                child: pageMedia,
+                              );
+                            }
+
+                            return InteractiveViewer(
+                              transformationController:
+                                  isCurrentPage ? _transformCtrl : null,
+                              minScale: 0.8,
+                              maxScale: 5.0,
+                              panEnabled: isCurrentPage && _isZoomed,
+                              scaleEnabled: isCurrentPage,
+                              boundaryMargin: const EdgeInsets.all(240),
+                              onInteractionEnd: (_) {
+                                if (isCurrentPage &&
+                                    _transformCtrl.value.getMaxScaleOnAxis() <
+                                        0.99) {
+                                  _animateTransformTo(Matrix4.identity());
+                                }
+                              },
+                              child: SizedBox(
+                                width: constraints.maxWidth,
+                                height: constraints.maxHeight,
+                                child: Stack(
+                                  fit: StackFit.expand,
+                                  children: <Widget>[
+                                    Positioned.fill(
+                                      child: GestureDetector(
+                                        behavior: HitTestBehavior.opaque,
+                                        onTap: () => Navigator.of(context).pop(),
+                                        child: const SizedBox.expand(),
+                                      ),
+                                    ),
+                                    Center(
+                                      child: Transform.translate(
+                                        offset: isCurrentPage
+                                            ? Offset(0, _dismissDragY)
+                                            : Offset.zero,
+                                        child: Transform.scale(
+                                          scale: isCurrentPage ? dragScale : 1.0,
+                                          child: Padding(
+                                            padding: EdgeInsets.fromLTRB(
+                                              76,
+                                              80,
+                                              76,
+                                              math.max(
+                                                84.0,
+                                                28.0 + bottomPadding,
                                               ),
+                                            ),
+                                            child: GestureDetector(
+                                              behavior: HitTestBehavior.opaque,
+                                              onTap: itemIsVideo && isCurrentPage
+                                                  ? () => store
+                                                      .videoViewerControl(
+                                                        'toggle',
+                                                      )
+                                                  : () {},
+                                              onDoubleTapDown: isCurrentPage
+                                                  ? (d) => _doubleTapPos =
+                                                      d.localPosition
+                                                  : null,
+                                              onDoubleTap: isCurrentPage
+                                                  ? _toggleDoubleTapZoom
+                                                  : null,
+                                              onVerticalDragStart:
+                                                  (!isCurrentPage || _isZoomed)
+                                                      ? null
+                                                      : (_) =>
+                                                          _onVerticalSwipeStart(),
+                                              onVerticalDragUpdate:
+                                                  (!isCurrentPage || _isZoomed)
+                                                      ? null
+                                                      : _onVerticalSwipeUpdate,
+                                              onVerticalDragEnd:
+                                                  (!isCurrentPage || _isZoomed)
+                                                      ? null
+                                                      : _onVerticalSwipeEnd,
+                                              onVerticalDragCancel:
+                                                  (!isCurrentPage || _isZoomed)
+                                                      ? null
+                                                      : () {
+                                                          if (mounted) {
+                                                            setState(() =>
+                                                                _dismissDragY =
+                                                                    0.0);
+                                                          }
+                                                        },
+                                              child: pageMedia,
                                             ),
                                           ),
                                         ),
                                       ),
                                     ),
-                                  ),
+                                  ],
                                 ),
-                                ),
-                              ],
-                            ),
-                          ),
+                              ),
+                            );
+                          },
                         ),
                       ),
                     ),

@@ -4,7 +4,9 @@ import '../../kit/extera_kit.dart';
 import '../../models/chat_models.dart';
 import '../../state/chat_store.dart';
 import '../../state/extera_config.dart';
+import '../../theme/extera_motion.dart';
 import '../../theme/extera_theme.dart';
+import '../extera_m3_controls.dart';
 import '../solar_icon.dart';
 import 'settings_routes.dart';
 
@@ -229,6 +231,26 @@ class AdvancedPage extends StatelessWidget {
               trailing:
                   SolarIcon('chevron_right', size: 17, color: p.textSecondary),
               onTap: () => onNavigate(SettingsPageId.spellcheckDictionaries),
+            ),
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: fontFamily,
+              leading: ExteraIconBadge(
+                icon: 'download',
+                color: const Color(0xFF0EA5E9),
+                palette: p,
+                style: config.settingsIconStyle,
+              ),
+              title: 'Downloads',
+              trailing:
+                  SolarIcon('chevron_right', size: 17, color: p.textSecondary),
+              onTap: () => showDownloadsModal(
+                context,
+                store,
+                p,
+                config,
+                fontFamily,
+              ),
             ),
             if (onExportData != null)
               ExteraSettingsRow(
@@ -577,6 +599,219 @@ class _ExperimentalPageState extends State<ExperimentalPage> {
           ),
         ],
       ],
+    );
+  }
+}
+
+Future<void> showDownloadsModal(
+  BuildContext context,
+  ChatStore store,
+  ExteraPalette palette,
+  ExteraConfig config,
+  String? fontFamily,
+) {
+  store.loadDownloads();
+  return showExteraDialog<void>(
+    context: context,
+    barrierColor: Colors.black54,
+    builder: (dialogCtx) => _DownloadsManagerDialog(
+      dialogCtx: dialogCtx,
+      store: store,
+      palette: palette,
+      config: config,
+      fontFamily: fontFamily,
+    ),
+  );
+}
+
+class _DownloadsManagerDialog extends StatelessWidget {
+  const _DownloadsManagerDialog({
+    required this.dialogCtx,
+    required this.store,
+    required this.palette,
+    required this.config,
+    required this.fontFamily,
+  });
+
+  final BuildContext dialogCtx;
+  final ChatStore store;
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final String? fontFamily;
+
+  static String _formatBytes(int bytes) {
+    if (bytes <= 0) return '0 B';
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    if (bytes < 1024 * 1024 * 1024) {
+      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+    }
+    return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    return ListenableBuilder(
+      listenable: store,
+      builder: (_, __) {
+        final items = store.downloads;
+        final hasFinished = items.any((d) => d.done);
+        return ExteraDialogShell(
+          palette: p,
+          config: config,
+          fontFamily: fontFamily,
+          title: 'Downloads',
+          width: 440,
+          maxHeight: 540,
+          headerActions: hasFinished
+              ? <Widget>[
+                  ExteraTonalButton(
+                    palette: p,
+                    fontFamily: fontFamily,
+                    label: 'Clear Finished',
+                    height: 30,
+                    radius: 999,
+                    expanded: false,
+                    onTap: () => store.loadDownloads(clearFinished: true),
+                  ),
+                ]
+              : const <Widget>[],
+          child: items.isEmpty
+              ? Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 34, 24, 38),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      SolarIcon(
+                        'download',
+                        size: 36,
+                        color: p.iconSecondary,
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        'No downloads yet',
+                        style: TextStyle(
+                          color: p.textPrimary,
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w500,
+                          fontFamily: fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Downloaded media and files appear here.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: p.textSecondary,
+                          fontSize: 12.6,
+                          fontFamily: fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              : ListView.separated(
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.fromLTRB(12, 6, 12, 14),
+                  itemCount: items.length,
+                  separatorBuilder: (_, __) => const SizedBox(height: 6),
+                  itemBuilder: (_, idx) {
+                    final d = items[idx];
+                    final sizeStr = d.done
+                        ? _formatBytes(d.total > 0 ? d.total : d.ready)
+                        : '${_formatBytes(d.ready)} / ${_formatBytes(d.total)}';
+                    final sub = d.peerTitle.isNotEmpty
+                        ? '${d.peerTitle} · $sizeStr'
+                        : sizeStr;
+                    return MouseRegion(
+                      cursor: d.peerId != 0
+                          ? SystemMouseCursors.click
+                          : SystemMouseCursors.basic,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: d.peerId == 0
+                            ? null
+                            : () {
+                                Navigator.of(dialogCtx).pop();
+                                if (d.msgId != 0) {
+                                  store.jumpToMessage(d.peerId, d.msgId);
+                                } else {
+                                  store.openChat(d.peerId);
+                                }
+                              },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
+                          decoration: BoxDecoration(
+                            color: p.hoverRow.withValues(alpha: 0.45),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Row(
+                            children: <Widget>[
+                              Container(
+                                width: 34,
+                                height: 34,
+                                decoration: BoxDecoration(
+                                  color: p.accent.withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Center(
+                                  child: SolarIcon(
+                                    d.done ? 'file' : 'download',
+                                    size: 17,
+                                    color: p.accent,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: <Widget>[
+                                    Text(
+                                      d.fileName,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: p.textPrimary,
+                                        fontSize: 13.4,
+                                        fontWeight: FontWeight.w500,
+                                        fontFamily: fontFamily,
+                                        fontFamilyFallback:
+                                            ExteraTypography.fallbackChain,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      sub,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: p.textSecondary,
+                                        fontSize: 12.0,
+                                        fontFamily: fontFamily,
+                                        fontFamilyFallback:
+                                            ExteraTypography.fallbackChain,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        );
+      },
     );
   }
 }

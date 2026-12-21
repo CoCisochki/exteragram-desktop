@@ -99,7 +99,9 @@ class _AnimatedMediaFrameState extends State<AnimatedMediaFrame> {
     final canAcquire = widget.enabled &&
         _acquiredKey == null &&
         widget.streamKey.isNotEmpty &&
-        (widget.docId != 0 || (widget.peerId != 0 && widget.msgId != 0));
+        (widget.docId != 0 ||
+            widget.streamKey.startsWith('dice_res:') ||
+            (widget.peerId != 0 && widget.msgId != 0));
     if (canAcquire) {
       _acquiredStore = widget.store;
       _acquiredKey = widget.streamKey;

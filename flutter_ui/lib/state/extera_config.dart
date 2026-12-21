@@ -100,6 +100,13 @@ class ExteraConfig {
     required this.recentEmojis,
     required this.recentCustomEmojis,
     required this.emojiSkinTones,
+    required this.inlineCurrencyEnabled,
+    required this.inlineDefaultCurrency,
+    required this.inlineHighlightMessages,
+    required this.filterZalgo,
+    required this.hideKeyboardOnScroll,
+    required this.interfaceScale,
+    required this.disableNotificationDelay,
   });
 
   factory ExteraConfig.defaults() {
@@ -194,6 +201,13 @@ class ExteraConfig {
       recentEmojis: const <String>[],
       recentCustomEmojis: const <int>[],
       emojiSkinTones: const <String, String>{},
+      inlineCurrencyEnabled: true,
+      inlineDefaultCurrency: 'auto',
+      inlineHighlightMessages: true,
+      filterZalgo: true,
+      hideKeyboardOnScroll: false,
+      interfaceScale: 1.0,
+      disableNotificationDelay: false,
     );
   }
 
@@ -298,6 +312,13 @@ class ExteraConfig {
   final List<String> recentEmojis;
   final List<int> recentCustomEmojis;
   final Map<String, String> emojiSkinTones;
+  final bool inlineCurrencyEnabled;
+  final String inlineDefaultCurrency;
+  final bool inlineHighlightMessages;
+  final bool filterZalgo;
+  final bool hideKeyboardOnScroll;
+  final double interfaceScale;
+  final bool disableNotificationDelay;
 
   ExteraConfig copyWith({
     ExteraThemeMode? themeMode,
@@ -390,6 +411,13 @@ class ExteraConfig {
     List<String>? recentEmojis,
     List<int>? recentCustomEmojis,
     Map<String, String>? emojiSkinTones,
+    bool? inlineCurrencyEnabled,
+    String? inlineDefaultCurrency,
+    bool? inlineHighlightMessages,
+    bool? filterZalgo,
+    bool? hideKeyboardOnScroll,
+    double? interfaceScale,
+    bool? disableNotificationDelay,
   }) {
     return ExteraConfig(
       themeMode: themeMode ?? this.themeMode,
@@ -426,7 +454,7 @@ class ExteraConfig {
           sectionsSeparatedHeaders ?? this.sectionsSeparatedHeaders,
       hideDialogsSearchBar: hideDialogsSearchBar ?? this.hideDialogsSearchBar,
       showStories: showStories ?? this.showStories,
-      dialogsWidth: (dialogsWidth ?? this.dialogsWidth).clamp(72.0, 480.0),
+      dialogsWidth: (dialogsWidth ?? this.dialogsWidth).clamp(72.0, 560.0),
       hideArchiveFolder: hideArchiveFolder ?? this.hideArchiveFolder,
       showChatHeaderAvatar: showChatHeaderAvatar ?? this.showChatHeaderAvatar,
       centerTitle: centerTitle ?? this.centerTitle,
@@ -503,6 +531,24 @@ class ExteraConfig {
       emojiSkinTones: emojiSkinTones != null
           ? Map<String, String>.unmodifiable(emojiSkinTones)
           : this.emojiSkinTones,
+      inlineCurrencyEnabled:
+          inlineCurrencyEnabled ?? this.inlineCurrencyEnabled,
+      inlineDefaultCurrency: inlineDefaultCurrency != null
+          ? _parseInlineCurrency(
+              inlineDefaultCurrency,
+              this.inlineDefaultCurrency,
+            )
+          : this.inlineDefaultCurrency,
+      inlineHighlightMessages:
+          inlineHighlightMessages ?? this.inlineHighlightMessages,
+      filterZalgo: filterZalgo ?? this.filterZalgo,
+      hideKeyboardOnScroll:
+          hideKeyboardOnScroll ?? this.hideKeyboardOnScroll,
+      interfaceScale: interfaceScale != null
+          ? interfaceScale.clamp(0.75, 3.0).toDouble()
+          : this.interfaceScale,
+      disableNotificationDelay:
+          disableNotificationDelay ?? this.disableNotificationDelay,
     );
   }
 
@@ -650,6 +696,13 @@ class ExteraConfig {
           .map((id) => '$id')
           .toList(growable: false),
       'emojiSkinTones': emojiSkinTones,
+      'inlineCurrencyEnabled': inlineCurrencyEnabled,
+      'inlineDefaultCurrency': inlineDefaultCurrency,
+      'inlineHighlightMessages': inlineHighlightMessages,
+      'filterZalgo': filterZalgo,
+      'hideKeyboardOnScroll': hideKeyboardOnScroll,
+      'interfaceScale': interfaceScale,
+      'disableNotificationDelay': disableNotificationDelay,
     };
   }
 
@@ -960,7 +1013,39 @@ class ExteraConfig {
       recentEmojis: _parseRecentEmojis(json['recentEmojis']),
       recentCustomEmojis: _parseRecentCustomEmojis(json['recentCustomEmojis']),
       emojiSkinTones: _parseEmojiSkinTones(json['emojiSkinTones']),
+      inlineCurrencyEnabled: json['inlineCurrencyEnabled'] as bool? ??
+          base.inlineCurrencyEnabled,
+      inlineDefaultCurrency: _parseInlineCurrency(
+        json['inlineDefaultCurrency'],
+        base.inlineDefaultCurrency,
+      ),
+      inlineHighlightMessages: json['inlineHighlightMessages'] as bool? ??
+          base.inlineHighlightMessages,
+      filterZalgo: json['filterZalgo'] as bool? ?? base.filterZalgo,
+      hideKeyboardOnScroll: json['hideKeyboardOnScroll'] as bool? ??
+          base.hideKeyboardOnScroll,
+      interfaceScale: (json['interfaceScale'] as num?)
+              ?.toDouble()
+              .clamp(0.75, 3.0)
+              .toDouble() ??
+          base.interfaceScale,
+      disableNotificationDelay: json['disableNotificationDelay'] as bool? ??
+          base.disableNotificationDelay,
     );
+  }
+
+  static String _parseInlineCurrency(Object? raw, String fallback) {
+    if (raw is! String) {
+      return fallback;
+    }
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) {
+      return fallback;
+    }
+    if (trimmed.toLowerCase() == 'auto') {
+      return 'auto';
+    }
+    return trimmed.toUpperCase();
   }
 
   static List<String> _parseRecentEmojis(Object? raw) {
@@ -1115,4 +1200,17 @@ class ExteraConfig {
       file.writeAsStringSync(jsonEncode(toJson()));
     } catch (_) {}
   }
+}
+
+final RegExp _kZalgoRunRe = RegExp(
+  r'[\u0300-\u036f\u0483-\u0489\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f]{2,}',
+);
+
+/// Strips excessive stacked combining diacritics (Zalgo spam) while
+/// preserving single normal combining marks.
+String stripZalgo(String input) {
+  if (input.length < 3 || !_kZalgoRunRe.hasMatch(input)) {
+    return input;
+  }
+  return input.replaceAll(_kZalgoRunRe, '');
 }

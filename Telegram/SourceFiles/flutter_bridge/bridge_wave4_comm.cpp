@@ -138,6 +138,10 @@ int64_t EncodeDefaultRestrictions(ChatRestrictions flags) {
 	if (flags & R::PinMessages) mask |= (1LL << 12);
 	if (flags & R::ChangeInfo) mask |= (1LL << 13);
 	if (flags & R::CreateTopics) mask |= (1LL << 14);
+	if (flags & R::SendGames) mask |= (1LL << 15);
+	if (flags & R::SendInline) mask |= (1LL << 16);
+	if (flags & R::SendReactions) mask |= (1LL << 17);
+	if (flags & R::ViewMessages) mask |= (1LL << 18);
 	return mask;
 }
 
@@ -158,6 +162,10 @@ ChatRestrictions DecodeDefaultRestrictions(int64_t mask) {
 	if (mask & (1LL << 12)) flags |= R::PinMessages;
 	if (mask & (1LL << 13)) flags |= R::ChangeInfo;
 	if (mask & (1LL << 14)) flags |= R::CreateTopics;
+	if (mask & (1LL << 15)) flags |= R::SendGames;
+	if (mask & (1LL << 16)) flags |= R::SendInline;
+	if (mask & (1LL << 17)) flags |= R::SendReactions;
+	if (mask & (1LL << 18)) flags |= R::ViewMessages;
 	return flags;
 }
 
@@ -697,11 +705,26 @@ void CoreBridgeController::LoadChatAdmin(int64_t peerIdRaw) {
 		return;
 	}
 
-	const auto emitSnapshot = [this, peer, channel, chat] {
+	const auto peerId = peer->id;
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+	const auto emitSnapshot = [this, alive, capturedSession, peerId] {
+		if (!*alive || _session != capturedSession || !_session) {
+			return;
+		}
+		auto *loadedPeer = _session->data().peerLoaded(peerId);
+		if (!loadedPeer) {
+			return;
+		}
+		auto *channel = loadedPeer->asChannel();
+		auto *chat = loadedPeer->asChat();
+		if (!channel && !chat) {
+			return;
+		}
 		QJsonObject out;
-		out[u"peerId"_q] = QString::number(peer->id.value);
-		out[u"title"_q] = peer->name();
-		out[u"about"_q] = peer->about();
+		out[u"peerId"_q] = QString::number(loadedPeer->id.value);
+		out[u"title"_q] = loadedPeer->name();
+		out[u"about"_q] = loadedPeer->about();
 		out[u"isChannel"_q] = (channel && !channel->isMegagroup());
 		out[u"isMegagroup"_q] = (channel && channel->isMegagroup());
 		out[u"isBasicGroup"_q] = (chat != nullptr);
@@ -728,18 +751,19 @@ void CoreBridgeController::LoadChatAdmin(int64_t peerIdRaw) {
 			EncodeDefaultRestrictions(defRights));
 
 		QJsonArray linksArr;
-		const auto &links = _session->api().inviteLinks().myLinks(peer);
+		const auto &links = _session->api().inviteLinks().myLinks(loadedPeer);
 		for (const auto &l : links.links) {
 			linksArr.append(SerializeInviteLink(l));
 		}
 		out[u"inviteLinks"_q] = linksArr;
 		out[u"username"_q] = channel ? channel->username() : QString();
-		out[u"isForum"_q] = peer->isForum();
+		out[u"isForum"_q] = loadedPeer->isForum();
+		out[u"canManageTopics"_q] = loadedPeer->canManageTopics();
 		out[u"forumTabs"_q] = channel
 			? (channel->isForum()
 				&& ((channel->flags() & ChannelDataFlag::ForumTabs) != 0))
 			: false;
-		out[u"historyTtl"_q] = static_cast<int>(peer->messagesTTL());
+		out[u"historyTtl"_q] = static_cast<int>(loadedPeer->messagesTTL());
 		out[u"signatures"_q] = channel ? channel->addsSignature() : false;
 		out[u"signatureProfiles"_q] = channel
 			? channel->signatureProfiles()
@@ -748,6 +772,10 @@ void CoreBridgeController::LoadChatAdmin(int64_t peerIdRaw) {
 		out[u"participantsHidden"_q] = channel
 			? ((channel->flags() & ChannelDataFlag::ParticipantsHidden) != 0)
 			: false;
+		out[u"chatHistoryHidden"_q] = (channel && channel->isMegagroup())
+			? channel->hiddenPreHistory()
+			: false;
+		out[u"noforwards"_q] = !loadedPeer->allowsForwarding();
 		auto *discussion = channel ? channel->discussionLink() : nullptr;
 		out[u"discussionPeerId"_q] = discussion
 			? QString::number(discussion->id.value)
@@ -827,18 +855,22 @@ void CoreBridgeController::LoadChatParticipants(
 		}
 		const auto alive = _aliveToken;
 		auto *capturedSession = _session;
+		const auto channelPeerId = channel->id;
 		_session->api().request(MTPchannels_GetParticipants(
 			channel->inputChannel(),
 			filter,
 			MTP_int(0),
 			MTP_int(100),
 			MTP_long(0)
-		)).done([this, alive, capturedSession, channel, peerIdRaw, filterStr](
+		)).done([this, alive, capturedSession, channelPeerId, peerIdRaw, filterStr](
 				const MTPchannels_ChannelParticipants &result) {
 			if (!*alive || _session != capturedSession || !_session) return;
+			auto *loadedPeer = _session->data().peerLoaded(channelPeerId);
+			auto *loadedChannel = loadedPeer ? loadedPeer->asChannel() : nullptr;
+			if (!loadedChannel) return;
 			QJsonArray arr;
 			result.match([&](const MTPDchannels_channelParticipants &data) {
-				const auto parsed = Api::ChatParticipants::Parse(channel, data);
+				const auto parsed = Api::ChatParticipants::Parse(loadedChannel, data);
 				for (const auto &part : parsed.list) {
 					auto *p = _session->data().peerLoaded(part.id());
 					if (!p) continue;
@@ -869,26 +901,29 @@ void CoreBridgeController::LoadChatParticipants(
 		}).send();
 	} else if (auto *chat = peer->asChat()) {
 		QJsonArray arr;
-		for (const auto &user : chat->participants) {
-			const bool isCreator = (chat->creator == user->id);
-			const bool isAdmin = chat->admins.contains(user);
-			if (filterStr == u"admins"_q && !isCreator && !isAdmin) continue;
-			if (!queryStr.isEmpty()
-					&& !user->name().contains(queryStr, Qt::CaseInsensitive)
-					&& !user->username().contains(queryStr, Qt::CaseInsensitive)) {
-				continue;
+		if (filterStr != u"restricted"_q && filterStr != u"banned"_q) {
+			for (const auto &user : chat->participants) {
+				const bool isCreator = (chat->creator == user->id);
+				const bool isAdmin = chat->admins.contains(user);
+				if (filterStr == u"admins"_q && !isCreator && !isAdmin) continue;
+				if (filterStr == u"bots"_q && !user->isBot()) continue;
+				if (!queryStr.isEmpty()
+						&& !user->name().contains(queryStr, Qt::CaseInsensitive)
+						&& !user->username().contains(queryStr, Qt::CaseInsensitive)) {
+					continue;
+				}
+				QJsonObject o;
+				o[u"peerId"_q] = QString::number(user->id.value);
+				o[u"name"_q] = user->name();
+				o[u"username"_q] = user->username();
+				o[u"role"_q] = isCreator ? u"creator"_q : (isAdmin ? u"admin"_q : u"member"_q);
+				o[u"rank"_q] = QString();
+				o[u"canBeEdited"_q] = chat->amCreator() && !isCreator;
+				o[u"colorIndex"_q] = static_cast<int>(user->colorIndex());
+				o[u"initials"_q] = PeerInitials(user->name());
+				o[u"hasAvatar"_q] = user->hasUserpic();
+				arr.append(o);
 			}
-			QJsonObject o;
-			o[u"peerId"_q] = QString::number(user->id.value);
-			o[u"name"_q] = user->name();
-			o[u"username"_q] = user->username();
-			o[u"role"_q] = isCreator ? u"creator"_q : (isAdmin ? u"admin"_q : u"member"_q);
-			o[u"rank"_q] = QString();
-			o[u"canBeEdited"_q] = chat->amCreator() && !isCreator;
-			o[u"colorIndex"_q] = static_cast<int>(user->colorIndex());
-			o[u"initials"_q] = PeerInitials(user->name());
-			o[u"hasAvatar"_q] = user->hasUserpic();
-			arr.append(o);
 		}
 		QJsonObject out;
 		out[u"peerId"_q] = QString::number(static_cast<qulonglong>(peerIdRaw));
@@ -962,60 +997,79 @@ void CoreBridgeController::UpdateChatAdmin(const std::string &jsonUtf8) {
 			}).send();
 		}
 	} else if (action == u"edit_about"_q) {
+		const auto peerId = peer->id;
 		const auto about = o.value(u"about"_q).toString();
 		_session->api().request(MTPmessages_EditChatAbout(
 			peer->input(),
 			MTP_string(about)
-		)).done([this, capturedSession, alive, peer, about, report](const MTPBool &) {
+		)).done([this, capturedSession, alive, peerId, about, report](const MTPBool &) {
 			if (!*alive || _session != capturedSession || !_session) return;
-			peer->setAbout(about);
+			if (auto *p = _session->data().peerLoaded(peerId)) {
+				p->setAbout(about);
+			}
 			report(true);
-		}).fail([this, capturedSession, alive, peer, about, report](const MTP::Error &e) {
+		}).fail([this, capturedSession, alive, peerId, about, report](const MTP::Error &e) {
 			if (!*alive || _session != capturedSession || !_session) return;
 			if (e.type() == u"CHAT_ABOUT_NOT_MODIFIED"_q) {
-				peer->setAbout(about);
+				if (auto *p = _session->data().peerLoaded(peerId)) {
+					p->setAbout(about);
+				}
 				report(true);
 			} else {
 				report(false, e.type());
 			}
 		}).send();
 	} else if (action == u"set_slow_mode"_q && channel) {
+		const auto chPeerId = channel->id;
 		const int seconds = o.value(u"seconds"_q).toInt(0);
 		_session->api().request(MTPchannels_ToggleSlowMode(
 			channel->inputChannel(),
 			MTP_int(seconds)
-		)).done([this, capturedSession, alive, channel, seconds, report](const MTPUpdates &r) {
+		)).done([this, capturedSession, alive, chPeerId, seconds, report](const MTPUpdates &r) {
 			if (!*alive || _session != capturedSession || !_session) return;
 			capturedSession->api().applyUpdates(r);
-			channel->setSlowmodeSeconds(seconds);
+			if (auto *p = _session->data().peerLoaded(chPeerId)) {
+				if (auto *ch = p->asChannel()) {
+					ch->setSlowmodeSeconds(seconds);
+				}
+			}
 			report(true);
-		}).fail([this, capturedSession, alive, channel, seconds, report](const MTP::Error &e) {
+		}).fail([this, capturedSession, alive, chPeerId, seconds, report](const MTP::Error &e) {
 			if (!*alive || _session != capturedSession || !_session) return;
 			if (e.type() == u"CHAT_NOT_MODIFIED"_q) {
-				channel->setSlowmodeSeconds(seconds);
+				if (auto *p = _session->data().peerLoaded(chPeerId)) {
+					if (auto *ch = p->asChannel()) {
+						ch->setSlowmodeSeconds(seconds);
+					}
+				}
 				report(true);
 			} else {
 				report(false, e.type());
 			}
 		}).send();
 	} else if (action == u"set_default_rights"_q) {
+		const auto peerId = peer->id;
 		const auto mask = static_cast<int64_t>(
 			o.value(u"defaultRightsMask"_q).toDouble(0));
 		const auto rights = DecodeDefaultRestrictions(mask);
 		_session->api().request(MTPmessages_EditChatDefaultBannedRights(
 			peer->input(),
 			RestrictionsToMTP({ rights, 0 })
-		)).done([this, capturedSession, alive, channel, chat, rights, report](const MTPUpdates &r) {
+		)).done([this, capturedSession, alive, peerId, rights, report](const MTPUpdates &r) {
 			if (!*alive || _session != capturedSession || !_session) return;
 			capturedSession->api().applyUpdates(r);
-			if (channel) channel->setDefaultRestrictions(rights);
-			if (chat) chat->setDefaultRestrictions(rights);
+			if (auto *p = _session->data().peerLoaded(peerId)) {
+				if (auto *ch = p->asChannel()) ch->setDefaultRestrictions(rights);
+				if (auto *c = p->asChat()) c->setDefaultRestrictions(rights);
+			}
 			report(true);
-		}).fail([this, capturedSession, alive, channel, chat, rights, report](const MTP::Error &e) {
+		}).fail([this, capturedSession, alive, peerId, rights, report](const MTP::Error &e) {
 			if (!*alive || _session != capturedSession || !_session) return;
 			if (e.type() == u"CHAT_NOT_MODIFIED"_q) {
-				if (channel) channel->setDefaultRestrictions(rights);
-				if (chat) chat->setDefaultRestrictions(rights);
+				if (auto *p = _session->data().peerLoaded(peerId)) {
+					if (auto *ch = p->asChannel()) ch->setDefaultRestrictions(rights);
+					if (auto *c = p->asChat()) c->setDefaultRestrictions(rights);
+				}
 				report(true);
 			} else {
 				report(false, e.type());
@@ -1031,17 +1085,59 @@ void CoreBridgeController::UpdateChatAdmin(const std::string &jsonUtf8) {
 			report(true);
 		}
 	} else if (action == u"kick_member"_q) {
-		const auto userIdRaw = o.value(u"userPeerId"_q).toString().toULongLong();
+		auto targetIdStr = o.value(u"userPeerId"_q).toString();
+		if (targetIdStr.isEmpty()) targetIdStr = o.value(u"targetPeerId"_q).toString();
+		if (targetIdStr.isEmpty()) targetIdStr = o.value(u"userId"_q).toString();
+		const auto userIdRaw = targetIdStr.toULongLong();
 		if (auto *target = _session->data().peerLoaded(PeerId(userIdRaw))) {
 			if (channel) {
-				_session->api().chatParticipants().kick(
-					channel,
-					target,
-					ChatRestrictionsInfo());
+				const auto chPeerId = channel->id;
+				const auto targetPeerId = target->id;
+				const auto rights = ChannelData::KickedRestrictedRights(target);
+				_session->api().request(MTPchannels_EditBanned(
+					channel->inputChannel(),
+					target->input(),
+					RestrictionsToMTP(rights)
+				)).done([this, alive, capturedSession, chPeerId, targetPeerId, rights, report](
+						const MTPUpdates &r) {
+					if (!*alive || _session != capturedSession || !_session) {
+						return;
+					}
+					capturedSession->api().applyUpdates(r);
+					auto *chPeer = _session->data().peerLoaded(chPeerId);
+					auto *ch = chPeer ? chPeer->asChannel() : nullptr;
+					auto *tPeer = _session->data().peerLoaded(targetPeerId);
+					if (!ch || !tPeer) {
+						report(true);
+						return;
+					}
+					ch->applyEditBanned(tPeer, ChatRestrictionsInfo(), rights);
+					_session->api().request(MTPchannels_EditBanned(
+						ch->inputChannel(),
+						tPeer->input(),
+						MTP_chatBannedRights(MTP_flags(0), MTP_int(0))
+					)).done([this, alive, capturedSession, chPeerId, report](
+							const MTPUpdates &r2) {
+						if (!*alive || _session != capturedSession || !_session) {
+							return;
+						}
+						capturedSession->api().applyUpdates(r2);
+						if (auto *p = _session->data().peerLoaded(chPeerId)) {
+							if (auto *c = p->asChannel()) {
+								c->updateFullForced();
+							}
+						}
+						report(true);
+					}).fail([report](const MTP::Error &) {
+						report(true);
+					}).send();
+				}).fail([report](const MTP::Error &e) {
+					report(false, e.type());
+				}).send();
 			} else if (chat) {
 				_session->api().chatParticipants().kick(chat, target);
+				report(true);
 			}
-			report(true);
 		}
 	} else if (action == u"unban_member"_q && channel) {
 		const auto userIdRaw = o.value(u"userPeerId"_q).toString().toULongLong();
@@ -1079,32 +1175,52 @@ void CoreBridgeController::UpdateChatAdmin(const std::string &jsonUtf8) {
 			}
 			using Flag = MTPchannels_EditAdmin::Flag;
 			const bool hasRank = !rank.isEmpty();
+			const auto chPeerId = channel->id;
+			const auto uPeerId = user->id;
 			_session->api().request(MTPchannels_EditAdmin(
 				MTP_flags(hasRank ? Flag::f_rank : Flag(0)),
 				channel->inputChannel(),
 				user->inputUser(),
 				AdminRightsToMTP(ChatAdminRightsInfo(flags)),
 				hasRank ? MTP_string(rank) : MTPstring()
-			)).done([this, capturedSession, alive, channel, user, flags, rank, report](const MTPUpdates &r) {
+			)).done([this, capturedSession, alive, chPeerId, uPeerId, flags, rank, report](const MTPUpdates &r) {
 				if (!*alive || _session != capturedSession || !_session) return;
 				capturedSession->api().applyUpdates(r);
-				channel->applyEditAdmin(
-					user,
-					ChatAdminRightsInfo(),
-					ChatAdminRightsInfo(flags),
-					rank);
+				if (auto *p = _session->data().peerLoaded(chPeerId)) {
+					if (auto *up = _session->data().peerLoaded(uPeerId)) {
+						if (auto *ch = p->asChannel()) {
+							if (auto *u = up->asUser()) {
+								ch->applyEditAdmin(
+									u,
+									ChatAdminRightsInfo(),
+									ChatAdminRightsInfo(flags),
+									rank);
+							}
+						}
+					}
+				}
 				report(true);
 			}).fail([report](const MTP::Error &e) {
 				report(false, e.type());
 			}).send();
 		} else if (chat) {
+			const auto chatPeerId = chat->id;
+			const auto uPeerId = user->id;
 			_session->api().request(MTPmessages_EditChatAdmin(
 				chat->inputChat(),
 				user->inputUser(),
 				MTP_bool(isAdmin)
-			)).done([this, capturedSession, alive, chat, user, isAdmin, report](const MTPBool &) {
+			)).done([this, capturedSession, alive, chatPeerId, uPeerId, isAdmin, report](const MTPBool &) {
 				if (!*alive || _session != capturedSession || !_session) return;
-				chat->applyEditAdmin(user, isAdmin);
+				if (auto *p = _session->data().peerLoaded(chatPeerId)) {
+					if (auto *up = _session->data().peerLoaded(uPeerId)) {
+						if (auto *c = p->asChat()) {
+							if (auto *u = up->asUser()) {
+								c->applyEditAdmin(u, isAdmin);
+							}
+						}
+					}
+				}
 				report(true);
 			}).fail([report](const MTP::Error &e) {
 				report(false, e.type());
@@ -1123,11 +1239,7 @@ void CoreBridgeController::UpdateChatAdmin(const std::string &jsonUtf8) {
 			o.value(u"rightsMask"_q).toDouble(0));
 		const auto untilDate = static_cast<TimeId>(
 			o.value(u"untilDate"_q).toDouble(0));
-		auto rights = DecodeDefaultRestrictions(mask);
-		if (mask & (1LL << 15)) rights |= R::SendGames;
-		if (mask & (1LL << 16)) rights |= R::SendInline;
-		if (mask & (1LL << 17)) rights |= R::SendReactions;
-		if (mask & (1LL << 18)) rights |= R::ViewMessages;
+		const auto rights = DecodeDefaultRestrictions(mask);
 		ChatRestrictionsInfo oldRights;
 		if (auto *u = target->asUser(); u && channel->mgInfo) {
 			const auto it = channel->mgInfo->lastRestricted.find(u);
@@ -1261,14 +1373,17 @@ void CoreBridgeController::UpdateChatAdmin(const std::string &jsonUtf8) {
 			: (o.contains(u"ttlSeconds"_q)
 				? o.value(u"ttlSeconds"_q).toInt(0)
 				: o.value(u"seconds"_q).toInt(0));
+		const auto peerId = peer->id;
 		_session->api().request(MTPmessages_SetHistoryTTL(
 			peer->input(),
 			MTP_int(period)
-		)).done([this, alive, capturedSession, peer, period, report](
+		)).done([this, alive, capturedSession, peerId, period, report](
 				const MTPUpdates &r) {
 			if (!*alive || _session != capturedSession || !_session) return;
 			capturedSession->api().applyUpdates(r);
-			peer->setMessagesTTL(period);
+			if (auto *p = _session->data().peerLoaded(peerId)) {
+				p->setMessagesTTL(period);
+			}
 			report(true);
 		}).fail([report](const MTP::Error &e) {
 			report(e.type() == u"CHAT_NOT_MODIFIED"_q, e.type());
@@ -1305,6 +1420,7 @@ void CoreBridgeController::UpdateChatAdmin(const std::string &jsonUtf8) {
 				: MTP_chatReactionsSome(MTP_vector<MTPReaction>(ids));
 		}
 		using Flag = MTPmessages_SetChatAvailableReactions::Flag;
+		const auto peerId = peer->id;
 		_session->api().request(MTPmessages_SetChatAvailableReactions(
 			MTP_flags(Flag()
 				| (limit ? Flag::f_reactions_limit : Flag())
@@ -1313,15 +1429,17 @@ void CoreBridgeController::UpdateChatAdmin(const std::string &jsonUtf8) {
 			updated,
 			MTP_int(limit),
 			MTP_bool(editPaid && paidEnabled)
-		)).done([this, alive, capturedSession, peer, channel, chat, updated, limit, editPaid, paidEnabled, report](
+		)).done([this, alive, capturedSession, peerId, updated, limit, editPaid, paidEnabled, report](
 				const MTPUpdates &r) {
 			if (!*alive || _session != capturedSession || !_session) return;
 			capturedSession->api().applyUpdates(r);
-			auto parsed = Data::Parse(updated, limit, editPaid && paidEnabled);
-			if (chat) {
-				chat->setAllowedReactions(parsed);
-			} else if (channel) {
-				channel->setAllowedReactions(parsed);
+			if (auto *p = _session->data().peerLoaded(peerId)) {
+				auto parsed = Data::Parse(updated, limit, editPaid && paidEnabled);
+				if (auto *c = p->asChat()) {
+					c->setAllowedReactions(parsed);
+				} else if (auto *ch = p->asChannel()) {
+					ch->setAllowedReactions(parsed);
+				}
 			}
 			report(true);
 		}).fail([report](const MTP::Error &e) {
@@ -1383,17 +1501,245 @@ void CoreBridgeController::UpdateChatAdmin(const std::string &jsonUtf8) {
 		const auto groupInput = groupChannel
 			? groupChannel->inputChannel()
 			: MTP_inputChannelEmpty();
+		const auto targetPeerId = peer->id;
+		const auto groupPeerId = groupChannel ? groupChannel->id : PeerId();
 		_session->api().request(MTPchannels_SetDiscussionGroup(
 			channel->isBroadcast() ? channel->inputChannel() : groupInput,
 			channel->isBroadcast() ? groupInput : channel->inputChannel()
-		)).done([this, alive, capturedSession, channel, groupChannel, report](
+		)).done([this, alive, capturedSession, targetPeerId, groupPeerId, report](
 				const MTPBool &) {
 			if (!*alive || _session != capturedSession || !_session) return;
-			channel->setDiscussionLink(groupChannel);
+			auto *chPeer = _session->data().peerLoaded(targetPeerId);
+			auto *ch = chPeer ? chPeer->asChannel() : nullptr;
+			auto *grpPeer = groupPeerId
+				? _session->data().peerLoaded(groupPeerId)
+				: nullptr;
+			auto *grpCh = grpPeer ? grpPeer->asChannel() : nullptr;
+			if (ch) {
+				ch->setDiscussionLink(grpCh);
+			}
 			report(true);
 		}).fail([report](const MTP::Error &e) {
 			report(false, e.type());
 		}).send();
+	} else if ((action == u"toggle_history_hidden"_q || action == u"set_history_hidden"_q)
+			&& channel && channel->isMegagroup()) {
+		const bool hidden = o.contains(u"hidden"_q)
+			? o.value(u"hidden"_q).toBool(true)
+			: o.value(u"enabled"_q).toBool(true);
+		const auto chPeerId = channel->id;
+		const auto applyFlag = [this, chPeerId, hidden] {
+			if (auto *loaded = _session->data().peerLoaded(chPeerId)) {
+				if (auto *ch = loaded->asChannel()) {
+					const auto flags = ch->flags();
+					const auto flag = ChannelDataFlag::PreHistoryHidden;
+					ch->setFlags(hidden ? (flags | flag) : (flags & ~flag));
+				}
+			}
+		};
+		_session->api().request(MTPchannels_TogglePreHistoryHidden(
+			channel->inputChannel(),
+			MTP_bool(hidden)
+		)).done([this, alive, capturedSession, applyFlag, report](
+				const MTPUpdates &r) {
+			if (!*alive || _session != capturedSession || !_session) return;
+			capturedSession->api().applyUpdates(r);
+			applyFlag();
+			report(true);
+		}).fail([this, alive, capturedSession, applyFlag, report](
+				const MTP::Error &e) {
+			if (!*alive || _session != capturedSession || !_session) return;
+			if (e.type() == u"CHAT_NOT_MODIFIED"_q) {
+				applyFlag();
+				report(true);
+			} else {
+				report(false, e.type());
+			}
+		}).send();
+	} else if (action == u"toggle_noforwards"_q || action == u"set_noforwards"_q) {
+		const bool noforwards = o.contains(u"noforwards"_q)
+			? o.value(u"noforwards"_q).toBool(false)
+			: o.value(u"enabled"_q).toBool(false);
+		using Flag = MTPmessages_ToggleNoForwards::Flag;
+		_session->api().request(MTPmessages_ToggleNoForwards(
+			MTP_flags(Flag()),
+			peer->input(),
+			MTP_bool(noforwards),
+			MTPint()
+		)).done([this, alive, capturedSession, report](const MTPUpdates &r) {
+			if (!*alive || _session != capturedSession || !_session) return;
+			capturedSession->api().applyUpdates(r);
+			report(true);
+		}).fail([report](const MTP::Error &e) {
+			report(e.type() == u"CHAT_NOT_MODIFIED"_q, e.type());
+		}).send();
+	} else if (action == u"search_dialogs_for_linked"_q) {
+		const auto query = o.value(u"query"_q).toString().trimmed();
+		const auto selfPeerId = peer->id;
+		_session->api().request(MTPchannels_GetGroupsForDiscussion(
+		)).done([this, alive, capturedSession, selfPeerId, query](
+				const MTPmessages_Chats &result) {
+			if (!*alive || _session != capturedSession || !_session) return;
+			const auto *chats = result.match([](const auto &data) {
+				return &data.vchats().v;
+			});
+			QJsonArray arr;
+			for (const auto &tlChat : *chats) {
+				const auto g = _session->data().processChat(tlChat);
+				if (g->id == selfPeerId) {
+					continue;
+				}
+				if (!query.isEmpty()
+						&& !g->name().contains(query, Qt::CaseInsensitive)
+						&& !g->username().contains(query, Qt::CaseInsensitive)) {
+					continue;
+				}
+				const auto *ch = g->asChannel();
+				const auto *c = g->asChat();
+				QJsonObject go;
+				go[u"peerId"_q] = QString::number(g->id.value);
+				go[u"title"_q] = g->name();
+				go[u"username"_q] = g->username();
+				go[u"peerKind"_q] = PeerKindString(g);
+				go[u"isMegagroup"_q] = g->isMegagroup();
+				go[u"isForum"_q] = g->isForum();
+				go[u"membersCount"_q] = ch
+					? ch->membersCount()
+					: (c ? c->count : 0);
+				go[u"colorIndex"_q] = static_cast<int>(g->colorIndex());
+				go[u"initials"_q] = PeerInitials(g->name());
+				go[u"hasAvatar"_q] = g->hasUserpic();
+				if (g->hasUserpic()
+						&& !_avatarViews.contains(g->id.value)
+						&& !_pendingAvatars.contains(g->id.value)) {
+					RequestAvatar(static_cast<int64_t>(g->id.value), 88);
+				}
+				arr.append(go);
+			}
+			QJsonObject out;
+			out[u"peerId"_q] = QString::number(selfPeerId.value);
+			out[u"query"_q] = query;
+			out[u"groups"_q] = arr;
+			PostJsonEvent("linked_dialog_candidates", ToUtf8Json(out));
+		}).fail([alive, selfPeerId, query](const MTP::Error &e) {
+			if (!*alive) return;
+			QJsonObject out;
+			out[u"peerId"_q] = QString::number(selfPeerId.value);
+			out[u"query"_q] = query;
+			out[u"groups"_q] = QJsonArray();
+			out[u"error"_q] = e.type();
+			PostJsonEvent("linked_dialog_candidates", ToUtf8Json(out));
+		}).send();
+	} else if (action == u"add_members_by_ids"_q) {
+		std::vector<UserData*> users;
+		std::unordered_set<uint64_t> seenIds;
+		const auto addRawId = [&](uint64_t rawId) {
+			if (rawId == 0 || !seenIds.insert(rawId).second) {
+				return;
+			}
+			PeerData *target = _session->data().peerLoaded(PeerId(rawId));
+			if (!target && rawId <= PeerId::kChatTypeMask) {
+				target = _session->data().userLoaded(UserId(rawId));
+			}
+			if (auto *u = target ? target->asUser() : nullptr) {
+				users.push_back(u);
+			}
+		};
+		const auto parseArrayKey = [&](const QString &key) {
+			for (const auto &v : o.value(key).toArray()) {
+				if (v.isString()) {
+					addRawId(v.toString().trimmed().toULongLong());
+				} else if (v.isDouble()) {
+					addRawId(static_cast<uint64_t>(v.toDouble()));
+				}
+			}
+		};
+		parseArrayKey(u"userIds"_q);
+		parseArrayKey(u"memberIds"_q);
+		parseArrayKey(u"userPeerIds"_q);
+		parseArrayKey(u"ids"_q);
+		if (o.contains(u"userIdsCsv"_q)) {
+			for (const auto &part : o.value(u"userIdsCsv"_q).toString().split(
+					QLatin1Char(','),
+					Qt::SkipEmptyParts)) {
+				addRawId(part.trimmed().toULongLong());
+			}
+		}
+		if (o.contains(u"userPeerId"_q)) {
+			const auto v = o.value(u"userPeerId"_q);
+			addRawId(v.isString()
+				? v.toString().trimmed().toULongLong()
+				: static_cast<uint64_t>(v.toDouble()));
+		}
+		if (users.empty()) {
+			report(false, u"NO_VALID_USERS"_q);
+			return;
+		}
+		if (channel) {
+			QVector<MTPInputUser> inputs;
+			inputs.reserve(std::min<int>(static_cast<int>(users.size()), 100));
+			for (auto *u : users) {
+				if (!channel->isMegagroup() && u->isBot()) {
+					continue;
+				}
+				inputs.push_back(u->inputUser());
+				if (inputs.size() >= 100) {
+					break;
+				}
+			}
+			if (inputs.isEmpty()) {
+				report(false, u"USER_BOT"_q);
+				return;
+			}
+			const auto chPeerId = channel->id;
+			_session->api().request(MTPchannels_InviteToChannel(
+				channel->inputChannel(),
+				MTP_vector<MTPInputUser>(inputs)
+			)).done([this, alive, capturedSession, chPeerId, report](
+					const MTPmessages_InvitedUsers &result) {
+				if (!*alive || _session != capturedSession || !_session) return;
+				capturedSession->api().applyUpdates(result.data().vupdates());
+				if (auto *p = _session->data().peerLoaded(chPeerId)) {
+					if (auto *ch = p->asChannel()) {
+						ch->updateFullForced();
+					}
+				}
+				report(true);
+			}).fail([report](const MTP::Error &e) {
+				report(false, e.type());
+			}).send();
+		} else if (chat) {
+			const int fwdLimit = std::clamp(
+				o.value(u"fwdLimit"_q).toInt(
+					o.value(u"forwardLimit"_q).toInt(100)),
+				0,
+				100);
+			auto remaining = std::make_shared<int>(static_cast<int>(users.size()));
+			auto succeeded = std::make_shared<int>(0);
+			auto lastErr = std::make_shared<QString>();
+			for (auto *u : users) {
+				_session->api().request(MTPmessages_AddChatUser(
+					chat->inputChat(),
+					u->inputUser(),
+					MTP_int(fwdLimit)
+				)).done([this, alive, capturedSession, remaining, succeeded, lastErr, report](
+						const MTPmessages_InvitedUsers &result) {
+					if (!*alive || _session != capturedSession || !_session) return;
+					capturedSession->api().applyUpdates(result.data().vupdates());
+					(*succeeded)++;
+					if (--(*remaining) <= 0) {
+						report(*succeeded > 0, *succeeded > 0 ? QString() : *lastErr);
+					}
+				}).fail([alive, remaining, succeeded, lastErr, report](
+						const MTP::Error &e) {
+					if (!*alive) return;
+					*lastErr = e.type();
+					if (--(*remaining) <= 0) {
+						report(*succeeded > 0, *succeeded > 0 ? QString() : *lastErr);
+					}
+				}).send();
+			}
+		}
 	}
 }
 

@@ -21,7 +21,6 @@ import 'sticker_pack_preview_modal.dart';
 
 enum _PickerTab {
   emoji,
-  custom,
   stickers,
   gif,
 }
@@ -242,10 +241,8 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker>
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
   final ScrollController _emojiScrollController = ScrollController();
-  final ScrollController _customScrollController = ScrollController();
   final ScrollController _stickerScrollController = ScrollController();
   final ScrollController _packRailController = ScrollController();
-  final ScrollController _customPackRailController = ScrollController();
   final GlobalKey _pickerBoxKey = GlobalKey();
   final GlobalKey _recentSectionKey = GlobalKey();
   final List<GlobalKey> _categorySectionKeys = List<GlobalKey>.generate(
@@ -257,7 +254,6 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker>
   _PickerTab _activeTab = _PickerTab.emoji;
   String _query = '';
   int _selectedSetIndex = 0;
-  int _selectedCustomPackId = -1; // -1 = recent
   int _activeCategoryNavIndex = 0; // -2=recent, 0..7=apple, >=100=custom pack
   Timer? _gifDebounce;
   Timer? _stickerSearchDebounce;
@@ -406,10 +402,8 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker>
     _searchController.dispose();
     _searchFocus.dispose();
     _emojiScrollController.dispose();
-    _customScrollController.dispose();
     _stickerScrollController.dispose();
     _packRailController.dispose();
-    _customPackRailController.dispose();
     super.dispose();
   }
 
@@ -459,9 +453,7 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker>
     if (_activeTab == _PickerTab.stickers) {
       widget.store.searchStickerSets('');
     }
-    if (tab == _PickerTab.stickers ||
-        tab == _PickerTab.gif ||
-        tab == _PickerTab.custom) {
+    if (tab == _PickerTab.stickers || tab == _PickerTab.gif) {
       widget.store.loadStickers();
     }
     _searchController.clear();
@@ -690,10 +682,6 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker>
                                 label: 'Emoji',
                               ),
                               ExteraPillTabItem<_PickerTab>(
-                                value: _PickerTab.custom,
-                                label: 'Custom',
-                              ),
-                              ExteraPillTabItem<_PickerTab>(
                                 value: _PickerTab.stickers,
                                 label: 'Stickers',
                               ),
@@ -727,8 +715,6 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker>
                           final tabBody = switch (_activeTab) {
                             _PickerTab.emoji =>
                               _buildEmojiTab(p, config, fontFamily),
-                            _PickerTab.custom =>
-                              _buildCustomTab(p, config, fontFamily),
                             _PickerTab.stickers =>
                               _buildStickersTab(p, config, fontFamily),
                             _PickerTab.gif =>
@@ -895,12 +881,48 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker>
     String fontFamily,
   ) {
     final normalized = _query.trim().toLowerCase();
-    final customSets = widget.store.customEmojiSets;
+    final groupedCustom = _collectCustomEmojiPacks();
+    final customByDocId = <int, CustomEmojiEntryItem>{};
+    for (final pack in <_CustomEmojiPackSection>[
+      ...groupedCustom.installed,
+      ...groupedCustom.featured,
+    ]) {
+      for (final item in pack.items) {
+        if (item.docId != 0) {
+          customByDocId.putIfAbsent(item.docId, () => item);
+        }
+      }
+    }
+    final customSets = groupedCustom.installed.isNotEmpty
+        ? groupedCustom.installed
+        : widget.store.customEmojiSets
+            .where((set) => _hasVisiblePackTitle(set.title) && set.items.isNotEmpty)
+            .map(
+              (set) => _CustomEmojiPackSection(
+                id: set.id,
+                accessHash: 0,
+                title: set.title,
+                shortName: set.shortName,
+                thumbDocId: set.thumbDocId,
+                items: set.items,
+                isInstalled: set.isInstalled,
+                isFeatured: set.isFeatured,
+              ),
+            )
+            .toList(growable: false);
+    final candidateCustomSets = normalized.isEmpty
+        ? customSets
+        : <_CustomEmojiPackSection>[
+            ...customSets,
+            ...groupedCustom.featured.where(
+              (f) => !customSets.any((c) => c.id == f.id),
+            ),
+          ];
     final animatePanel = widget.store.coreSettings
         .isAnimationEnabled(PowerSavingBits.stickersPanel);
 
-    final matchingCustomSets = <CustomEmojiSetItem>[];
-    for (final set in customSets) {
+    final matchingCustomSets = <_CustomEmojiPackSection>[];
+    for (final set in candidateCustomSets) {
       if (normalized.isEmpty ||
           set.title.toLowerCase().contains(normalized) ||
           set.shortName.toLowerCase().contains(normalized)) {
@@ -911,8 +933,9 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker>
             .toList(growable: false);
         if (matchedItems.isNotEmpty) {
           matchingCustomSets.add(
-            CustomEmojiSetItem(
+            _CustomEmojiPackSection(
               id: set.id,
+              accessHash: set.accessHash,
               title: set.title,
               shortName: set.shortName,
               thumbDocId: set.thumbDocId,
@@ -964,13 +987,24 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker>
       return kHeaderHeight + gridH + kBottomSpacer;
     }
 
+    final recentCustom = normalized.isEmpty
+        ? config.recentCustomEmojis
+            .take(8)
+            .map(
+              (docId) =>
+                  customByDocId[docId] ??
+                  CustomEmojiEntryItem(docId: docId, emoji: ''),
+            )
+            .toList(growable: false)
+        : const <CustomEmojiEntryItem>[];
     final recentEmojis = _recentEmojis;
+    final recentCombinedCount = recentCustom.length + recentEmojis.length;
     var runningOffset = 0.0;
     final recentOffset = runningOffset;
     final stops = <({int navIdx, double offset})>[];
-    if (normalized.isEmpty && recentEmojis.isNotEmpty) {
+    if (normalized.isEmpty && recentCombinedCount > 0) {
       stops.add((navIdx: -2, offset: recentOffset));
-      runningOffset += sectionHeight(recentEmojis.length);
+      runningOffset += sectionHeight(recentCombinedCount);
     }
     final categoryOffsets = <double>[];
     for (var i = 0; i < categories.length; i++) {
@@ -1036,32 +1070,47 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker>
                     color: p.divider.withValues(alpha: p.isDark ? 0.34 : 0.55),
                   ),
                   Expanded(
-                    child: ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      itemCount: customSets.length,
-                      separatorBuilder: (_, __) => const SizedBox(width: 2),
-                      itemBuilder: (context, idx) {
-                        final set = customSets[idx];
-                        final thumbDocId = set.thumbDocId != 0
-                            ? set.thumbDocId
-                            : (set.items.isNotEmpty ? set.items.first.docId : 0);
-                        final fallbackEmoji =
-                            set.items.isNotEmpty ? set.items.first.emoji : '';
-                        final navIdx = 100 + idx;
-                        return _CustomPackJumpThumb(
-                          palette: p,
-                          store: widget.store,
-                          docId: thumbDocId,
-                          fallbackEmoji: fallbackEmoji,
-                          tooltip: set.title,
-                          selected: _activeCategoryNavIndex == navIdx,
-                          onTap: () => _jumpToSection(
-                            navIdx,
-                            customPackOffsets[idx],
-                            targetKey: _keyForCustomPack(set.id),
-                          ),
-                        );
-                      },
+                    child: ShaderMask(
+                      shaderCallback: (bounds) => const LinearGradient(
+                        begin: Alignment.centerLeft,
+                        end: Alignment.centerRight,
+                        colors: <Color>[
+                          Colors.white,
+                          Colors.white,
+                          Colors.transparent,
+                        ],
+                        stops: <double>[0.0, 0.84, 1.0],
+                      ).createShader(bounds),
+                      blendMode: BlendMode.dstIn,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: customSets.length,
+                        separatorBuilder: (_, __) => const SizedBox(width: 2),
+                        itemBuilder: (context, idx) {
+                          final set = customSets[idx];
+                          final thumbDocId = set.thumbDocId != 0
+                              ? set.thumbDocId
+                              : (set.items.isNotEmpty
+                                  ? set.items.first.docId
+                                  : 0);
+                          final fallbackEmoji =
+                              set.items.isNotEmpty ? set.items.first.emoji : '';
+                          final navIdx = 100 + idx;
+                          return _CustomPackJumpThumb(
+                            palette: p,
+                            store: widget.store,
+                            docId: thumbDocId,
+                            fallbackEmoji: fallbackEmoji,
+                            tooltip: set.title,
+                            selected: _activeCategoryNavIndex == navIdx,
+                            onTap: () => _jumpToSection(
+                              navIdx,
+                              customPackOffsets[idx],
+                              targetKey: _keyForCustomPack(set.id),
+                            ),
+                          );
+                        },
+                      ),
                     ),
                   ),
                 ],
@@ -1092,7 +1141,7 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker>
                     controller: _emojiScrollController,
                     slivers: <Widget>[
                       if (normalized.isEmpty &&
-                          recentEmojis.isNotEmpty) ...<Widget>[
+                          recentCombinedCount > 0) ...<Widget>[
                         SliverToBoxAdapter(
                           child: Padding(
                             padding: const EdgeInsets.only(bottom: 4),
@@ -1119,81 +1168,42 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker>
                           ),
                           delegate: SliverChildBuilderDelegate(
                             (context, idx) {
-                              final emoji = recentEmojis[idx];
+                              if (idx < recentCustom.length) {
+                                final item = recentCustom[idx];
+                                return _CustomEmojiCell(
+                                  store: widget.store,
+                                  item: item,
+                                  palette: p,
+                                  animate: animatePanel,
+                                  onTap: () => _pickCustomEmoji(item),
+                                );
+                              }
+                              final emoji =
+                                  recentEmojis[idx - recentCustom.length];
                               return _AppleEmojiCell(
                                 emoji: emoji,
                                 palette: p,
                                 onTap: () => _pickStandardEmoji(emoji),
                               );
                             },
-                            childCount: recentEmojis.length,
+                            childCount: recentCombinedCount,
                           ),
                         ),
                         const SliverToBoxAdapter(child: SizedBox(height: 10)),
                       ],
-                    for (var c = 0; c < categories.length; c++) ...<Widget>[
-                      SliverToBoxAdapter(
-                        child: Padding(
-                          padding: const EdgeInsets.only(bottom: 4),
-                          child: SizedBox(
-                            height: 18,
-                            child: KeyedSubtree(
-                              key: normalized.isEmpty &&
-                                      c < _categorySectionKeys.length
-                                  ? _categorySectionKeys[c]
-                                  : null,
-                              child: _SectionLabel(
-                                title: categories[c].label,
-                                palette: p,
-                                fontFamily: fontFamily,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      SliverGrid(
-                        gridDelegate:
-                            const SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 8,
-                          mainAxisSpacing: 2,
-                          crossAxisSpacing: 2,
-                          mainAxisExtent: kCellExtent,
-                        ),
-                        delegate: SliverChildBuilderDelegate(
-                          (context, idx) {
-                            final rawEmoji = categories[c].emojis[idx];
-                            final norm = normalizeAppleEmojiKey(rawEmoji);
-                            final hasTones =
-                                kSkinToneCapableEmojis.contains(norm);
-                            final effective = _skinTonePrefs[norm] ?? rawEmoji;
-                            return Builder(
-                              builder: (tileCtx) => _AppleEmojiCell(
-                                emoji: effective,
-                                palette: p,
-                                hasSkinTones: hasTones,
-                                onTap: () => _pickStandardEmoji(effective),
-                                onSecondaryOrLongPress: hasTones
-                                    ? () => _openSkinToneMenu(rawEmoji, tileCtx)
-                                    : null,
-                              ),
-                            );
-                          },
-                          childCount: categories[c].emojis.length,
-                        ),
-                      ),
-                      const SliverToBoxAdapter(child: SizedBox(height: 10)),
-                    ],
-                    if (matchingCustomSets.isNotEmpty) ...<Widget>[
-                      for (final set in matchingCustomSets) ...<Widget>[
+                      for (var c = 0; c < categories.length; c++) ...<Widget>[
                         SliverToBoxAdapter(
                           child: Padding(
                             padding: const EdgeInsets.only(bottom: 4),
                             child: SizedBox(
                               height: 18,
                               child: KeyedSubtree(
-                                key: _keyForCustomPack(set.id),
+                                key: normalized.isEmpty &&
+                                        c < _categorySectionKeys.length
+                                    ? _categorySectionKeys[c]
+                                    : null,
                                 child: _SectionLabel(
-                                  title: set.title,
+                                  title: categories[c].label,
                                   palette: p,
                                   fontFamily: fontFamily,
                                 ),
@@ -1211,24 +1221,119 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker>
                           ),
                           delegate: SliverChildBuilderDelegate(
                             (context, idx) {
-                              final item = set.items[idx];
-                              return _CustomEmojiCell(
-                                store: widget.store,
-                                item: item,
-                                palette: p,
-                                animate: animatePanel,
-                                onTap: () => _pickCustomEmoji(item),
+                              final rawEmoji = categories[c].emojis[idx];
+                              final norm = normalizeAppleEmojiKey(rawEmoji);
+                              final hasTones =
+                                  kSkinToneCapableEmojis.contains(norm);
+                              final effective = _skinTonePrefs[norm] ?? rawEmoji;
+                              return Builder(
+                                builder: (tileCtx) => _AppleEmojiCell(
+                                  emoji: effective,
+                                  palette: p,
+                                  hasSkinTones: hasTones,
+                                  onTap: () => _pickStandardEmoji(effective),
+                                  onSecondaryOrLongPress: hasTones
+                                      ? () =>
+                                          _openSkinToneMenu(rawEmoji, tileCtx)
+                                      : null,
+                                ),
                               );
                             },
-                            childCount: set.items.length,
+                            childCount: categories[c].emojis.length,
                           ),
                         ),
                         const SliverToBoxAdapter(child: SizedBox(height: 10)),
                       ],
+                      if (matchingCustomSets.isNotEmpty) ...<Widget>[
+                        for (final set in matchingCustomSets) ...<Widget>[
+                          SliverToBoxAdapter(
+                            child: Padding(
+                              padding: const EdgeInsets.only(bottom: 4),
+                              child: SizedBox(
+                                height: 18,
+                                child: KeyedSubtree(
+                                  key: _keyForCustomPack(set.id),
+                                  child: Row(
+                                    children: <Widget>[
+                                      Expanded(
+                                        child: _SectionLabel(
+                                          title: set.title,
+                                          palette: p,
+                                          fontFamily: fontFamily,
+                                        ),
+                                      ),
+                                      if (!set.isInstalled &&
+                                          set.accessHash != 0)
+                                        MouseRegion(
+                                          cursor: SystemMouseCursors.click,
+                                          child: GestureDetector(
+                                            behavior: HitTestBehavior.opaque,
+                                            onTap: () => widget.store
+                                                .toggleStickerSetInstalled(
+                                              set.id,
+                                              set.accessHash,
+                                              true,
+                                            ),
+                                            child: Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: 7,
+                                                vertical: 1.5,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: p.accentSoft,
+                                                borderRadius:
+                                                    BorderRadius.circular(999),
+                                              ),
+                                              child: Text(
+                                                'Add',
+                                                style: TextStyle(
+                                                  color: p.accent,
+                                                  fontSize: 10.5,
+                                                  fontWeight: FontWeight.w600,
+                                                  fontFamily: fontFamily,
+                                                  fontFamilyFallback:
+                                                      ExteraTypography
+                                                          .fallbackChain,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          SliverGrid(
+                            gridDelegate:
+                                const SliverGridDelegateWithFixedCrossAxisCount(
+                              crossAxisCount: 8,
+                              mainAxisSpacing: 2,
+                              crossAxisSpacing: 2,
+                              mainAxisExtent: kCellExtent,
+                            ),
+                            delegate: SliverChildBuilderDelegate(
+                              (context, idx) {
+                                final item = set.items[idx];
+                                return _CustomEmojiCell(
+                                  store: widget.store,
+                                  item: item,
+                                  palette: p,
+                                  animate: animatePanel,
+                                  onTap: () => _pickCustomEmoji(item),
+                                );
+                              },
+                              childCount: set.items.length,
+                            ),
+                          ),
+                          const SliverToBoxAdapter(child: SizedBox(height: 10)),
+                        ],
+                      ],
                     ],
-                  ],
+                  ),
                 ),
-              ),
         ),
       ],
     );
@@ -1339,427 +1444,6 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker>
       }
     }
     return (installed: installed, featured: featured);
-  }
-
-  void _scrollToCustomSection(double offset, int packId) {
-    setState(() => _selectedCustomPackId = packId);
-    if (!_customScrollController.hasClients) {
-      return;
-    }
-    final target = offset.clamp(
-      0.0,
-      _customScrollController.position.maxScrollExtent,
-    );
-    _customScrollController.animateTo(
-      target,
-      duration: const Duration(milliseconds: 220),
-      curve: Curves.easeOutCubic,
-    );
-  }
-
-  Widget _buildCustomTab(
-    ExteraPalette p,
-    ExteraConfig config,
-    String fontFamily,
-  ) {
-    final grouped = _collectCustomEmojiPacks();
-    final installed = grouped.installed;
-    final featured = grouped.featured;
-    final allPacks = <_CustomEmojiPackSection>[...installed, ...featured];
-    final byDocId = <int, CustomEmojiEntryItem>{};
-    for (final pack in allPacks) {
-      for (final item in pack.items) {
-        if (item.docId != 0) {
-          byDocId.putIfAbsent(item.docId, () => item);
-        }
-      }
-    }
-    final recent = <CustomEmojiEntryItem>[
-      for (final docId in config.recentCustomEmojis)
-        byDocId[docId] ?? CustomEmojiEntryItem(docId: docId, emoji: ''),
-    ];
-    final animatePanel = widget.store.coreSettings
-        .isAnimationEnabled(PowerSavingBits.stickersPanel);
-    final normalized = _query.trim().toLowerCase();
-
-    if (allPacks.isEmpty && recent.isEmpty) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          _buildSearchField(p, fontFamily, hintText: 'Search custom emoji'),
-          const SizedBox(height: 8),
-          Expanded(
-            child: _EmptyMediaTab(
-              palette: p,
-              fontFamily: fontFamily,
-              icon: 'emoji_custom',
-              title: 'No custom emoji packs yet',
-              subtitle:
-                  'Your installed Telegram custom emoji packs will appear here once synced.',
-              actionLabel: 'Reload Packs',
-              onAction: widget.store.loadStickers,
-            ),
-          ),
-        ],
-      );
-    }
-
-    if (normalized.isNotEmpty) {
-      final seenIds = <int>{};
-      final matchingItems = <CustomEmojiEntryItem>[];
-      for (final pack in allPacks) {
-        final packMatch = pack.title.toLowerCase().contains(normalized) ||
-            pack.shortName.toLowerCase().contains(normalized);
-        for (final item in pack.items) {
-          if (item.docId == 0 || seenIds.contains(item.docId)) {
-            continue;
-          }
-          if (packMatch || item.emoji.contains(normalized)) {
-            seenIds.add(item.docId);
-            matchingItems.add(item);
-          }
-        }
-      }
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          _buildSearchField(p, fontFamily, hintText: 'Search custom emoji'),
-          const SizedBox(height: 8),
-          Text(
-            'Matches (${matchingItems.length})',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: p.textSecondary,
-              fontSize: 11.5,
-              fontWeight: FontWeight.w600,
-              fontFamily: fontFamily,
-              fontFamilyFallback: ExteraTypography.fallbackChain,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Expanded(
-            child: matchingItems.isEmpty
-                ? Center(
-                    child: Text(
-                      'No matching custom emoji',
-                      style: TextStyle(
-                        color: p.textSecondary,
-                        fontSize: 12.5,
-                        fontFamily: fontFamily,
-                        fontFamilyFallback: ExteraTypography.fallbackChain,
-                      ),
-                    ),
-                  )
-                : GridView.builder(
-                    padding: const EdgeInsets.only(bottom: 4),
-                    itemCount: matchingItems.length,
-                    gridDelegate:
-                        const SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: 8,
-                      mainAxisSpacing: 2,
-                      crossAxisSpacing: 2,
-                    ),
-                    itemBuilder: (context, index) {
-                      final item = matchingItems[index];
-                      return _CustomEmojiCell(
-                        store: widget.store,
-                        item: item,
-                        palette: p,
-                        animate: animatePanel,
-                        onTap: () => _pickCustomEmoji(item),
-                      );
-                    },
-                  ),
-          ),
-        ],
-      );
-    }
-
-    final activePackId = _selectedCustomPackId == -1 && recent.isEmpty && allPacks.isNotEmpty
-        ? allPacks.first.id
-        : _selectedCustomPackId;
-
-    const double kRecentHeaderH = 24.0;
-    const double kGroupHeaderH = 30.0;
-    const double kPackHeaderH = 34.0;
-
-    Widget buildPackHeader(_CustomEmojiPackSection pack, {required bool isFeatured}) {
-      return SizedBox(
-        height: kPackHeaderH,
-        child: Padding(
-          padding: const EdgeInsets.only(top: 10, bottom: 4),
-          child: Row(
-            children: <Widget>[
-            Expanded(
-              child: Text(
-                pack.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: p.textPrimary,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  fontFamily: fontFamily,
-                  fontFamilyFallback: ExteraTypography.fallbackChain,
-                ),
-              ),
-            ),
-            const SizedBox(width: 6),
-            Text(
-              '${pack.items.length}',
-              style: TextStyle(
-                color: p.textMuted,
-                fontSize: 11,
-                fontWeight: FontWeight.w500,
-                fontFamily: fontFamily,
-                fontFamilyFallback: ExteraTypography.fallbackChain,
-              ),
-            ),
-            if (isFeatured && pack.accessHash != 0) ...<Widget>[
-              const SizedBox(width: 8),
-              MouseRegion(
-                cursor: SystemMouseCursors.click,
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => widget.store.toggleStickerSetInstalled(
-                    pack.id,
-                    pack.accessHash,
-                    true,
-                  ),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 2.5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: p.accentSoft,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      'Add',
-                      style: TextStyle(
-                        color: p.accent,
-                        fontSize: 10.8,
-                        fontWeight: FontWeight.w600,
-                        fontFamily: fontFamily,
-                        fontFamilyFallback: ExteraTypography.fallbackChain,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-            ],
-          ),
-        ),
-      );
-    }
-
-    Widget buildEmojiGridSliver(List<CustomEmojiEntryItem> items) {
-      return SliverGrid(
-        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: 8,
-          mainAxisSpacing: 2,
-          crossAxisSpacing: 2,
-        ),
-        delegate: SliverChildBuilderDelegate(
-          (context, index) {
-            final item = items[index];
-            return _CustomEmojiCell(
-              store: widget.store,
-              item: item,
-              palette: p,
-              animate: animatePanel,
-              onTap: () => _pickCustomEmoji(item),
-            );
-          },
-          childCount: items.length,
-        ),
-      );
-    }
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final gridWidth = constraints.maxWidth.isFinite &&
-                constraints.maxWidth > 0
-            ? constraints.maxWidth
-            : 320.0;
-        final cellExtent = math.max(1.0, (gridWidth - 7 * 2.0) / 8.0);
-        double gridHeight(int count) {
-          if (count <= 0) {
-            return 0.0;
-          }
-          final rows = (count + 7) ~/ 8;
-          return rows * cellExtent + math.max(0, rows - 1) * 2.0;
-        }
-
-        var runningOffset = 0.0;
-        final recentOffset = runningOffset;
-        if (recent.isNotEmpty) {
-          runningOffset += kRecentHeaderH + gridHeight(recent.length);
-        }
-        final packOffsets = <int, double>{};
-        if (installed.isNotEmpty) {
-          runningOffset += kGroupHeaderH;
-          for (final pack in installed) {
-            packOffsets[pack.id] = runningOffset;
-            runningOffset += kPackHeaderH + gridHeight(pack.items.length);
-          }
-        }
-        if (featured.isNotEmpty) {
-          runningOffset += kGroupHeaderH;
-          for (final pack in featured) {
-            packOffsets[pack.id] = runningOffset;
-            runningOffset += kPackHeaderH + gridHeight(pack.items.length);
-          }
-        }
-
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            _buildSearchField(p, fontFamily, hintText: 'Search custom emoji'),
-            const SizedBox(height: 8),
-            SizedBox(
-              height: 36,
-              child: ListView(
-                controller: _customPackRailController,
-                scrollDirection: Axis.horizontal,
-                children: <Widget>[
-                  if (recent.isNotEmpty) ...<Widget>[
-                    _CategoryJumpIcon(
-                      icon: 'emoji_recent',
-                      tooltip: 'Recent',
-                      palette: p,
-                      selected: activePackId == -1,
-                      onTap: () => _scrollToCustomSection(recentOffset, -1),
-                    ),
-                    const SizedBox(width: 4),
-                  ],
-                  for (final pack in installed) ...<Widget>[
-                    _CustomPackJumpThumb(
-                      palette: p,
-                      store: widget.store,
-                      docId: pack.thumbDocId,
-                      fallbackEmoji:
-                          pack.items.isNotEmpty ? pack.items.first.emoji : '',
-                      tooltip: pack.title,
-                      selected: activePackId == pack.id,
-                      onTap: () => _scrollToCustomSection(
-                        packOffsets[pack.id] ?? 0.0,
-                        pack.id,
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                  ],
-                  if (installed.isNotEmpty && featured.isNotEmpty)
-                    Container(
-                      width: 1,
-                      margin: const EdgeInsets.symmetric(
-                        horizontal: 4,
-                        vertical: 8,
-                      ),
-                      color: p.divider.withValues(alpha: 0.6),
-                    ),
-                  for (final pack in featured) ...<Widget>[
-                    _CustomPackJumpThumb(
-                      palette: p,
-                      store: widget.store,
-                      docId: pack.thumbDocId,
-                      fallbackEmoji:
-                          pack.items.isNotEmpty ? pack.items.first.emoji : '',
-                      tooltip: pack.title,
-                      selected: activePackId == pack.id,
-                      onTap: () => _scrollToCustomSection(
-                        packOffsets[pack.id] ?? 0.0,
-                        pack.id,
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                  ],
-                ],
-              ),
-            ),
-            const SizedBox(height: 6),
-            Expanded(
-              child: CustomScrollView(
-                controller: _customScrollController,
-                slivers: <Widget>[
-                  if (recent.isNotEmpty) ...<Widget>[
-                    SliverToBoxAdapter(
-                      child: SizedBox(
-                        height: kRecentHeaderH,
-                        child: Padding(
-                          padding: const EdgeInsets.only(bottom: 4),
-                          child: Align(
-                            alignment: Alignment.bottomLeft,
-                            child: _SectionLabel(
-                              title: 'Recent',
-                              palette: p,
-                              fontFamily: fontFamily,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    buildEmojiGridSliver(recent),
-                  ],
-                  if (installed.isNotEmpty) ...<Widget>[
-                    SliverToBoxAdapter(
-                      child: SizedBox(
-                        height: kGroupHeaderH,
-                        child: Padding(
-                          padding: const EdgeInsets.only(bottom: 2),
-                          child: Align(
-                            alignment: Alignment.bottomLeft,
-                            child: _SectionLabel(
-                              title: 'Installed Packs',
-                              palette: p,
-                              fontFamily: fontFamily,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    for (final pack in installed) ...<Widget>[
-                      SliverToBoxAdapter(
-                        child: buildPackHeader(pack, isFeatured: false),
-                      ),
-                      buildEmojiGridSliver(pack.items),
-                    ],
-                  ],
-                  if (featured.isNotEmpty) ...<Widget>[
-                    SliverToBoxAdapter(
-                      child: SizedBox(
-                        height: kGroupHeaderH,
-                        child: Padding(
-                          padding: const EdgeInsets.only(bottom: 2),
-                          child: Align(
-                            alignment: Alignment.bottomLeft,
-                            child: _SectionLabel(
-                              title: 'Trending / Featured',
-                              palette: p,
-                              fontFamily: fontFamily,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    for (final pack in featured) ...<Widget>[
-                      SliverToBoxAdapter(
-                        child: buildPackHeader(pack, isFeatured: true),
-                      ),
-                      buildEmojiGridSliver(pack.items),
-                    ],
-                  ],
-                  const SliverToBoxAdapter(child: SizedBox(height: 8)),
-                ],
-              ),
-            ),
-          ],
-        );
-      },
-    );
   }
 
   Future<void> _openStickerPackPreview(
@@ -2740,7 +2424,7 @@ class _CategoryJumpIconState extends State<_CategoryJumpIcon> {
             alignment: Alignment.center,
             child: SolarIcon(
               widget.icon,
-              size: 16,
+              size: 18,
               color: active
                   ? p.accent
                   : (_hovered ? p.iconPrimary : p.iconSecondary),

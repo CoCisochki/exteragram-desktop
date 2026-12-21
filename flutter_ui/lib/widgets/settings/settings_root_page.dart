@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../kit/extera_kit.dart';
@@ -494,6 +496,24 @@ class SettingsRootPage extends StatelessWidget {
           ],
         ),
         ExteraSectionHeader(
+          title: 'Display',
+          palette: p,
+          fontFamily: fontFamily,
+        ),
+        ExteraSectionCard(
+          palette: p,
+          radius: config.sectionRadius,
+          showDividers: false,
+          children: <Widget>[
+            _InterfaceScaleSliderRow(
+              store: store,
+              palette: p,
+              config: config,
+              fontFamily: fontFamily,
+            ),
+          ],
+        ),
+        ExteraSectionHeader(
           title: 'Help',
           palette: p,
           fontFamily: fontFamily,
@@ -560,6 +580,65 @@ class SettingsRootPage extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _InterfaceScaleSliderRow extends StatefulWidget {
+  const _InterfaceScaleSliderRow({
+    required this.store,
+    required this.palette,
+    required this.config,
+    required this.fontFamily,
+  });
+
+  final ChatStore store;
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final String? fontFamily;
+
+  @override
+  State<_InterfaceScaleSliderRow> createState() =>
+      _InterfaceScaleSliderRowState();
+}
+
+class _InterfaceScaleSliderRowState extends State<_InterfaceScaleSliderRow> {
+  double? _pending;
+  Timer? _commitTimer;
+
+  @override
+  void dispose() {
+    _commitTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final val =
+        (_pending ?? widget.config.interfaceScale).clamp(0.75, 3.0).toDouble();
+    final pct = (val * 100).round();
+    return ExteraSliderRow(
+      palette: widget.palette,
+      fontFamily: widget.fontFamily,
+      title: 'Default Interface Scale',
+      valueLabel: '$pct%',
+      value: val,
+      min: 0.75,
+      max: 3.0,
+      divisions: 9,
+      md3Controls: widget.config.md3Controls,
+      onChanged: (next) {
+        final snapped = ((next * 4).round() / 4.0).clamp(0.75, 3.0).toDouble();
+        setState(() => _pending = snapped);
+        _commitTimer?.cancel();
+        _commitTimer = Timer(const Duration(milliseconds: 180), () {
+          if (!mounted) {
+            return;
+          }
+          setState(() => _pending = null);
+          widget.store.updateConfig((c) => c.copyWith(interfaceScale: snapped));
+        });
+      },
     );
   }
 }

@@ -1,14 +1,19 @@
 #include "flutter_bridge/bridge_controller.h"
 
 #include "api/api_statistics_data_deserialize.h"
+#include "base/call_delayed.h"
 #include "chat_helpers/stickers_dice_pack.h"
 #include "chat_helpers/stickers_gift_box_pack.h"
+#include "data/data_auto_download.h"
+#include "data/data_download_manager.h"
 #include "data/data_message_reactions.h"
 #include "data/data_saved_messages.h"
 #include "data/data_statistics.h"
 #include "data/data_statistics_chart.h"
 #include "data/data_todo_list.h"
+#include "history/history_unread_things.h"
 
+#include <QtCore/QFileInfo>
 #include <QtCore/QRegularExpression>
 
 namespace FlutterBridge::detail {
@@ -65,10 +70,16 @@ void CoreBridgeController::OpenChat(int64_t peerIdRaw) {
 		return;
 	}
 	const auto peerId = PeerId(static_cast<uint64>(peerIdRaw));
+	const auto history = _session->data().history(peerId);
+	const auto unreadCount = history->unreadCount();
+	const auto inboxReadTill = history->inboxReadTillId();
+	const MsgId targetAroundId = (unreadCount > 0 && inboxReadTill.bare > 1)
+		? inboxReadTill
+		: MsgId(0);
 	if (_activePeerId == peerId
 		&& _activeTopicRootId == 0
 		&& !_isCommentThread
-		&& _historyAroundId == 0
+		&& _historyAroundId == targetAroundId
 		&& _activeHistory != nullptr) {
 		EmitPeerInfo();
 		EmitHistorySlice();
@@ -77,11 +88,12 @@ void CoreBridgeController::OpenChat(int64_t peerIdRaw) {
 	_activePeerId = peerId;
 	_activeTopicRootId = 0;
 	_isCommentThread = false;
-	_historyAroundId = 0;
+	_diceRefreshAttempts = 0;
+	_historyAroundId = targetAroundId;
 	_pendingJumpNotifyId = 0;
-	_historyLimitAfter = 10;
-	_activeHistory = _session->data().history(peerId);
-	_historyLimitBefore = kInitialHistoryLimit;
+	_historyLimitBefore = (targetAroundId > 0) ? 25 : kInitialHistoryLimit;
+	_historyLimitAfter = (targetAroundId > 0) ? 30 : 10;
+	_activeHistory = history;
 	SubscribeHistoryViewer();
 	EmitPeerInfo();
 }
@@ -95,14 +107,30 @@ void CoreBridgeController::OpenForumTopic(
 	}
 	const auto peerId = PeerId(static_cast<uint64>(peerIdRaw));
 	const auto topicId = MsgId(std::max<int64_t>(0, topicRootIdRaw));
+	const auto history = _session->data().history(peerId);
+	MsgId targetAroundId = 0;
+	if (!isCommentThread && topicId > 0 && history->peer->isForum()) {
+		if (auto *forum = history->peer->forum()) {
+			if (auto *topic = forum->enforceTopicFor(topicId)) {
+				if (const auto replies = topic->replies()) {
+					const auto topicUnread = replies->displayedUnreadCount();
+					const auto topicReadTill = replies->inboxReadTillId();
+					if (topicUnread > 0 && topicReadTill.bare > 1) {
+						targetAroundId = topicReadTill;
+					}
+				}
+			}
+		}
+	}
 	_activePeerId = peerId;
 	_activeTopicRootId = topicId;
 	_isCommentThread = isCommentThread;
-	_historyAroundId = 0;
+	_diceRefreshAttempts = 0;
+	_historyAroundId = targetAroundId;
 	_pendingJumpNotifyId = 0;
-	_historyLimitAfter = 10;
-	_activeHistory = _session->data().history(peerId);
-	_historyLimitBefore = kInitialHistoryLimit;
+	_historyLimitBefore = (targetAroundId > 0) ? 25 : kInitialHistoryLimit;
+	_historyLimitAfter = (targetAroundId > 0) ? 30 : 10;
+	_activeHistory = history;
 	SubscribeHistoryViewer();
 	EmitPeerInfo();
 }
@@ -133,6 +161,7 @@ void CoreBridgeController::JumpToMessage(int64_t peerIdRaw, int64_t msgId) {
 		_historyLimitBefore = 30;
 		_historyLimitAfter = 30;
 	}
+	_diceRefreshAttempts = 0;
 	SubscribeHistoryViewer();
 }
 
@@ -154,7 +183,9 @@ void CoreBridgeController::LoadNewerMessages(int64_t peerIdRaw) {
 	SubscribeHistoryViewer();
 }
 
-void CoreBridgeController::LoadPinnedMessages(int64_t peerIdRaw) {
+void CoreBridgeController::LoadPinnedMessages(
+		int64_t peerIdRaw,
+		int64_t topicRootIdRaw) {
 	if (!_session || peerIdRaw == 0) {
 		return;
 	}
@@ -163,14 +194,18 @@ void CoreBridgeController::LoadPinnedMessages(int64_t peerIdRaw) {
 	if (!peer) {
 		return;
 	}
+	const int32 topicRootId = (topicRootIdRaw > 0)
+		? static_cast<int32>(topicRootIdRaw)
+		: 0;
+	using Flag = MTPmessages_Search::Flag;
 	auto req = MTPmessages_Search(
-		MTP_flags(0),
+		MTP_flags(topicRootId > 0 ? Flag::f_top_msg_id : Flag(0)),
 		peer->input(),
 		MTP_string(),
 		MTP_inputPeerEmpty(),
 		MTPInputPeer(),
 		MTPVector<MTPReaction>(),
-		MTP_int(0),
+		MTP_int(topicRootId),
 		MTP_inputMessagesFilterPinned(),
 		MTP_int(0),
 		MTP_int(0),
@@ -183,7 +218,7 @@ void CoreBridgeController::LoadPinnedMessages(int64_t peerIdRaw) {
 	const auto alive = _aliveToken;
 	auto *capturedSession = _session;
 	_session->api().request(std::move(req)).done(
-		[this, alive, capturedSession, peerId, peerIdRaw](
+		[this, alive, capturedSession, peerId, peerIdRaw, topicRootIdRaw](
 				const Api::SearchRequestResult &result) {
 			if (!*alive || _session != capturedSession || !_session) {
 				return;
@@ -206,6 +241,8 @@ void CoreBridgeController::LoadPinnedMessages(int64_t peerIdRaw) {
 			}
 			QJsonObject out;
 			out[u"peerId"_q] = QString::number(static_cast<qulonglong>(peerIdRaw));
+			out[u"topicRootId"_q] = QString::number(
+				std::max<int64_t>(0, topicRootIdRaw));
 			out[u"totalCount"_q] = parsed.fullCount;
 			out[u"messages"_q] = arr;
 			PostJsonEvent("pinned_messages", ToUtf8Json(out));
@@ -1223,6 +1260,7 @@ QJsonObject CoreBridgeController::SerializeMessage(
 		reactArr.append(rObj);
 	}
 	mObj[u"reactions"_q] = reactArr;
+	mObj[u"canViewReactions"_q] = item->canViewReactions();
 
 	// Rich media metadata
 	QString mediaType = u"none"_q;
@@ -1679,8 +1717,9 @@ QJsonObject CoreBridgeController::SerializeMessage(
 				mObj[u"diceDocId"_q] = slotDocIds.isEmpty()
 					? u"0"_q
 					: slotDocIds[0].toString();
-				if (missingAny && !_stickerRefreshTimer.isActive()) {
-					_stickerRefreshTimer.callOnce(600);
+				if (missingAny && !_stickerRefreshTimer.isActive() && _diceRefreshAttempts < 6) {
+					++_diceRefreshAttempts;
+					_stickerRefreshTimer.callOnce(700);
 				}
 			} else {
 				if (auto *doc = packs.lookup(emoji, value)) {
@@ -1696,8 +1735,9 @@ QJsonObject CoreBridgeController::SerializeMessage(
 						static_cast<qulonglong>(doc->id));
 				} else {
 					mObj[u"diceDocId"_q] = u"0"_q;
-					if (!_stickerRefreshTimer.isActive()) {
-						_stickerRefreshTimer.callOnce(600);
+					if (!_stickerRefreshTimer.isActive() && _diceRefreshAttempts < 6) {
+						++_diceRefreshAttempts;
+						_stickerRefreshTimer.callOnce(700);
 					}
 				}
 			}
@@ -2180,9 +2220,26 @@ void CoreBridgeController::EmitHistorySlice() {
 	}
 	payload[u"hasMoreOlder"_q] = _hasMoreOlder;
 	payload[u"hasMoreNewer"_q] = _hasMoreNewer;
-	payload[u"readInboxMaxId"_q] = _activeHistory
-		? QString::number(_activeHistory->inboxReadTillId().bare)
-		: u"0"_q;
+	MsgId inboxReadTill = _activeHistory
+		? _activeHistory->inboxReadTillId()
+		: MsgId(0);
+	int activeUnreadCount = _activeHistory ? _activeHistory->unreadCount() : 0;
+	if (_activeTopicRootId > 0
+			&& !_isCommentThread
+			&& _activeHistory
+			&& _activeHistory->peer->isForum()) {
+		if (auto *t = _activeHistory->peer->forumTopicFor(_activeTopicRootId)) {
+			if (const auto replies = t->replies()) {
+				inboxReadTill = replies->inboxReadTillId();
+				activeUnreadCount = replies->displayedUnreadCount();
+			}
+		}
+	} else if (_isCommentThread && _commentReplies) {
+		inboxReadTill = _commentReplies->inboxReadTillId();
+		activeUnreadCount = _commentReplies->displayedUnreadCount();
+	}
+	payload[u"readInboxMaxId"_q] = QString::number(inboxReadTill.bare);
+	payload[u"inboxReadTillId"_q] = QString::number(inboxReadTill.bare);
 	QJsonArray rkRows;
 	std::optional<QJsonObject> rkRich;
 	if (_session && _activeHistory && _activeHistory->lastKeyboardId > 0) {
@@ -2327,6 +2384,8 @@ void CoreBridgeController::EmitHistorySlice() {
 	int64_t maxId = 0;
 
 	std::unordered_map<int64_t, int32_t> editCountMap;
+	MsgId firstUnreadNonService = 0;
+	MsgId firstUnreadAny = 0;
 	if (_session && _activeHistory && !_lastSliceIds.empty()) {
 		for (const auto &fullId : _lastSliceIds) {
 			if (auto *item = _session->data().message(fullId)) {
@@ -2351,6 +2410,16 @@ void CoreBridgeController::EmitHistorySlice() {
 			}
 			const int64_t bare = item->id.bare;
 			liveIds.insert(bare);
+			if (inboxReadTill.bare > 0
+					&& !item->out()
+					&& item->id > inboxReadTill) {
+				if (!firstUnreadAny) {
+					firstUnreadAny = item->id;
+				}
+				if (!firstUnreadNonService && !item->isService()) {
+					firstUnreadNonService = item->id;
+				}
+			}
 			const auto ecIt = editCountMap.find(bare);
 			const int32_t editCount = (ecIt != editCountMap.end())
 				? ecIt->second
@@ -2360,7 +2429,64 @@ void CoreBridgeController::EmitHistorySlice() {
 				SerializeMessage(item, _activePeerId, editCount),
 			});
 		}
+		// Proactively warm avatars and small thumbs/stickers for visible tail messages.
+		int avatarPreloadBudget = 16;
+		int mediaPreloadBudget = 12;
+		for (auto rIt = _lastSliceIds.rbegin();
+				rIt != _lastSliceIds.rend()
+					&& (avatarPreloadBudget > 0 || mediaPreloadBudget > 0);
+				++rIt) {
+			auto *item = _session->data().message(*rIt);
+			if (!item) {
+				continue;
+			}
+			if (avatarPreloadBudget > 0) {
+				const auto sender = item->from();
+				if (sender
+						&& sender->hasUserpic()
+						&& !_avatarViews.contains(sender->id.value)
+						&& !_pendingAvatars.contains(sender->id.value)) {
+					RequestAvatar(static_cast<int64_t>(sender->id.value), 88);
+					avatarPreloadBudget--;
+				}
+			}
+			if (mediaPreloadBudget > 0
+					&& item->fullId().peer == _activePeerId) {
+				if (const auto *media = item->media()) {
+					if (media->photo()) {
+						if (!_photoViews.contains(item->fullId())
+								&& !_pendingPhotos.contains(item->fullId())) {
+							RequestPhoto(
+								static_cast<int64_t>(_activePeerId.value),
+								item->id.bare,
+								false);
+							mediaPreloadBudget--;
+						}
+					} else if (auto *doc = media->document()) {
+						if ((doc->sticker()
+									|| doc->hasThumbnail()
+									|| doc->isGifv()
+									|| doc->isVideoFile()
+									|| doc->isVideoMessage())
+								&& !_docViews.contains(item->fullId())
+								&& !_pendingDocs.contains(item->fullId())) {
+							RequestSticker(
+								static_cast<int64_t>(_activePeerId.value),
+								item->id.bare);
+							mediaPreloadBudget--;
+						}
+					}
+				}
+			}
+		}
 	}
+	MsgId firstUnreadMsgId = firstUnreadNonService
+		? firstUnreadNonService
+		: firstUnreadAny;
+	if (!firstUnreadMsgId && activeUnreadCount > 0 && inboxReadTill.bare > 0) {
+		firstUnreadMsgId = MsgId(inboxReadTill.bare + 1);
+	}
+	payload[u"firstUnreadMsgId"_q] = QString::number(firstUnreadMsgId.bare);
 
 	if (_activePeerId
 		&& FlutterBridge::AyuShouldSaveDeletedMessages()) {
@@ -4925,6 +5051,7 @@ void CoreBridgeController::MessageExtraAction(const std::string &jsonUtf8) {
 					}
 					QJsonObject out;
 					out[u"peerId"_q] = QString::number(peerId.value);
+					out[u"topicRootId"_q] = QString::number(topicRootId.bare);
 					out[u"totalCount"_q] = 0;
 					out[u"messages"_q] = QJsonArray();
 					PostJsonEvent("pinned_messages", ToUtf8Json(out));
@@ -4962,9 +5089,54 @@ void CoreBridgeController::MessageExtraAction(const std::string &jsonUtf8) {
 		return;
 	}
 
-	if (action == u"topic_read"_q) {
+	if (action == u"load_pinned_messages"_q || action == u"load_pinned"_q) {
+		auto peerIdRaw = ParseJsonU64(obj, u"peerId"_q);
+		if (peerIdRaw == 0 && _activePeerId) {
+			peerIdRaw = _activePeerId.value;
+		}
+		auto topicRootIdRaw = ParseJsonI64(obj, u"topicRootId"_q);
+		if (topicRootIdRaw <= 0) {
+			topicRootIdRaw = ParseJsonI64(obj, u"arg1"_q);
+		}
+		if (peerIdRaw != 0) {
+			LoadPinnedMessages(
+				static_cast<int64_t>(peerIdRaw),
+				std::max<int64_t>(0, topicRootIdRaw));
+		}
+		return;
+	}
+
+	if (action == u"load_topic_info"_q) {
+		auto peerIdRaw = ParseJsonU64(obj, u"peerId"_q);
+		if (peerIdRaw == 0 && _activePeerId) {
+			peerIdRaw = _activePeerId.value;
+		}
+		auto topicRootIdRaw = ParseJsonI64(obj, u"topicRootId"_q);
+		if (topicRootIdRaw <= 0) {
+			topicRootIdRaw = ParseJsonI64(obj, u"arg1"_q);
+		}
+		if (auto *peer = ResolvePeerForBridge(_session, peerIdRaw)) {
+			const auto topicRootId = MsgId(
+				static_cast<int32>(std::max<int64_t>(0, topicRootIdRaw)));
+			_profilePeerId = peer->id;
+			_profileTopicRootId = topicRootId;
+			const auto payload = ToUtf8Json(
+				BuildPeerInfoObject(peer, topicRootId));
+			PostJsonEvent("topic_info", payload);
+			PostJsonEvent("profile_info", payload);
+		}
+		return;
+	}
+
+	if (action == u"topic_read"_q || action == u"mark_topic_read"_q) {
 		const auto peerIdRaw = ParseJsonU64(obj, u"peerId"_q);
-		const auto rootIdRaw = ParseJsonU64(obj, u"rootId"_q);
+		auto rootIdRaw = ParseJsonU64(obj, u"rootId"_q);
+		if (rootIdRaw == 0) {
+			rootIdRaw = ParseJsonU64(obj, u"topicRootId"_q);
+		}
+		if (rootIdRaw == 0) {
+			rootIdRaw = ParseJsonU64(obj, u"arg1"_q);
+		}
 		auto *peer = ResolvePeerForBridge(_session, peerIdRaw);
 		auto *topic = (peer && rootIdRaw > 0)
 			? peer->forumTopicFor(MsgId(static_cast<int32>(rootIdRaw)))
@@ -4972,6 +5144,7 @@ void CoreBridgeController::MessageExtraAction(const std::string &jsonUtf8) {
 		if (!topic) {
 			return;
 		}
+		FlutterBridge::AyuGrantOneShotRead(peer->id.value);
 		topic->readTillEnd();
 		EmitForumTopics(peer->id);
 		return;
@@ -5373,6 +5546,320 @@ void CoreBridgeController::MessageExtraAction(const std::string &jsonUtf8) {
 		}).send();
 		return;
 	}
+
+	if (action == u"mark_read_up_to"_q) {
+		const auto peerIdRaw = ParseJsonU64(obj, u"peerId"_q);
+		const auto msgId = ParseJsonI64(obj, u"msgId"_q);
+		auto *peer = ResolvePeerForBridge(_session, peerIdRaw);
+		if (!peer || msgId <= 0) {
+			return;
+		}
+		if (auto *history = _session->data().historyLoaded(peer->id)) {
+			FlutterBridge::AyuGrantOneShotRead(peer->id.value);
+			_session->data().histories().readInboxTill(
+				history,
+				MsgId(static_cast<int32>(msgId)));
+			_session->data().histories().sendPendingReadInbox(history);
+			ScheduleDialogsEmit();
+		}
+		return;
+	}
+
+	if (action == u"mark_all_read_server"_q) {
+		int count = 0;
+		for (const auto &row : _session->data().chatsList()->indexed()->all()) {
+			History *history = row->history();
+			if (!history) {
+				continue;
+			}
+			const bool hasUnread = (history->unreadCount() > 0)
+				|| history->unreadMark();
+			if (!hasUnread) {
+				continue;
+			}
+			FlutterBridge::AyuGrantOneShotRead(history->peer->id.value);
+			if (history->unreadMark()) {
+				_session->data().histories().changeDialogUnreadMark(
+					history,
+					false);
+			}
+			if (const auto last = history->lastServerMessage()) {
+				_session->data().histories().readInboxTill(history, last->id);
+			} else if (const auto maxId = history->maxMsgId();
+					IsServerMsgId(maxId)) {
+				_session->data().histories().readInboxTill(history, maxId);
+			}
+			_session->data().histories().sendPendingReadInbox(history);
+			++count;
+		}
+		ScheduleDialogsEmit();
+		QJsonObject res;
+		res[u"ok"_q] = true;
+		res[u"action"_q] = u"mark_all_read_server"_q;
+		res[u"count"_q] = count;
+		PostJsonEvent("wave5_action_result", ToUtf8Json(res));
+		return;
+	}
+
+	if (action == u"delete_own_messages"_q) {
+		const auto peerIdRaw = ParseJsonU64(obj, u"peerId"_q);
+		auto *peer = ResolvePeerForBridge(_session, peerIdRaw);
+		if (!peer) {
+			return;
+		}
+		const auto targetPeerId = peer->id;
+		if (auto *channel = peer->asChannel();
+				channel && channel->isMegagroup() && channel->canDeleteMessages()) {
+			_session->api().deleteAllFromParticipant(channel, _session->user());
+			QJsonObject res;
+			res[u"ok"_q] = true;
+			res[u"action"_q] = u"delete_own_messages"_q;
+			PostJsonEvent("wave5_action_result", ToUtf8Json(res));
+			return;
+		}
+		const auto collected = std::make_shared<std::vector<MsgId>>();
+		const auto removeNext = std::make_shared<Fn<void(int)>>();
+		const auto requestNext = std::make_shared<Fn<void(MsgId)>>();
+		const auto finish = [this, removeNext, requestNext, alive](int deletedTotal) {
+			crl::on_main([this, removeNext, requestNext, alive, deletedTotal] {
+				*removeNext = nullptr;
+				*requestNext = nullptr;
+				if (!*alive) {
+					return;
+				}
+				ScheduleDialogsEmit();
+				QJsonObject res;
+				res[u"ok"_q] = true;
+				res[u"action"_q] = u"delete_own_messages"_q;
+				res[u"count"_q] = deletedTotal;
+				PostJsonEvent("wave5_action_result", ToUtf8Json(res));
+			});
+		};
+		*removeNext = [this, alive, capturedSession, targetPeerId, collected, removeNext, requestNext, finish](int index) {
+			if (!*alive || _session != capturedSession || !_session) {
+				*removeNext = nullptr;
+				*requestNext = nullptr;
+				return;
+			}
+			auto *loadedPeer = _session->data().peerLoaded(targetPeerId);
+			if (!loadedPeer || index >= int(collected->size())) {
+				finish(index);
+				return;
+			}
+			const int count = std::min<int>(100, int(collected->size()) - index);
+			QVector<MTPint> ids;
+			ids.reserve(count);
+			for (int i = 0; i < count; ++i) {
+				ids.push_back(MTP_int((*collected)[index + i].bare));
+			}
+			const auto onBatchDone = [this, alive, capturedSession, targetPeerId, ids, index, count, removeNext, requestNext, finish](
+					const MTPmessages_AffectedMessages &result) {
+				if (!*alive || _session != capturedSession || !_session) {
+					*removeNext = nullptr;
+					*requestNext = nullptr;
+					return;
+				}
+				auto *p = _session->data().peerLoaded(targetPeerId);
+				if (!p) {
+					finish(index);
+					return;
+				}
+				_session->api().applyAffectedMessages(p, result);
+				if (auto *history = _session->data().historyLoaded(targetPeerId)) {
+					std::vector<not_null<HistoryItem*>> remove;
+					for (const auto &id : ids) {
+						history->rememberDeletedMessage(id.v);
+						if (const auto item = _session->data().message(targetPeerId, id.v)) {
+							remove.push_back(item);
+						}
+					}
+					if (!remove.empty()) {
+						_session->data().notifyItemsAboutToBeDestroyed(remove);
+						for (const auto &item : remove) {
+							item->destroy();
+						}
+						history->requestChatListMessage();
+					}
+				}
+				const int nextIdx = index + count;
+				base::call_delayed(350, capturedSession, [this, alive, capturedSession, removeNext, requestNext, nextIdx] {
+					if (!*alive || _session != capturedSession || !_session) {
+						*removeNext = nullptr;
+						*requestNext = nullptr;
+						return;
+					}
+					if (*removeNext) {
+						(*removeNext)(nextIdx);
+					} else {
+						*requestNext = nullptr;
+					}
+				});
+			};
+			const auto onBatchFail = [finish, index](const MTP::Error &) {
+				finish(index);
+			};
+			if (auto *ch = loadedPeer->asChannel()) {
+				_session->api().request(MTPchannels_DeleteMessages(
+					ch->inputChannel(),
+					MTP_vector<MTPint>(ids)
+				)).done(onBatchDone).fail(onBatchFail).send();
+			} else {
+				using DFlag = MTPmessages_DeleteMessages::Flag;
+				_session->api().request(MTPmessages_DeleteMessages(
+					MTP_flags(DFlag::f_revoke),
+					MTP_vector<MTPint>(ids)
+				)).done(onBatchDone).fail(onBatchFail).send();
+			}
+		};
+		*requestNext = [this, alive, capturedSession, targetPeerId, collected, requestNext, removeNext](MsgId from) {
+			if (!*alive || _session != capturedSession || !_session) {
+				*requestNext = nullptr;
+				*removeNext = nullptr;
+				return;
+			}
+			auto *loadedPeer = _session->data().peerLoaded(targetPeerId);
+			if (!loadedPeer) {
+				*requestNext = nullptr;
+				*removeNext = nullptr;
+				return;
+			}
+			using SFlag = MTPmessages_Search::Flag;
+			_session->api().request(MTPmessages_Search(
+				MTP_flags(SFlag::f_from_id),
+				loadedPeer->input(),
+				MTP_string(),
+				MTP_inputPeerSelf(),
+				MTPInputPeer(),
+				MTPVector<MTPReaction>(),
+				MTP_int(0),
+				MTP_inputMessagesFilterEmpty(),
+				MTP_int(0),
+				MTP_int(0),
+				MTP_int(from.bare),
+				MTP_int(0),
+				MTP_int(100),
+				MTP_int(0),
+				MTP_int(0),
+				MTP_long(0)
+			)).done([this, alive, capturedSession, targetPeerId, collected, requestNext, removeNext](
+					const MTPmessages_Messages &result) {
+				if (!*alive || _session != capturedSession || !_session) {
+					*requestNext = nullptr;
+					*removeNext = nullptr;
+					return;
+				}
+				const QVector<MTPMessage> *msgs = nullptr;
+				result.match([&](const MTPDmessages_messages &d) {
+					msgs = &d.vmessages().v;
+				}, [&](const MTPDmessages_messagesSlice &d) {
+					msgs = &d.vmessages().v;
+				}, [&](const MTPDmessages_channelMessages &d) {
+					msgs = &d.vmessages().v;
+				}, [](const MTPDmessages_messagesNotModified &) {});
+				MsgId minId = 0;
+				int batchCount = 0;
+				if (msgs) {
+					for (const auto &tlMsg : *msgs) {
+						MsgId mid = 0;
+						tlMsg.match([&](const MTPDmessage &m) {
+							mid = MsgId(m.vid().v);
+						}, [&](const MTPDmessageService &m) {
+							mid = MsgId(m.vid().v);
+						}, [](const MTPDmessageEmpty &) {});
+						if (mid.bare > 0) {
+							if (minId.bare == 0 || mid < minId) {
+								minId = mid;
+							}
+							collected->push_back(mid);
+							++batchCount;
+						}
+					}
+				}
+				if (batchCount >= 100 && minId.bare > 1) {
+					(*requestNext)(MsgId(minId.bare - 1));
+				} else {
+					(*removeNext)(0);
+				}
+			}).fail([requestNext, removeNext](const MTP::Error &) {
+				if (*removeNext) {
+					(*removeNext)(0);
+				} else {
+					*requestNext = nullptr;
+				}
+			}).send();
+		};
+		(*requestNext)(MsgId(0));
+		return;
+	}
+
+	if (action == u"load_downloads"_q || action == u"downloads_clear"_q) {
+		auto &dm = Core::App().downloadManager();
+		if (action == u"downloads_clear"_q) {
+			dm.clearIfFinished();
+		}
+		QJsonArray items;
+		for (const auto *id : dm.loadingList()) {
+			const auto item = id->object.item;
+			QJsonObject o;
+			o[u"peerId"_q] = QString::number(item->history()->peer->id.value);
+			o[u"peerTitle"_q] = item->history()->peer->name();
+			o[u"msgId"_q] = QString::number(item->id.bare);
+			o[u"path"_q] = id->path;
+			QString fname = QFileInfo(id->path).fileName();
+			if (fname.isEmpty() && id->object.document) {
+				fname = id->object.document->filename();
+			}
+			o[u"fileName"_q] = fname.isEmpty() ? u"Downloading..."_q : fname;
+			o[u"ready"_q] = static_cast<qint64>(id->ready);
+			o[u"total"_q] = static_cast<qint64>(id->total);
+			o[u"done"_q] = id->done;
+			o[u"started"_q] = static_cast<qint64>(id->started / 1000);
+			items.append(o);
+		}
+		for (const auto *id : dm.loadedList()) {
+			QJsonObject o;
+			o[u"peerId"_q] = QString::number(id->itemId.peer.value);
+			QString pTitle;
+			if (auto *p = _session->data().peerLoaded(id->itemId.peer)) {
+				pTitle = p->name();
+			}
+			o[u"peerTitle"_q] = pTitle;
+			o[u"msgId"_q] = QString::number(id->itemId.msg.bare);
+			o[u"path"_q] = id->path;
+			const QString fname = QFileInfo(id->path).fileName();
+			o[u"fileName"_q] = fname.isEmpty() ? u"Downloaded file"_q : fname;
+			o[u"ready"_q] = static_cast<qint64>(id->size);
+			o[u"total"_q] = static_cast<qint64>(id->size);
+			o[u"done"_q] = true;
+			o[u"started"_q] = static_cast<qint64>(id->started / 1000);
+			items.append(o);
+		}
+		QJsonObject out;
+		out[u"items"_q] = items;
+		PostJsonEvent("downloads_state", ToUtf8Json(out));
+		return;
+	}
+
+	if (action == u"mic_test_toggle"_q) {
+		const bool enabled = obj.value(u"enabled"_q).toBool(false);
+		_micTestTimer.cancel();
+		_micTestTester.reset();
+		_micTestDeviceId.reset();
+		if (enabled) {
+			_micTestDeviceId = std::make_unique<Webrtc::DeviceResolver>(
+				&Core::App().mediaDevices(),
+				Webrtc::DeviceType::Capture,
+				Core::App().settings().captureDeviceIdValue());
+			_micTestTester = std::make_unique<Webrtc::AudioInputTester>(
+				_micTestDeviceId->value());
+			_micTestTimer.callEach(75);
+		} else {
+			QJsonObject o;
+			o[u"level"_q] = 0.0;
+			PostJsonEvent("mic_test_level", ToUtf8Json(o));
+		}
+		return;
+	}
 }
 
 void CoreBridgeController::LoadPeerPhotos(uint64_t peerIdRaw) {
@@ -5695,7 +6182,11 @@ void DispatchLoadNewerMessages(int64_t peerIdRaw) {
 void DispatchLoadPinnedMessages(int64_t peerIdRaw) {
 	DispatchOnQtMain([peerIdRaw] {
 		if (auto *c = TryController()) {
-			c->LoadPinnedMessages(peerIdRaw);
+			const auto effectiveTopic =
+				(c->activePeerIdRaw() == static_cast<uint64_t>(peerIdRaw))
+					? c->activeTopicRootIdRaw()
+					: int64_t(0);
+			c->LoadPinnedMessages(peerIdRaw, effectiveTopic);
 		}
 	});
 }

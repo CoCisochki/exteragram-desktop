@@ -64,6 +64,7 @@
 #include "data/data_poll.h"
 #include "data/data_stories.h"
 #include "data/data_story.h"
+#include "webrtc/webrtc_audio_input_tester.h"
 #include "webrtc/webrtc_device_common.h"
 #include "webrtc/webrtc_environment.h"
 #include "webrtc/webrtc_video_track.h"
@@ -174,7 +175,7 @@ namespace FlutterBridge::detail {
 inline constexpr int kMaxDialogsEmit = 200;
 inline constexpr int kInitialHistoryLimit = 50;
 inline constexpr int kHistoryPageStep = 50;
-inline constexpr size_t kMaxAvatarCache = 250;
+inline constexpr size_t kMaxAvatarCache = 600;
 inline constexpr size_t kMaxPhotoCache = 80;
 inline constexpr size_t kMaxDocCache = 80;
 inline constexpr size_t kMaxPickerDocCache = 180;
@@ -261,7 +262,7 @@ public:
 			bool isCommentThread = false);
 	void EmitForumTopics(PeerId peerId);
 	void LoadOlderMessages(int64_t peerIdRaw);
-	void MarkChatRead(int64_t peerIdRaw);
+	void MarkChatRead(int64_t peerIdRaw, int64_t topicRootIdRaw = 0);
 	void SendText(
 			int64_t peerIdRaw,
 			const std::string &textUtf8,
@@ -273,7 +274,9 @@ public:
 			int64_t replyToMsgId);
 	void JumpToMessage(int64_t peerIdRaw, int64_t msgId);
 	void LoadNewerMessages(int64_t peerIdRaw);
-	void LoadPinnedMessages(int64_t peerIdRaw);
+	void LoadPinnedMessages(
+			int64_t peerIdRaw,
+			int64_t topicRootIdRaw = 0);
 	void OpenDiscussion(int64_t channelPeerIdRaw, int64_t postMsgId);
 	void PressCallbackButton(
 			int64_t peerIdRaw,
@@ -658,10 +661,14 @@ public:
 			PeerId contextPeerId,
 			int32_t precomputedEditCount = -1);
 	void EmitHistorySlice();
-	QJsonObject BuildPeerInfoObject(not_null<PeerData*> peer);
+	QJsonObject BuildPeerInfoObject(
+			not_null<PeerData*> peer,
+			MsgId topicRootId = 0);
 	void RegisterDoc(not_null<DocumentData*> doc);
 	DocumentData *LookupDocById(DocumentId docId) const;
 	void EmitPeerInfo();
+	void ScheduleForumTopicsEmit();
+	void SchedulePeerInfoEmit();
 	void EmitFoldersDetail();
 	void EmitContactsList();
 	void EmitSessionsList(const Api::Authorizations::List &list);
@@ -887,6 +894,7 @@ public:
 			const std::string &contentUtf8);
 
 	uint64_t activePeerIdRaw() const { return _activePeerId.value; }
+	int64_t activeTopicRootIdRaw() const { return _activeTopicRootId.bare; }
 
 	void EmitStoryStealthState(const Data::StealthMode &stealth);
 	void EmitStoryVideoState(
@@ -930,6 +938,7 @@ private:
 	QString _searchQuery;
 	PeerId _activePeerId;
 	PeerId _profilePeerId;
+	MsgId _profileTopicRootId = 0;
 	rpl::lifetime _profilePeerLifetime;
 	MsgId _activeTopicRootId = 0;
 	bool _isCommentThread = false;
@@ -949,6 +958,9 @@ private:
 	base::Timer _connectionTimer;
 	base::Timer _flushMediaTimer;
 	base::Timer _stickerRefreshTimer;
+	base::Timer _forumTopicsTimer;
+	base::Timer _peerInfoTimer;
+	std::unordered_set<uint64_t> _fullInfoRequestedPeers;
 	std::unordered_map<DocumentId, not_null<DocumentData*>> _docById;
 	std::unordered_set<uint64> _emittedDialogPeers;
 	std::string _lastFoldersJson;
@@ -1103,6 +1115,10 @@ private:
 	QString _groupCallInviteLink;
 	std::unordered_map<uint64_t, std::pair<bool, bool>> _sessionRequestFlags;
 	std::unordered_map<uint64_t, bool> _lastSpyOnlineState;
+	std::unique_ptr<Webrtc::DeviceResolver> _micTestDeviceId;
+	std::unique_ptr<Webrtc::AudioInputTester> _micTestTester;
+	base::Timer _micTestTimer;
+	int _diceRefreshAttempts = 0;
 };
 
 CoreBridgeController *TryController();

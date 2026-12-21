@@ -15,7 +15,7 @@ import 'apple_emoji_atlas.dart';
 import 'channel_stats_modal.dart';
 import 'extera_m3_controls.dart';
 import 'peer_avatar.dart';
-import 'profile_modal.dart';
+import 'profile_modal.dart' show showPeerProfileModal;
 import 'qr_code_modal.dart';
 import 'settings/settings_routes.dart';
 import 'solar_icon.dart';
@@ -64,10 +64,21 @@ const List<_PermissionBitDef> _kDefaultRightDefs = <_PermissionBitDef>[
   _PermissionBitDef(8, 'Send Music'),
   _PermissionBitDef(9, 'Send Polls'),
   _PermissionBitDef(10, 'Embed Links'),
-  _PermissionBitDef(11, 'Add Users'),
+  _PermissionBitDef(11, 'Add Members'),
   _PermissionBitDef(12, 'Pin Messages'),
-  _PermissionBitDef(13, 'Change Info'),
-  _PermissionBitDef(14, 'Create Topics'),
+  _PermissionBitDef(13, 'Change Group Info'),
+  _PermissionBitDef(14, 'Manage Topics'),
+];
+
+/// Full per-member restriction bits matching C++ `DecodeDefaultRestrictions`
+/// (0–14) plus bits 15–18 in `restrict_member` (`SendGames`, `SendInline`,
+/// `SendReactions`, `ViewMessages`).
+const List<_PermissionBitDef> _kMemberRestrictionDefs = <_PermissionBitDef>[
+  ..._kDefaultRightDefs,
+  _PermissionBitDef(15, 'Send Games'),
+  _PermissionBitDef(16, 'Use Inline Bots'),
+  _PermissionBitDef(17, 'Send Reactions'),
+  _PermissionBitDef(18, 'View Messages'),
 ];
 
 /// 20 granular Telegram admin permissions matching C++ `EncodeAdminRights` / `DecodeAdminRights`.
@@ -214,17 +225,54 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
   String _reactionsMode = 'all';
   int _reactionsLimit = 11;
   bool _paidReactionsEnabled = false;
+  bool _allowCustomReactions = true;
   List<String> _selectedReactionEmojis = <String>[];
+  bool _chatHistoryHidden = false;
+  bool _noforwards = false;
+  bool _lastServerHistoryHidden = false;
+  bool _lastServerNoforwards = false;
+  String _memberFilter = 'recent';
 
   int _logFilterMask = 0;
   bool _adminLogHasMore = false;
   bool _adminLogLoading = false;
   StreamSubscription<BridgeJsonEvent>? _adminLogSub;
+  StreamSubscription<BridgeJsonEvent>? _actionResultSub;
   static int _photoPickSeq = 910000;
   StreamSubscription<BridgeJsonEvent>? _photoPickSub;
+  int? _pendingDiscussionPeerId;
+  int _pendingInfoSaveCount = 0;
 
   Timer? _searchDebounce;
   Timer? _reloadTimer;
+
+  List<({int value, String label})> _visibleTabsFor(ChatAdminState? admin) {
+    if (admin == null) {
+      return _kAdminTabs;
+    }
+    return _kAdminTabs.where((tab) {
+      if (admin.isChannel && tab.value == 1) {
+        return false;
+      }
+      if (admin.isBasicGroup && (tab.value == 4 || tab.value == 7)) {
+        return false;
+      }
+      return true;
+    }).toList(growable: false);
+  }
+
+  String _resolvedMemberFilter(ChatAdminState? admin) {
+    if (admin == null) {
+      return _memberFilter;
+    }
+    if (admin.isBasicGroup && _memberFilter == 'restricted') {
+      return 'recent';
+    }
+    if (admin.isChannel && _memberFilter == 'restricted') {
+      return 'recent';
+    }
+    return _memberFilter;
+  }
 
   @override
   void initState() {
@@ -252,6 +300,7 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
         });
       }
     });
+    _actionResultSub = widget.store.bridge.jsonStream.listen(_onActionResult);
     widget.store.loadChatAdmin(widget.peerId);
     final current = widget.store.chatAdmin;
     if (current != null && current.peerId == widget.peerId) {
@@ -260,10 +309,122 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
     _loadDataForTab(_tab);
   }
 
+  void _onActionResult(BridgeJsonEvent event) {
+    if (event.kind != 'wave4_action_result' || !mounted) {
+      return;
+    }
+    final ok = event.payload['ok'] as bool? ?? false;
+    final action = event.payload['action'] as String? ?? '';
+    if (!ok) {
+      _pendingDiscussionPeerId = null;
+      _pendingInfoSaveCount = 0;
+      final current = widget.store.chatAdmin;
+      if (current != null && current.peerId == widget.peerId) {
+        setState(() => _syncFromAdmin(current, force: true));
+      }
+      return;
+    }
+
+    switch (action) {
+      case 'edit_title':
+      case 'edit_about':
+      case 'update_username':
+        if (_pendingInfoSaveCount > 0) {
+          _pendingInfoSaveCount--;
+          if (_pendingInfoSaveCount == 0) {
+            widget.store.showToast('Changes saved');
+          }
+        }
+        break;
+      case 'clear_photo':
+        widget.store.showToast('Photo removed');
+        break;
+      case 'set_slow_mode':
+        widget.store.showToast(
+          _slowMode == 0 ? 'Slow mode disabled' : 'Slow mode updated',
+        );
+        break;
+      case 'set_history_ttl':
+        widget.store.showToast(
+          _historyTtl == 0 ? 'Auto-delete disabled' : 'Auto-delete updated',
+        );
+        break;
+      case 'set_available_reactions':
+        widget.store.showToast('Reactions updated');
+        break;
+      case 'set_discussion_group':
+        final linked = _pendingDiscussionPeerId;
+        _pendingDiscussionPeerId = null;
+        if (linked != null) {
+          widget.store.showToast(
+            linked == 0
+                ? 'Discussion group unlinked'
+                : 'Discussion group updated',
+          );
+        } else {
+          widget.store.showToast('Discussion group updated');
+        }
+        break;
+      case 'toggle_history_hidden':
+        widget.store.showToast(
+          _chatHistoryHidden
+              ? 'Chat history hidden for new members'
+              : 'Chat history visible for new members',
+        );
+        break;
+      case 'toggle_noforwards':
+        widget.store.showToast(
+          _noforwards
+              ? 'Saving content restricted'
+              : 'Saving content allowed',
+        );
+        break;
+      case 'set_default_rights':
+        widget.store.showToast('Permissions updated');
+        break;
+      case 'set_admin':
+        widget.store.showToast('Admin rights updated');
+        _scheduleParticipantsReload();
+        break;
+      case 'restrict_member':
+        widget.store.showToast('Member restrictions updated');
+        _scheduleParticipantsReload();
+        break;
+      case 'kick_member':
+        widget.store.showToast('Removed from chat');
+        _scheduleParticipantsReload();
+        break;
+      case 'ban_member':
+        widget.store.showToast('User banned');
+        _scheduleParticipantsReload();
+        break;
+      case 'unban_member':
+        widget.store.showToast('User unbanned');
+        _scheduleParticipantsReload();
+        break;
+      case 'add_members':
+      case 'add_members_by_ids':
+        widget.store.showToast('Members added');
+        widget.store.loadChatAdmin(widget.peerId);
+        _scheduleParticipantsReload();
+        break;
+      case 'create_invite':
+        widget.store.showToast('Invite link created');
+        break;
+      case 'edit_invite':
+        widget.store.showToast('Invite link updated');
+        break;
+      case 'destroy_revoked_invites':
+        widget.store.showToast('Revoked links deleted');
+        break;
+    }
+  }
+
   @override
   void dispose() {
     widget.store.removeListener(_onStoreChanged);
     _adminLogSub?.cancel();
+    _actionResultSub?.cancel();
     _photoPickSub?.cancel();
     _searchDebounce?.cancel();
     _reloadTimer?.cancel();
@@ -289,6 +450,19 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
     final normMode =
         admin.reactionsMode.isNotEmpty ? admin.reactionsMode : 'all';
     final normLimit = admin.reactionsLimit > 0 ? admin.reactionsLimit : 11;
+    final profile = widget.store.profileFor(widget.peerId);
+    final serverHistoryHidden = force || !_initializedFromAdmin
+        ? (admin.chatHistoryHidden || (profile?.chatHistoryHidden ?? false))
+        : admin.chatHistoryHidden;
+    final serverNoforwards = force || !_initializedFromAdmin
+        ? (admin.noforwards || (profile?.noforwards ?? false))
+        : admin.noforwards;
+
+    final visibleTabs = _visibleTabsFor(admin);
+    if (!visibleTabs.any((t) => t.value == _tab)) {
+      _tab = 0;
+    }
+    _memberFilter = _resolvedMemberFilter(admin);
 
     if (force || !_initializedFromAdmin) {
       _initializedFromAdmin = true;
@@ -299,10 +473,17 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
       _slowMode = admin.slowMode;
       _historyTtl = admin.historyTtl;
       _reactionsMode = normMode;
+      if (normMode == 'all') {
+        _allowCustomReactions = true;
+      } else if (normMode == 'default') {
+        _allowCustomReactions = false;
+      }
       _reactionsLimit = normLimit;
       _reactionLimitCtrl.text = '$normLimit';
       _paidReactionsEnabled = admin.paidReactionsEnabled;
       _selectedReactionEmojis = List<String>.from(admin.allowedReactionEmojis);
+      _chatHistoryHidden = serverHistoryHidden;
+      _noforwards = serverNoforwards;
 
       _lastServerTitle = admin.title;
       _lastServerAbout = admin.about;
@@ -315,6 +496,8 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
       _lastServerPaidReactions = admin.paidReactionsEnabled;
       _lastServerReactionEmojis =
           List<String>.from(admin.allowedReactionEmojis);
+      _lastServerHistoryHidden = serverHistoryHidden;
+      _lastServerNoforwards = serverNoforwards;
       return;
     }
 
@@ -352,6 +535,11 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
     }
     if (normMode != _lastServerReactionsMode) {
       _reactionsMode = normMode;
+      if (normMode == 'all') {
+        _allowCustomReactions = true;
+      } else if (normMode == 'default') {
+        _allowCustomReactions = false;
+      }
       _lastServerReactionsMode = normMode;
     }
     if (normLimit != _lastServerReactionsLimit) {
@@ -368,6 +556,14 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
       _lastServerReactionEmojis =
           List<String>.from(admin.allowedReactionEmojis);
     }
+    if (admin.chatHistoryHidden != _lastServerHistoryHidden) {
+      _chatHistoryHidden = admin.chatHistoryHidden;
+      _lastServerHistoryHidden = admin.chatHistoryHidden;
+    }
+    if (admin.noforwards != _lastServerNoforwards) {
+      _noforwards = admin.noforwards;
+      _lastServerNoforwards = admin.noforwards;
+    }
   }
 
   static bool _listEquals(List<String> a, List<String> b) {
@@ -381,7 +577,10 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
   String? _filterForTab(int tab) {
     switch (tab) {
       case 2:
-        return 'recent';
+        final current = widget.store.chatAdmin;
+        return _resolvedMemberFilter(
+          current != null && current.peerId == widget.peerId ? current : null,
+        );
       case 3:
         return 'admins';
       case 4:
@@ -489,14 +688,14 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
       widget.store.showToast('Title cannot be empty');
       return;
     }
-    var changed = false;
+    var count = 0;
     if (nextTitle != admin.title) {
       widget.store.updateChatAdmin(
         widget.peerId,
         'edit_title',
         extra: <String, dynamic>{'title': nextTitle},
       );
-      changed = true;
+      count++;
     }
     if (nextAbout != admin.about) {
       widget.store.updateChatAdmin(
@@ -504,7 +703,7 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
         'edit_about',
         extra: <String, dynamic>{'about': nextAbout},
       );
-      changed = true;
+      count++;
     }
     if (!admin.isBasicGroup && nextUsername != admin.username) {
       widget.store.updateChatAdmin(
@@ -512,11 +711,9 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
         'update_username',
         extra: <String, dynamic>{'username': nextUsername},
       );
-      changed = true;
+      count++;
     }
-    if (changed) {
-      widget.store.showToast('Changes saved');
-    }
+    _pendingInfoSaveCount = count;
   }
 
   void _pickChatPhoto() {
@@ -564,7 +761,6 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
       return;
     }
     widget.store.updateChatAdmin(widget.peerId, 'clear_photo');
-    widget.store.showToast('Photo removed');
   }
 
   void _setSlowMode(int seconds) {
@@ -589,9 +785,6 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
       'set_history_ttl',
       extra: <String, dynamic>{'period': ttlSeconds},
     );
-    widget.store.showToast(
-      ttlSeconds == 0 ? 'Auto-delete disabled' : 'Auto-delete updated',
-    );
   }
 
   void _saveReactions({
@@ -606,6 +799,11 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
         : _reactionsLimit;
     setState(() {
       _reactionsMode = mode;
+      if (mode == 'all') {
+        _allowCustomReactions = true;
+      } else if (mode == 'default') {
+        _allowCustomReactions = false;
+      }
       _paidReactionsEnabled = paid;
       _reactionsLimit = limit;
     });
@@ -619,16 +817,12 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
         'paidEnabled': paid,
       },
     );
-    widget.store.showToast('Reactions updated');
   }
 
   Future<void> _pickDiscussionGroup(ChatAdminState admin) async {
     final p = widget.store.palette;
     final config = widget.store.config;
     final fontFamily = ExteraTypography.fontFamily(config.fontMode);
-    final groups = widget.store.dialogs
-        .where((d) => d.peerKind == 'group' && d.peerId != widget.peerId)
-        .toList(growable: false);
 
     final selected = await showExteraDialog<int>(
       context: context,
@@ -638,20 +832,18 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
         palette: p,
         config: config,
         fontFamily: fontFamily,
-        groups: groups,
+        channelPeerId: widget.peerId,
         currentDiscussionPeerId: admin.discussionPeerId,
       ),
     );
     if (selected == null || !mounted) {
       return;
     }
+    _pendingDiscussionPeerId = selected;
     widget.store.updateChatAdmin(
       widget.peerId,
       'set_discussion_group',
       extra: <String, dynamic>{'groupPeerId': '$selected'},
-    );
-    widget.store.showToast(
-      selected == 0 ? 'Discussion group unlinked' : 'Discussion group updated',
     );
   }
 
@@ -672,7 +864,6 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
       'set_default_rights',
       extra: <String, dynamic>{'defaultRightsMask': _rightsMask},
     );
-    widget.store.showToast('Permissions updated');
   }
 
   Future<void> _promoteOrEditAdmin(
@@ -683,9 +874,11 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
     final p = widget.store.palette;
     final config = widget.store.config;
     final fontFamily = ExteraTypography.fontFamily(config.fontMode);
-    final initialMask = admin.isChannel
-        ? _kDefaultChannelAdminRightsMask
-        : _kDefaultGroupAdminRightsMask;
+    final initialMask = isAlreadyAdmin
+        ? item.adminRightsMask
+        : (admin.isChannel
+            ? _kDefaultChannelAdminRightsMask
+            : _kDefaultGroupAdminRightsMask);
 
     final res = await showExteraDialog<({int rightsMask, String rank, bool demote})>(
       context: context,
@@ -712,7 +905,6 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
           'isAdmin': false,
         },
       );
-      widget.store.showToast('Admin dismissed');
     } else {
       widget.store.updateChatAdmin(
         widget.peerId,
@@ -723,9 +915,6 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
           'rightsMask': res.rightsMask,
           'rank': res.rank.trim(),
         },
-      );
-      widget.store.showToast(
-        isAlreadyAdmin ? 'Admin rights updated' : 'Promoted to admin',
       );
     }
     _scheduleParticipantsReload();
@@ -746,7 +935,7 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
         config: config,
         fontFamily: fontFamily,
         item: item,
-        initialRightsMask: admin.defaultRightsMask,
+        initialRightsMask: item.restrictedRightsMask,
       ),
     );
     if (res == null || !mounted) {
@@ -761,7 +950,6 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
         'untilDate': res.untilDate,
       },
     );
-    widget.store.showToast('Member restrictions updated');
     _scheduleParticipantsReload();
   }
 
@@ -793,7 +981,7 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
     _scheduleParticipantsReload();
   }
 
-  Future<void> _kickMember(ChatParticipantItem item) async {
+  Future<void> _kickMember(ChatParticipantItem item, ChatAdminState admin) async {
     final p = widget.store.palette;
     final config = widget.store.config;
     final fontFamily = ExteraTypography.fontFamily(config.fontMode);
@@ -802,9 +990,11 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
       palette: p,
       config: config,
       fontFamily: fontFamily,
-      title: 'Remove Member',
-      message: 'Remove ${item.name} from this chat?',
-      confirmLabel: 'Kick',
+      title: admin.isChannel ? 'Remove Subscriber' : 'Remove from Group',
+      message: admin.isChannel
+          ? 'Remove ${item.name} from this channel? They can rejoin via an invite link.'
+          : 'Remove ${item.name} from this group? They can rejoin via an invite link or be re-added.',
+      confirmLabel: admin.isChannel ? 'Remove' : 'Remove from Group',
       destructive: true,
     );
     if (!ok || !mounted) {
@@ -813,7 +1003,10 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
     widget.store.updateChatAdmin(
       widget.peerId,
       'kick_member',
-      extra: <String, dynamic>{'userPeerId': '${item.peerId}'},
+      extra: <String, dynamic>{
+        'userPeerId': '${item.peerId}',
+        'userId': '${item.peerId}',
+      },
     );
     _scheduleParticipantsReload();
   }
@@ -827,9 +1020,10 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
       palette: p,
       config: config,
       fontFamily: fontFamily,
-      title: 'Ban Member',
-      message: 'Ban ${item.name} from this chat?',
-      confirmLabel: 'Ban',
+      title: 'Ban User',
+      message:
+          'Permanently ban ${item.name} from this chat? They will be added to the banned list and cannot rejoin unless unbanned.',
+      confirmLabel: 'Ban User',
       destructive: true,
     );
     if (!ok || !mounted) {
@@ -838,7 +1032,10 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
     widget.store.updateChatAdmin(
       widget.peerId,
       'ban_member',
-      extra: <String, dynamic>{'userPeerId': '${item.peerId}'},
+      extra: <String, dynamic>{
+        'userPeerId': '${item.peerId}',
+        'userId': '${item.peerId}',
+      },
     );
     _scheduleParticipantsReload();
   }
@@ -901,7 +1098,6 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
           'requestApproval': res.requestApproval,
         },
       );
-      widget.store.showToast('Invite link created');
     } else {
       widget.store.updateChatAdmin(
         widget.peerId,
@@ -914,7 +1110,6 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
           'requestApproval': res.requestApproval,
         },
       );
-      widget.store.showToast('Invite link updated');
     }
   }
 
@@ -986,7 +1181,6 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
       return;
     }
     widget.store.updateChatAdmin(widget.peerId, 'destroy_revoked_invites');
-    widget.store.showToast('Revoked links deleted');
   }
 
   void _copyInviteLink(String link) {
@@ -1081,16 +1275,36 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
     ChatAdminState admin,
     String filter,
   ) async {
-    if (filter == 'recent') {
-      widget.store.showToast(
-        'Direct member adding is not yet supported by the native bridge; share an invite link instead.',
-      );
-      return;
-    }
     widget.store.loadContacts();
     final p = widget.store.palette;
     final config = widget.store.config;
     final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+
+    if (filter == 'recent' || filter == 'restricted' || filter == 'bots') {
+      final existingIds = widget.store
+          .chatParticipantsFor(widget.peerId, 'recent')
+          .map((m) => m.peerId)
+          .toSet();
+      final selectedIds = await showExteraDialog<List<int>>(
+        context: context,
+        barrierColor: Colors.black54,
+        builder: (_) => _AddMembersDialog(
+          store: widget.store,
+          palette: p,
+          config: config,
+          fontFamily: fontFamily,
+          existingMemberIds: existingIds,
+          isChannel: admin.isChannel,
+        ),
+      );
+      if (selectedIds == null || selectedIds.isEmpty || !mounted) {
+        return;
+      }
+      widget.store.addChatMembersByIds(widget.peerId, selectedIds);
+      _scheduleParticipantsReload();
+      return;
+    }
+
     final picked = await showExteraDialog<ContactPeerItem>(
       context: context,
       barrierColor: Colors.black54,
@@ -1173,7 +1387,7 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          '${_chatTypeLabel(admin)} · ${admin.membersCount} '
+                          '${_chatTypeLabel(admin)} · ${formatGroupedInt(admin.membersCount)} '
                           '${admin.isChannel ? 'subscribers' : 'members'}',
                           style: TextStyle(
                             color: p.textSecondary,
@@ -1395,14 +1609,41 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
                       palette: p,
                       fontFamily: fontFamily,
                       options: _kReactionsModeOptions,
-                      value: _kReactionsModeOptions
-                              .any((o) => o.value == _reactionsMode)
-                          ? _reactionsMode
-                          : 'all',
-                      onChanged: (mode) => _saveReactions(modeOverride: mode),
+                      value: _reactionsMode == 'default'
+                          ? 'all'
+                          : (_kReactionsModeOptions
+                                  .any((o) => o.value == _reactionsMode)
+                              ? _reactionsMode
+                              : 'all'),
+                      onChanged: (mode) => _saveReactions(
+                        modeOverride: mode == 'all'
+                            ? (_allowCustomReactions ? 'all' : 'default')
+                            : mode,
+                      ),
                     ),
                   ),
                 ),
+                if (_reactionsMode == 'all' ||
+                    _reactionsMode == 'default') ...<Widget>[
+                  const SizedBox(height: 10),
+                  ExteraSettingsRow(
+                    palette: p,
+                    fontFamily: fontFamily,
+                    icon: 'emoji_custom',
+                    title: 'Custom Emoji Reactions',
+                    subtitle: 'Allow Telegram Premium custom emoji reactions',
+                    switchValue: _reactionsMode == 'all',
+                    md3Controls: config.md3Controls,
+                    transitionMode: config.transitionMode,
+                    padding: EdgeInsets.zero,
+                    minHeight: 42,
+                    onSwitchChanged: canEdit
+                        ? (allowCustom) => _saveReactions(
+                              modeOverride: allowCustom ? 'all' : 'default',
+                            )
+                        : null,
+                  ),
+                ],
                 if (_reactionsMode == 'some') ...<Widget>[
                   const SizedBox(height: 10),
                   Wrap(
@@ -1636,14 +1877,25 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
                   fontFamily: fontFamily,
                   icon: 'history',
                   title: 'Chat History for New Members',
-                  subtitle:
-                      'Requires native bridge flag support (read-only preview)',
-                  switchValue: true,
+                  subtitle: admin.isBasicGroup
+                      ? 'Available after upgrading to a supergroup'
+                      : (!_chatHistoryHidden
+                          ? 'New members can see earlier messages'
+                          : 'New members only see messages sent after joining'),
+                  switchValue: admin.isBasicGroup ? false : !_chatHistoryHidden,
                   md3Controls: config.md3Controls,
                   transitionMode: config.transitionMode,
-                  onSwitchChanged: (_) => widget.store.showToast(
-                    'Chat history visibility is not yet supported by the native bridge.',
-                  ),
+                  onSwitchChanged: (!admin.isBasicGroup && canEdit)
+                      ? (visible) {
+                          final hidden = !visible;
+                          setState(() => _chatHistoryHidden = hidden);
+                          widget.store.updateChatAdmin(
+                            widget.peerId,
+                            'toggle_history_hidden',
+                            extra: <String, dynamic>{'hidden': hidden},
+                          );
+                        }
+                      : null,
                 ),
               ExteraSettingsRow(
                 palette: p,
@@ -1651,13 +1903,20 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
                 icon: 'privacy',
                 title: 'Restrict Saving Content',
                 subtitle:
-                    'Prevent forwarding and saving media (bridge flag pending)',
-                switchValue: false,
+                    'Prevent members from saving, copying, or forwarding content',
+                switchValue: _noforwards,
                 md3Controls: config.md3Controls,
                 transitionMode: config.transitionMode,
-                onSwitchChanged: (_) => widget.store.showToast(
-                  'Restrict saving content (NoForwards) is not yet supported by the native bridge.',
-                ),
+                onSwitchChanged: canEdit
+                    ? (enabled) {
+                        setState(() => _noforwards = enabled);
+                        widget.store.updateChatAdmin(
+                          widget.peerId,
+                          'toggle_noforwards',
+                          extra: <String, dynamic>{'enabled': enabled},
+                        );
+                      }
+                    : null,
               ),
             ],
           ),
@@ -1809,6 +2068,8 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
     final emptyLabel = switch (filter) {
       'admins' => 'No administrators found.',
       'banned' => 'No banned users.',
+      'restricted' => 'No restricted users.',
+      'bots' => 'No bots found.',
       _ => 'No members found.',
     };
 
@@ -1822,6 +2083,13 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
       'banned' => 'Ban User',
       _ => 'Add Member',
     };
+    final isMembersTab =
+        filter == 'recent' || filter == 'restricted' || filter == 'bots';
+    final memberFilters = <({String key, String label})>[
+      (key: 'recent', label: 'All'),
+      if (admin.isMegagroup) (key: 'restricted', label: 'Restricted'),
+      (key: 'bots', label: 'Bots'),
+    ];
 
     return Column(
       children: <Widget>[
@@ -1837,6 +2105,8 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
                   hintText: switch (filter) {
                     'admins' => 'Search admins',
                     'banned' => 'Search banned users',
+                    'restricted' => 'Search restricted users',
+                    'bots' => 'Search bots',
                     _ => 'Search members',
                   },
                   onChanged: _onSearchChanged,
@@ -1859,11 +2129,46 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
             ],
           ),
         ),
+        if (isMembersTab)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+            child: SizedBox(
+              height: 32,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: memberFilters.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 6),
+                itemBuilder: (context, idx) {
+                  final f = memberFilters[idx];
+                  final selected = _resolvedMemberFilter(admin) == f.key;
+                  return _FilterChipPill(
+                    palette: p,
+                    label: f.label,
+                    selected: selected,
+                    fontFamily: fontFamily,
+                    onTap: () {
+                      if (_memberFilter == f.key) {
+                        return;
+                      }
+                      setState(() => _memberFilter = f.key);
+                      widget.store.loadChatParticipants(
+                        widget.peerId,
+                        f.key,
+                        query: _searchCtrl.text.trim(),
+                      );
+                    },
+                  );
+                },
+              ),
+            ),
+          ),
         Expanded(
           child: items.isEmpty
               ? _AdminEmptyState(
                   palette: p,
-                  icon: filter == 'banned' ? 'privacy' : 'group',
+                  icon: filter == 'banned'
+                      ? 'privacy'
+                      : (filter == 'bots' ? 'bot' : 'group'),
                   message: emptyLabel,
                   fontFamily: fontFamily,
                 )
@@ -1892,7 +2197,7 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
                       ),
                       onRestrict: () => _restrictMember(item, admin),
                       onDemote: () => _demoteAdmin(item),
-                      onKick: () => _kickMember(item),
+                      onKick: () => _kickMember(item, admin),
                       onBan: () => _banMember(item),
                       onUnban: () => _unbanMember(item),
                     );
@@ -2039,7 +2344,7 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
                     palette: p,
                     fontFamily: fontFamily,
                     height: 36,
-                    label: 'Approve All (${requests.length})',
+                    label: 'Approve All (${formatGroupedInt(requests.length)})',
                     icon: 'check_circle',
                     onTap: () => _processAllJoinRequests(approve: true),
                   ),
@@ -2275,6 +2580,9 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
         ? 'Manage ${admin.title}'
         : 'Manage Chat';
 
+    final visibleTabs = _visibleTabsFor(admin);
+    final effectiveTab = visibleTabs.any((t) => t.value == _tab) ? _tab : 0;
+
     return ExteraDialogShell(
       palette: p,
       config: config,
@@ -2290,7 +2598,8 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
             child: _AdminTabStrip(
               palette: p,
               fontFamily: fontFamily,
-              selectedTab: _tab,
+              tabs: visibleTabs,
+              selectedTab: effectiveTab,
               pendingRequestsCount: pendingCount,
               onSelect: _selectTab,
             ),
@@ -2326,13 +2635,13 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
                     switchInCurve: Curves.easeOutCubic,
                     switchOutCurve: Curves.easeInCubic,
                     child: KeyedSubtree(
-                      key: ValueKey<int>(_tab),
-                      child: switch (_tab) {
+                      key: ValueKey<int>(effectiveTab),
+                      child: switch (effectiveTab) {
                         0 => _buildInfoTab(admin, p, fontFamily),
                         1 => _buildPermissionsTab(admin, p, fontFamily),
                         2 => _buildParticipantsTab(
                             admin,
-                            'recent',
+                            _resolvedMemberFilter(admin),
                             p,
                             fontFamily,
                           ),
@@ -2366,6 +2675,7 @@ class _AdminTabStrip extends StatelessWidget {
   const _AdminTabStrip({
     required this.palette,
     required this.fontFamily,
+    required this.tabs,
     required this.selectedTab,
     required this.pendingRequestsCount,
     required this.onSelect,
@@ -2373,6 +2683,7 @@ class _AdminTabStrip extends StatelessWidget {
 
   final ExteraPalette palette;
   final String? fontFamily;
+  final List<({int value, String label})> tabs;
   final int selectedTab;
   final int pendingRequestsCount;
   final ValueChanged<int> onSelect;
@@ -2380,7 +2691,7 @@ class _AdminTabStrip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = palette;
-    final items = _kAdminTabs
+    final items = tabs
         .map(
           (tab) => ExteraPillTabItem<int>(
             value: tab.value,
@@ -2736,7 +3047,7 @@ class _AdminRightsDialogState extends State<_AdminRightsDialog> {
             child: Row(
               children: <Widget>[
                 Text(
-                  'PERMISSIONS (${_kAdminRightDefs.length})',
+                  'PERMISSIONS (${defs.length})',
                   style: TextStyle(
                     color: p.accent,
                     fontSize: 11.5,
@@ -2918,6 +3229,41 @@ class _MemberRestrictionsDialogState extends State<_MemberRestrictionsDialog> {
                   value: _durationSec,
                   onChanged: (v) => setState(() => _durationSec = v),
                 ),
+                const SizedBox(height: 10),
+                Row(
+                  children: <Widget>[
+                    Text(
+                      'RESTRICTIONS (${_kMemberRestrictionDefs.length})',
+                      style: TextStyle(
+                        color: p.accent,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        fontFamily: widget.fontFamily,
+                      ),
+                    ),
+                    const Spacer(),
+                    _CompactActionPill(
+                      palette: p,
+                      label: 'Allow All',
+                      fontFamily: widget.fontFamily,
+                      onTap: () => setState(() => _mask = 0),
+                    ),
+                    const SizedBox(width: 6),
+                    _CompactActionPill(
+                      palette: p,
+                      label: 'Restrict All',
+                      danger: true,
+                      fontFamily: widget.fontFamily,
+                      onTap: () {
+                        var m = 0;
+                        for (final def in _kMemberRestrictionDefs) {
+                          m |= (1 << def.bit);
+                        }
+                        setState(() => _mask = m);
+                      },
+                    ),
+                  ],
+                ),
               ],
             ),
           ),
@@ -2927,7 +3273,7 @@ class _MemberRestrictionsDialogState extends State<_MemberRestrictionsDialog> {
               child: ExteraSectionCard(
                 palette: p,
                 dividerIndent: 16,
-                children: _kDefaultRightDefs.map((def) {
+                children: _kMemberRestrictionDefs.map((def) {
                   final allowed = (_mask & (1 << def.bit)) == 0;
                   return ExteraSettingsRow(
                     palette: p,
@@ -3170,13 +3516,37 @@ class _InviteLinkEditorDialogState extends State<_InviteLinkEditorDialog> {
   }
 }
 
-class _DiscussionGroupPickerDialog extends StatelessWidget {
+class _DiscussionCandidate {
+  const _DiscussionCandidate({
+    required this.peerId,
+    required this.title,
+    required this.username,
+    required this.colorIndex,
+    required this.initials,
+    required this.hasAvatar,
+    required this.isForum,
+    required this.isMegagroup,
+    required this.membersCount,
+  });
+
+  final int peerId;
+  final String title;
+  final String username;
+  final int colorIndex;
+  final String initials;
+  final bool hasAvatar;
+  final bool isForum;
+  final bool isMegagroup;
+  final int membersCount;
+}
+
+class _DiscussionGroupPickerDialog extends StatefulWidget {
   const _DiscussionGroupPickerDialog({
     required this.store,
     required this.palette,
     required this.config,
     required this.fontFamily,
-    required this.groups,
+    required this.channelPeerId,
     required this.currentDiscussionPeerId,
   });
 
@@ -3184,28 +3554,175 @@ class _DiscussionGroupPickerDialog extends StatelessWidget {
   final ExteraPalette palette;
   final ExteraConfig config;
   final String? fontFamily;
-  final List<DialogItem> groups;
+  final int channelPeerId;
   final int currentDiscussionPeerId;
 
   @override
+  State<_DiscussionGroupPickerDialog> createState() =>
+      _DiscussionGroupPickerDialogState();
+}
+
+class _DiscussionGroupPickerDialogState
+    extends State<_DiscussionGroupPickerDialog> {
+  final TextEditingController _searchCtrl = TextEditingController();
+  final List<_DiscussionCandidate> _remoteCandidates =
+      <_DiscussionCandidate>[];
+  StreamSubscription<BridgeJsonEvent>? _sub;
+  Timer? _debounce;
+  bool _loading = true;
+  String _error = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _sub = widget.store.bridge.jsonStream.listen((event) {
+      if (event.kind != 'linked_dialog_candidates' || !mounted) {
+        return;
+      }
+      final evPeerId = parseUint64Id(event.payload['peerId']);
+      if (evPeerId != 0 && evPeerId != widget.channelPeerId) {
+        return;
+      }
+      final raw = event.payload['groups'] as List<dynamic>? ?? const [];
+      final err = event.payload['error'] as String? ?? '';
+      final parsed = <_DiscussionCandidate>[];
+      for (final item in raw.whereType<Map<String, dynamic>>()) {
+        final pid = parseUint64Id(item['peerId']);
+        if (pid == 0 || pid == widget.channelPeerId) {
+          continue;
+        }
+        parsed.add(
+          _DiscussionCandidate(
+            peerId: pid,
+            title: item['title'] as String? ?? 'Group #$pid',
+            username: item['username'] as String? ?? '',
+            colorIndex: (item['colorIndex'] as num?)?.toInt() ?? 0,
+            initials: item['initials'] as String? ?? '?',
+            hasAvatar: item['hasAvatar'] as bool? ?? false,
+            isForum: item['isForum'] as bool? ?? false,
+            isMegagroup: item['isMegagroup'] as bool? ?? false,
+            membersCount: (item['membersCount'] as num?)?.toInt() ?? 0,
+          ),
+        );
+      }
+      setState(() {
+        _loading = false;
+        _error = err;
+        _remoteCandidates
+          ..clear()
+          ..addAll(parsed);
+      });
+    });
+    _requestCandidates('');
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _sub?.cancel();
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  void _requestCandidates(String query) {
+    widget.store.updateChatAdmin(
+      widget.channelPeerId,
+      'search_dialogs_for_linked',
+      extra: <String, dynamic>{'query': query.trim()},
+    );
+  }
+
+  void _onQueryChanged(String raw) {
+    setState(() {});
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 220), () {
+      if (mounted) {
+        _requestCandidates(raw);
+      }
+    });
+  }
+
+  List<_DiscussionCandidate> _mergedCandidates() {
+    final q = _searchCtrl.text.trim().toLowerCase();
+    final byId = <int, _DiscussionCandidate>{};
+
+    for (final c in _remoteCandidates) {
+      byId[c.peerId] = c;
+    }
+
+    for (final d in widget.store.dialogs) {
+      if (d.peerId == 0 || d.peerId == widget.channelPeerId) {
+        continue;
+      }
+      if (d.peerKind != 'group' && !d.isForum) {
+        continue;
+      }
+      byId.putIfAbsent(
+        d.peerId,
+        () => _DiscussionCandidate(
+          peerId: d.peerId,
+          title: d.title,
+          username: widget.store.profileFor(d.peerId)?.username ?? '',
+          colorIndex: d.colorIndex,
+          initials: d.initials,
+          hasAvatar: d.hasAvatar,
+          isForum: d.isForum,
+          isMegagroup: d.isForum,
+          membersCount: widget.store.profileFor(d.peerId)?.membersCount ?? -1,
+        ),
+      );
+    }
+
+    final list = byId.values.where((c) {
+      if (q.isEmpty) {
+        return true;
+      }
+      return c.title.toLowerCase().contains(q) ||
+          c.username.toLowerCase().contains(q);
+    }).toList();
+
+    list.sort((a, b) {
+      final aLinked = a.peerId == widget.currentDiscussionPeerId;
+      final bLinked = b.peerId == widget.currentDiscussionPeerId;
+      if (aLinked != bLinked) {
+        return aLinked ? -1 : 1;
+      }
+      return a.title.toLowerCase().compareTo(b.title.toLowerCase());
+    });
+    return list;
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final p = palette;
+    final p = widget.palette;
+    final groups = _mergedCandidates();
     return ExteraDialogShell(
       palette: p,
-      config: config,
+      config: widget.config,
       title: 'Link Discussion Group',
-      fontFamily: fontFamily,
-      width: 420,
-      maxHeight: 520,
+      fontFamily: widget.fontFamily,
+      width: 440,
+      maxHeight: 560,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          if (currentDiscussionPeerId != 0)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 6, 14, 8),
+            child: ExteraSearchBar(
+              controller: _searchCtrl,
+              palette: p,
+              fontFamily: widget.fontFamily,
+              hintText: 'Search groups & forums',
+              onChanged: _onQueryChanged,
+              onClear: () => _onQueryChanged(''),
+            ),
+          ),
+          if (widget.currentDiscussionPeerId != 0)
             Padding(
-              padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
               child: ExteraDangerButton(
                 palette: p,
-                fontFamily: fontFamily,
+                fontFamily: widget.fontFamily,
                 height: 38,
                 label: 'Unlink Current Group',
                 icon: 'delete',
@@ -3213,68 +3730,113 @@ class _DiscussionGroupPickerDialog extends StatelessWidget {
               ),
             ),
           Expanded(
-            child: groups.isEmpty
-                ? _AdminEmptyState(
-                    palette: p,
-                    icon: 'group',
-                    message: 'No groups found in your chat list.',
-                    fontFamily: fontFamily,
+            child: _loading && groups.isEmpty
+                ? Center(
+                    child: ExteraM3Loader(
+                      color: p.accent,
+                      size: 28,
+                      enabled: widget.config.newLoadingStyle,
+                    ),
                   )
-                : ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
-                    itemCount: groups.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 6),
-                    itemBuilder: (context, idx) {
-                      final g = groups[idx];
-                      final isLinked = g.peerId == currentDiscussionPeerId;
-                      return MouseRegion(
-                        cursor: SystemMouseCursors.click,
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () => Navigator.of(context).pop(g.peerId),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 9,
-                            ),
-                            decoration: BoxDecoration(
-                              color: isLinked ? p.accentSoft : p.settingsCard,
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                            child: Row(
-                              children: <Widget>[
-                                PeerAvatar(
-                                  size: 36,
-                                  colorIndex: g.colorIndex,
-                                  initials: g.initials,
-                                  avatarCorners: config.avatarCorners,
-                                  store: store,
-                                  peerId: g.peerId,
-                                  hasAvatar: g.hasAvatar,
+                : groups.isEmpty
+                    ? _AdminEmptyState(
+                        palette: p,
+                        icon: 'group',
+                        message: _error.isNotEmpty
+                            ? 'Could not load groups ($_error).'
+                            : 'No eligible groups or forums found.',
+                        fontFamily: widget.fontFamily,
+                      )
+                    : ListView.separated(
+                        padding: const EdgeInsets.fromLTRB(14, 2, 14, 14),
+                        itemCount: groups.length,
+                        separatorBuilder: (_, __) => const SizedBox(height: 6),
+                        itemBuilder: (context, idx) {
+                          final g = groups[idx];
+                          final isLinked =
+                              g.peerId == widget.currentDiscussionPeerId;
+                          final subtitleParts = <String>[
+                            if (g.isForum)
+                              'Forum'
+                            else if (g.isMegagroup)
+                              'Supergroup'
+                            else
+                              'Group',
+                            if (g.username.isNotEmpty) '@${g.username}',
+                            if (g.membersCount > 0)
+                              '${formatGroupedInt(g.membersCount)} members',
+                          ];
+                          return MouseRegion(
+                            cursor: SystemMouseCursors.click,
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () => Navigator.of(context).pop(g.peerId),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 9,
                                 ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Text(
-                                    g.title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: p.textPrimary,
-                                      fontSize: 13.6,
-                                      fontWeight: FontWeight.w500,
-                                      fontFamily: fontFamily,
+                                decoration: BoxDecoration(
+                                  color:
+                                      isLinked ? p.accentSoft : p.settingsCard,
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                                child: Row(
+                                  children: <Widget>[
+                                    PeerAvatar(
+                                      size: 36,
+                                      colorIndex: g.colorIndex,
+                                      initials: g.initials,
+                                      avatarCorners:
+                                          widget.config.avatarCorners,
+                                      store: widget.store,
+                                      peerId: g.peerId,
+                                      hasAvatar: g.hasAvatar,
                                     ),
-                                  ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: <Widget>[
+                                          Text(
+                                            g.title,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              color: p.textPrimary,
+                                              fontSize: 13.6,
+                                              fontWeight: FontWeight.w500,
+                                              fontFamily: widget.fontFamily,
+                                            ),
+                                          ),
+                                          if (subtitleParts.isNotEmpty)
+                                            Text(
+                                              subtitleParts.join(' · '),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                color: p.textSecondary,
+                                                fontSize: 11.8,
+                                                fontFamily: widget.fontFamily,
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                    if (isLinked)
+                                      SolarIcon(
+                                        'check',
+                                        size: 16,
+                                        color: p.accent,
+                                      ),
+                                  ],
                                 ),
-                                if (isLinked)
-                                  SolarIcon('check', size: 16, color: p.accent),
-                              ],
+                              ),
                             ),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
+                          );
+                        },
+                      ),
           ),
         ],
       ),
@@ -3431,7 +3993,7 @@ class _ParticipantRow extends StatelessWidget {
           actions.add(
             _CompactActionPill(
               palette: p,
-              label: 'Restrict',
+              label: filter == 'restricted' ? 'Permissions' : 'Restrict',
               fontFamily: fontFamily,
               onTap: onRestrict,
             ),
@@ -3440,7 +4002,10 @@ class _ParticipantRow extends StatelessWidget {
         actions.add(
           _CompactActionPill(
             palette: p,
-            label: 'Kick',
+            label: 'Remove',
+            tooltip: admin.isChannel
+                ? 'Remove subscriber (can rejoin)'
+                : 'Remove from group (can rejoin)',
             danger: true,
             fontFamily: fontFamily,
             onTap: onKick,
@@ -3451,6 +4016,7 @@ class _ParticipantRow extends StatelessWidget {
             _CompactActionPill(
               palette: p,
               label: 'Ban',
+              tooltip: 'Ban user permanently',
               danger: true,
               fontFamily: fontFamily,
               onTap: onBan,
@@ -3828,6 +4394,258 @@ class _AdminLogRow extends StatelessWidget {
   }
 }
 
+class _AddMembersCandidate {
+  const _AddMembersCandidate({
+    required this.peerId,
+    required this.name,
+    required this.username,
+    required this.subtitle,
+    required this.colorIndex,
+    required this.initials,
+    required this.hasAvatar,
+  });
+
+  final int peerId;
+  final String name;
+  final String username;
+  final String subtitle;
+  final int colorIndex;
+  final String initials;
+  final bool hasAvatar;
+}
+
+class _AddMembersDialog extends StatefulWidget {
+  const _AddMembersDialog({
+    required this.store,
+    required this.palette,
+    required this.config,
+    required this.fontFamily,
+    required this.existingMemberIds,
+    required this.isChannel,
+  });
+
+  final ChatStore store;
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final String? fontFamily;
+  final Set<int> existingMemberIds;
+  final bool isChannel;
+
+  @override
+  State<_AddMembersDialog> createState() => _AddMembersDialogState();
+}
+
+class _AddMembersDialogState extends State<_AddMembersDialog> {
+  final TextEditingController _search = TextEditingController();
+  final Set<int> _selectedIds = <int>{};
+  String _query = '';
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  List<_AddMembersCandidate> _buildCandidates() {
+    final byId = <int, _AddMembersCandidate>{};
+    final selfId = widget.store.session.selfId;
+
+    for (final c in widget.store.contacts) {
+      if (c.peerId == 0 || c.peerId == selfId) {
+        continue;
+      }
+      byId[c.peerId] = _AddMembersCandidate(
+        peerId: c.peerId,
+        name: c.name,
+        username: c.username,
+        subtitle: c.username.isNotEmpty
+            ? '@${c.username}'
+            : (c.onlineText.isNotEmpty ? c.onlineText : ''),
+        colorIndex: c.colorIndex,
+        initials: c.initials,
+        hasAvatar: c.hasAvatar,
+      );
+    }
+
+    for (final d in widget.store.dialogs) {
+      if (d.peerId == 0 || d.peerId == selfId) {
+        continue;
+      }
+      if (d.peerKind != 'user' && (widget.isChannel || d.peerKind != 'bot')) {
+        continue;
+      }
+      final profile = widget.store.profileFor(d.peerId);
+      final username = profile?.username ?? '';
+      byId.putIfAbsent(
+        d.peerId,
+        () => _AddMembersCandidate(
+          peerId: d.peerId,
+          name: d.title,
+          username: username,
+          subtitle: username.isNotEmpty ? '@$username' : '',
+          colorIndex: d.colorIndex,
+          initials: d.initials,
+          hasAvatar: d.hasAvatar,
+        ),
+      );
+    }
+
+    final q = _query.trim().toLowerCase();
+    final items = byId.values.where((c) {
+      if (q.isEmpty) {
+        return true;
+      }
+      return c.name.toLowerCase().contains(q) ||
+          c.username.toLowerCase().contains(q);
+    }).toList();
+
+    items.sort((a, b) {
+      final aExisting = widget.existingMemberIds.contains(a.peerId);
+      final bExisting = widget.existingMemberIds.contains(b.peerId);
+      if (aExisting != bExisting) {
+        return aExisting ? 1 : -1;
+      }
+      return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    });
+    return items;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    return ListenableBuilder(
+      listenable: widget.store,
+      builder: (context, _) {
+        final candidates = _buildCandidates();
+        return ExteraDialogShell(
+          palette: p,
+          config: widget.config,
+          title: widget.isChannel ? 'Add Subscribers' : 'Add Members',
+          fontFamily: widget.fontFamily,
+          width: 440,
+          maxHeight: 560,
+          child: Column(
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 6, 14, 10),
+                child: ExteraSearchBar(
+                  controller: _search,
+                  palette: p,
+                  fontFamily: widget.fontFamily,
+                  hintText: 'Search contacts & chats',
+                  onChanged: (v) => setState(() => _query = v),
+                ),
+              ),
+              Expanded(
+                child: candidates.isEmpty
+                    ? _AdminEmptyState(
+                        palette: p,
+                        icon: 'contacts',
+                        message: 'No matching users found.',
+                        fontFamily: widget.fontFamily,
+                      )
+                    : ListView.separated(
+                        padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+                        itemCount: candidates.length,
+                        separatorBuilder: (_, __) => const SizedBox(height: 6),
+                        itemBuilder: (context, index) {
+                          final c = candidates[index];
+                          final alreadyInChat =
+                              widget.existingMemberIds.contains(c.peerId);
+                          final selected = _selectedIds.contains(c.peerId);
+                          return Opacity(
+                            opacity: alreadyInChat ? 0.55 : 1.0,
+                            child: ExteraSettingsRow(
+                              palette: p,
+                              fontFamily: widget.fontFamily,
+                              minHeight: 54,
+                              leading: PeerAvatar(
+                                size: 36,
+                                colorIndex: c.colorIndex,
+                                initials: c.initials,
+                                avatarCorners: widget.config.avatarCorners,
+                                store: widget.store,
+                                peerId: c.peerId,
+                                hasAvatar: c.hasAvatar,
+                              ),
+                              title: c.name.isNotEmpty
+                                  ? c.name
+                                  : 'User ${c.peerId}',
+                              subtitle: alreadyInChat
+                                  ? 'Already in chat'
+                                  : (c.subtitle.isNotEmpty ? c.subtitle : null),
+                              trailing: alreadyInChat
+                                  ? null
+                                  : (selected
+                                      ? SolarIcon(
+                                          'check_circle',
+                                          size: 20,
+                                          color: p.accent,
+                                        )
+                                      : Container(
+                                          width: 18,
+                                          height: 18,
+                                          decoration: BoxDecoration(
+                                            shape: BoxShape.circle,
+                                            border: Border.all(
+                                              color: p.iconSecondary
+                                                  .withValues(alpha: 0.6),
+                                              width: 1.5,
+                                            ),
+                                          ),
+                                        )),
+                              onTap: alreadyInChat
+                                  ? null
+                                  : () => setState(() {
+                                        if (selected) {
+                                          _selectedIds.remove(c.peerId);
+                                        } else {
+                                          _selectedIds.add(c.peerId);
+                                        }
+                                      }),
+                            ),
+                          );
+                        },
+                      ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 6, 14, 14),
+                child: Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: ExteraTonalButton(
+                        palette: p,
+                        fontFamily: widget.fontFamily,
+                        label: 'Cancel',
+                        onTap: () => Navigator.of(context).pop(),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: ExteraPrimaryButton(
+                        palette: p,
+                        fontFamily: widget.fontFamily,
+                        icon: 'add',
+                        label: _selectedIds.isEmpty
+                            ? 'Add'
+                            : 'Add (${formatGroupedInt(_selectedIds.length)})',
+                        onTap: _selectedIds.isEmpty
+                            ? null
+                            : () => Navigator.of(context)
+                                .pop(_selectedIds.toList(growable: false)),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
 class _ContactPickDialog extends StatefulWidget {
   const _ContactPickDialog({
     required this.store,
@@ -3969,8 +4787,8 @@ class _InviteLinkCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = palette;
     final usageText = item.usageLimit > 0
-        ? '${item.usage} / ${item.usageLimit} joined'
-        : '${item.usage} joined';
+        ? '${formatGroupedInt(item.usage)} / ${formatGroupedInt(item.usageLimit)} joined'
+        : '${formatGroupedInt(item.usage)} joined';
     final statusParts = <String>[usageText];
     if (item.permanent) {
       statusParts.add('Primary');
@@ -4121,6 +4939,7 @@ class _CompactActionPill extends StatefulWidget {
     required this.label,
     required this.onTap,
     this.icon,
+    this.tooltip,
     this.danger = false,
     this.fontFamily,
   });
@@ -4128,6 +4947,7 @@ class _CompactActionPill extends StatefulWidget {
   final ExteraPalette palette;
   final String label;
   final String? icon;
+  final String? tooltip;
   final bool danger;
   final String? fontFamily;
   final VoidCallback onTap;
@@ -4144,7 +4964,7 @@ class _CompactActionPillState extends State<_CompactActionPill> {
     final p = widget.palette;
     final fg = widget.danger ? p.danger : p.accent;
     final bg = fg.withValues(alpha: _hovered ? 0.22 : 0.13);
-    return MouseRegion(
+    final pill = MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
@@ -4180,6 +5000,10 @@ class _CompactActionPillState extends State<_CompactActionPill> {
         ),
       ),
     );
+    if (widget.tooltip != null && widget.tooltip!.isNotEmpty) {
+      return Tooltip(message: widget.tooltip!, child: pill);
+    }
+    return pill;
   }
 }
 

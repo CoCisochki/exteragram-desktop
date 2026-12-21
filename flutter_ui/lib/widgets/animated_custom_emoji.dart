@@ -119,7 +119,7 @@ class _AnimatedCustomEmojiState extends State<AnimatedCustomEmoji> {
         width: widget.size,
         height: widget.size,
         fit: BoxFit.contain,
-        filterQuality: FilterQuality.medium,
+        filterQuality: FilterQuality.high,
       );
       if (widget.color != null &&
           widget.store.customEmojiIsColored(widget.docId)) {

@@ -49,7 +49,7 @@ extension ChatStoreSettings on ChatStore {
   }
 
   void previewDialogsWidth(double width) {
-    final clamped = width.clamp(72.0, 480.0);
+    final clamped = width.clamp(72.0, 560.0);
     if ((dialogsWidthNotifier.value - clamped).abs() >= 0.5) {
       dialogsWidthNotifier.value = clamped;
     }

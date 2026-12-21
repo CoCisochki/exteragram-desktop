@@ -1158,6 +1158,8 @@ class _TelegramPremiumPageState extends State<TelegramPremiumPage> {
             ? 0
             : _selectedPlanIndex.clamp(0, opts.length - 1);
         final selectedOpt = opts.isEmpty ? null : opts[clampedIdx];
+        final hideStickyCta =
+            ps.isPremium && ps.statusText.toLowerCase().contains('gifted');
         final ctaLabel = ps.isPremium
             ? 'Manage Subscription'
             : (selectedOpt != null && selectedOpt.total.trim().isNotEmpty
@@ -1167,7 +1169,7 @@ class _TelegramPremiumPageState extends State<TelegramPremiumPage> {
         return Stack(
           children: <Widget>[
             ListView(
-              padding: const EdgeInsets.fromLTRB(0, 0, 0, 92),
+              padding: EdgeInsets.fromLTRB(0, 0, 0, hideStickyCta ? 24 : 92),
               children: <Widget>[
                 _EconomyStarryHero(
                   palette: p,
@@ -1186,14 +1188,18 @@ class _TelegramPremiumPageState extends State<TelegramPremiumPage> {
                         fontFamilyFallback: ExteraTypography.fallbackChain,
                       ),
                       children: ps.isPremium
-                          ? const <InlineSpan>[
-                              TextSpan(text: 'Thank you for subscribing to '),
-                              TextSpan(
-                                text: 'Telegram Premium',
-                                style: TextStyle(fontWeight: FontWeight.w700),
-                              ),
-                              TextSpan(text: '.\nHere\'s what is now unlocked.'),
-                            ]
+                          ? (ps.statusText.trim().isNotEmpty
+                              ? <InlineSpan>[
+                                  TextSpan(text: ps.statusText.trim()),
+                                ]
+                              : const <InlineSpan>[
+                                  TextSpan(text: 'Thank you for subscribing to '),
+                                  TextSpan(
+                                    text: 'Telegram Premium',
+                                    style: TextStyle(fontWeight: FontWeight.w700),
+                                  ),
+                                  TextSpan(text: '.\nHere\'s what is now unlocked.'),
+                                ])
                           : const <InlineSpan>[
                               TextSpan(
                                 text:
@@ -1311,79 +1317,80 @@ class _TelegramPremiumPageState extends State<TelegramPremiumPage> {
                 ),
               ],
             ),
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              child: Container(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: <Color>[
-                      p.settingsCanvas.withValues(alpha: 0.0),
-                      p.settingsCanvas.withValues(alpha: 0.92),
-                      p.settingsCanvas,
-                    ],
-                    stops: const <double>[0.0, 0.35, 1.0],
+            if (!hideStickyCta)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: Container(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: <Color>[
+                        p.settingsCanvas.withValues(alpha: 0.0),
+                        p.settingsCanvas.withValues(alpha: 0.92),
+                        p.settingsCanvas,
+                      ],
+                      stops: const <double>[0.0, 0.35, 1.0],
+                    ),
                   ),
-                ),
-                child: MouseRegion(
-                  cursor: SystemMouseCursors.click,
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: _openPremiumBot,
-                    child: Container(
-                      height: 48,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        gradient: const LinearGradient(
-                          begin: Alignment.centerLeft,
-                          end: Alignment.centerRight,
-                          colors: <Color>[
-                            Color(0xFF4D94FF),
-                            Color(0xFF8B5CF6),
-                            Color(0xFFB55CE8),
+                  child: MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: _openPremiumBot,
+                      child: Container(
+                        height: 48,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          gradient: const LinearGradient(
+                            begin: Alignment.centerLeft,
+                            end: Alignment.centerRight,
+                            colors: <Color>[
+                              Color(0xFF4D94FF),
+                              Color(0xFF8B5CF6),
+                              Color(0xFFB55CE8),
+                            ],
+                          ),
+                          borderRadius: BorderRadius.circular(999),
+                          boxShadow: <BoxShadow>[
+                            BoxShadow(
+                              color: const Color(0xFF7B61FF)
+                                  .withValues(alpha: p.isDark ? 0.35 : 0.24),
+                              blurRadius: 16,
+                              offset: const Offset(0, 6),
+                            ),
                           ],
                         ),
-                        borderRadius: BorderRadius.circular(999),
-                        boxShadow: <BoxShadow>[
-                          BoxShadow(
-                            color: const Color(0xFF7B61FF)
-                                .withValues(alpha: p.isDark ? 0.35 : 0.24),
-                            blurRadius: 16,
-                            offset: const Offset(0, 6),
-                          ),
-                        ],
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          const SolarIcon(
-                            'settings_premium',
-                            size: 18,
-                            color: Colors.white,
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            ctaLabel,
-                            style: TextStyle(
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            const SolarIcon(
+                              'settings_premium',
+                              size: 18,
                               color: Colors.white,
-                              fontSize: 14.5,
-                              fontWeight: FontWeight.w700,
-                              fontFamily: widget.fontFamily,
-                              fontFamilyFallback:
-                                  ExteraTypography.fallbackChain,
                             ),
-                          ),
-                        ],
+                            const SizedBox(width: 8),
+                            Text(
+                              ctaLabel,
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w700,
+                                fontFamily: widget.fontFamily,
+                                fontFamilyFallback:
+                                    ExteraTypography.fallbackChain,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
-            ),
           ],
         );
       },
@@ -2340,7 +2347,6 @@ class _TelegramStarsPageState extends State<TelegramStarsPage> {
     widget.store.economyActionNotifier.addListener(_onEconomyEvent);
     _scrollCtrl.addListener(_onScroll);
     widget.store.loadPremiumStars();
-    widget.store.loadStarGifts(peerId: widget.peerId);
     widget.store.loadStarsOptions();
     widget.store.loadStarsTransactions('all', offset: '');
     _loadSubscriptions();
@@ -3078,7 +3084,6 @@ class _TelegramStarsPageState extends State<TelegramStarsPage> {
         final cfg = widget.config;
         final ps = widget.store.premiumStars;
         final subs = widget.store.starsSubscriptions;
-        final gifts = widget.store.starGiftsFor(_targetPeerId);
         final txLoading = widget.store.starsTransactionsLoading;
         final hasPage = widget.store.starsTransactionsFilter == _txFilter;
         final transactions = hasPage && widget.store.starsTransactionsPage.isNotEmpty
@@ -3140,43 +3145,6 @@ class _TelegramStarsPageState extends State<TelegramStarsPage> {
             if (subs.isNotEmpty) ...<Widget>[
               const SizedBox(height: 10),
               _buildSubscriptionsCard(p, subs),
-            ],
-            if (gifts.isNotEmpty) ...<Widget>[
-              const SizedBox(height: 10),
-              ExteraSectionCard(
-                palette: p,
-                radius: cfg.sectionRadius,
-                showDividers: false,
-                children: <Widget>[
-                  ExteraSettingsRow(
-                    palette: p,
-                    fontFamily: widget.fontFamily,
-                    leading: Container(
-                      width: 34,
-                      height: 34,
-                      decoration: BoxDecoration(
-                        color: _kStarsGold.withValues(alpha: 0.16),
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Center(
-                        child: SolarIcon(
-                          'settings_gift',
-                          size: 18,
-                          color: _kStarsGold,
-                        ),
-                      ),
-                    ),
-                    title: 'Saved Star Gifts',
-                    trailingText: '${gifts.length}',
-                    onTap: () => showPeerStarGiftsModal(
-                      context,
-                      widget.store,
-                      _targetPeerId,
-                      widget.store.session.selfName,
-                    ),
-                  ),
-                ],
-              ),
             ],
             const SizedBox(height: 12),
             Padding(

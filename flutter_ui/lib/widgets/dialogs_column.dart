@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -22,6 +23,7 @@ import 'peer_avatar.dart';
 import 'peer_badges_row.dart';
 import 'profile_modal.dart';
 import 'settings/settings_routes.dart';
+import 'smooth_scroll.dart';
 import 'solar_icon.dart';
 import 'stories_rail.dart';
 
@@ -45,17 +47,24 @@ class _DialogsColumnState extends State<DialogsColumn> {
   static const List<({String id, String label})> _kInColSearchTabs =
       <({String id, String label})>[
     (id: 'all', label: 'Chats'),
+    (id: 'channels', label: 'Channels'),
+    (id: 'apps', label: 'Apps'),
+    (id: 'posts', label: 'Posts'),
+    (id: 'photos', label: 'Photos'),
+    (id: 'videos', label: 'Videos'),
     (id: 'media', label: 'Media'),
-    (id: 'links', label: 'Links'),
     (id: 'files', label: 'Files'),
+    (id: 'links', label: 'Links'),
     (id: 'music', label: 'Music'),
     (id: 'voice', label: 'Voice'),
+    (id: 'downloads', label: 'Downloads'),
   ];
 
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
   final ScrollController _scrollController = ScrollController();
   final ScrollController _searchScrollController = ScrollController();
+  final ScrollController _tabSearchScrollController = ScrollController();
   DateTime _lastLoadMoreAt = DateTime.fromMillisecondsSinceEpoch(0);
   Timer? _tabSearchTimer;
   bool _searchActive = false;
@@ -97,6 +106,7 @@ class _DialogsColumnState extends State<DialogsColumn> {
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
     _searchScrollController.dispose();
+    _tabSearchScrollController.dispose();
     _searchFocus.removeListener(_onSearchFocusChanged);
     _searchFocus.dispose();
     _searchController.dispose();
@@ -180,15 +190,21 @@ class _DialogsColumnState extends State<DialogsColumn> {
     _scheduleTabbedSearch(_searchTab, query);
   }
 
+  String _backendSearchTab(String tab) =>
+      tab == 'downloads' ? 'files' : tab;
+
   void _selectSearchTab(String tab) {
     if (_searchTab == tab) {
       return;
     }
     setState(() => _searchTab = tab);
     _tabSearchTimer?.cancel();
+    if (tab == 'downloads') {
+      widget.store.loadDownloads();
+    }
     final q = _searchController.text.trim();
     if (q.length >= 2 || tab == 'all') {
-      widget.store.globalSearchTabbed(tab, q);
+      widget.store.globalSearchTabbed(_backendSearchTab(tab), q);
     }
   }
 
@@ -201,7 +217,7 @@ class _DialogsColumnState extends State<DialogsColumn> {
     }
     _tabSearchTimer = Timer(const Duration(milliseconds: 280), () {
       if (mounted) {
-        widget.store.globalSearchTabbed(tab, trimmed);
+        widget.store.globalSearchTabbed(_backendSearchTab(tab), trimmed);
       }
     });
   }
@@ -400,7 +416,18 @@ class _DialogsColumnState extends State<DialogsColumn> {
                                 onTap: store.toggleDrawer,
                               ),
                             const Spacer(),
-                            if (connState != 'connected') ...<Widget>[
+                            if (!inSearchMode &&
+                            store.passcodeState.hasPasscode) ...<Widget>[
+                          const SizedBox(width: 4),
+                          _HeaderIconButton(
+                            tooltip: 'Lock Telegram (Ctrl+L)',
+                            icon: 'lock',
+                            palette: p,
+                            compact: true,
+                            onTap: store.lockPasscode,
+                          ),
+                        ],
+                        if (connState != 'connected') ...<Widget>[
                               _ConnectionStatusPill(
                                 connectionState: connState,
                                 palette: p,
@@ -495,6 +522,17 @@ class _DialogsColumnState extends State<DialogsColumn> {
                               onTap: _exitSearch,
                             ),
                           ],
+                        ],
+                        if (!inSearchMode &&
+                            store.passcodeState.hasPasscode) ...<Widget>[
+                          const SizedBox(width: 4),
+                          _HeaderIconButton(
+                            tooltip: 'Lock Telegram (Ctrl+L)',
+                            icon: 'lock',
+                            palette: p,
+                            compact: true,
+                            onTap: store.lockPasscode,
+                          ),
                         ],
                         if (connState != 'connected') ...<Widget>[
                           const SizedBox(width: 8),
@@ -607,10 +645,12 @@ class _DialogsColumnState extends State<DialogsColumn> {
               ),
             ),
             Expanded(
-              child: ListView.builder(
+              child: SmoothWheelScroll(
                 controller: _scrollController,
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                itemCount: dialogs.length,
+                child: ListView.builder(
+                  controller: _scrollController,
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  itemCount: dialogs.length,
                 itemBuilder: (context, index) {
                   final d = dialogs[index];
                   final selected = d.peerId == store.activePeerId;
@@ -632,6 +672,7 @@ class _DialogsColumnState extends State<DialogsColumn> {
                   );
                 },
               ),
+            ),
             ),
           ],
         ),
@@ -690,6 +731,51 @@ class _DialogsColumnState extends State<DialogsColumn> {
 
     if (_searchTab != 'all') {
       final items = store.globalSearchTabbedItems;
+      final dlFiltered = _searchTab == 'downloads'
+          ? store.downloads.where((dl) {
+              if (query.isEmpty) return true;
+              final q = query.toLowerCase();
+              return dl.fileName.toLowerCase().contains(q) ||
+                  dl.peerTitle.toLowerCase().contains(q);
+            }).toList(growable: false)
+          : const <DownloadEntryItem>[];
+      final localPeerFallback = (query.length < 2 &&
+              (_searchTab == 'channels' || _searchTab == 'apps'))
+          ? store.dialogs
+              .where(
+                (d) => _searchTab == 'channels'
+                    ? d.peerKind == 'channel'
+                    : d.peerKind == 'bot',
+              )
+              .map(
+                (d) => GlobalSearchMessageItem(
+                  peerId: d.peerId,
+                  peerTitle: d.title,
+                  senderName: d.peerKind == 'channel'
+                      ? 'Channel'
+                      : 'Mini App / Bot',
+                  colorIndex: d.colorIndex,
+                  initials: d.initials,
+                  hasAvatar: d.hasAvatar,
+                  msgId: 0,
+                  date: 0,
+                  text: d.lastPreview.isNotEmpty
+                      ? d.lastPreview
+                      : (d.peerKind == 'channel'
+                          ? 'Channel'
+                          : 'Mini App / Bot'),
+                  mediaType: _searchTab == 'channels' ? 'channel' : 'app',
+                ),
+              )
+              .toList(growable: false)
+          : const <GlobalSearchMessageItem>[];
+      final displayItems = localPeerFallback.isNotEmpty
+          ? localPeerFallback
+          : items;
+      final needMoreChars = query.length < 2 &&
+          _searchTab != 'downloads' &&
+          localPeerFallback.isEmpty;
+
       return Column(
         children: <Widget>[
           tabsBar,
@@ -697,8 +783,110 @@ class _DialogsColumnState extends State<DialogsColumn> {
             height: 0.75,
             color: p.divider.withValues(alpha: 0.5),
           ),
+          if (_searchTab == 'downloads' && dlFiltered.isNotEmpty) ...<Widget>[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 8, 10, 4),
+              child: Row(
+                children: <Widget>[
+                  Text(
+                    'DOWNLOADS (${dlFiltered.length})',
+                    style: TextStyle(
+                      color: p.accent,
+                      fontSize: 11.0,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 0.5,
+                      fontFamily: fontFamily,
+                      fontFamilyFallback: ExteraTypography.fallbackChain,
+                    ),
+                  ),
+                  const Spacer(),
+                  if (dlFiltered.any((dl) => dl.done))
+                    MouseRegion(
+                      cursor: SystemMouseCursors.click,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => store.loadDownloads(clearFinished: true),
+                        child: Text(
+                          'Clear Finished',
+                          style: TextStyle(
+                            color: p.accent,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w500,
+                            fontFamily: fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 190),
+              child: ListView.builder(
+                shrinkWrap: true,
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                itemCount: dlFiltered.length,
+                itemBuilder: (_, idx) {
+                  final dl = dlFiltered[idx];
+                  return MouseRegion(
+                    cursor: dl.peerId != 0
+                        ? SystemMouseCursors.click
+                        : SystemMouseCursors.basic,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: dl.peerId == 0
+                          ? null
+                          : () {
+                              if (dl.msgId != 0) {
+                                store.jumpToMessage(dl.peerId, dl.msgId);
+                              } else {
+                                store.openChat(dl.peerId);
+                              }
+                              _exitSearch();
+                            },
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 6,
+                        ),
+                        child: Row(
+                          children: <Widget>[
+                            SolarIcon(
+                              dl.done ? 'file' : 'download',
+                              size: 16,
+                              color: p.accent,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                dl.fileName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: p.textPrimary,
+                                  fontSize: 13.0,
+                                  fontFamily: fontFamily,
+                                  fontFamilyFallback:
+                                      ExteraTypography.fallbackChain,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+            Container(
+              height: 0.75,
+              color: p.divider.withValues(alpha: 0.45),
+            ),
+          ],
           Expanded(
-            child: query.length < 2
+            child: needMoreChars
                 ? Center(
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -714,59 +902,87 @@ class _DialogsColumnState extends State<DialogsColumn> {
                       ),
                     ),
                   )
-                : (store.globalSearchLoading && items.isEmpty)
+                : (_searchTab == 'downloads' &&
+                        dlFiltered.isEmpty &&
+                        query.length < 2)
                     ? Center(
-                        child: ExteraM3Loader(
-                          color: p.accent,
-                          size: 28,
-                          enabled: config.newLoadingStyle,
+                        child: Text(
+                          'No downloads yet',
+                          style: TextStyle(
+                            color: p.textSecondary,
+                            fontSize: 13.0,
+                            fontFamily: fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
                         ),
                       )
-                    : items.isEmpty
+                    : (store.globalSearchLoading && displayItems.isEmpty)
                         ? Center(
-                            child: Text(
-                              'No $_searchTab results',
-                              style: TextStyle(
-                                color: p.textSecondary,
-                                fontSize: 13.0,
-                                fontFamily: fontFamily,
-                                fontFamilyFallback:
-                                    ExteraTypography.fallbackChain,
-                              ),
+                            child: ExteraM3Loader(
+                              color: p.accent,
+                              size: 28,
+                              enabled: config.newLoadingStyle,
                             ),
                           )
-                        : ListView.builder(
-                            padding: const EdgeInsets.symmetric(vertical: 4),
-                            itemCount:
-                                items.length + (store.globalSearchHasMore ? 1 : 0),
-                            itemBuilder: (context, idx) {
-                              if (idx == items.length) {
-                                return _LoadMoreSearchRow(
-                                  palette: p,
-                                  fontFamily: fontFamily,
-                                  loading: store.globalSearchLoading,
-                                  onTap: () => store.globalSearchTabbed(
-                                    _searchTab,
-                                    query,
-                                    loadMore: true,
+                        : displayItems.isEmpty
+                            ? Center(
+                                child: Text(
+                                  'No $_searchTab results',
+                                  style: TextStyle(
+                                    color: p.textSecondary,
+                                    fontSize: 13.0,
+                                    fontFamily: fontFamily,
+                                    fontFamilyFallback:
+                                        ExteraTypography.fallbackChain,
                                   ),
-                                );
-                              }
-                              final item = items[idx];
-                              return _InColumnMessageResultRow(
-                                store: store,
-                                item: item,
-                                palette: p,
-                                config: config,
-                                fontFamily: fontFamily,
-                                onTap: () {
-                                  store.openChat(item.peerId);
-                                  store.jumpToMessage(item.peerId, item.msgId);
-                                  _exitSearch();
-                                },
-                              );
-                            },
-                          ),
+                                ),
+                              )
+                            : SmoothWheelScroll(
+                                controller: _tabSearchScrollController,
+                                child: ListView.builder(
+                                  controller: _tabSearchScrollController,
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 4),
+                                  itemCount: displayItems.length +
+                                      (localPeerFallback.isEmpty &&
+                                              store.globalSearchHasMore
+                                          ? 1
+                                          : 0),
+                                  itemBuilder: (context, idx) {
+                                    if (idx == displayItems.length) {
+                                      return _LoadMoreSearchRow(
+                                        palette: p,
+                                        fontFamily: fontFamily,
+                                        loading: store.globalSearchLoading,
+                                        onTap: () => store.globalSearchTabbed(
+                                          _backendSearchTab(_searchTab),
+                                          query,
+                                          loadMore: true,
+                                        ),
+                                      );
+                                    }
+                                    final item = displayItems[idx];
+                                    return _InColumnMessageResultRow(
+                                      store: store,
+                                      item: item,
+                                      palette: p,
+                                      config: config,
+                                      fontFamily: fontFamily,
+                                      onTap: () {
+                                        if (item.msgId != 0) {
+                                          store.jumpToMessage(
+                                            item.peerId,
+                                            item.msgId,
+                                          );
+                                        } else {
+                                          store.openChat(item.peerId);
+                                        }
+                                        _exitSearch();
+                                      },
+                                    );
+                                  },
+                                ),
+                              ),
           ),
         ],
       );
@@ -812,9 +1028,11 @@ class _DialogsColumnState extends State<DialogsColumn> {
           color: p.divider.withValues(alpha: 0.5),
         ),
         Expanded(
-          child: CustomScrollView(
+          child: SmoothWheelScroll(
             controller: _searchScrollController,
-            slivers: <Widget>[
+            child: CustomScrollView(
+              controller: _searchScrollController,
+              slivers: <Widget>[
               if (query.isEmpty && recentPeers.isNotEmpty) ...<Widget>[
                 SliverToBoxAdapter(
                   child: Padding(
@@ -1063,6 +1281,7 @@ class _DialogsColumnState extends State<DialogsColumn> {
             ],
           ),
         ),
+        ),
       ],
     );
   }
@@ -1109,9 +1328,11 @@ class _DialogsColumnState extends State<DialogsColumn> {
     }
 
     return RepaintBoundary(
-      child: CustomScrollView(
+      child: SmoothWheelScroll(
         controller: _scrollController,
-        slivers: <Widget>[
+        child: CustomScrollView(
+          controller: _scrollController,
+          slivers: <Widget>[
         const SliverPadding(padding: EdgeInsets.only(top: 2)),
         if (showArchiveShortcut)
           SliverToBoxAdapter(
@@ -1210,6 +1431,7 @@ class _DialogsColumnState extends State<DialogsColumn> {
         const SliverPadding(padding: EdgeInsets.only(bottom: 4)),
       ],
     ),
+      ),
     );
   }
 }
@@ -2075,6 +2297,27 @@ class _DialogRowState extends State<_DialogRow> {
             }
           },
         ),
+        if (d.peerKind == 'group' && d.peerId != store.session.selfId)
+          _DialogMenuAction(
+            icon: 'delete',
+            label: 'Delete Own Messages',
+            destructive: true,
+            onTap: () async {
+              final ok = await showExteraConfirmDialog(
+                context,
+                palette: p,
+                config: c,
+                fontFamily: ff,
+                title: 'Delete Own Messages',
+                message: 'Delete all your messages in "${d.title}"?',
+                confirmLabel: 'Delete',
+                destructive: true,
+              );
+              if (ok) {
+                store.deleteOwnMessages(d.peerId);
+              }
+            },
+          ),
         _DialogMenuAction(
           icon: 'delete',
           label: leaveLabel,
@@ -2147,7 +2390,9 @@ class _DialogRowState extends State<_DialogRow> {
     final showPeerSender = hasSender && !d.lastOut;
     final senderPrefixText = showYouPrefix
         ? 'You: '
-        : (showPeerSender ? '${d.lastSenderName}: ' : '');
+        : (showPeerSender
+            ? '${c.filterZalgo ? stripZalgo(d.lastSenderName) : d.lastSenderName}: '
+            : '');
     final showMiniAvatar = showPeerSender && c.senderMiniAvatars;
     final animateCe = widget.store.coreSettings
         .isAnimationEnabled(PowerSavingBits.emojiChat);
@@ -2160,13 +2405,13 @@ class _DialogRowState extends State<_DialogRow> {
                 rawDraft,
                 fallback: 'Draft hidden',
               )
-            : rawDraft);
+            : (c.filterZalgo ? stripZalgo(rawDraft) : rawDraft));
     final previewText = c.ayuStreamerMode
         ? widget.store.redactForStreamer(
             d.lastPreview,
             fallback: 'Message hidden',
           )
-        : d.lastPreview;
+        : (c.filterZalgo ? stripZalgo(d.lastPreview) : d.lastPreview);
 
     final previewStyle = TextStyle(
       color: previewColor,
@@ -2485,7 +2730,9 @@ class _DialogRowState extends State<_DialogRow> {
                                 child: Text.rich(
                                   TextSpan(
                                     children: buildAppleEmojiSpans(
-                                      d.title,
+                                      c.filterZalgo
+                                          ? stripZalgo(d.title)
+                                          : d.title,
                                       style: TextStyle(
                                         color: titleColor,
                                         fontSize: 14.5,
@@ -2660,18 +2907,62 @@ class _DialogRowState extends State<_DialogRow> {
         cursor: SystemMouseCursors.click,
         onEnter: (_) => setState(() => _hovered = true),
         onExit: (_) => setState(() => _hovered = false),
-        child: _wrapChatSwipe(
-          context,
-          ExteraSpringTap(
-            pressScale: 0.988,
-            onTap: widget.onTap,
-            onSecondaryTapUp: (details) =>
-                _openContextMenu(context, details.globalPosition),
-            child: rowCard,
+        child: Listener(
+          behavior: HitTestBehavior.translucent,
+          onPointerDown: (event) {
+            if ((event.buttons & kMiddleMouseButton) != 0 &&
+                widget.config.swipeChatAction != 'none') {
+              _performQuickChatAction();
+            }
+          },
+          child: _wrapChatSwipe(
+            context,
+            ExteraSpringTap(
+              pressScale: 0.988,
+              onTap: widget.onTap,
+              onSecondaryTapUp: (details) =>
+                  _openContextMenu(context, details.globalPosition),
+              child: rowCard,
+            ),
           ),
         ),
       ),
     );
+  }
+
+  void _performQuickChatAction() {
+    final action = widget.config.swipeChatAction;
+    if (action == 'none') {
+      return;
+    }
+    final d = widget.dialog;
+    final store = widget.store;
+    switch (action) {
+      case 'mute':
+        store.setPeerMuted(d.peerId, !d.isMuted);
+        store.showToast(
+          d.isMuted ? 'Notifications enabled' : 'Notifications muted',
+        );
+        break;
+      case 'pin':
+        if (store.activeFolderKind == 2 && store.activeFilterId != 0) {
+          store.pinDialogInFolder(
+            d.peerId,
+            store.activeFilterId,
+            !d.isPinned,
+          );
+        } else {
+          store.pinDialog(d.peerId, !d.isPinned);
+        }
+        break;
+      case 'read':
+        store.markDialogUnread(d.peerId, d.unreadCount == 0);
+        break;
+      case 'archive':
+      default:
+        store.archiveDialog(d.peerId, !d.isArchived);
+        break;
+    }
   }
 
   static const double _kSwipeTrigger = 56.0;
@@ -2736,32 +3027,7 @@ class _DialogRowState extends State<_DialogRow> {
         if (!shouldFire) {
           return;
         }
-        switch (action) {
-          case 'mute':
-            store.setPeerMuted(d.peerId, !d.isMuted);
-            store.showToast(
-              d.isMuted ? 'Notifications enabled' : 'Notifications muted',
-            );
-            break;
-          case 'pin':
-            if (store.activeFolderKind == 2 && store.activeFilterId != 0) {
-              store.pinDialogInFolder(
-                d.peerId,
-                store.activeFilterId,
-                !d.isPinned,
-              );
-            } else {
-              store.pinDialog(d.peerId, !d.isPinned);
-            }
-            break;
-          case 'read':
-            store.markDialogUnread(d.peerId, d.unreadCount == 0);
-            break;
-          case 'archive':
-          default:
-            store.archiveDialog(d.peerId, !d.isArchived);
-            break;
-        }
+        _performQuickChatAction();
       },
       onHorizontalDragCancel: () => setState(() {
         _swipeDragging = false;
@@ -3189,7 +3455,7 @@ Future<void> _showDialogContextMenu({
   required String fontFamily,
   required List<_DialogMenuAction> actions,
 }) {
-  const double menuWidth = 204.0;
+  const double menuWidth = 228.0;
   const double itemHeight = 36.0;
   final effectiveStyle = switch (config.messageMenuStyle) {
     MessageMenuStyle.defaultSolid => GlassSurfaceStyle.solid,
@@ -3400,20 +3666,30 @@ class _ForumRecentTopicsStrip extends StatelessWidget {
 
     return SizedBox(
       height: 20,
-      child: Stack(
-        children: <Widget>[
-          ClipRect(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              physics: const NeverScrollableScrollPhysics(),
-              child: Row(
+      child: ShaderMask(
+        shaderCallback: (bounds) => const LinearGradient(
+          begin: Alignment.centerLeft,
+          end: Alignment.centerRight,
+          colors: <Color>[
+            Colors.white,
+            Colors.white,
+            Colors.transparent,
+          ],
+          stops: <double>[0.0, 0.85, 1.0],
+        ).createShader(bounds),
+        blendMode: BlendMode.dstIn,
+        child: ClipRect(
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            physics: const NeverScrollableScrollPhysics(),
+            child: Row(
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
                 for (var i = 0; i < visible.length; i++) ...<Widget>[
                   if (i > 0) const SizedBox(width: 4),
                   Container(
                     height: 20,
-                    padding: const EdgeInsets.symmetric(horizontal: 5),
+                    padding: const EdgeInsets.fromLTRB(4, 0, 6, 0),
                     decoration: BoxDecoration(
                       color: pillBg,
                       borderRadius: BorderRadius.circular(6),
@@ -3452,34 +3728,13 @@ class _ForumRecentTopicsStrip extends StatelessWidget {
               ],
             ),
           ),
-          ),
-          Positioned(
-            right: 0,
-            top: 0,
-            bottom: 0,
-            width: 18,
-            child: IgnorePointer(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.centerLeft,
-                    end: Alignment.centerRight,
-                    colors: <Color>[
-                      fadeColor.withValues(alpha: 0.0),
-                      fadeColor,
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
 }
 
-class _ForumTopicPillIcon extends StatelessWidget {
+class _ForumTopicPillIcon extends StatefulWidget {
   const _ForumTopicPillIcon({
     required this.store,
     required this.iconEmojiId,
@@ -3496,43 +3751,96 @@ class _ForumTopicPillIcon extends StatelessWidget {
   final bool animate;
   final String? fontFamily;
 
+  @override
+  State<_ForumTopicPillIcon> createState() => _ForumTopicPillIconState();
+}
+
+class _ForumTopicPillIconState extends State<_ForumTopicPillIcon> {
+  @override
+  void initState() {
+    super.initState();
+    if (widget.iconEmojiId != 0) {
+      widget.store.acquireCustomEmoji(widget.iconEmojiId, sizePx: 64);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _ForumTopicPillIcon oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.iconEmojiId != widget.iconEmojiId ||
+        oldWidget.store != widget.store) {
+      if (oldWidget.iconEmojiId != 0) {
+        oldWidget.store.releaseCustomEmoji(oldWidget.iconEmojiId);
+      }
+      if (widget.iconEmojiId != 0) {
+        widget.store.acquireCustomEmoji(widget.iconEmojiId, sizePx: 64);
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    if (widget.iconEmojiId != 0) {
+      widget.store.releaseCustomEmoji(widget.iconEmojiId);
+    }
+    super.dispose();
+  }
+
   Widget _buildHash() {
-    return Text(
-      '#',
-      style: TextStyle(
-        color: selectedSolid ? Colors.white : forumTopicColorFor(iconColor),
-        fontSize: 12.0,
-        fontWeight: FontWeight.w700,
-        height: 1.0,
-        fontFamily: fontFamily,
+    return SizedBox(
+      width: 14,
+      height: 14,
+      child: Center(
+        child: Text(
+          '#',
+          style: TextStyle(
+            color: widget.selectedSolid
+                ? Colors.white
+                : forumTopicColorFor(widget.iconColor),
+            fontSize: 12.0,
+            fontWeight: FontWeight.w700,
+            height: 1.0,
+            fontFamily: widget.fontFamily,
+          ),
+        ),
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    if (iconEmojiId == 0) {
+    if (widget.iconEmojiId == 0) {
       return _buildHash();
     }
     return ValueListenableBuilder<int>(
-      valueListenable: store.customEmojiNotifier(iconEmojiId),
+      valueListenable: widget.store.customEmojiNotifier(widget.iconEmojiId),
       builder: (context, _, __) {
-        final frame = store.customEmojiFrameFor(iconEmojiId, sizePx: 64);
+        final frame =
+            widget.store.customEmojiFrameFor(widget.iconEmojiId, sizePx: 64);
         if (frame == null) {
           return _buildHash();
         }
-        return AnimatedCustomEmoji(
-          store: store,
-          docId: iconEmojiId,
-          size: 13,
-          animate: animate,
+        return SizedBox(
+          width: 14,
+          height: 14,
+          child: Center(
+            child: AnimatedCustomEmoji(
+              store: widget.store,
+              docId: widget.iconEmojiId,
+              size: 13,
+              animate: widget.animate,
+              color: widget.selectedSolid
+                  ? Colors.white
+                  : forumTopicColorFor(widget.iconColor),
+            ),
+          ),
         );
       },
     );
   }
 }
 
-class _ForumRecentChatsRail extends StatelessWidget {
+class _ForumRecentChatsRail extends StatefulWidget {
   const _ForumRecentChatsRail({
     required this.store,
     required this.palette,
@@ -3546,7 +3854,24 @@ class _ForumRecentChatsRail extends StatelessWidget {
   final String? fontFamily;
 
   @override
+  State<_ForumRecentChatsRail> createState() => _ForumRecentChatsRailState();
+}
+
+class _ForumRecentChatsRailState extends State<_ForumRecentChatsRail> {
+  final ScrollController _railScrollCtrl = ScrollController();
+
+  @override
+  void dispose() {
+    _railScrollCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final store = widget.store;
+    final palette = widget.palette;
+    final config = widget.config;
+    final fontFamily = widget.fontFamily;
     final dialogs = store.dialogs;
     return Container(
       width: 62.0,
@@ -3559,9 +3884,12 @@ class _ForumRecentChatsRail extends StatelessWidget {
           ),
         ),
       ),
-      child: ListView.builder(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        itemCount: dialogs.length,
+      child: SmoothWheelScroll(
+        controller: _railScrollCtrl,
+        child: ListView.builder(
+          controller: _railScrollCtrl,
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          itemCount: dialogs.length,
         itemBuilder: (context, index) {
           final d = dialogs[index];
           final active = d.peerId == store.activeForumPeerId ||
@@ -3660,6 +3988,7 @@ class _ForumRecentChatsRail extends StatelessWidget {
             ),
           );
         },
+        ),
       ),
     );
   }
@@ -3802,7 +4131,8 @@ class _InColumnMessageResultRowState extends State<_InColumnMessageResultRow> {
     final p = widget.palette;
     final item = widget.item;
     final snippet = item.text.replaceAll('\n', ' ').trim();
-    final dateStr = item.date > 0 ? _formatDialogDate(item.date) : '';
+    final dateStr =
+        (item.msgId > 0 && item.date > 0) ? _formatDialogDate(item.date) : '';
     final preview = snippet.isNotEmpty
         ? snippet
         : (item.mediaType.isNotEmpty && item.mediaType != 'none'

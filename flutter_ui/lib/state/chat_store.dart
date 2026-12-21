@@ -12,6 +12,7 @@ import 'package:flutter/services.dart';
 import '../bridge/native_bridge.dart';
 import '../kit/extera_kit.dart';
 import '../models/chat_models.dart';
+import '../services/currency_converter_service.dart';
 import '../services/extera_badges_service.dart';
 import '../theme/extera_theme.dart';
 import '../utils/url_launcher.dart';
@@ -69,10 +70,12 @@ class ChatStore extends ChangeNotifier {
     bridge.requestInitialState();
     bridge.getAyuStats();
     exteraBadges.init();
+    CurrencyConverterService.instance.ensureFresh();
   }
 
-  static const int _maxAvatarCache = 300;
+  static const int _maxAvatarCache = 600;
   static const int _maxPhotoCache = 60;
+  static const int _maxDocIdThumbCache = 450;
 
   // Coarse slice ticks avoid rebuilding the root MaterialApp and sibling panes.
   final ValueNotifier<int> shellTick = ValueNotifier<int>(0);
@@ -98,6 +101,7 @@ class ChatStore extends ChangeNotifier {
   final ValueNotifier<int> focusDialogsSearchTick = ValueNotifier<int>(0);
   final ValueNotifier<int> clearDialogSearchTick = ValueNotifier<int>(0);
   final ValueNotifier<int> closeEmojiPickerTick = ValueNotifier<int>(0);
+  final ValueNotifier<int> chatJumpTick = ValueNotifier<int>(0);
   final ValueNotifier<bool> emojiPickerOpenNotifier =
       ValueNotifier<bool>(false);
   final ValueNotifier<({int peerId, int msgId, int seq})> jumpReadyNotifier =
@@ -325,10 +329,28 @@ class ChatStore extends ChangeNotifier {
   List<List<String>> _replyKeyboard = const <List<String>>[];
   List<List<String>> get replyKeyboard => _replyKeyboard;
 
-  final Map<int, List<ChatMessage>> _pinnedMessagesByPeer =
-      <int, List<ChatMessage>>{};
-  List<ChatMessage> pinnedMessagesFor(int peerId) =>
-      _pinnedMessagesByPeer[peerId] ?? const <ChatMessage>[];
+  final Map<String, List<ChatMessage>> _pinnedMessagesByKey =
+      <String, List<ChatMessage>>{};
+  List<ChatMessage> pinnedMessagesFor(int peerId, {int topicRootId = 0}) =>
+      _pinnedMessagesByKey['$peerId:$topicRootId'] ??
+      (topicRootId == 0 ? _pinnedMessagesByKey['$peerId'] : null) ??
+      const <ChatMessage>[];
+
+  void loadPinnedMessages(int peerId, {int topicRootId = 0}) {
+    if (peerId == 0) {
+      return;
+    }
+    if (topicRootId != 0) {
+      bridge.messageExtraAction(<String, dynamic>{
+        'action': 'load_pinned_messages',
+        'peerId': _u64(peerId),
+        'arg1': '$topicRootId',
+        'topicRootId': '$topicRootId',
+      });
+    } else {
+      bridge.loadPinnedMessages(peerId);
+    }
+  }
 
   PeerInfo? _peerInfo;
   PeerInfo? get peerInfo => _peerInfo;
@@ -394,7 +416,7 @@ class ChatStore extends ChangeNotifier {
 
   final LinkedHashMap<int, Uint8List> _avatarBytes =
       LinkedHashMap<int, Uint8List>();
-  final Set<int> _requestedAvatars = <int>{};
+  final Map<int, DateTime> _requestedAvatarAt = <int, DateTime>{};
 
   final LinkedHashMap<String, Uint8List> _photoBytes =
       LinkedHashMap<String, Uint8List>();
@@ -976,6 +998,34 @@ class ChatStore extends ChangeNotifier {
   int _readInboxMaxId = 0;
   int get readInboxMaxId => _readInboxMaxId;
 
+  int _inboxReadTillId = 0;
+  int get inboxReadTillId => _inboxReadTillId;
+
+  int _firstUnreadMsgId = 0;
+  int get firstUnreadMsgId => _firstUnreadMsgId;
+
+  int effectiveInboxReadTillId(int peerId) {
+    if (_activeTopicRootId != 0 && peerId == _activePeerId) {
+      final topics = _forumTopics[peerId];
+      if (topics != null) {
+        for (final t in topics) {
+          if (t.rootId == _activeTopicRootId && t.inboxReadTillId > 0) {
+            return t.inboxReadTillId;
+          }
+        }
+      }
+    }
+    if (peerId == _activePeerId) {
+      if (_inboxReadTillId > 0) {
+        return _inboxReadTillId;
+      }
+      if (_readInboxMaxId > 0) {
+        return _readInboxMaxId;
+      }
+    }
+    return 0;
+  }
+
   final Map<String, List<PollVoterItem>> _pollVoters =
       <String, List<PollVoterItem>>{};
   List<PollVoterItem> pollVotersFor(int msgId, String optionHex) =>
@@ -1191,8 +1241,13 @@ class ChatStore extends ChangeNotifier {
   final List<InAppNotificationItem> _inAppNotifications =
       <InAppNotificationItem>[];
   final Map<String, Timer> _inAppNotificationTimers = <String, Timer>{};
+  final List<Timer> _delayedInAppTimers = <Timer>[];
   List<InAppNotificationItem> get inAppNotifications =>
       List<InAppNotificationItem>.unmodifiable(_inAppNotifications);
+
+  final ValueNotifier<double> micTestLevel = ValueNotifier<double>(0.0);
+  List<DownloadEntryItem> _downloads = const <DownloadEntryItem>[];
+  List<DownloadEntryItem> get downloads => _downloads;
 
   List<AyuRegexFilterItem> _ayuRegexFilters = const <AyuRegexFilterItem>[];
   List<AyuRegexFilterItem> get ayuRegexFilters => _ayuRegexFilters;
@@ -1205,10 +1260,11 @@ class ChatStore extends ChangeNotifier {
   List<AyuSpyLogItem> _ayuSpyLog = const <AyuSpyLogItem>[];
   List<AyuSpyLogItem> get ayuSpyLog => _ayuSpyLog;
 
-  final Map<int, int> _pinnedTotalCountByPeer = <int, int>{};
-  int pinnedTotalCountFor(int peerId) =>
-      _pinnedTotalCountByPeer[peerId] ??
-      (_pinnedMessagesByPeer[peerId]?.length ?? 0);
+  final Map<String, int> _pinnedTotalCountByKey = <String, int>{};
+  int pinnedTotalCountFor(int peerId, {int topicRootId = 0}) =>
+      _pinnedTotalCountByKey['$peerId:$topicRootId'] ??
+      (topicRootId == 0 ? _pinnedTotalCountByKey['$peerId'] : null) ??
+      pinnedMessagesFor(peerId, topicRootId: topicRootId).length;
 
   final Map<int, List<BotCommandItem>> _botCommandsByPeer =
       <int, List<BotCommandItem>>{};
@@ -1391,6 +1447,10 @@ class ChatStore extends ChangeNotifier {
       t.cancel();
     }
     _inAppNotificationTimers.clear();
+    for (final t in _delayedInAppTimers) {
+      t.cancel();
+    }
+    _delayedInAppTimers.clear();
     _inAppNotifications.clear();
   }
 
@@ -1463,12 +1523,14 @@ class ChatStore extends ChangeNotifier {
           _dialogs = const <DialogItem>[];
           _messages = const <ChatMessage>[];
           _readInboxMaxId = 0;
+          _inboxReadTillId = 0;
+          _firstUnreadMsgId = 0;
           _hasMoreOlder = false;
           _hasMoreNewer = false;
           _replyKeyboard = const <List<String>>[];
           _replyKeyboardRich = const ReplyKeyboardRich.empty();
-          _pinnedMessagesByPeer.clear();
-          _pinnedTotalCountByPeer.clear();
+          _pinnedMessagesByKey.clear();
+          _pinnedTotalCountByKey.clear();
           _botCommandsByPeer.clear();
           _mruPeers.clear();
           _activePeerId = 0;
@@ -1501,7 +1563,7 @@ class ChatStore extends ChangeNotifier {
           _inChatSearchOpen = false;
           _inChatSearchQuery = '';
           _avatarBytes.clear();
-          _requestedAvatars.clear();
+          _requestedAvatarAt.clear();
           _photoBytes.clear();
           _requestedThumbPhotos.clear();
           _requestedFullPhotos.clear();
@@ -1690,11 +1752,20 @@ class ChatStore extends ChangeNotifier {
               isArchived: existing?.isArchived ?? false,
               botCommands: existing?.botCommands ?? const <BotCommandItem>[],
               isSelf: true,
-              membersCount: existing?.membersCount ?? 0,
+              membersCount: existing?.membersCount ?? -1,
               phone: phone,
               isPremium: next.selfIsPremium,
               commonChatsCount: existing?.commonChatsCount ?? 0,
-              giftsCount: existing?.giftsCount ?? 0,
+              commonGroupsCount: existing?.commonGroupsCount ?? -1,
+              giftsCount: existing?.giftsCount ?? -1,
+              sharedMediaCount: existing?.sharedMediaCount ?? -1,
+              sharedFilesCount: existing?.sharedFilesCount ?? -1,
+              sharedLinksCount: existing?.sharedLinksCount ?? -1,
+              sharedMusicCount: existing?.sharedMusicCount ?? -1,
+              sharedVoiceCount: existing?.sharedVoiceCount ?? -1,
+              sharedGifsCount: existing?.sharedGifsCount ?? -1,
+              chatHistoryHidden: existing?.chatHistoryHidden ?? false,
+              noforwards: existing?.noforwards ?? false,
               birthday: existing?.birthday ?? '',
               slowmodeSeconds: existing?.slowmodeSeconds ?? 0,
               slowmodeSecondsLeft: existing?.slowmodeSecondsLeft ?? 0,
@@ -1787,6 +1858,8 @@ class ChatStore extends ChangeNotifier {
           _activeTopicColorId = 0;
           _messages = const <ChatMessage>[];
           _readInboxMaxId = 0;
+          _inboxReadTillId = 0;
+          _firstUnreadMsgId = 0;
           _hasMoreOlder = false;
           _hasMoreNewer = false;
           _replyKeyboard = const <List<String>>[];
@@ -1830,7 +1903,14 @@ class ChatStore extends ChangeNotifier {
             parseUint64Id(event.payload['draftReplyId']);
         _draftPendingForActiveThread = false;
         _draftSyncSeq++;
-        _readInboxMaxId = parseUint64Id(event.payload['readInboxMaxId']);
+        final rawReadInboxMax = parseUint64Id(event.payload['readInboxMaxId']);
+        final rawInboxReadTill =
+            parseUint64Id(event.payload['inboxReadTillId']);
+        _inboxReadTillId =
+            rawInboxReadTill > 0 ? rawInboxReadTill : rawReadInboxMax;
+        _readInboxMaxId =
+            rawReadInboxMax > 0 ? rawReadInboxMax : _inboxReadTillId;
+        _firstUnreadMsgId = parseUint64Id(event.payload['firstUnreadMsgId']);
         _hasMoreOlder = event.payload['hasMoreOlder'] as bool? ?? false;
         _hasMoreNewer = event.payload['hasMoreNewer'] as bool? ?? false;
         final rawRk = event.payload['replyKeyboard'] as List<dynamic>? ?? const [];
@@ -1861,19 +1941,23 @@ class ChatStore extends ChangeNotifier {
         notifyListeners();
         break;
       case 'pinned_messages':
-        final peerId =
-            parseUint64Id(event.payload['peerId']);
+        final peerId = parseUint64Id(event.payload['peerId']);
+        final topicRootId = parseUint64Id(event.payload['topicRootId']);
         if (peerId != 0) {
           final raw = event.payload['messages'] as List<dynamic>? ?? const [];
           final parsedPins = raw
               .whereType<Map<String, dynamic>>()
               .map(ChatMessage.fromJson)
               .toList(growable: false);
-          _pinnedMessagesByPeer[peerId] = parsedPins;
           final totalCount =
               (event.payload['totalCount'] as num?)?.toInt() ??
                   parsedPins.length;
-          _pinnedTotalCountByPeer[peerId] = totalCount;
+          _pinnedMessagesByKey['$peerId:$topicRootId'] = parsedPins;
+          _pinnedTotalCountByKey['$peerId:$topicRootId'] = totalCount;
+          if (topicRootId == 0) {
+            _pinnedMessagesByKey['$peerId'] = parsedPins;
+            _pinnedTotalCountByKey['$peerId'] = totalCount;
+          }
           _notifyMessages();
         }
         break;
@@ -1969,18 +2053,54 @@ class ChatStore extends ChangeNotifier {
                       ? parsed.botCommands
                       : existing.botCommands,
                   isSelf: parsed.isSelf || existing.isSelf,
-                  membersCount: parsed.membersCount != 0
+                  membersCount: parsed.membersCount > 0
                       ? parsed.membersCount
-                      : existing.membersCount,
+                      : (existing.membersCount > 0
+                          ? existing.membersCount
+                          : (parsed.membersCount >= 0
+                              ? parsed.membersCount
+                              : existing.membersCount)),
                   phone:
                       parsed.phone.isNotEmpty ? parsed.phone : existing.phone,
                   isPremium: parsed.isPremium || existing.isPremium,
                   commonChatsCount: parsed.commonChatsCount != 0
                       ? parsed.commonChatsCount
                       : existing.commonChatsCount,
-                  giftsCount: parsed.giftsCount != 0
+                  commonGroupsCount: parsed.commonGroupsCount >= 0
+                      ? parsed.commonGroupsCount
+                      : existing.commonGroupsCount,
+                  giftsCount: parsed.giftsCount > 0
                       ? parsed.giftsCount
-                      : existing.giftsCount,
+                      : (existing.giftsCount > 0
+                          ? existing.giftsCount
+                          : (parsed.giftsCount >= 0
+                              ? parsed.giftsCount
+                              : existing.giftsCount)),
+                  sharedMediaCount: parsed.sharedMediaCount >= 0
+                      ? parsed.sharedMediaCount
+                      : existing.sharedMediaCount,
+                  sharedFilesCount: parsed.sharedFilesCount >= 0
+                      ? parsed.sharedFilesCount
+                      : existing.sharedFilesCount,
+                  sharedLinksCount: parsed.sharedLinksCount >= 0
+                      ? parsed.sharedLinksCount
+                      : existing.sharedLinksCount,
+                  sharedMusicCount: parsed.sharedMusicCount >= 0
+                      ? parsed.sharedMusicCount
+                      : existing.sharedMusicCount,
+                  sharedVoiceCount: parsed.sharedVoiceCount >= 0
+                      ? parsed.sharedVoiceCount
+                      : existing.sharedVoiceCount,
+                  sharedGifsCount: parsed.sharedGifsCount >= 0
+                      ? parsed.sharedGifsCount
+                      : existing.sharedGifsCount,
+                  chatHistoryHidden:
+                      event.payload.containsKey('chatHistoryHidden')
+                          ? parsed.chatHistoryHidden
+                          : existing.chatHistoryHidden,
+                  noforwards: event.payload.containsKey('noforwards')
+                      ? parsed.noforwards
+                      : existing.noforwards,
                   birthday: parsed.birthday.isNotEmpty
                       ? parsed.birthday
                       : existing.birthday,
@@ -2198,21 +2318,36 @@ class ChatStore extends ChangeNotifier {
         }
         break;
       case 'profile_info':
-        final info = PeerInfo.fromJson(event.payload);
-        if (info.peerId != 0) {
-          _profileCache[info.peerId] = info;
-          _peerOnline[info.peerId] = info.isOnline;
-          _onlineNotifiers[info.peerId]?.value = (
-            isOnline: info.isOnline,
-            onlineText: _peerOnlineText[info.peerId] ?? info.subtitle,
+        final profileTopicRootId = parseUint64Id(event.payload['topicRootId']);
+        if (profileTopicRootId != 0) {
+          break;
+        }
+        final profileInfo = PeerInfo.fromJson(event.payload);
+        if (profileInfo.peerId != 0) {
+          _profileCache[profileInfo.peerId] = profileInfo;
+          _peerOnline[profileInfo.peerId] = profileInfo.isOnline;
+          _onlineNotifiers[profileInfo.peerId]?.value = (
+            isOnline: profileInfo.isOnline,
+            onlineText: _peerOnlineText[profileInfo.peerId] ?? profileInfo.subtitle,
           );
-          if (info.peerId == _activePeerId) {
-            _peerInfo = info;
+          if (profileInfo.peerId == _activePeerId) {
+            _peerInfo = profileInfo;
           }
-          if (_session.selfId != 0 && info.peerId == _session.selfId) {
-            _selfProfile = info;
+          if (_session.selfId != 0 && profileInfo.peerId == _session.selfId) {
+            _selfProfile = profileInfo;
           }
           _notifyPeerInfo();
+        }
+        break;
+      case 'topic_info':
+        // Topic-scoped snapshot emitted by bridge; PeerInfoPanel reads shared media directly by peerId+topicRootId.
+        break;
+      case 'avatar_cleared':
+        final clearedPeerId = parseUint64Id(event.payload['peerId']);
+        if (clearedPeerId != 0) {
+          _avatarBytes.remove(clearedPeerId);
+          _requestedAvatarAt.remove(clearedPeerId);
+          _avatarNotifiers[clearedPeerId]?.value++;
         }
         break;
       case 'peer_photos':
@@ -2588,7 +2723,7 @@ class ChatStore extends ChangeNotifier {
           final selfId = _session.selfId;
           if (selfId != 0) {
             _avatarBytes.remove(selfId);
-            _requestedAvatars.remove(selfId);
+            _requestedAvatarAt.remove(selfId);
           }
           showToast('Profile photo updated');
           notifyListeners();
@@ -2673,7 +2808,7 @@ class ChatStore extends ChangeNotifier {
         break;
       case 'chat_admin_state':
         _chatAdmin = ChatAdminState.fromJson(event.payload);
-        notifyListeners();
+        _notifyPeerInfo();
         break;
       case 'chat_participants':
         final pid =
@@ -2684,7 +2819,7 @@ class ChatStore extends ChangeNotifier {
             .whereType<Map<String, dynamic>>()
             .map(ChatParticipantItem.fromJson)
             .toList(growable: false);
-        notifyListeners();
+        _notifyPeerInfo();
         break;
       case 'scheduled_messages':
         final pid =
@@ -2773,13 +2908,13 @@ class ChatStore extends ChangeNotifier {
         if (count > 0 || !append) {
           _starGiftsTotalCount[pid] = count;
         }
-        notifyListeners();
+        _notifyPeerInfo();
         break;
       case 'boosts_state':
         final bs = BoostsState.fromJson(event.payload);
         if (bs.peerId != 0) {
           _boostsByPeer[bs.peerId] = bs;
-          notifyListeners();
+          _notifyPeerInfo();
         }
         break;
       case 'global_search_tabbed_results':
@@ -2821,19 +2956,62 @@ class ChatStore extends ChangeNotifier {
         final ok = event.payload['ok'] as bool? ?? false;
         final err = event.payload['error'] as String? ?? '';
         final action = event.payload['action'] as String? ?? '';
+        final count = (event.payload['count'] as num?)?.toInt() ?? 0;
         if (ok && action == 'apply_boost') {
           showToast('Boost applied');
+        } else if (ok && action == 'mark_all_read_server') {
+          showToast(
+            count > 0
+                ? 'Marked $count ${count == 1 ? 'chat' : 'chats'} read on server'
+                : 'All chats are already read',
+          );
+        } else if (ok && action == 'delete_own_messages') {
+          showToast(
+            count > 0
+                ? 'Deleted $count own ${count == 1 ? 'message' : 'messages'}'
+                : 'Requested deletion of your messages',
+          );
         } else if (!ok && err.isNotEmpty) {
           showToast(err);
         }
+        break;
+      case 'downloads_state':
+        final raw = event.payload['items'] as List<dynamic>? ?? const [];
+        _downloads = raw
+            .whereType<Map<String, dynamic>>()
+            .map(DownloadEntryItem.fromJson)
+            .toList(growable: false);
+        notifyListeners();
+        break;
+      case 'mic_test_level':
+        micTestLevel.value =
+            ((event.payload['level'] as num?)?.toDouble() ?? 0.0)
+                .clamp(0.0, 1.0);
         break;
       case 'star_gift_catalog':
         final raw = event.payload['gifts'] as List<dynamic>? ??
             event.payload['items'] as List<dynamic>? ??
             const [];
+        final catalogDefaults = <String, dynamic>{
+          for (final k in const <String>[
+            'resaleStarsMin',
+            'resaleStarsMax',
+            'resaleNanoTonMin',
+            'resaleNanoTonMax',
+            'resaleStarsThousandths',
+            'resaleNanoTonThousandths',
+          ])
+            if (event.payload.containsKey(k)) k: event.payload[k],
+        };
         _starGiftCatalog = raw
             .whereType<Map<String, dynamic>>()
-            .map(StarGiftCatalogItem.fromJson)
+            .map(
+              (item) => StarGiftCatalogItem.fromJson(
+                catalogDefaults.isEmpty
+                    ? item
+                    : <String, dynamic>{...catalogDefaults, ...item},
+              ),
+            )
             .toList(growable: false);
         notifyListeners();
         break;
@@ -2880,6 +3058,9 @@ class ChatStore extends ChangeNotifier {
         break;
       case 'wallet_state':
         _walletState = WalletState.fromJson(event.payload);
+        if (_walletState.tonUsdRate > 0) {
+          CurrencyConverterService.instance.tonUsd = _walletState.tonUsdRate;
+        }
         notifyListeners();
         break;
       case 'wallet_fee_estimate':
@@ -3709,7 +3890,7 @@ class ChatStore extends ChangeNotifier {
               .whereType<Map<String, dynamic>>()
               .map(SimilarChannelItem.fromJson)
               .toList(growable: false);
-          notifyListeners();
+          _notifyPeerInfo();
         }
         break;
       case 'channel_stats':
@@ -4178,36 +4359,52 @@ class ChatStore extends ChangeNotifier {
       case 'in_app_notification':
         final item = InAppNotificationItem.fromJson(event.payload);
         if (item.peerId != 0) {
-          if (item.msgId != 0) {
-            final idx = _inAppNotifications.indexWhere(
-              (n) => n.peerId == item.peerId && n.msgId == item.msgId,
-            );
-            if (idx >= 0) {
-              final existing = _inAppNotifications.removeAt(idx);
-              _inAppNotificationTimers
-                  .remove(_inAppNotifKey(existing))
-                  ?.cancel();
+          void enqueueBanner() {
+            if (_disposed) {
+              return;
             }
-          }
-          while (_inAppNotifications.length >= 5) {
-            final oldest = _inAppNotifications.removeAt(0);
-            _inAppNotificationTimers.remove(_inAppNotifKey(oldest))?.cancel();
-          }
-          _inAppNotifications.add(item);
-          final key = _inAppNotifKey(item);
-          _inAppNotificationTimers[key] = Timer(
-            const Duration(seconds: 5),
-            () {
-              if (!_disposed) {
-                dismissInAppNotification(
-                  item.peerId,
-                  msgId: item.msgId,
-                  receivedAtMs: item.receivedAtMs,
-                );
+            if (item.msgId != 0) {
+              final idx = _inAppNotifications.indexWhere(
+                (n) => n.peerId == item.peerId && n.msgId == item.msgId,
+              );
+              if (idx >= 0) {
+                final existing = _inAppNotifications.removeAt(idx);
+                _inAppNotificationTimers
+                    .remove(_inAppNotifKey(existing))
+                    ?.cancel();
               }
-            },
-          );
-          _notifyShell();
+            }
+            while (_inAppNotifications.length >= 5) {
+              final oldest = _inAppNotifications.removeAt(0);
+              _inAppNotificationTimers.remove(_inAppNotifKey(oldest))?.cancel();
+            }
+            _inAppNotifications.add(item);
+            final key = _inAppNotifKey(item);
+            _inAppNotificationTimers[key] = Timer(
+              const Duration(seconds: 5),
+              () {
+                if (!_disposed) {
+                  dismissInAppNotification(
+                    item.peerId,
+                    msgId: item.msgId,
+                    receivedAtMs: item.receivedAtMs,
+                  );
+                }
+              },
+            );
+            _notifyShell();
+          }
+
+          if (_config.disableNotificationDelay) {
+            enqueueBanner();
+          } else {
+            late final Timer delayTimer;
+            delayTimer = Timer(const Duration(milliseconds: 700), () {
+              _delayedInAppTimers.remove(delayTimer);
+              enqueueBanner();
+            });
+            _delayedInAppTimers.add(delayTimer);
+          }
         }
         break;
       case 'ayu_regex_filters':
@@ -4387,11 +4584,12 @@ class ChatStore extends ChangeNotifier {
       if (peerId == 0) {
         return;
       }
+      _requestedAvatarAt.remove(peerId);
       _avatarBytes.remove(peerId);
       while (_avatarBytes.length >= _maxAvatarCache) {
         final evicted = _avatarBytes.keys.first;
         _avatarBytes.remove(evicted);
-        _requestedAvatars.remove(evicted);
+        _requestedAvatarAt.remove(evicted);
       }
       _avatarBytes[peerId] = event.bytes;
       _avatarNotifiers[peerId]?.value++;
@@ -4422,7 +4620,7 @@ class ChatStore extends ChangeNotifier {
         return;
       }
       _docIdThumbs.remove(docId);
-      while (_docIdThumbs.length >= 200) {
+      while (_docIdThumbs.length >= _maxDocIdThumbCache) {
         final evicted = _docIdThumbs.keys.first;
         _docIdThumbs.remove(evicted);
         _requestedDocIds.remove(evicted);
@@ -4627,6 +4825,7 @@ class ChatStore extends ChangeNotifier {
     focusDialogsSearchTick.dispose();
     clearDialogSearchTick.dispose();
     closeEmojiPickerTick.dispose();
+    chatJumpTick.dispose();
     emojiPickerOpenNotifier.dispose();
     jumpReadyNotifier.dispose();
     openSearchQueryNotifier.dispose();
@@ -4655,6 +4854,7 @@ class ChatStore extends ChangeNotifier {
     peerNotifyResultNotifier.dispose();
     groupCallInviteNotifier.dispose();
     resolvedUsernameNotifier.dispose();
+    micTestLevel.dispose();
     exteraBadges.dispose();
     _config.saveSync();
     _jsonSub?.cancel();
@@ -4671,10 +4871,22 @@ class ChatStore extends ChangeNotifier {
       'peerId': '$peerId',
       if (topMsgId > 0) 'topMsgId': '$topMsgId',
     });
-    _pinnedMessagesByPeer.remove(peerId);
-    _pinnedTotalCountByPeer[peerId] = 0;
+    _pinnedMessagesByKey.remove('$peerId:$topMsgId');
+    _pinnedTotalCountByKey['$peerId:$topMsgId'] = 0;
+    if (topMsgId == 0) {
+      _pinnedMessagesByKey.remove('$peerId');
+      _pinnedTotalCountByKey['$peerId'] = 0;
+    }
     _notifyMessages();
     showToast('All messages unpinned');
+  }
+
+  void refreshCurrencyRates() {
+    final rate = _walletState.tonUsdRate;
+    CurrencyConverterService.instance.ensureFresh(
+      tonUsd: rate > 0 ? rate : null,
+      force: true,
+    );
   }
 
   void setForumTopicMuted(int forumPeerId, int rootId, bool muted) {
@@ -4698,6 +4910,27 @@ class ChatStore extends ChangeNotifier {
       'peerId': '$forumPeerId',
       'rootId': '$rootId',
     });
+    _clearLocalTopicUnread(forumPeerId, rootId);
+  }
+
+  void _clearLocalTopicUnread(int peerId, int topicRootId) {
+    final topics = _forumTopics[peerId];
+    if (topics == null) {
+      return;
+    }
+    var changed = false;
+    final updated = topics.map((t) {
+      if (t.rootId == topicRootId &&
+          (t.unreadCount > 0 || t.unreadMentions > 0)) {
+        changed = true;
+        return t.copyWith(unreadCount: 0, unreadMentions: 0);
+      }
+      return t;
+    }).toList(growable: false);
+    if (changed) {
+      _forumTopics[peerId] = updated;
+      _notifyDialogs();
+    }
   }
 
   void openSavedSublist(int sublistPeerId) {
@@ -4710,6 +4943,9 @@ class ChatStore extends ChangeNotifier {
     _activeTopicColorId = 0;
     _activeSavedSublistPeerId = sublistPeerId;
     _messages = const <ChatMessage>[];
+    _readInboxMaxId = 0;
+    _inboxReadTillId = 0;
+    _firstUnreadMsgId = 0;
     _hasMoreOlder = false;
     _hasMoreNewer = false;
     bridge.messageExtraAction(<String, dynamic>{
@@ -4750,5 +4986,49 @@ class ChatStore extends ChangeNotifier {
           ? 'Forwarded message'
           : 'Forwarded ${msgIds.length} messages',
     );
+  }
+
+  void markReadUpTo(int peerId, int msgId) {
+    if (peerId == 0 || msgId <= 0) {
+      return;
+    }
+    bridge.messageExtraAction(<String, dynamic>{
+      'action': 'mark_read_up_to',
+      'peerId': formatUint64Id(peerId),
+      'msgId': msgId,
+    });
+    showToast('Marked as read');
+  }
+
+  void markAllReadOnServer() {
+    bridge.messageExtraAction(<String, dynamic>{
+      'action': 'mark_all_read_server',
+    });
+  }
+
+  void deleteOwnMessages(int peerId) {
+    if (peerId == 0) {
+      return;
+    }
+    bridge.messageExtraAction(<String, dynamic>{
+      'action': 'delete_own_messages',
+      'peerId': formatUint64Id(peerId),
+    });
+  }
+
+  void loadDownloads({bool clearFinished = false}) {
+    bridge.messageExtraAction(<String, dynamic>{
+      'action': clearFinished ? 'downloads_clear' : 'load_downloads',
+    });
+  }
+
+  void setMicTestEnabled(bool enabled) {
+    if (!enabled) {
+      micTestLevel.value = 0.0;
+    }
+    bridge.messageExtraAction(<String, dynamic>{
+      'action': 'mic_test_toggle',
+      'enabled': enabled,
+    });
   }
 }

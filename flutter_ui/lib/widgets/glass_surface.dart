@@ -495,8 +495,35 @@ class GlassProgressiveFade extends StatelessWidget {
 
     final begin = isBottom ? Alignment.bottomCenter : Alignment.topCenter;
     final end = isBottom ? Alignment.topCenter : Alignment.bottomCenter;
-    final edgeAlpha = palette.isDark ? 0.86 : 0.90;
     final overlayColor = palette.chatCanvas;
+
+    if (isBottom) {
+      // Soft edge-to-edge bottom scrim without a rectangular BackdropFilter slab
+      // so the rounded floating composer pill & action circle carry real glass.
+      const bottomStops = <double>[0.00, 0.28, 0.58, 0.82, 1.00];
+      const bottomAlphas = <double>[0.42, 0.27, 0.13, 0.04, 0.00];
+      return IgnorePointer(
+        child: SizedBox(
+          width: double.infinity,
+          height: height,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: begin,
+                end: end,
+                stops: bottomStops,
+                colors: <Color>[
+                  for (final a in bottomAlphas)
+                    overlayColor.withValues(alpha: a),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    final edgeAlpha = palette.isDark ? 0.86 : 0.90;
 
     return IgnorePointer(
       child: SizedBox(

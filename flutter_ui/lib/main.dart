@@ -30,6 +30,7 @@ import 'widgets/passcode_lock_screen.dart';
 import 'widgets/peer_avatar.dart';
 import 'widgets/peer_info_panel.dart';
 import 'widgets/scheduled_messages_modal.dart';
+import 'widgets/smooth_scroll.dart';
 import 'widgets/social_modals.dart';
 import 'widgets/solar_icon.dart';
 import 'widgets/window_caption_controls.dart';
@@ -680,10 +681,13 @@ class _ExteraGramAppState extends State<ExteraGramApp> {
             child: MaterialApp(
             navigatorKey: _navKey,
             debugShowCheckedModeBanner: false,
+            scrollBehavior: const ExteraScrollBehavior(),
             title: 'exteraGram',
             theme: themeData,
           builder: (context, child) {
-            return IconPackScope(
+            final scale = config.interfaceScale.clamp(0.75, 3.0).toDouble();
+            final mq = MediaQuery.of(context);
+            final content = IconPackScope(
               pack: config.iconPack,
               child: Stack(
                 fit: StackFit.expand,
@@ -721,6 +725,26 @@ class _ExteraGramAppState extends State<ExteraGramApp> {
                       ),
                     ),
                 ],
+              ),
+            );
+            if ((scale - 1.0).abs() <= 0.005 || mq.size.isEmpty) {
+              return content;
+            }
+            final scaledWidth = mq.size.width / scale;
+            final scaledHeight = mq.size.height / scale;
+            return OverflowBox(
+              alignment: Alignment.center,
+              minWidth: scaledWidth,
+              maxWidth: scaledWidth,
+              minHeight: scaledHeight,
+              maxHeight: scaledHeight,
+              child: Transform.scale(
+                scale: scale,
+                alignment: Alignment.center,
+                child: MediaQuery(
+                  data: mq.copyWith(size: Size(scaledWidth, scaledHeight)),
+                  child: content,
+                ),
               ),
             );
           },
@@ -914,8 +938,8 @@ class _ExteraGramAppState extends State<ExteraGramApp> {
                                             final effectiveWidth = adaptive
                                                 ? width.clamp(
                                                     210.0,
-                                                    (w * 0.36)
-                                                        .clamp(220.0, 480.0),
+                                                    (w * 0.38)
+                                                        .clamp(240.0, 560.0),
                                                   )
                                                 : width;
                                             return ListenableBuilder(
@@ -1174,7 +1198,7 @@ class _SidebarResizeSplitterState extends State<_SidebarResizeSplitter> {
           setState(() {});
         },
         onHorizontalDragUpdate: (details) {
-          _dragWidth = (_dragWidth + details.delta.dx).clamp(72.0, 480.0);
+          _dragWidth = (_dragWidth + details.delta.dx).clamp(72.0, 560.0);
           widget.onPreviewWidth(_dragWidth);
         },
         onHorizontalDragEnd: (_) {
@@ -1188,7 +1212,7 @@ class _SidebarResizeSplitterState extends State<_SidebarResizeSplitter> {
           widget.onCommitWidth(_dragWidth);
         },
         child: SizedBox(
-          width: 5.0,
+          width: 10.0,
           height: double.infinity,
           child: Align(
             alignment: Alignment.centerLeft,

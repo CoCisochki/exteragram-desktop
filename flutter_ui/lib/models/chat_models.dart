@@ -48,6 +48,24 @@ Map<String, dynamic>? _parseMap(dynamic raw) {
 
 String formatUint64Id(int id) => BigInt.from(id).toUnsigned(64).toString();
 
+String formatGroupedInt(int value, {String sep = ' '}) {
+  final isNeg = value < 0;
+  final digits = isNeg ? value.toString().substring(1) : value.toString();
+  if (digits.length <= 3) {
+    return isNeg ? '-$digits' : digits;
+  }
+  final buf = StringBuffer(isNeg ? '-' : '');
+  final firstLen = digits.length % 3;
+  var i = firstLen == 0 ? 3 : firstLen;
+  buf.write(digits.substring(0, i));
+  while (i < digits.length) {
+    buf.write(sep);
+    buf.write(digits.substring(i, i + 3));
+    i += 3;
+  }
+  return buf.toString();
+}
+
 List<String> _parseStringList(dynamic raw) {
   if (raw is List) {
     return raw
@@ -538,6 +556,7 @@ class ChatMessage {
     this.giftCanSave = false,
     this.giftCanConvert = false,
     this.giftCanUpgrade = false,
+    this.canViewReactions = true,
   });
 
   factory ChatMessage.fromJson(Map<String, dynamic> json) {
@@ -796,6 +815,9 @@ class ChatMessage {
           _parseBool(json['giftCanConvert'] ?? rawGift?['canConvert']),
       giftCanUpgrade:
           _parseBool(json['giftCanUpgrade'] ?? rawGift?['canUpgrade']),
+      canViewReactions: json['canViewReactions'] is bool
+          ? json['canViewReactions'] as bool
+          : _parseBool(json['canViewReactions'], true),
     );
   }
 
@@ -939,6 +961,7 @@ class ChatMessage {
   final bool giftCanSave;
   final bool giftCanConvert;
   final bool giftCanUpgrade;
+  final bool canViewReactions;
 
   bool get hasSpoiler => mediaSpoiler;
 
@@ -985,6 +1008,7 @@ class ChatMessage {
     bool? giftCanSave,
     bool? giftCanConvert,
     bool? giftCanUpgrade,
+    bool? canViewReactions,
   }) {
     return ChatMessage(
       msgId: msgId,
@@ -1135,6 +1159,7 @@ class ChatMessage {
       giftCanSave: giftCanSave ?? this.giftCanSave,
       giftCanConvert: giftCanConvert ?? this.giftCanConvert,
       giftCanUpgrade: giftCanUpgrade ?? this.giftCanUpgrade,
+      canViewReactions: canViewReactions ?? this.canViewReactions,
     );
   }
 
@@ -1206,11 +1231,20 @@ class PeerInfo {
     this.isArchived = false,
     this.botCommands = const <BotCommandItem>[],
     this.isSelf = false,
-    this.membersCount = 0,
+    this.membersCount = -1,
     this.phone = '',
     this.isPremium = false,
     this.commonChatsCount = 0,
-    this.giftsCount = 0,
+    this.commonGroupsCount = -1,
+    this.giftsCount = -1,
+    this.sharedMediaCount = -1,
+    this.sharedFilesCount = -1,
+    this.sharedLinksCount = -1,
+    this.sharedMusicCount = -1,
+    this.sharedVoiceCount = -1,
+    this.sharedGifsCount = -1,
+    this.chatHistoryHidden = false,
+    this.noforwards = false,
     this.birthday = '',
     this.slowmodeSeconds = 0,
     this.slowmodeSecondsLeft = 0,
@@ -1309,11 +1343,20 @@ class PeerInfo {
       isArchived: _parseBool(json['isArchived']),
       botCommands: botCommands,
       isSelf: _parseBool(json['isSelf']),
-      membersCount: _parseInt(json['membersCount']),
+      membersCount: _parseInt(json['membersCount'], -1),
       phone: _parseString(json['phone']),
       isPremium: _parseBool(json['isPremium']),
       commonChatsCount: _parseInt(json['commonChatsCount']),
-      giftsCount: _parseInt(json['giftsCount']),
+      commonGroupsCount: _parseInt(json['commonGroupsCount'], -1),
+      giftsCount: _parseInt(json['giftsCount'], -1),
+      sharedMediaCount: _parseInt(json['sharedMediaCount'], -1),
+      sharedFilesCount: _parseInt(json['sharedFilesCount'], -1),
+      sharedLinksCount: _parseInt(json['sharedLinksCount'], -1),
+      sharedMusicCount: _parseInt(json['sharedMusicCount'], -1),
+      sharedVoiceCount: _parseInt(json['sharedVoiceCount'], -1),
+      sharedGifsCount: _parseInt(json['sharedGifsCount'], -1),
+      chatHistoryHidden: _parseBool(json['chatHistoryHidden']),
+      noforwards: _parseBool(json['noforwards']),
       birthday: _parseString(json['birthday']),
       slowmodeSeconds: _parseInt(json['slowmodeSeconds']),
       slowmodeSecondsLeft: _parseInt(json['slowmodeSecondsLeft']),
@@ -1416,7 +1459,16 @@ class PeerInfo {
   final String phone;
   final bool isPremium;
   final int commonChatsCount;
+  final int commonGroupsCount;
   final int giftsCount;
+  final int sharedMediaCount;
+  final int sharedFilesCount;
+  final int sharedLinksCount;
+  final int sharedMusicCount;
+  final int sharedVoiceCount;
+  final int sharedGifsCount;
+  final bool chatHistoryHidden;
+  final bool noforwards;
   final String birthday;
   final int slowmodeSeconds;
   final int slowmodeSecondsLeft;
@@ -1639,6 +1691,9 @@ class CoreSettingsState {
     required this.translateChatEnabled,
     required this.powerSavingFlags,
     this.notifyFromAll = true,
+    this.autoDownloadPrivate = true,
+    this.autoDownloadGroups = true,
+    this.autoDownloadChannels = true,
   });
 
   const CoreSettingsState.defaults()
@@ -1665,7 +1720,10 @@ class CoreSettingsState {
         translateButtonEnabled = false,
         translateChatEnabled = true,
         powerSavingFlags = 0,
-        notifyFromAll = true;
+        notifyFromAll = true,
+        autoDownloadPrivate = true,
+        autoDownloadGroups = true,
+        autoDownloadChannels = true;
 
   factory CoreSettingsState.fromJson(Map<String, dynamic> json) {
     return CoreSettingsState(
@@ -1695,6 +1753,9 @@ class CoreSettingsState {
       translateChatEnabled: _parseBool(json['translateChatEnabled'], true),
       powerSavingFlags: _parseInt(json['powerSavingFlags']),
       notifyFromAll: _parseBool(json['notifyFromAll'], true),
+      autoDownloadPrivate: _parseBool(json['autoDownloadPrivate'], true),
+      autoDownloadGroups: _parseBool(json['autoDownloadGroups'], true),
+      autoDownloadChannels: _parseBool(json['autoDownloadChannels'], true),
     );
   }
 
@@ -1722,6 +1783,9 @@ class CoreSettingsState {
   final bool translateChatEnabled;
   final int powerSavingFlags;
   final bool notifyFromAll;
+  final bool autoDownloadPrivate;
+  final bool autoDownloadGroups;
+  final bool autoDownloadChannels;
 
   bool isAnimationEnabled(int bit) => (powerSavingFlags & bit) == 0;
 }
@@ -2477,6 +2541,7 @@ class ForumTopicItem {
     this.lastMsgSenderIsSelf = false,
     this.unreadMentions = 0,
     this.unreadReactions = 0,
+    this.inboxReadTillId = 0,
     this.hidden = false,
     this.lastMessageEntities = const <MessageEntity>[],
     this.lastMediaKind = '',
@@ -2506,6 +2571,7 @@ class ForumTopicItem {
       lastMsgSenderIsSelf: json['lastMsgSenderIsSelf'] as bool? ?? false,
       unreadMentions: (json['unreadMentions'] as num?)?.toInt() ?? 0,
       unreadReactions: (json['unreadReactions'] as num?)?.toInt() ?? 0,
+      inboxReadTillId: parseUint64Id(json['inboxReadTillId']),
       hidden: json['hidden'] as bool? ?? false,
       lastMessageEntities: rawLastEntities
           .map(_parseMap)
@@ -2537,6 +2603,7 @@ class ForumTopicItem {
   final bool lastMsgSenderIsSelf;
   final int unreadMentions;
   final int unreadReactions;
+  final int inboxReadTillId;
   final bool hidden;
   final List<MessageEntity> lastMessageEntities;
   final String lastMediaKind;
@@ -2544,6 +2611,44 @@ class ForumTopicItem {
   final int lastMediaMsgId;
   final int lastSenderId;
   final String lastSenderName;
+
+  ForumTopicItem copyWith({
+    int? unreadCount,
+    int? unreadMentions,
+    int? unreadReactions,
+    int? inboxReadTillId,
+    bool? isMuted,
+    bool? closed,
+    bool? isPinned,
+  }) {
+    return ForumTopicItem(
+      rootId: rootId,
+      title: title,
+      colorId: colorId,
+      iconId: iconId,
+      isGeneral: isGeneral,
+      closed: closed ?? this.closed,
+      isPinned: isPinned ?? this.isPinned,
+      unreadCount: unreadCount ?? this.unreadCount,
+      isMuted: isMuted ?? this.isMuted,
+      lastPreview: lastPreview,
+      lastDate: lastDate,
+      lastFromName: lastFromName,
+      lastMsgOut: lastMsgOut,
+      lastMsgRead: lastMsgRead,
+      lastMsgSenderIsSelf: lastMsgSenderIsSelf,
+      unreadMentions: unreadMentions ?? this.unreadMentions,
+      unreadReactions: unreadReactions ?? this.unreadReactions,
+      inboxReadTillId: inboxReadTillId ?? this.inboxReadTillId,
+      hidden: hidden,
+      lastMessageEntities: lastMessageEntities,
+      lastMediaKind: lastMediaKind,
+      lastMediaDocId: lastMediaDocId,
+      lastMediaMsgId: lastMediaMsgId,
+      lastSenderId: lastSenderId,
+      lastSenderName: lastSenderName,
+    );
+  }
 }
 
 class NotifyExceptionItem {
@@ -3110,6 +3215,8 @@ class ChatParticipantItem {
     this.colorIndex = 0,
     this.initials = '?',
     this.hasAvatar = false,
+    this.adminRightsMask = 0,
+    this.restrictedRightsMask = 0,
   });
 
   factory ChatParticipantItem.fromJson(Map<String, dynamic> json) {
@@ -3123,6 +3230,8 @@ class ChatParticipantItem {
       colorIndex: (json['colorIndex'] as num?)?.toInt() ?? 0,
       initials: json['initials'] as String? ?? '?',
       hasAvatar: json['hasAvatar'] as bool? ?? false,
+      adminRightsMask: _parseInt(json['adminRightsMask']),
+      restrictedRightsMask: _parseInt(json['restrictedRightsMask']),
     );
   }
 
@@ -3135,6 +3244,8 @@ class ChatParticipantItem {
   final int colorIndex;
   final String initials;
   final bool hasAvatar;
+  final int adminRightsMask;
+  final int restrictedRightsMask;
 }
 
 class InviteLinkItem {
@@ -3196,10 +3307,13 @@ class ChatAdminState {
     this.canManageAdmins = false,
     this.canBanUsers = false,
     this.canInvite = false,
+    this.canManageTopics = false,
     this.signatures = false,
     this.signatureProfiles = false,
     this.antiSpam = false,
     this.participantsHidden = false,
+    this.chatHistoryHidden = false,
+    this.noforwards = false,
     this.discussionPeerId = 0,
     this.discussionTitle = '',
     this.pendingRequestsCount = 0,
@@ -3231,10 +3345,13 @@ class ChatAdminState {
       canManageAdmins: json['canManageAdmins'] as bool? ?? false,
       canBanUsers: json['canBanUsers'] as bool? ?? false,
       canInvite: json['canInvite'] as bool? ?? false,
+      canManageTopics: _parseBool(json['canManageTopics']),
       signatures: json['signatures'] as bool? ?? false,
       signatureProfiles: json['signatureProfiles'] as bool? ?? false,
       antiSpam: json['antiSpam'] as bool? ?? false,
       participantsHidden: json['participantsHidden'] as bool? ?? false,
+      chatHistoryHidden: _parseBool(json['chatHistoryHidden']),
+      noforwards: _parseBool(json['noforwards']),
       discussionPeerId: parseUint64Id(json['discussionPeerId']),
       discussionTitle: json['discussionTitle'] as String? ?? '',
       pendingRequestsCount:
@@ -3268,10 +3385,13 @@ class ChatAdminState {
   final bool canManageAdmins;
   final bool canBanUsers;
   final bool canInvite;
+  final bool canManageTopics;
   final bool signatures;
   final bool signatureProfiles;
   final bool antiSpam;
   final bool participantsHidden;
+  final bool chatHistoryHidden;
+  final bool noforwards;
   final int discussionPeerId;
   final String discussionTitle;
   final int pendingRequestsCount;
@@ -4694,6 +4814,12 @@ class StarGiftCatalogItem {
     this.resellTonOnly = false,
     this.auctionGiftsPerRound = 0,
     this.lockedUntilDate = 0,
+    this.resaleStarsMin = 125,
+    this.resaleStarsMax = 100000,
+    this.resaleNanoTonMin = 1000000000,
+    this.resaleNanoTonMax = 1000000000000,
+    this.resaleStarsThousandths = 800,
+    this.resaleNanoTonThousandths = 900,
   });
 
   factory StarGiftCatalogItem.fromJson(Map<String, dynamic> json) {
@@ -4722,6 +4848,13 @@ class StarGiftCatalogItem {
       auctionGiftsPerRound:
           (json['auctionGiftsPerRound'] as num?)?.toInt() ?? 0,
       lockedUntilDate: (json['lockedUntilDate'] as num?)?.toInt() ?? 0,
+      resaleStarsMin: _parseInt(json['resaleStarsMin'], 125),
+      resaleStarsMax: _parseInt(json['resaleStarsMax'], 100000),
+      resaleNanoTonMin: _parseInt(json['resaleNanoTonMin'], 1000000000),
+      resaleNanoTonMax: _parseInt(json['resaleNanoTonMax'], 1000000000000),
+      resaleStarsThousandths: _parseInt(json['resaleStarsThousandths'], 800),
+      resaleNanoTonThousandths:
+          _parseInt(json['resaleNanoTonThousandths'], 900),
     );
   }
 
@@ -4745,7 +4878,15 @@ class StarGiftCatalogItem {
   final bool resellTonOnly;
   final int auctionGiftsPerRound;
   final int lockedUntilDate;
+  final int resaleStarsMin;
+  final int resaleStarsMax;
+  final int resaleNanoTonMin;
+  final int resaleNanoTonMax;
+  final int resaleStarsThousandths;
+  final int resaleNanoTonThousandths;
 }
+
+typedef StarGiftCatalog = StarGiftCatalogItem;
 
 class WalletTransferItem {
   const WalletTransferItem({
@@ -9408,4 +9549,42 @@ class UniqueGiftValueInfo {
   final String error;
 
   bool get hasError => error.isNotEmpty;
+}
+
+class DownloadEntryItem {
+  const DownloadEntryItem({
+    required this.peerId,
+    required this.peerTitle,
+    required this.msgId,
+    required this.path,
+    required this.fileName,
+    required this.ready,
+    required this.total,
+    required this.done,
+    required this.started,
+  });
+
+  factory DownloadEntryItem.fromJson(Map<String, dynamic> json) {
+    return DownloadEntryItem(
+      peerId: parseUint64Id(json['peerId']),
+      peerTitle: _parseString(json['peerTitle']),
+      msgId: _parseInt(json['msgId']),
+      path: _parseString(json['path']),
+      fileName: _parseString(json['fileName'], 'Download'),
+      ready: _parseInt(json['ready']),
+      total: _parseInt(json['total']),
+      done: _parseBool(json['done']),
+      started: _parseInt(json['started']),
+    );
+  }
+
+  final int peerId;
+  final String peerTitle;
+  final int msgId;
+  final String path;
+  final String fileName;
+  final int ready;
+  final int total;
+  final bool done;
+  final int started;
 }

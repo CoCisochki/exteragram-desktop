@@ -741,6 +741,16 @@ class _MainMenuDrawerState extends State<MainMenuDrawer> {
                                 ),
                               ),
                             ),
+                          _DrawerRow(
+                            icon: 'check_double',
+                            label: 'Read on Server',
+                            palette: p,
+                            config: config,
+                            onTap: () {
+                              store.closeDrawer();
+                              store.markAllReadOnServer();
+                            },
+                          ),
                         ],
                       ),
                     ),
@@ -966,10 +976,13 @@ class _InlineAccountRowState extends State<_InlineAccountRow> {
                       borderRadius: BorderRadius.circular(999),
                     ),
                     child: Text(
-                      acc.unreadCount >= 10000 &&
-                              !widget.config.disableNumberRounding
-                          ? '${(acc.unreadCount / 1000).toStringAsFixed(1)}K'
-                          : '${acc.unreadCount}',
+                      !widget.config.disableNumberRounding &&
+                              acc.unreadCount >= 1000000
+                          ? '${(acc.unreadCount / 1000000).toStringAsFixed(1)}M'
+                          : (acc.unreadCount >= 10000 &&
+                                  !widget.config.disableNumberRounding
+                              ? '${(acc.unreadCount / 1000).toStringAsFixed(1)}K'
+                              : '${acc.unreadCount}'),
                       textHeightBehavior: const TextHeightBehavior(
                         applyHeightToFirstAscent: false,
                         applyHeightToLastDescent: false,

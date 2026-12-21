@@ -13,7 +13,9 @@ import 'animated_custom_emoji.dart';
 import 'apple_emoji_atlas.dart';
 import 'extera_m3_controls.dart';
 import 'peer_avatar.dart';
+import 'profile_modal.dart';
 import 'settings/settings_routes.dart';
+import 'smooth_scroll.dart';
 import 'solar_icon.dart';
 
 const List<int> _kTopicColorIds = <int>[
@@ -239,6 +241,7 @@ class ForumTopicsPane extends StatefulWidget {
 
 class _ForumTopicsPaneState extends State<ForumTopicsPane> {
   final TextEditingController _searchCtrl = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
   bool _searchOpen = false;
   String _searchQuery = '';
   bool _topicsLoaded = false;
@@ -267,6 +270,7 @@ class _ForumTopicsPaneState extends State<ForumTopicsPane> {
   @override
   void dispose() {
     _loadTimer?.cancel();
+    _scrollController.dispose();
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -292,10 +296,9 @@ class _ForumTopicsPaneState extends State<ForumTopicsPane> {
     if (admin == null || admin.peerId != forumPeerId) {
       return false;
     }
-    return admin.canEditInfo ||
-        admin.canManageAdmins ||
-        admin.canBanUsers ||
-        admin.canInvite;
+    return admin.canManageTopics ||
+        admin.canEditInfo ||
+        admin.canManageAdmins;
   }
 
   String _formatDate(int unixSec) {
@@ -622,8 +625,8 @@ class _ForumTopicsPaneState extends State<ForumTopicsPane> {
           }).toList(growable: false);
     final membersCount = store.activeForumMembersCount;
     final subtitleText = membersCount > 0
-        ? '$membersCount ${membersCount == 1 ? 'member' : 'members'}'
-        : '${baseTopics.length} ${baseTopics.length == 1 ? 'topic' : 'topics'}';
+        ? '${formatGroupedInt(membersCount)} ${membersCount == 1 ? 'member' : 'members'}'
+        : '${formatGroupedInt(baseTopics.length)} ${baseTopics.length == 1 ? 'topic' : 'topics'}';
     final dialog = store.dialogs
         .cast<DialogItem?>()
         .firstWhere((d) => d?.peerId == forumPeerId, orElse: () => null);
@@ -687,52 +690,72 @@ class _ForumTopicsPaneState extends State<ForumTopicsPane> {
                   onTap: store.closeForumPane,
                 ),
                 const SizedBox(width: 6),
-                if (dialog != null) ...<Widget>[
-                  PeerAvatar(
-                    size: 30,
-                    colorIndex: dialog.colorIndex,
-                    initials: dialog.initials,
-                    avatarCorners: config.avatarCorners,
-                    store: store,
-                    peerId: dialog.peerId,
-                    hasAvatar: dialog.hasAvatar,
-                  ),
-                  const SizedBox(width: 8),
-                ],
                 Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text.rich(
-                        TextSpan(
-                          children: buildAppleEmojiSpans(
-                            title,
-                            style: TextStyle(
-                              color: p.textPrimary,
-                              fontSize: 14.5,
-                              fontWeight: FontWeight.w500,
-                              fontFamily: fontFamily,
-                              fontFamilyFallback:
-                                  ExteraTypography.fallbackChain,
+                  child: MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: forumPeerId != 0
+                          ? () => showPeerProfileModal(
+                                context,
+                                store,
+                                peerId: forumPeerId,
+                              )
+                          : null,
+                      child: Row(
+                        children: <Widget>[
+                          if (dialog != null) ...<Widget>[
+                            PeerAvatar(
+                              size: 30,
+                              colorIndex: dialog.colorIndex,
+                              initials: dialog.initials,
+                              avatarCorners: config.avatarCorners,
+                              store: store,
+                              peerId: dialog.peerId,
+                              hasAvatar: dialog.hasAvatar,
+                            ),
+                            const SizedBox(width: 8),
+                          ],
+                          Expanded(
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Text.rich(
+                                  TextSpan(
+                                    children: buildAppleEmojiSpans(
+                                      title,
+                                      style: TextStyle(
+                                        color: p.textPrimary,
+                                        fontSize: 14.5,
+                                        fontWeight: FontWeight.w500,
+                                        fontFamily: fontFamily,
+                                        fontFamilyFallback:
+                                            ExteraTypography.fallbackChain,
+                                      ),
+                                    ),
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                Text(
+                                  subtitleText,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: p.textSecondary,
+                                    fontSize: 11.5,
+                                    fontFamily: fontFamily,
+                                    fontFamilyFallback:
+                                        ExteraTypography.fallbackChain,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                        ],
                       ),
-                      Text(
-                        subtitleText,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: p.textSecondary,
-                          fontSize: 11.5,
-                          fontFamily: fontFamily,
-                          fontFamilyFallback: ExteraTypography.fallbackChain,
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
                 ),
                 _TopicHeaderButton(
@@ -819,11 +842,14 @@ class _ForumTopicsPaneState extends State<ForumTopicsPane> {
                               ),
                             ),
                     )
-                  : ListView.builder(
+                  : SmoothWheelScroll(
                       key: ValueKey<String>('topics_list_$forumPeerId'),
-                      itemCount: displayTopics.length,
-                      padding: const EdgeInsets.symmetric(vertical: 4),
-                      itemBuilder: (context, idx) {
+                      controller: _scrollController,
+                      child: ListView.builder(
+                        controller: _scrollController,
+                        itemCount: displayTopics.length,
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        itemBuilder: (context, idx) {
                         final topic = displayTopics[idx];
                         final rawSenderName = topic.lastSenderName.isNotEmpty
                             ? topic.lastSenderName
@@ -879,6 +905,7 @@ class _ForumTopicsPaneState extends State<ForumTopicsPane> {
                         );
                       },
                     ),
+                  ),
             ),
           ),
         ],
@@ -1113,8 +1140,8 @@ class _TopicRowState extends State<_TopicRow> {
           child: Row(
             children: <Widget>[
               SizedBox(
-                width: 28,
-                height: 28,
+                width: 30,
+                height: 30,
                 child: Center(child: _buildTopicIcon(solidSelected)),
               ),
               const SizedBox(width: 10),

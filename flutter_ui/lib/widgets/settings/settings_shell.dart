@@ -429,6 +429,10 @@ const List<_SettingsSearchEntry> _kSettingsSearchIndex = <_SettingsSearchEntry>[
       'menu',
       'edited',
       'wallpaper',
+      'currency',
+      'converter',
+      'calculator',
+      'rates',
     ],
   ),
   _SettingsSearchEntry(
@@ -618,14 +622,20 @@ class ExteraSettingsShell extends StatefulWidget {
   State<ExteraSettingsShell> createState() => _ExteraSettingsShellState();
 }
 
-class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
+class _ExteraSettingsShellState extends State<ExteraSettingsShell>
+    with SingleTickerProviderStateMixin {
   static int _avatarPickSeq = 900000;
 
   late final List<SettingsPageId> _stack;
+  late final AnimationController _navController;
   final ScrollController _rootScrollCtrl = ScrollController();
   final TextEditingController _searchCtrl = TextEditingController();
   StreamSubscription<BridgeJsonEvent>? _avatarPickSub;
 
+  SettingsPageId? _outgoingPage;
+  String _outgoingPrivacyRuleKey = 'phone_number';
+  bool _outgoingSearchActive = false;
+  String _outgoingSearchQuery = '';
   bool _navForward = true;
   bool _searchActive = false;
   double _currentScrollOffset = 0.0;
@@ -636,6 +646,16 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
   @override
   void initState() {
     super.initState();
+    _navController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 240),
+    )..addStatusListener((status) {
+        if (status == AnimationStatus.completed && mounted) {
+          setState(() {
+            _outgoingPage = null;
+          });
+        }
+      });
     if (widget.initialPrivacyRuleKey != null &&
         widget.initialPrivacyRuleKey!.isNotEmpty) {
       _activePrivacyRuleKey = widget.initialPrivacyRuleKey!;
@@ -659,6 +679,7 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
 
   @override
   void dispose() {
+    _navController.dispose();
     _avatarPickSub?.cancel();
     _avatarPickSub = null;
     if (widget.store.activeModalBackHandler == _handleModalBack) {
@@ -863,18 +884,53 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
     _pushPage(SettingsPageId.privacyRuleEditor);
   }
 
+  void _startPageTransition({
+    required SettingsPageId fromPage,
+    required bool forward,
+    required bool fromSearchActive,
+    required String fromSearchQuery,
+    required String fromPrivacyRuleKey,
+  }) {
+    final duration = ExteraMotion.duration(
+      context,
+      const Duration(milliseconds: 240),
+    );
+    _navForward = forward;
+    if (duration == Duration.zero || fromPage == _currentPage) {
+      _outgoingPage = null;
+      _navController.value = 1.0;
+      return;
+    }
+    _navController.duration = duration;
+    _outgoingPage = fromPage;
+    _outgoingSearchActive = fromSearchActive;
+    _outgoingSearchQuery = fromSearchQuery;
+    _outgoingPrivacyRuleKey = fromPrivacyRuleKey;
+    _navController.forward(from: 0.0);
+  }
+
   void _pushPage(SettingsPageId next) {
     if (_currentPage == next && !_searchActive) {
       return;
     }
+    final fromPage = _currentPage;
+    final fromSearch = _searchActive;
+    final fromQuery = _searchCtrl.text;
+    final fromRuleKey = _activePrivacyRuleKey;
     setState(() {
       _searchActive = false;
       _searchCtrl.clear();
-      _navForward = true;
       _currentScrollOffset = 0.0;
       if (_currentPage != next) {
         _stack.add(next);
       }
+      _startPageTransition(
+        fromPage: fromPage,
+        forward: true,
+        fromSearchActive: fromSearch,
+        fromSearchQuery: fromQuery,
+        fromPrivacyRuleKey: fromRuleKey,
+      );
     });
     _triggerPageLoad(next);
   }
@@ -883,13 +939,21 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
     if (_stack.length <= 1) {
       return;
     }
+    final fromPage = _currentPage;
+    final fromRuleKey = _activePrivacyRuleKey;
     setState(() {
-      _navForward = false;
       _stack.removeLast();
       _currentScrollOffset =
           _currentPage == SettingsPageId.root && _rootScrollCtrl.hasClients
               ? _rootScrollCtrl.offset
               : 0.0;
+      _startPageTransition(
+        fromPage: fromPage,
+        forward: false,
+        fromSearchActive: false,
+        fromSearchQuery: '',
+        fromPrivacyRuleKey: fromRuleKey,
+      );
     });
   }
 
@@ -1051,9 +1115,11 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
   Widget _buildSearchResults(
     ExteraPalette p,
     ExteraConfig config,
-    String fontFamily,
-  ) {
-    final hits = _filterSearchEntries(_searchCtrl.text);
+    String fontFamily, {
+    String? queryOverride,
+  }) {
+    final queryText = queryOverride ?? _searchCtrl.text;
+    final hits = _filterSearchEntries(queryText);
     if (hits.isEmpty) {
       return Center(
         child: Padding(
@@ -1090,7 +1156,7 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
       );
     }
 
-    final queryActive = _searchCtrl.text.trim().isNotEmpty;
+    final queryActive = queryText.trim().isNotEmpty;
     return ListView(
       padding: const EdgeInsets.fromLTRB(0, 64, 0, 20),
       children: <Widget>[
@@ -1126,17 +1192,56 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
     );
   }
 
+  Widget _buildOpaquePage(
+    ChatStore store,
+    ExteraConfig config,
+    ExteraPalette p,
+    String fontFamily,
+    SettingsPageId page, {
+    bool? searchActiveOverride,
+    String? searchQueryOverride,
+    String? privacyRuleKeyOverride,
+  }) {
+    final content = _buildPage(
+      store,
+      config,
+      p,
+      fontFamily,
+      page,
+      searchActiveOverride: searchActiveOverride,
+      searchQueryOverride: searchQueryOverride,
+      privacyRuleKeyOverride: privacyRuleKeyOverride,
+    );
+    return KeyedSubtree(
+      key: ValueKey<SettingsPageId>(page),
+      child: ClipRect(
+        child: ColoredBox(
+          color: p.settingsCanvas,
+          child: content,
+        ),
+      ),
+    );
+  }
+
   Widget _buildPage(
     ChatStore store,
     ExteraConfig config,
     ExteraPalette p,
     String fontFamily,
-    SettingsPageId page,
-  ) {
+    SettingsPageId page, {
+    bool? searchActiveOverride,
+    String? searchQueryOverride,
+    String? privacyRuleKeyOverride,
+  }) {
     switch (page) {
       case SettingsPageId.root:
-        if (_searchActive) {
-          return _buildSearchResults(p, config, fontFamily);
+        if (searchActiveOverride ?? _searchActive) {
+          return _buildSearchResults(
+            p,
+            config,
+            fontFamily,
+            queryOverride: searchQueryOverride,
+          );
         }
         return SettingsRootPage(
           store: store,
@@ -1178,7 +1283,7 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
           palette: p,
           config: config,
           fontFamily: fontFamily,
-          ruleKey: _activePrivacyRuleKey,
+          ruleKey: privacyRuleKeyOverride ?? _activePrivacyRuleKey,
           onBack: _popPage,
         );
       case SettingsPageId.twoStepVerification:
@@ -1609,11 +1714,30 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
         final modalH = math.min(760.0, screen.height * 0.90);
         final page = _currentPage;
         final isRoot = page == SettingsPageId.root;
-
-        final duration = ExteraMotion.duration(
-          context,
-          const Duration(milliseconds: 240),
+        final currentChild = _buildOpaquePage(
+          store,
+          config,
+          p,
+          fontFamily,
+          page,
         );
+        final outgoingId = _outgoingPage;
+        final isTransitioning = outgoingId != null &&
+            outgoingId != page &&
+            _navController.isAnimating;
+        final outgoingChild = isTransitioning
+            ? _buildOpaquePage(
+                store,
+                config,
+                p,
+                fontFamily,
+                outgoingId,
+                searchActiveOverride: _outgoingSearchActive,
+                searchQueryOverride: _outgoingSearchQuery,
+                privacyRuleKeyOverride: _outgoingPrivacyRuleKey,
+              )
+            : null;
+        final transitionCurve = ExteraMotion.curve(context, smooth: true);
 
         return Dialog(
           backgroundColor: Colors.transparent,
@@ -1642,10 +1766,15 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
                   ],
                 ),
                 clipBehavior: Clip.antiAlias,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: <Widget>[
-                    NotificationListener<ScrollNotification>(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(24),
+                  clipBehavior: Clip.hardEdge,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    clipBehavior: Clip.hardEdge,
+                    children: <Widget>[
+                      ClipRect(
+                        child: NotificationListener<ScrollNotification>(
                       onNotification: (notification) {
                         if (notification.metrics.axis == Axis.vertical &&
                             notification.depth == 0) {
@@ -1653,73 +1782,83 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
                         }
                         return false;
                       },
-                      child: AnimatedSwitcher(
-                        duration: duration,
-                        switchInCurve: ExteraSprings.smooth,
-                        switchOutCurve: ExteraSprings.smooth,
-                        layoutBuilder: (currentChild, previousChildren) {
-                          return Stack(
-                            fit: StackFit.expand,
-                            children: _navForward
-                                ? <Widget>[
-                                    ...previousChildren,
-                                    if (currentChild != null) currentChild,
-                                  ]
-                                : <Widget>[
-                                    if (currentChild != null) currentChild,
-                                    ...previousChildren,
-                                  ],
-                          );
-                        },
-                        transitionBuilder: (child, animation) {
-                          final isIncoming =
-                              child.key == ValueKey<SettingsPageId>(page);
-                          final isForeground =
-                              _navForward ? isIncoming : !isIncoming;
-                          if (isForeground) {
-                            return SlideTransition(
-                              position: Tween<Offset>(
-                                begin: const Offset(1.0, 0.0),
-                                end: Offset.zero,
-                              ).animate(animation),
-                              child: child,
-                            );
-                          }
-                          return SlideTransition(
-                            position: Tween<Offset>(
-                              begin: const Offset(-0.22, 0.0),
-                              end: Offset.zero,
-                            ).animate(animation),
-                            child: AnimatedBuilder(
-                              animation: animation,
-                              builder: (context, inner) {
-                                final scrimAlpha =
-                                    (1.0 - animation.value).clamp(0.0, 1.0) *
-                                        0.18;
-                                return Stack(
-                                  fit: StackFit.expand,
-                                  children: <Widget>[
-                                    if (inner != null) inner,
-                                    if (scrimAlpha > 0.001)
-                                      IgnorePointer(
+                      child: !isTransitioning || outgoingChild == null
+                          ? currentChild
+                          : AnimatedBuilder(
+                              animation: _navController,
+                              builder: (context, _) {
+                                final t = transitionCurve
+                                    .transform(_navController.value)
+                                    .clamp(0.0, 1.0);
+                                final bgChild =
+                                    _navForward ? outgoingChild : currentChild;
+                                final fgChild =
+                                    _navForward ? currentChild : outgoingChild;
+                                final bgProgress = _navForward ? t : (1.0 - t);
+                                final fgProgress = _navForward ? (1.0 - t) : t;
+                                final scrimAlpha = bgProgress * 0.65;
+                                final shadowAlpha =
+                                    0.22 * math.sin(math.pi * t);
+
+                                return ClipRect(
+                                  child: Stack(
+                                    fit: StackFit.expand,
+                                    clipBehavior: Clip.hardEdge,
+                                    children: <Widget>[
+                                    IgnorePointer(
+                                      ignoring: _navForward,
+                                      child: FractionalTranslation(
+                                        translation: Offset(
+                                          -0.25 * bgProgress,
+                                          0.0,
+                                        ),
                                         child: ColoredBox(
-                                          color: Colors.black.withValues(
-                                            alpha: scrimAlpha,
+                                          color: p.settingsCanvas,
+                                          child: Stack(
+                                            fit: StackFit.expand,
+                                            children: <Widget>[
+                                              bgChild,
+                                              if (scrimAlpha > 0.001)
+                                                IgnorePointer(
+                                                  child: ColoredBox(
+                                                    color: Colors.black
+                                                        .withValues(
+                                                      alpha: scrimAlpha,
+                                                    ),
+                                                  ),
+                                                ),
+                                            ],
                                           ),
                                         ),
                                       ),
+                                    ),
+                                    IgnorePointer(
+                                      ignoring: !_navForward,
+                                      child: FractionalTranslation(
+                                        translation: Offset(fgProgress, 0.0),
+                                        child: DecoratedBox(
+                                          decoration: BoxDecoration(
+                                            color: p.settingsCanvas,
+                                            boxShadow: <BoxShadow>[
+                                              BoxShadow(
+                                                color: Colors.black.withValues(
+                                                  alpha: shadowAlpha,
+                                                ),
+                                                blurRadius: 18,
+                                                offset: const Offset(-6, 0),
+                                              ),
+                                            ],
+                                          ),
+                                          child: fgChild,
+                                        ),
+                                      ),
+                                    ),
                                   ],
+                                  ),
                                 );
                               },
-                              child: child,
                             ),
-                          );
-                        },
-                        child: KeyedSubtree(
-                          key: ValueKey<SettingsPageId>(page),
-                          child: _buildPage(store, config, p, fontFamily, page),
                         ),
-                      ),
                     ),
                     Positioned(
                       top: 0,
@@ -1742,6 +1881,7 @@ class _ExteraSettingsShellState extends State<ExteraSettingsShell> {
                             ),
                     ),
                   ],
+                  ),
                 ),
               ),
             ),

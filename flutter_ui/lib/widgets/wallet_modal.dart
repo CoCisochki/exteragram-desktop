@@ -82,8 +82,11 @@ class _WalletModalState extends State<_WalletModal> {
   final FocusNode _dialogFocus = FocusNode();
 
   _WalletTab _tab = _WalletTab.activity;
+  _WalletTab _prevTab = _WalletTab.activity;
   _WalletSubView _subView = _WalletSubView.none;
   bool _navForward = true;
+  int _balancePulseTick = 0;
+  int? _lastKnownBalanceNano;
   _OnboardingMode _onboardingMode = _OnboardingMode.create;
   bool _importUseRestorePhrase = false;
   final List<String> _seedWords = <String>[];
@@ -118,6 +121,7 @@ class _WalletModalState extends State<_WalletModal> {
   @override
   void initState() {
     super.initState();
+    _lastKnownBalanceNano = widget.store.walletState.balanceNano;
     _lastSeenFeeSeq = widget.store.walletFeeEstimate?.seq ?? 0;
     _lastSeenSendSeq = widget.store.walletSendResult?.seq ?? 0;
     _lastActionSeq =
@@ -182,6 +186,13 @@ class _WalletModalState extends State<_WalletModal> {
     if (!mounted) {
       return;
     }
+    final curBal = widget.store.walletState.balanceNano;
+    if (_lastKnownBalanceNano == null) {
+      _lastKnownBalanceNano = curBal;
+    } else if (curBal != _lastKnownBalanceNano) {
+      _lastKnownBalanceNano = curBal;
+      setState(() => _balancePulseTick++);
+    }
     if (widget.store.walletStakingInfo != null &&
         (_stakingLoading || _stakingFailed)) {
       _stakingTimeoutTimer?.cancel();
@@ -211,7 +222,9 @@ class _WalletModalState extends State<_WalletModal> {
           _sending = false;
           if (send.ok) {
             _formError = '';
+            _navForward = false;
             _subView = _WalletSubView.none;
+            _balancePulseTick++;
             _destCtrl.clear();
             _amountCtrl.clear();
             _commentCtrl.clear();
@@ -248,16 +261,22 @@ class _WalletModalState extends State<_WalletModal> {
           _newPasscodeCtrl.clear();
           widget.store.showToast('Passcode updated');
         } else if (action == 'save_card') {
+          _navForward = false;
           _subView = _WalletSubView.none;
           widget.store.showToast('Wallet card updated');
         } else if (action == 'send_nft' || action == 'move_gift_to_telegram') {
+          _navForward = false;
           _subView = _WalletSubView.none;
+          _balancePulseTick++;
           _activeCollectible = null;
           _nftDestCtrl.clear();
           _nftCommentCtrl.clear();
         } else if (action == 'tonconnect_connect') {
           _tcLinkCtrl.clear();
+        } else if (action == 'refresh') {
+          _balancePulseTick++;
         } else if (action == 'stake' || action == 'unstake') {
+          _balancePulseTick++;
           _stakeAmountCtrl.clear();
           _stakingAll = false;
           _requestStaking(notify: false);
@@ -927,110 +946,148 @@ class _WalletModalState extends State<_WalletModal> {
                             isLocked: isLocked,
                           ),
                           Expanded(
-                            child: AnimatedSwitcher(
-                              duration: const Duration(milliseconds: 220),
-                              switchInCurve: Curves.easeOutCubic,
-                              switchOutCurve: Curves.easeInCubic,
-                              transitionBuilder: (child, animation) {
-                                final isEntering =
-                                    child.key == ValueKey<String>(
-                                      missingWallet
-                                          ? 'onboarding'
-                                          : (isLocked
-                                              ? 'locked'
-                                              : 'sub_${_subView.name}'),
-                                    );
-                                final beginOffset = isEntering
-                                    ? Offset(_navForward ? 0.06 : -0.06, 0.0)
-                                    : Offset(_navForward ? -0.05 : 0.05, 0.0);
-                                final slide = Tween<Offset>(
-                                  begin: beginOffset,
-                                  end: Offset.zero,
-                                ).animate(
-                                  CurvedAnimation(
-                                    parent: animation,
-                                    curve: Curves.easeOutCubic,
-                                  ),
-                                );
-                                return FadeTransition(
-                                  opacity: animation,
-                                  child: SlideTransition(
-                                    position: slide,
-                                    child: child,
-                                  ),
-                                );
-                              },
-                              child: KeyedSubtree(
-                                key: ValueKey<String>(
-                                  missingWallet
-                                      ? 'onboarding'
-                                      : (isLocked
-                                          ? 'locked'
-                                          : 'sub_${_subView.name}'),
+                            child: ClipRect(
+                              child: AnimatedSwitcher(
+                                duration: ExteraMotion.duration(
+                                  context,
+                                  const Duration(milliseconds: 240),
                                 ),
-                                child: missingWallet
-                                    ? _buildOnboardingView(
-                                        p,
-                                        config,
-                                        fontFamily,
-                                        state,
-                                      )
-                                    : isLocked
-                                        ? _buildLockedVaultView(
-                                            p,
-                                            config,
-                                            fontFamily,
-                                            state,
-                                          )
-                                        : switch (_subView) {
-                                            _WalletSubView.none =>
-                                              _buildOverview(
-                                                p: p,
-                                                config: config,
-                                                fontFamily: fontFamily,
-                                                state: state,
-                                              ),
-                                            _WalletSubView.send =>
-                                              _buildSendView(
-                                                p: p,
-                                                config: config,
-                                                fontFamily: fontFamily,
-                                                state: state,
-                                              ),
-                                            _WalletSubView.buy =>
-                                              _buildBuyTonView(
-                                                p: p,
-                                                config: config,
-                                                fontFamily: fontFamily,
-                                                state: state,
-                                              ),
-                                            _WalletSubView.staking =>
-                                              _buildStakingView(
-                                                p: p,
-                                                config: config,
-                                                fontFamily: fontFamily,
-                                              ),
-                                            _WalletSubView.security =>
-                                              _buildSecurityView(
-                                                p: p,
-                                                config: config,
-                                                fontFamily: fontFamily,
-                                                state: state,
-                                              ),
-                                            _WalletSubView.customizeCard =>
-                                              _buildCustomizeCardView(
-                                                p: p,
-                                                config: config,
-                                                fontFamily: fontFamily,
-                                                state: state,
-                                              ),
-                                            _WalletSubView.collectibleDetail =>
-                                              _buildCollectibleDetailView(
-                                                p: p,
-                                                config: config,
-                                                fontFamily: fontFamily,
-                                              ),
-                                          },
+                                switchInCurve: ExteraMotion.curve(
+                                  context,
+                                  smooth: true,
+                                ),
+                                switchOutCurve: ExteraMotion.curve(
+                                  context,
+                                  smooth: true,
+                                ),
+                                layoutBuilder:
+                                    (currentChild, previousChildren) {
+                                  return Stack(
+                                    fit: StackFit.expand,
+                                    children: _navForward
+                                        ? <Widget>[
+                                            ...previousChildren,
+                                            if (currentChild != null)
+                                              currentChild,
+                                          ]
+                                        : <Widget>[
+                                            if (currentChild != null)
+                                              currentChild,
+                                            ...previousChildren,
+                                          ],
+                                  );
+                                },
+                                transitionBuilder: (child, animation) {
+                                  final keyVal =
+                                      (child.key as ValueKey<String>?)?.value ??
+                                          '';
+                                  final isForegroundSub =
+                                      keyVal.startsWith('sub_') &&
+                                          keyVal != 'sub_none';
+                                  if (isForegroundSub) {
+                                    final slide = Tween<Offset>(
+                                      begin: const Offset(1.0, 0.0),
+                                      end: Offset.zero,
+                                    ).animate(animation);
+                                    return SlideTransition(
+                                      position: slide,
+                                      child: child,
+                                    );
+                                  }
+                                  final slide = Tween<Offset>(
+                                    begin: const Offset(-0.18, 0.0),
+                                    end: Offset.zero,
+                                  ).animate(animation);
+                                  return SlideTransition(
+                                    position: slide,
+                                    child: FadeTransition(
+                                      opacity: Tween<double>(
+                                        begin: 0.90,
+                                        end: 1.0,
+                                      ).animate(animation),
+                                      child: child,
+                                    ),
+                                  );
+                                },
+                                child: KeyedSubtree(
+                                  key: ValueKey<String>(
+                                    missingWallet
+                                        ? 'onboarding'
+                                        : (isLocked
+                                            ? 'locked'
+                                            : 'sub_${_subView.name}'),
+                                  ),
+                                  child: ClipRect(
+                                    child: ColoredBox(
+                                      color: p.settingsCanvas,
+                                      child: missingWallet
+                                          ? _buildOnboardingView(
+                                              p,
+                                              config,
+                                              fontFamily,
+                                              state,
+                                            )
+                                          : isLocked
+                                              ? _buildLockedVaultView(
+                                                  p,
+                                                  config,
+                                                  fontFamily,
+                                                  state,
+                                                )
+                                              : switch (_subView) {
+                                                  _WalletSubView.none =>
+                                                    _buildOverview(
+                                                      p: p,
+                                                      config: config,
+                                                      fontFamily: fontFamily,
+                                                      state: state,
+                                                    ),
+                                                  _WalletSubView.send =>
+                                                    _buildSendView(
+                                                      p: p,
+                                                      config: config,
+                                                      fontFamily: fontFamily,
+                                                      state: state,
+                                                    ),
+                                                  _WalletSubView.buy =>
+                                                    _buildBuyTonView(
+                                                      p: p,
+                                                      config: config,
+                                                      fontFamily: fontFamily,
+                                                      state: state,
+                                                    ),
+                                                  _WalletSubView.staking =>
+                                                    _buildStakingView(
+                                                      p: p,
+                                                      config: config,
+                                                      fontFamily: fontFamily,
+                                                    ),
+                                                  _WalletSubView.security =>
+                                                    _buildSecurityView(
+                                                      p: p,
+                                                      config: config,
+                                                      fontFamily: fontFamily,
+                                                      state: state,
+                                                    ),
+                                                  _WalletSubView
+                                                      .customizeCard =>
+                                                    _buildCustomizeCardView(
+                                                      p: p,
+                                                      config: config,
+                                                      fontFamily: fontFamily,
+                                                      state: state,
+                                                    ),
+                                                  _WalletSubView
+                                                      .collectibleDetail =>
+                                                    _buildCollectibleDetailView(
+                                                      p: p,
+                                                      config: config,
+                                                      fontFamily: fontFamily,
+                                                    ),
+                                                },
+                                    ),
+                                  ),
+                                ),
                               ),
                             ),
                           ),
@@ -1148,9 +1205,12 @@ class _WalletModalState extends State<_WalletModal> {
               palette: p,
               size: 40,
               tooltip: 'Refresh',
-              onTap: () => widget.store.walletAction(
-                const <String, dynamic>{'action': 'refresh'},
-              ),
+              onTap: () {
+                setState(() => _balancePulseTick++);
+                widget.store.walletAction(
+                  const <String, dynamic>{'action': 'refresh'},
+                );
+              },
               child: _RefreshVectorIcon(size: 17, color: p.textPrimary),
             ),
         ],
@@ -1273,6 +1333,7 @@ class _WalletModalState extends State<_WalletModal> {
             accentDot: pendingCount > 0,
             onTap: () => setState(() {
               _menuOpen = false;
+              _prevTab = _tab;
               _tab = _WalletTab.tonConnect;
             }),
           ),
@@ -1283,6 +1344,7 @@ class _WalletModalState extends State<_WalletModal> {
             label: 'Collectibles (NFTs)',
             onTap: () => setState(() {
               _menuOpen = false;
+              _prevTab = _tab;
               _tab = _WalletTab.collectibles;
             }),
           ),
@@ -1293,7 +1355,10 @@ class _WalletModalState extends State<_WalletModal> {
             label: 'Refresh',
             customIcon: _RefreshVectorIcon(size: 16, color: p.iconPrimary),
             onTap: () {
-              setState(() => _menuOpen = false);
+              setState(() {
+                _menuOpen = false;
+                _balancePulseTick++;
+              });
               widget.store.walletAction(
                 const <String, dynamic>{'action': 'refresh'},
               );
@@ -1792,6 +1857,16 @@ class _WalletModalState extends State<_WalletModal> {
     final animateStickers = widget.store.coreSettings
         .isAnimationEnabled(PowerSavingBits.stickersPanel);
 
+    final animateCardEffects = widget.store.coreSettings
+            .isAnimationEnabled(PowerSavingBits.animations) &&
+        ExteraMotion.animationsEnabled(context);
+    final tabForward = _tab.index >= _prevTab.index;
+    final tabCurve = ExteraMotion.curve(context, smooth: true);
+    final tabDuration = ExteraMotion.duration(
+      context,
+      const Duration(milliseconds: 220),
+    );
+
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
       children: <Widget>[
@@ -1807,6 +1882,8 @@ class _WalletModalState extends State<_WalletModal> {
           collectibles: state.collectibles,
           store: widget.store,
           animate: animateStickers,
+          animateEffects: animateCardEffects,
+          pulseTick: _balancePulseTick,
           onChipTap: () => _openReceiveQr(state),
           onAddressTap: () => _copyAddress(friendlyAddr),
         ),
@@ -1856,7 +1933,10 @@ class _WalletModalState extends State<_WalletModal> {
                 MouseRegion(
                   cursor: SystemMouseCursors.click,
                   child: GestureDetector(
-                    onTap: () => setState(() => _tab = _WalletTab.activity),
+                    onTap: () => setState(() {
+                      _prevTab = _tab;
+                      _tab = _WalletTab.activity;
+                    }),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: <Widget>[
@@ -1891,7 +1971,51 @@ class _WalletModalState extends State<_WalletModal> {
             ),
           ),
         ],
-        _buildTabBody(p, config, fontFamily, state),
+        ClipRect(
+          child: AnimatedSize(
+            duration: tabDuration,
+            curve: tabCurve,
+            alignment: Alignment.topCenter,
+            child: AnimatedSwitcher(
+              duration: tabDuration,
+              switchInCurve: tabCurve,
+              switchOutCurve: tabCurve,
+              layoutBuilder: (currentChild, previousChildren) {
+                return Stack(
+                  alignment: Alignment.topCenter,
+                  children: <Widget>[
+                    ...previousChildren,
+                    if (currentChild != null) currentChild,
+                  ],
+                );
+              },
+              transitionBuilder: (child, animation) {
+                final isEntering =
+                    child.key == ValueKey<_WalletTab>(_tab);
+                final dx = isEntering
+                    ? (tabForward ? 0.14 : -0.14)
+                    : (tabForward ? -0.10 : 0.10);
+                return FadeTransition(
+                  opacity: animation,
+                  child: SlideTransition(
+                    position: Tween<Offset>(
+                      begin: Offset(dx, 0.0),
+                      end: Offset.zero,
+                    ).animate(animation),
+                    child: child,
+                  ),
+                );
+              },
+              child: KeyedSubtree(
+                key: ValueKey<_WalletTab>(_tab),
+                child: ColoredBox(
+                  color: p.settingsCanvas,
+                  child: _buildTabBody(p, config, fontFamily, state),
+                ),
+              ),
+            ),
+          ),
+        ),
       ],
     );
   }
@@ -3116,7 +3240,7 @@ class _WalletModalState extends State<_WalletModal> {
 // Physical Bank Card & Header Chrome
 // =============================================================================
 
-class _PhysicalBankCard extends StatelessWidget {
+class _PhysicalBankCard extends StatefulWidget {
   const _PhysicalBankCard({
     required this.balanceText,
     required this.fiatText,
@@ -3131,6 +3255,8 @@ class _PhysicalBankCard extends StatelessWidget {
     this.collectibles = const <WalletCollectibleItem>[],
     this.store,
     this.animate = true,
+    this.animateEffects = true,
+    this.pulseTick = 0,
   });
 
   final String balanceText;
@@ -3146,13 +3272,70 @@ class _PhysicalBankCard extends StatelessWidget {
   final List<WalletCollectibleItem> collectibles;
   final ChatStore? store;
   final bool animate;
+  final bool animateEffects;
+  final int pulseTick;
+
+  @override
+  State<_PhysicalBankCard> createState() => _PhysicalBankCardState();
+}
+
+class _PhysicalBankCardState extends State<_PhysicalBankCard>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _sheenCtrl;
+  Offset _tiltTarget = Offset.zero;
+  bool _isHovered = false;
+  bool _isPressed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _sheenCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 780),
+    );
+    if (widget.animateEffects) {
+      _sheenCtrl.forward(from: 0.0);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _PhysicalBankCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.animateEffects &&
+        (widget.pulseTick != oldWidget.pulseTick ||
+            widget.balanceText != oldWidget.balanceText)) {
+      _sheenCtrl.forward(from: 0.0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _sheenCtrl.dispose();
+    super.dispose();
+  }
+
+  void _updatePointerTilt(Offset localPosition) {
+    if (!widget.animateEffects) {
+      return;
+    }
+    final box = context.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize || box.size.width <= 0 || box.size.height <= 0) {
+      return;
+    }
+    final nx = ((localPosition.dx / box.size.width) * 2.0 - 1.0).clamp(-1.0, 1.0);
+    final ny = ((localPosition.dy / box.size.height) * 2.0 - 1.0).clamp(-1.0, 1.0);
+    if ((nx - _tiltTarget.dx).abs() > 0.015 ||
+        (ny - _tiltTarget.dy).abs() > 0.015) {
+      setState(() => _tiltTarget = Offset(nx, ny));
+    }
+  }
 
   WalletCollectibleItem? _findBackgroundCollectible() {
-    final bgAddr = ownCard?.backgroundAddress.trim() ?? '';
+    final bgAddr = widget.ownCard?.backgroundAddress.trim() ?? '';
     if (bgAddr.isEmpty) {
       return null;
     }
-    for (final item in collectibles) {
+    for (final item in widget.collectibles) {
       if (item.address.trim() == bgAddr) {
         return item;
       }
@@ -3161,7 +3344,7 @@ class _PhysicalBankCard extends StatelessWidget {
   }
 
   Widget? _buildBackgroundMedia(WalletCollectibleItem item) {
-    final s = store;
+    final s = widget.store;
     if (s != null && item.docId != 0) {
       return ValueListenableBuilder<int>(
         valueListenable: s.docThumbByIdNotifier(item.docId),
@@ -3174,7 +3357,7 @@ class _PhysicalBankCard extends StatelessWidget {
                   gaplessPlayback: true,
                 )
               : const SizedBox.shrink();
-          if (!animate) {
+          if (!widget.animate) {
             return fallback;
           }
           return AnimatedMediaFrame(
@@ -3204,7 +3387,7 @@ class _PhysicalBankCard extends StatelessWidget {
     double cardW,
     double cardH,
   ) {
-    final s = store;
+    final s = widget.store;
     if (s == null) {
       return const SizedBox.shrink();
     }
@@ -3249,7 +3432,7 @@ class _PhysicalBankCard extends StatelessWidget {
                       gaplessPlayback: true,
                     )
                   : const SizedBox.shrink();
-              if (!animate) {
+              if (!widget.animate) {
                 return fallback;
               }
               return AnimatedMediaFrame(
@@ -3272,228 +3455,430 @@ class _PhysicalBankCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = palette;
-    final lines = _splitAddressLines(friendlyAddress);
+    final p = widget.palette;
+    final lines = _splitAddressLines(widget.friendlyAddress);
     final bgItem = _findBackgroundCollectible();
     final bgMedia = bgItem != null ? _buildBackgroundMedia(bgItem) : null;
-    final stickers = ownCard?.stickers ?? const <Map<String, dynamic>>[];
+    final stickers = widget.ownCard?.stickers ?? const <Map<String, dynamic>>[];
+    final effectsOn = widget.animateEffects;
+    final effectiveTilt = effectsOn ? _tiltTarget : Offset.zero;
+    final targetScale = !effectsOn
+        ? 1.0
+        : (_isPressed ? 0.992 : (_isHovered ? 1.012 : 1.0));
+    final targetFloatY = !effectsOn
+        ? 0.0
+        : (_isPressed ? 1.0 : (_isHovered ? -2.0 : 0.0));
+    final tiltDuration = ExteraMotion.duration(
+      context,
+      const Duration(milliseconds: 170),
+    );
+    final fiatDuration = ExteraMotion.duration(
+      context,
+      const Duration(milliseconds: 220),
+    );
 
-    return Container(
-      height: 206,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(22),
-        boxShadow: <BoxShadow>[
-          BoxShadow(
-            color: (customTint ?? const Color(0xFF0A6AE8))
-                .withValues(alpha: p.isDark ? 0.34 : 0.24),
-            blurRadius: 24,
-            offset: const Offset(0, 10),
-          ),
-        ],
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(22),
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final cardW = constraints.maxWidth;
-            final cardH = constraints.maxHeight;
-            return Stack(
-              fit: StackFit.expand,
-              children: <Widget>[
-                CustomPaint(
-                  painter: _BankCardSunburstPainter(customTint: customTint),
-                ),
-                if (bgMedia != null) ...<Widget>[
-                  Opacity(opacity: 0.72, child: bgMedia),
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: <Color>[
-                          const Color(0xFF041D42).withValues(alpha: 0.56),
-                          const Color(0xFF082D64).withValues(alpha: 0.32),
-                          const Color(0xFF03142E).withValues(alpha: 0.62),
-                        ],
+    return MouseRegion(
+      onEnter: (_) => setState(() => _isHovered = true),
+      onExit: (_) => setState(() {
+        _isHovered = false;
+        _isPressed = false;
+        _tiltTarget = Offset.zero;
+      }),
+      child: Listener(
+        onPointerHover: (e) => _updatePointerTilt(e.localPosition),
+        onPointerMove: (e) => _updatePointerTilt(e.localPosition),
+        onPointerDown: (e) {
+          if (effectsOn) {
+            setState(() => _isPressed = true);
+            _updatePointerTilt(e.localPosition);
+          }
+        },
+        onPointerUp: (_) {
+          if (_isPressed) {
+            setState(() {
+              _isPressed = false;
+              if (!_isHovered) {
+                _tiltTarget = Offset.zero;
+              }
+            });
+          }
+        },
+        onPointerCancel: (_) => setState(() {
+          _isPressed = false;
+          _tiltTarget = Offset.zero;
+        }),
+        child: TweenAnimationBuilder<Offset>(
+          tween: Tween<Offset>(end: effectiveTilt),
+          duration: tiltDuration,
+          curve: Curves.easeOutCubic,
+          builder: (context, tilt, cardBody) {
+            final rotX = -tilt.dy * 0.075;
+            final rotY = tilt.dx * 0.095;
+            final transform = Matrix4.identity()
+              ..setEntry(3, 2, 0.0012)
+              ..rotateX(rotX)
+              ..rotateY(rotY)
+              ..multiply(
+                Matrix4.diagonal3Values(targetScale, targetScale, 1.0),
+              );
+
+            return Transform.translate(
+              offset: Offset(0.0, targetFloatY),
+              child: Transform(
+                alignment: Alignment.center,
+                transform: transform,
+                child: AnimatedContainer(
+                duration: tiltDuration,
+                curve: Curves.easeOutCubic,
+                height: 206,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(22),
+                  boxShadow: <BoxShadow>[
+                    BoxShadow(
+                      color: (widget.customTint ?? const Color(0xFF0A6AE8))
+                          .withValues(
+                        alpha: (p.isDark ? 0.34 : 0.24) +
+                            (_isHovered ? 0.08 : 0.0),
                       ),
+                      blurRadius: _isHovered ? 28 : 24,
+                      offset: Offset(-tilt.dx * 10.0, 10.0 - tilt.dy * 7.0),
                     ),
-                  ),
-                ],
-                for (final st in stickers) _buildCardSticker(st, cardW, cardH),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(22, 20, 11, 18),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            const SizedBox(height: 24),
-                            Row(
-                              crossAxisAlignment: CrossAxisAlignment.center,
-                              children: <Widget>[
-                                const _TonDiamondIcon(size: 32),
-                                const SizedBox(width: 9),
-                                Flexible(
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.baseline,
-                                    textBaseline: TextBaseline.alphabetic,
-                                    children: <Widget>[
-                                      Flexible(
-                                        child: Text(
-                                          balanceText,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            color: Colors.white,
-                                            fontSize: 30.0,
-                                            fontWeight: FontWeight.w700,
-                                            letterSpacing: -0.6,
-                                            height: 1.05,
-                                            fontFamily: fontFamily,
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 7),
-                                      Text(
-                                        'TON',
-                                        style: TextStyle(
-                                          color: Colors.white
-                                              .withValues(alpha: 0.62),
-                                          fontSize: 22.0,
-                                          fontWeight: FontWeight.w500,
-                                          letterSpacing: 0.2,
-                                          height: 1.05,
-                                          fontFamily: fontFamily,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
+                  ],
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(22),
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final cardW = constraints.maxWidth;
+                      final cardH = constraints.maxHeight;
+                      return Stack(
+                        fit: StackFit.expand,
+                        children: <Widget>[
+                          CustomPaint(
+                            painter: _BankCardSunburstPainter(
+                              customTint: widget.customTint,
                             ),
-                            if (fiatText.isNotEmpty) ...<Widget>[
-                              const SizedBox(height: 5),
-                              Padding(
-                                padding: const EdgeInsets.only(left: 2),
-                                child: Text(
-                                  fiatText,
-                                  style: TextStyle(
-                                    color: Colors.white.withValues(alpha: 0.72),
-                                    fontSize: 14.0,
-                                    fontWeight: FontWeight.w500,
-                                    fontFamily: fontFamily,
-                                  ),
-                                ),
-                              ),
-                            ],
-                            const Spacer(),
-                            RichText(
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              text: TextSpan(
-                                children: buildAppleEmojiSpans(
-                                  holderName,
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 13.5,
-                                    fontWeight: FontWeight.w600,
-                                    letterSpacing: 0.45,
-                                    fontFamily: fontFamily,
-                                    fontFamilyFallback:
-                                        ExteraTypography.fallbackChain,
-                                  ),
+                          ),
+                          if (bgMedia != null) ...<Widget>[
+                            Opacity(opacity: 0.72, child: bgMedia),
+                            DecoratedBox(
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
+                                  colors: <Color>[
+                                    const Color(0xFF041D42)
+                                        .withValues(alpha: 0.56),
+                                    const Color(0xFF082D64)
+                                        .withValues(alpha: 0.32),
+                                    const Color(0xFF03142E)
+                                        .withValues(alpha: 0.62),
+                                  ],
                                 ),
                               ),
                             ),
                           ],
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Center(
-                        child: _SilverEmvChipButton(onTap: onChipTap),
-                      ),
-                      if (lines != null) ...<Widget>[
-                        const SizedBox(width: 10),
-                        Center(
-                          child: MouseRegion(
-                            cursor: SystemMouseCursors.click,
-                            child: Tooltip(
-                              message: 'Copy TON address',
-                              child: GestureDetector(
-                                behavior: HitTestBehavior.opaque,
-                                onTap: onAddressTap,
-                                child: FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  alignment: Alignment.center,
-                                  child: RotatedBox(
-                                    quarterTurns: 1,
-                                    child: Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.center,
-                                      children: <Widget>[
-                                        for (final line in <String>[
-                                          lines.$1,
-                                          lines.$2,
-                                        ])
-                                          Text(
-                                            line,
-                                            softWrap: false,
-                                            maxLines: 1,
-                                            style: TextStyle(
-                                              // Embossed dark royal-blue stamp matching phone_12_wallet.png.
-                                              color: bgMedia != null
-                                                  ? Colors.white
-                                                      .withValues(alpha: 0.50)
-                                                  : const Color(0xFF043D99)
-                                                      .withValues(alpha: 0.68),
-                                              shadows: bgMedia != null
-                                                  ? null
-                                                  : <Shadow>[
-                                                      Shadow(
-                                                        color: const Color(
-                                                          0xFF6BC0FF,
-                                                        ).withValues(
-                                                          alpha: 0.34,
-                                                        ),
-                                                        offset:
-                                                            const Offset(0.6, 0.4),
-                                                        blurRadius: 0.4,
-                                                      ),
+                          // Subtle diagonal specular sheen responding to 3D tilt & balance pulses
+                          IgnorePointer(
+                            child: AnimatedBuilder(
+                              animation: _sheenCtrl,
+                              builder: (context, _) {
+                                final pulseSweep = _sheenCtrl.isAnimating
+                                    ? Curves.easeInOutCubic
+                                        .transform(_sheenCtrl.value)
+                                    : 0.0;
+                                final sweepShift = _sheenCtrl.isAnimating
+                                    ? (-1.6 + pulseSweep * 3.2)
+                                    : (tilt.dx * 0.75 + tilt.dy * 0.45);
+                                final sheenAlpha = _sheenCtrl.isAnimating
+                                    ? 0.22 * math.sin(math.pi * pulseSweep)
+                                    : (_isHovered ? 0.14 : 0.06);
+                                return DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      begin: Alignment(
+                                        -1.1 + sweepShift * 0.55,
+                                        -1.1 + tilt.dy * 0.45,
+                                      ),
+                                      end: Alignment(
+                                        1.1 + sweepShift * 0.55,
+                                        1.1 + tilt.dy * 0.45,
+                                      ),
+                                      stops: const <double>[
+                                        0.0,
+                                        0.38,
+                                        0.50,
+                                        0.62,
+                                        1.0,
+                                      ],
+                                      colors: <Color>[
+                                        Colors.transparent,
+                                        Colors.transparent,
+                                        Colors.white.withValues(
+                                          alpha: sheenAlpha.clamp(0.0, 0.26),
+                                        ),
+                                        Colors.transparent,
+                                        Colors.transparent,
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                          for (final st in stickers)
+                            _buildCardSticker(st, cardW, cardH),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(22, 20, 11, 18),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: <Widget>[
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: <Widget>[
+                                      const SizedBox(height: 24),
+                                      Row(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.center,
+                                        children: <Widget>[
+                                          _AnimatedTonDiamond(
+                                            size: 32,
+                                            pulseTick: widget.pulseTick,
+                                            animate: effectsOn,
+                                          ),
+                                          const SizedBox(width: 9),
+                                          Flexible(
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.baseline,
+                                              textBaseline:
+                                                  TextBaseline.alphabetic,
+                                              children: <Widget>[
+                                                Flexible(
+                                                  child: _RollingTonBalanceText(
+                                                    value: widget.balanceText,
+                                                    animate: effectsOn,
+                                                    style: TextStyle(
+                                                      color: Colors.white,
+                                                      fontSize: 30.0,
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                      letterSpacing: -0.6,
+                                                      height: 1.05,
+                                                      fontFamily:
+                                                          widget.fontFamily,
+                                                      fontFeatures: const <ui
+                                                          .FontFeature>[
+                                                        ui.FontFeature
+                                                            .tabularFigures(),
+                                                      ],
+                                                    ),
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 7),
+                                                Text(
+                                                  'TON',
+                                                  style: TextStyle(
+                                                    color: Colors.white
+                                                        .withValues(
+                                                            alpha: 0.62),
+                                                    fontSize: 22.0,
+                                                    fontWeight: FontWeight.w500,
+                                                    letterSpacing: 0.2,
+                                                    height: 1.05,
+                                                    fontFamily:
+                                                        widget.fontFamily,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 5),
+                                      AnimatedSwitcher(
+                                        duration: fiatDuration,
+                                        switchInCurve: Curves.easeOutCubic,
+                                        switchOutCurve: Curves.easeOutCubic,
+                                        layoutBuilder:
+                                            (currentChild, previousChildren) {
+                                          return Stack(
+                                            alignment: Alignment.centerLeft,
+                                            children: <Widget>[
+                                              ...previousChildren,
+                                              if (currentChild != null)
+                                                currentChild,
+                                            ],
+                                          );
+                                        },
+                                        transitionBuilder: (child, animation) {
+                                          return FadeTransition(
+                                            opacity: animation,
+                                            child: SlideTransition(
+                                              position: Tween<Offset>(
+                                                begin: const Offset(0.0, 0.22),
+                                                end: Offset.zero,
+                                              ).animate(animation),
+                                              child: child,
+                                            ),
+                                          );
+                                        },
+                                        child: widget.fiatText.isNotEmpty
+                                            ? Padding(
+                                                key: ValueKey<String>(
+                                                  widget.fiatText,
+                                                ),
+                                                padding: const EdgeInsets.only(
+                                                  left: 2,
+                                                ),
+                                                child: Text(
+                                                  widget.fiatText,
+                                                  style: TextStyle(
+                                                    color: Colors.white
+                                                        .withValues(
+                                                            alpha: 0.72),
+                                                    fontSize: 14.0,
+                                                    fontWeight: FontWeight.w500,
+                                                    fontFamily:
+                                                        widget.fontFamily,
+                                                    fontFeatures: const <ui
+                                                        .FontFeature>[
+                                                      ui.FontFeature
+                                                          .tabularFigures(),
                                                     ],
-                                              fontSize: 9.2,
-                                              fontWeight: FontWeight.w700,
-                                              letterSpacing: 0.35,
-                                              height: 1.25,
-                                              fontFamily: 'RobotoMono',
+                                                  ),
+                                                ),
+                                              )
+                                            : const SizedBox.shrink(
+                                                key: ValueKey<String>(''),
+                                              ),
+                                      ),
+                                      const Spacer(),
+                                      RichText(
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        text: TextSpan(
+                                          children: buildAppleEmojiSpans(
+                                            widget.holderName,
+                                            style: TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.w600,
+                                              letterSpacing: 0.45,
+                                              fontFamily: widget.fontFamily,
                                               fontFamilyFallback:
                                                   ExteraTypography
                                                       .fallbackChain,
                                             ),
                                           ),
-                                      ],
-                                    ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
+                                const SizedBox(width: 8),
+                                Center(
+                                  child: _SilverEmvChipButton(
+                                    onTap: widget.onChipTap,
+                                  ),
+                                ),
+                                if (lines != null) ...<Widget>[
+                                  const SizedBox(width: 10),
+                                  Center(
+                                    child: MouseRegion(
+                                      cursor: SystemMouseCursors.click,
+                                      child: Tooltip(
+                                        message: 'Copy TON address',
+                                        child: GestureDetector(
+                                          behavior: HitTestBehavior.opaque,
+                                          onTap: widget.onAddressTap,
+                                          child: FittedBox(
+                                            fit: BoxFit.scaleDown,
+                                            alignment: Alignment.center,
+                                            child: RotatedBox(
+                                              quarterTurns: 1,
+                                              child: Column(
+                                                mainAxisSize: MainAxisSize.min,
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.center,
+                                                children: <Widget>[
+                                                  for (final line in <String>[
+                                                    lines.$1,
+                                                    lines.$2,
+                                                  ])
+                                                    Text(
+                                                      line,
+                                                      softWrap: false,
+                                                      maxLines: 1,
+                                                      style: TextStyle(
+                                                        color: bgMedia != null
+                                                            ? Colors.white
+                                                                .withValues(
+                                                                    alpha: 0.50)
+                                                            : const Color(
+                                                                0xFF043D99,
+                                                              ).withValues(
+                                                                  alpha: 0.68),
+                                                        shadows: bgMedia != null
+                                                            ? null
+                                                            : <Shadow>[
+                                                                Shadow(
+                                                                  color: const Color(
+                                                                    0xFF6BC0FF,
+                                                                  ).withValues(
+                                                                    alpha: 0.34,
+                                                                  ),
+                                                                  offset:
+                                                                      const Offset(
+                                                                    0.6,
+                                                                    0.4,
+                                                                  ),
+                                                                  blurRadius:
+                                                                      0.4,
+                                                                ),
+                                                              ],
+                                                        fontSize: 9.2,
+                                                        fontWeight:
+                                                            FontWeight.w700,
+                                                        letterSpacing: 0.35,
+                                                        height: 1.25,
+                                                        fontFamily:
+                                                            'RobotoMono',
+                                                        fontFamilyFallback:
+                                                            ExteraTypography
+                                                                .fallbackChain,
+                                                      ),
+                                                    ),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                          // Crisp top specular rim & subtle inner bevel
+                          IgnorePointer(
+                            child: CustomPaint(
+                              painter: const _CardSpecularRimPainter(
+                                radius: 22.0,
                               ),
                             ),
                           ),
-                        ),
-                      ],
-                    ],
+                        ],
+                      );
+                    },
                   ),
                 ),
-                // Crisp top specular rim & subtle inner bevel
-                IgnorePointer(
-                  child: CustomPaint(
-                    painter: const _CardSpecularRimPainter(radius: 22.0),
-                  ),
-                ),
-              ],
+              ),
+              ),
             );
           },
         ),
@@ -3512,6 +3897,358 @@ class _PhysicalBankCard extends StatelessWidget {
     }
     final half = blocks.length == 12 ? 6 : (blocks.length / 2).ceil();
     return (blocks.sublist(0, half).join(' '), blocks.sublist(half).join(' '));
+  }
+}
+
+class _RollingTonBalanceText extends StatelessWidget {
+  const _RollingTonBalanceText({
+    required this.value,
+    required this.style,
+    this.animate = true,
+  });
+
+  final String value;
+  final TextStyle style;
+  final bool animate;
+
+  static bool _isDigit(String ch) {
+    if (ch.length != 1) return false;
+    final code = ch.codeUnitAt(0);
+    return code >= 48 && code <= 57;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!animate || !ExteraMotion.animationsEnabled(context)) {
+      return Text(
+        value,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: style,
+      );
+    }
+
+    final dotIdx = value.indexOf('.');
+    final intPart = dotIdx >= 0 ? value.substring(0, dotIdx) : value;
+    final fracPart = dotIdx >= 0 ? value.substring(dotIdx + 1) : '';
+    final slotHeight = (style.fontSize ?? 30.0) * (style.height ?? 1.05);
+
+    final children = <Widget>[];
+    for (var i = 0; i < intPart.length; i++) {
+      final ch = intPart[i];
+      final place = intPart.length - 1 - i;
+      if (_isDigit(ch)) {
+        children.add(
+          _RollingDigitChar(
+            key: ValueKey<String>('int_$place'),
+            digit: ch,
+            height: slotHeight,
+            style: style,
+            staggerIndex: i,
+          ),
+        );
+      } else {
+        children.add(
+          Text(
+            ch,
+            key: ValueKey<String>('sym_i_$i'),
+            style: style,
+          ),
+        );
+      }
+    }
+    if (dotIdx >= 0) {
+      children.add(
+        Text(
+          '.',
+          key: const ValueKey<String>('dot'),
+          style: style,
+        ),
+      );
+      for (var j = 0; j < fracPart.length; j++) {
+        final ch = fracPart[j];
+        if (_isDigit(ch)) {
+          children.add(
+            _RollingDigitChar(
+              key: ValueKey<String>('frac_$j'),
+              digit: ch,
+              height: slotHeight,
+              style: style,
+              staggerIndex: intPart.length + j,
+            ),
+          );
+        } else {
+          children.add(
+            Text(
+              ch,
+              key: ValueKey<String>('sym_f_$j'),
+              style: style,
+            ),
+          );
+        }
+      }
+    }
+
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerLeft,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
+        children: children,
+      ),
+    );
+  }
+}
+
+class _RollingDigitChar extends StatefulWidget {
+  const _RollingDigitChar({
+    super.key,
+    required this.digit,
+    required this.height,
+    required this.style,
+    this.staggerIndex = 0,
+  });
+
+  final String digit;
+  final double height;
+  final TextStyle style;
+  final int staggerIndex;
+
+  @override
+  State<_RollingDigitChar> createState() => _RollingDigitCharState();
+}
+
+class _RollingDigitCharState extends State<_RollingDigitChar>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  Timer? _staggerTimer;
+  String? _prevDigit;
+  late String _currDigit;
+  bool _rollUp = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _currDigit = widget.digit;
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 280),
+      value: 1.0,
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant _RollingDigitChar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.digit == _currDigit) {
+      return;
+    }
+    _staggerTimer?.cancel();
+    _prevDigit = _currDigit;
+    _currDigit = widget.digit;
+    final prevVal = int.tryParse(_prevDigit ?? '');
+    final nextVal = int.tryParse(_currDigit);
+    _rollUp = (prevVal != null && nextVal != null) ? nextVal >= prevVal : true;
+    final delayMs = (widget.staggerIndex * 24).clamp(0, 120);
+    if (delayMs == 0) {
+      _ctrl.forward(from: 0.0);
+    } else {
+      _ctrl.value = 0.0;
+      _staggerTimer = Timer(Duration(milliseconds: delayMs), () {
+        if (mounted) {
+          _ctrl.forward(from: 0.0);
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _staggerTimer?.cancel();
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final prev = _prevDigit;
+    if (prev == null) {
+      return Text(_currDigit, style: widget.style);
+    }
+    return ClipRect(
+      child: AnimatedBuilder(
+        animation: _ctrl,
+        builder: (context, _) {
+          final t = Curves.easeOutCubic.transform(_ctrl.value).clamp(0.0, 1.0);
+          if (t >= 0.999) {
+            return Text(_currDigit, style: widget.style);
+          }
+          final dir = _rollUp ? 1.0 : -1.0;
+          final h = widget.height * 0.72;
+          return Stack(
+            alignment: Alignment.center,
+            children: <Widget>[
+              // Stationary transparent anchor preserves width and text baseline during roll.
+              Text(
+                _currDigit,
+                style: widget.style.copyWith(color: Colors.transparent),
+              ),
+              Positioned.fill(
+                child: Center(
+                  child: Opacity(
+                    opacity: (1.0 - t).clamp(0.0, 1.0),
+                    child: Transform.translate(
+                      offset: Offset(0.0, -dir * h * t),
+                      child: Text(prev, style: widget.style),
+                    ),
+                  ),
+                ),
+              ),
+              Positioned.fill(
+                child: Center(
+                  child: Opacity(
+                    opacity: t,
+                    child: Transform.translate(
+                      offset: Offset(0.0, dir * h * (1.0 - t)),
+                      child: Text(_currDigit, style: widget.style),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _AnimatedTonDiamond extends StatefulWidget {
+  const _AnimatedTonDiamond({
+    required this.size,
+    required this.pulseTick,
+    this.animate = true,
+  });
+
+  final double size;
+  final int pulseTick;
+  final bool animate;
+
+  @override
+  State<_AnimatedTonDiamond> createState() => _AnimatedTonDiamondState();
+}
+
+class _AnimatedTonDiamondState extends State<_AnimatedTonDiamond>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 680),
+    );
+    if (widget.animate) {
+      _ctrl.forward(from: 0.0);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _AnimatedTonDiamond oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.animate && widget.pulseTick != oldWidget.pulseTick) {
+      _ctrl.forward(from: 0.0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.animate) {
+      return _TonDiamondIcon(size: widget.size);
+    }
+    return AnimatedBuilder(
+      animation: _ctrl,
+      builder: (context, _) {
+        final raw = _ctrl.value;
+        final t = Curves.easeOutCubic.transform(raw).clamp(0.0, 1.0);
+        final wave = math.sin(math.pi * t);
+        final scale = 1.0 + 0.14 * wave;
+        final liftY = -2.8 * wave;
+        final haloAlpha = _ctrl.isAnimating ? (0.34 * (1.0 - t)) : 0.0;
+        final haloScale = 0.85 + 0.65 * t;
+
+        return SizedBox(
+          width: widget.size,
+          height: widget.size * 0.92,
+          child: Stack(
+            clipBehavior: Clip.none,
+            alignment: Alignment.center,
+            children: <Widget>[
+              if (haloAlpha > 0.002)
+                Transform.scale(
+                  scale: haloScale,
+                  child: Container(
+                    width: widget.size,
+                    height: widget.size,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: RadialGradient(
+                        colors: <Color>[
+                          Colors.white.withValues(alpha: haloAlpha),
+                          const Color(0xFF7FD0FF).withValues(
+                            alpha: haloAlpha * 0.55,
+                          ),
+                          Colors.transparent,
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              Transform.translate(
+                offset: Offset(0.0, liftY),
+                child: Transform.scale(
+                  scale: scale,
+                  child: ShaderMask(
+                    blendMode: BlendMode.srcATop,
+                    shaderCallback: (bounds) {
+                      if (!_ctrl.isAnimating) {
+                        return const LinearGradient(
+                          colors: <Color>[
+                            Colors.transparent,
+                            Colors.transparent,
+                          ],
+                        ).createShader(bounds);
+                      }
+                      final sweep = -1.2 + t * 2.4;
+                      return LinearGradient(
+                        begin: Alignment(sweep - 0.55, -0.8),
+                        end: Alignment(sweep + 0.55, 0.8),
+                        colors: <Color>[
+                          Colors.transparent,
+                          Colors.white.withValues(alpha: 0.42 * wave),
+                          Colors.transparent,
+                        ],
+                        stops: const <double>[0.0, 0.5, 1.0],
+                      ).createShader(bounds);
+                    },
+                    child: _TonDiamondIcon(size: widget.size),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
   }
 }
 

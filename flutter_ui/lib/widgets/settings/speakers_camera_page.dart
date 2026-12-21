@@ -26,9 +26,24 @@ class SpeakersAndCameraPage extends StatefulWidget {
 }
 
 class _SpeakersAndCameraPageState extends State<SpeakersAndCameraPage> {
+  bool _testingMic = false;
+
   @override
   void initState() {
     super.initState();
+  }
+
+  @override
+  void dispose() {
+    if (_testingMic) {
+      widget.store.setMicTestEnabled(false);
+    }
+    super.dispose();
+  }
+
+  void _toggleMicTest(bool next) {
+    setState(() => _testingMic = next);
+    widget.store.setMicTestEnabled(next);
   }
 
   List<Widget> _buildDeviceRows({
@@ -124,12 +139,56 @@ class _SpeakersAndCameraPageState extends State<SpeakersAndCameraPage> {
           palette: p,
           radius: cfg.sectionRadius,
           dividerIndent: 58,
-          children: _buildDeviceRows(
-            kind: 'capture',
-            icon: 'mic',
-            activeId: media.captureId,
-            devices: media.capture,
-          ),
+          children: <Widget>[
+            ..._buildDeviceRows(
+              kind: 'capture',
+              icon: 'mic',
+              activeId: media.captureId,
+              devices: media.capture,
+            ),
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: widget.fontFamily,
+              icon: 'mic',
+              iconColor: _testingMic ? p.accent : p.textSecondary,
+              title: 'Test Microphone',
+              subtitle: _testingMic
+                  ? 'Listening to active input device'
+                  : 'Check microphone volume level',
+              switchValue: _testingMic,
+              md3Controls: cfg.md3Controls,
+              transitionMode: cfg.transitionMode,
+              onSwitchChanged: _toggleMicTest,
+            ),
+            if (_testingMic)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(58, 4, 18, 12),
+                child: ValueListenableBuilder<double>(
+                  valueListenable: widget.store.micTestLevel,
+                  builder: (_, level, __) {
+                    return ClipRRect(
+                      borderRadius: BorderRadius.circular(999),
+                      child: Container(
+                        height: 6,
+                        width: double.infinity,
+                        color: p.hoverRow,
+                        alignment: Alignment.centerLeft,
+                        child: AnimatedFractionallySizedBox(
+                          duration: const Duration(milliseconds: 70),
+                          widthFactor: level.clamp(0.02, 1.0),
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: p.accent,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+          ],
         ),
         ExteraSectionHeader(
           title: 'Camera',

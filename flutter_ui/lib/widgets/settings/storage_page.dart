@@ -550,6 +550,39 @@ class _StoragePageState extends State<StoragePage> {
           radius: cfg.sectionRadius,
           dividerIndent: 60,
           children: <Widget>[
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: widget.fontFamily,
+              icon: 'profile',
+              title: 'In Private Chats',
+              switchValue: core.autoDownloadPrivate,
+              md3Controls: cfg.md3Controls,
+              transitionMode: cfg.transitionMode,
+              onSwitchChanged: (v) =>
+                  widget.store.setCoreBool('autoDownloadPrivate', v),
+            ),
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: widget.fontFamily,
+              icon: 'group',
+              title: 'In Groups',
+              switchValue: core.autoDownloadGroups,
+              md3Controls: cfg.md3Controls,
+              transitionMode: cfg.transitionMode,
+              onSwitchChanged: (v) =>
+                  widget.store.setCoreBool('autoDownloadGroups', v),
+            ),
+            ExteraSettingsRow(
+              palette: p,
+              fontFamily: widget.fontFamily,
+              icon: 'channel',
+              title: 'In Channels',
+              switchValue: core.autoDownloadChannels,
+              md3Controls: cfg.md3Controls,
+              transitionMode: cfg.transitionMode,
+              onSwitchChanged: (v) =>
+                  widget.store.setCoreBool('autoDownloadChannels', v),
+            ),
             ExteraSettingsPickerRow<int>(
               palette: p,
               config: cfg,

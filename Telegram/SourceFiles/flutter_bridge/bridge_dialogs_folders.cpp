@@ -6,14 +6,22 @@
 #include "data/data_saved_messages.h"
 #include "data/data_saved_music.h"
 #include "data/data_saved_sublist.h"
+#include "history/history_unread_things.h"
 #include "ui/chat/chat_style.h"
 #include "ui/filter_icons.h"
 
 #include <QDateTime>
+#include <QLocale>
 #include <QTimeZone>
 
 namespace FlutterBridge::detail {
 namespace {
+
+QString FormatGroupedCount(int64_t count) {
+	return QLocale(QLocale::English)
+		.toString(static_cast<qlonglong>(std::max<int64_t>(0, count)))
+		.replace(QLatin1Char(','), QLatin1Char(' '));
+}
 
 QString DcLocationLabel(int dcId) {
 	switch (dcId) {
@@ -399,11 +407,29 @@ void CoreBridgeController::SetDialogSearch(const std::string &queryUtf8) {
 	EmitFoldersAndDialogs();
 }
 
-void CoreBridgeController::MarkChatRead(int64_t peerIdRaw) {
+void CoreBridgeController::MarkChatRead(
+		int64_t peerIdRaw,
+		int64_t topicRootIdRaw) {
 	if (!_session || peerIdRaw == 0) {
 		return;
 	}
 	const auto peerId = PeerId(static_cast<uint64>(peerIdRaw));
+	const auto effectiveTopicRootId = (topicRootIdRaw > 0)
+		? MsgId(static_cast<int32>(topicRootIdRaw))
+		: ((peerId == _activePeerId
+				&& _activeTopicRootId > 0
+				&& !_isCommentThread)
+			? _activeTopicRootId
+			: MsgId(0));
+	if (effectiveTopicRootId > 0) {
+		if (auto *peer = _session->data().peerLoaded(peerId)) {
+			if (auto *topic = peer->forumTopicFor(effectiveTopicRootId)) {
+				topic->readTillEnd();
+				ScheduleForumTopicsEmit();
+				return;
+			}
+		}
+	}
 	if (auto *history = _session->data().historyLoaded(peerId)) {
 		_session->data().histories().readInbox(history);
 	}
@@ -854,6 +880,18 @@ void CoreBridgeController::ScheduleDialogsEmit() {
 	}
 }
 
+void CoreBridgeController::ScheduleForumTopicsEmit() {
+	if (!_forumTopicsTimer.isActive()) {
+		_forumTopicsTimer.callOnce(80);
+	}
+}
+
+void CoreBridgeController::SchedulePeerInfoEmit() {
+	if (!_peerInfoTimer.isActive()) {
+		_peerInfoTimer.callOnce(60);
+	}
+}
+
 Dialogs::MainList *CoreBridgeController::ResolveActiveList() {
 	if (!_session) {
 		return nullptr;
@@ -1086,6 +1124,12 @@ void CoreBridgeController::EmitFoldersAndDialogs() {
 				}
 
 				dialogsArray.append(dObj);
+				if (emitted < 24
+						&& peer->hasUserpic()
+						&& !_avatarViews.contains(peer->id.value)
+						&& !_pendingAvatars.contains(peer->id.value)) {
+					RequestAvatar(static_cast<int64_t>(peer->id.value), 88);
+				}
 				if (++emitted >= _dialogsLimit) {
 					break;
 				}
@@ -1114,7 +1158,12 @@ void CoreBridgeController::EmitFoldersAndDialogs() {
 }
 
 QJsonObject CoreBridgeController::BuildPeerInfoObject(
-		not_null<PeerData*> peer) {
+		not_null<PeerData*> peer,
+		MsgId topicRootId) {
+	if (!peer->isFullLoaded()
+			&& _fullInfoRequestedPeers.insert(peer->id.value).second) {
+		peer->updateFull();
+	}
 	QJsonObject obj;
 	const auto kind = PeerKindString(peer);
 	QString subtitle;
@@ -1126,12 +1175,12 @@ QJsonObject CoreBridgeController::BuildPeerInfoObject(
 		const auto count = channel->membersCount();
 		subtitle = (count > 0)
 			? (channel->isMegagroup()
-				? QStringLiteral("%1 members").arg(count)
-				: QStringLiteral("%1 subscribers").arg(count))
+				? QStringLiteral("%1 members").arg(FormatGroupedCount(count))
+				: QStringLiteral("%1 subscribers").arg(FormatGroupedCount(count)))
 			: (channel->isMegagroup() ? u"Group"_q : u"Channel"_q);
 	} else if (chat) {
 		subtitle = (chat->count > 0)
-			? QStringLiteral("%1 members").arg(chat->count)
+			? QStringLiteral("%1 members").arg(FormatGroupedCount(chat->count))
 			: u"Group"_q;
 	} else if (user) {
 		const auto now = base::unixtime::now();
@@ -1207,16 +1256,108 @@ QJsonObject CoreBridgeController::BuildPeerInfoObject(
 	obj[u"peerKind"_q] = kind;
 	obj[u"isSelf"_q] = peer->isSelf();
 	obj[u"membersCount"_q] = channel
-		? channel->membersCount()
-		: (chat ? chat->count : 0);
+		? (channel->membersCountKnown() ? channel->membersCount() : -1)
+		: (chat
+			? ((chat->count > 0 || chat->isFullLoaded()) ? chat->count : -1)
+			: 0);
 	obj[u"phone"_q] = user ? user->phone() : QString();
 	obj[u"isContact"_q] = user ? user->isContact() : false;
 	obj[u"canEditInfo"_q] = channel
 		? channel->canEditInformation()
 		: (chat ? chat->canEditInformation() : false);
 	obj[u"isPremium"_q] = user ? user->isPremium() : false;
-	obj[u"commonChatsCount"_q] = user ? user->commonChatsCount() : 0;
-	obj[u"giftsCount"_q] = peer->peerGiftsCount();
+	const int commonCount = user
+		? ((user->isFullLoaded() || user->commonChatsCount() > 0)
+			? user->commonChatsCount()
+			: -1)
+		: 0;
+	obj[u"commonChatsCount"_q] = commonCount;
+	obj[u"commonGroupsCount"_q] = commonCount;
+	obj[u"giftsCount"_q] = (peer->isFullLoaded() || peer->peerGiftsCount() > 0)
+		? peer->peerGiftsCount()
+		: -1;
+	obj[u"chatHistoryHidden"_q] = (channel && channel->isMegagroup())
+		? channel->hiddenPreHistory()
+		: false;
+	obj[u"noforwards"_q] = !peer->allowsForwarding();
+	{
+		const auto sharedCountFor = [&](Storage::SharedMediaType type) -> int {
+			const auto snap = _session->storage().snapshot(
+				Storage::SharedMediaQuery(
+					Storage::SharedMediaKey(
+						peer->id,
+						topicRootId,
+						PeerId(),
+						type,
+						MsgId(0)),
+					0,
+					0));
+			if (!snap.count.has_value()) {
+				_session->api().requestSharedMedia(
+					peer,
+					topicRootId,
+					PeerId(),
+					type,
+					MsgId(0),
+					Data::LoadDirection::Before);
+				return -1;
+			}
+			int total = *snap.count;
+			if (topicRootId == 0) {
+				if (auto *migrated = peer->migrateFrom()) {
+					const auto mSnap = _session->storage().snapshot(
+						Storage::SharedMediaQuery(
+							Storage::SharedMediaKey(
+								migrated->id,
+								MsgId(0),
+								PeerId(),
+								type,
+								MsgId(0)),
+							0,
+							0));
+					if (mSnap.count.has_value()) {
+						total += *mSnap.count;
+					} else {
+						_session->api().requestSharedMedia(
+							migrated,
+							MsgId(0),
+							PeerId(),
+							type,
+							MsgId(0),
+							Data::LoadDirection::Before);
+					}
+				}
+			}
+			return total;
+		};
+		obj[u"sharedMediaCount"_q] = sharedCountFor(
+			Storage::SharedMediaType::PhotoVideo);
+		obj[u"sharedFilesCount"_q] = sharedCountFor(
+			Storage::SharedMediaType::File);
+		obj[u"sharedLinksCount"_q] = sharedCountFor(
+			Storage::SharedMediaType::Link);
+		obj[u"sharedMusicCount"_q] = sharedCountFor(
+			Storage::SharedMediaType::MusicFile);
+		obj[u"sharedVoiceCount"_q] = sharedCountFor(
+			Storage::SharedMediaType::RoundVoiceFile);
+		obj[u"sharedGifsCount"_q] = sharedCountFor(
+			Storage::SharedMediaType::GIF);
+	}
+	if (topicRootId > 0) {
+		obj[u"topicRootId"_q] = QString::number(topicRootId.bare);
+		if (auto *topic = peer->forumTopicFor(topicRootId)) {
+			obj[u"topicTitle"_q] = topic->title();
+			obj[u"topicColorId"_q] = topic->colorId();
+			obj[u"topicIconId"_q] = QString::number(
+				static_cast<qulonglong>(topic->iconId()));
+			obj[u"topicClosed"_q] = topic->closed();
+			obj[u"topicHidden"_q] = topic->hidden();
+			const auto replies = topic->replies();
+			obj[u"topicUnreadCount"_q] = replies
+				? replies->displayedUnreadCount()
+				: 0;
+		}
+	}
 	obj[u"birthday"_q] = (user && user->birthday().valid())
 		? Data::BirthdayText(user->birthday(), true)
 		: QString();
@@ -1581,6 +1722,7 @@ void CoreBridgeController::LoadPeerInfo(uint64_t peerIdRaw) {
 	}
 	const auto targetPeerId = peer->id;
 	_profilePeerId = targetPeerId;
+	_profileTopicRootId = 0;
 	_profilePeerLifetime.destroy();
 	const auto alive = _aliveToken;
 	auto *capturedSession = _session;
@@ -1771,11 +1913,33 @@ void CoreBridgeController::LoadForumTopics(int64_t peerIdRaw) {
 		return;
 	}
 	_forumTopicsLifetime.destroy();
+	_forumTopicsTimer.cancel();
 	_activeForumPeerId = peerId;
 	forum->requestTopics();
 	forum->chatsListChanges(
-	) | rpl::on_next([this, peerId] {
-		EmitForumTopics(peerId);
+	) | rpl::on_next([this] {
+		ScheduleForumTopicsEmit();
+	}, _forumTopicsLifetime);
+	_session->changes().historyUpdates(
+		_session->data().history(peer),
+		Data::HistoryUpdate::Flag::UnreadView
+			| Data::HistoryUpdate::Flag::MessageSent
+	) | rpl::on_next([this](const Data::HistoryUpdate &) {
+		ScheduleForumTopicsEmit();
+	}, _forumTopicsLifetime);
+	_session->changes().topicUpdates(
+		Data::TopicUpdate::Flag::UnreadView
+			| Data::TopicUpdate::Flag::UnreadMentions
+			| Data::TopicUpdate::Flag::UnreadReactions
+			| Data::TopicUpdate::Flag::Notifications
+			| Data::TopicUpdate::Flag::Title
+			| Data::TopicUpdate::Flag::IconId
+			| Data::TopicUpdate::Flag::ColorId
+			| Data::TopicUpdate::Flag::Closed
+	) | rpl::on_next([this, peerId](const Data::TopicUpdate &update) {
+		if (update.topic->peer()->id == peerId) {
+			ScheduleForumTopicsEmit();
+		}
 	}, _forumTopicsLifetime);
 	EmitForumTopics(peerId);
 }
@@ -1790,6 +1954,7 @@ void CoreBridgeController::EmitForumTopics(PeerId peerId) {
 		return;
 	}
 	QJsonArray arr;
+	int customEmojiWarmBudget = 48;
 	for (const auto &row : forum->topicsList()->indexed()->all()) {
 		Data::ForumTopic *topic = row->topic();
 		if (!topic || topic->dying()) {
@@ -1800,17 +1965,40 @@ void CoreBridgeController::EmitForumTopics(PeerId peerId) {
 		o[u"title"_q] = topic->title();
 		o[u"colorId"_q] = topic->colorId();
 		o[u"iconId"_q] = QString::number(static_cast<qulonglong>(topic->iconId()));
-		if (topic->iconId() != 0) {
-			RequestCustomEmoji(static_cast<int64_t>(topic->iconId()), 28);
+		if (topic->iconId() != 0 && customEmojiWarmBudget > 0) {
+			const auto docId = static_cast<DocumentId>(topic->iconId());
+			if (!_customEmojiEntries.contains(docId)) {
+				customEmojiWarmBudget--;
+			}
+			RequestCustomEmoji(static_cast<int64_t>(docId), 28);
 		}
 		o[u"isGeneral"_q] = topic->isGeneral();
 		o[u"closed"_q] = topic->closed();
 		o[u"hidden"_q] = topic->hidden();
 		o[u"isPinned"_q] = row->entry()->isPinnedDialog(FilterId(0));
+		const auto replies = topic->replies();
+		const auto inboxReadTill = replies ? replies->inboxReadTillId() : MsgId(0);
 		const auto unread = topic->chatListUnreadState();
-		o[u"unreadCount"_q] = unread.messages + (unread.marks > 0 && unread.messages == 0 ? 1 : 0);
-		o[u"unreadMentions"_q] = unread.mentions;
-		o[u"unreadReactions"_q] = unread.reactions;
+		int unreadCount = replies
+			? (inboxReadTill > 1
+				? replies->displayedUnreadCount()
+				: (replies->unreadCountKnown()
+					? replies->unreadCountCurrent()
+					: unread.messages))
+			: unread.messages;
+		if (unreadCount <= 0 && unread.marks > 0) {
+			unreadCount = 1;
+		}
+		const int mentionsCount = std::max(0, topic->unreadMentions().count(0));
+		const int reactionsCount = std::max(0, topic->unreadReactions().count(0));
+		o[u"unreadCount"_q] = std::max(0, unreadCount);
+		o[u"unreadMentions"_q] = (mentionsCount > 0)
+			? mentionsCount
+			: unread.mentions;
+		o[u"unreadReactions"_q] = (reactionsCount > 0)
+			? reactionsCount
+			: unread.reactions;
+		o[u"inboxReadTillId"_q] = QString::number(inboxReadTill.bare);
 		o[u"isMuted"_q] = _session->data().notifySettings().isMuted(topic);
 		if (auto *last = topic->lastMessage()) {
 			o[u"lastPreview"_q] = last->notificationText().text.left(120);
@@ -2513,8 +2701,8 @@ void CoreBridgeController::EmitSendAsPeers(PeerData *peer) {
 			const int count = ch->membersCount();
 			if (count > 0) {
 				subtitle = ch->isMegagroup()
-					? QStringLiteral("%1 members").arg(count)
-					: QStringLiteral("%1 subscribers").arg(count);
+					? QStringLiteral("%1 members").arg(FormatGroupedCount(count))
+					: QStringLiteral("%1 subscribers").arg(FormatGroupedCount(count));
 			} else {
 				subtitle = ch->isMegagroup() ? u"Group"_q : u"Channel"_q;
 			}

@@ -33,6 +33,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QLocale>
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QTextStream>
@@ -1128,8 +1129,22 @@ void SerializeStarGiftFields(
 		o[u"canUpgrade"_q] = saved->upgradable;
 		o[u"hidden"_q] = saved->hidden;
 		o[u"refunded"_q] = saved->refunded;
-		o[u"converted"_q] = (saved->starsConverted > 0);
-		o[u"canConvert"_q] = (saved->starsConverted > 0);
+		const auto convertPeriodMax =
+			session->appConfig().stargiftConvertPeriodMax();
+		const auto convertExpiresAt = (saved->starsConverted > 0 && saved->date > 0)
+			? (static_cast<int64_t>(saved->date)
+				+ static_cast<int64_t>(convertPeriodMax))
+			: int64_t(0);
+		const bool withinConvertPeriod = (saved->date <= 0)
+			|| (convertPeriodMax <= 0)
+			|| (static_cast<int64_t>(base::unixtime::now()) < convertExpiresAt);
+		o[u"converted"_q] = false;
+		o[u"canConvert"_q] = (saved->starsConverted > 0)
+			&& !info.unique
+			&& !saved->refunded
+			&& withinConvertPeriod;
+		o[u"convertPeriodMax"_q] = static_cast<qint64>(convertPeriodMax);
+		o[u"convertExpiresAt"_q] = static_cast<qint64>(convertExpiresAt);
 		o[u"saved"_q] = !saved->hidden;
 		o[u"canSave"_q] = saved->hidden;
 		QString fromName = u"Anonymous"_q;
@@ -1789,6 +1804,19 @@ void CoreBridgeController::LoadStarGiftCatalog() {
 		MTP_int(0)
 	)).done([this, alive, capturedSession](const MTPpayments_StarGifts &result) {
 		if (!*alive || _session != capturedSession || !_session) return;
+		const auto &appCfg = capturedSession->appConfig();
+		const auto resaleStarsMin = appCfg.giftResaleStarsMin();
+		const auto resaleStarsMax = appCfg.giftResaleStarsMax();
+		const auto resaleNanoTonMin = static_cast<qint64>(
+			appCfg.giftResaleNanoTonMin());
+		const auto resaleNanoTonMax = static_cast<qint64>(
+			appCfg.giftResaleNanoTonMax());
+		const auto resaleStarsThousandths = appCfg.giftResaleStarsThousandths();
+		const auto resaleNanoTonThousandths = appCfg.giftResaleNanoTonThousandths();
+		const auto convertPeriodMax = static_cast<qint64>(
+			appCfg.stargiftConvertPeriodMax());
+		const auto thisLevelStars = static_cast<qint64>(
+			capturedSession->user()->starsRating().thisLevelStars);
 		QJsonArray arr;
 		result.match([&](const MTPDpayments_starGifts &data) {
 			capturedSession->data().processUsers(data.vusers());
@@ -1798,11 +1826,26 @@ void CoreBridgeController::LoadStarGiftCatalog() {
 				if (!parsed) continue;
 				QJsonObject o;
 				SerializeStarGiftFields(*this, capturedSession, *parsed, nullptr, o);
+				o[u"resaleStarsMin"_q] = resaleStarsMin;
+				o[u"resaleStarsMax"_q] = resaleStarsMax;
+				o[u"resaleNanoTonMin"_q] = resaleNanoTonMin;
+				o[u"resaleNanoTonMax"_q] = resaleNanoTonMax;
+				o[u"resaleStarsThousandths"_q] = resaleStarsThousandths;
+				o[u"resaleNanoTonThousandths"_q] = resaleNanoTonThousandths;
+				o[u"convertPeriodMax"_q] = convertPeriodMax;
 				arr.append(o);
 			}
 		}, [](const MTPDpayments_starGiftsNotModified &) {});
 
 		QJsonObject out;
+		out[u"starsRatingThisLevelStars"_q] = thisLevelStars;
+		out[u"resaleStarsMin"_q] = resaleStarsMin;
+		out[u"resaleStarsMax"_q] = resaleStarsMax;
+		out[u"resaleNanoTonMin"_q] = resaleNanoTonMin;
+		out[u"resaleNanoTonMax"_q] = resaleNanoTonMax;
+		out[u"resaleStarsThousandths"_q] = resaleStarsThousandths;
+		out[u"resaleNanoTonThousandths"_q] = resaleNanoTonThousandths;
+		out[u"convertPeriodMax"_q] = convertPeriodMax;
 		out[u"gifts"_q] = arr;
 		PostJsonEvent("star_gift_catalog", ToUtf8Json(out));
 	}).fail([this, alive](const MTP::Error &error) {
@@ -1972,6 +2015,26 @@ void CoreBridgeController::ManageStarGift(
 			emitManaged(false, error.type());
 		}).send();
 	} else if (action == "convert") {
+		if (const auto userMsgId = ParseInputSavedStarGift(_session, savedIdQ);
+				userMsgId && savedIdQ.startsWith(u"u:"_q)) {
+			const auto rawId = MsgId(savedIdQ.mid(2).toLongLong());
+			if (rawId > 0) {
+				if (auto *item = _session->data().message(
+						_session->userPeerId(),
+						rawId)) {
+					const auto periodMax =
+						_session->appConfig().stargiftConvertPeriodMax();
+					if (periodMax > 0
+							&& item->date() > 0
+							&& (static_cast<int64_t>(base::unixtime::now())
+								>= static_cast<int64_t>(item->date())
+									+ static_cast<int64_t>(periodMax))) {
+						emitManaged(false, u"STARGIFT_CONVERT_EXPIRED"_q);
+						return;
+					}
+				}
+			}
+		}
 		_session->api().request(MTPpayments_ConvertStarGift(
 			*inputGift
 		)).done([alive, capturedSession, emitManaged](const MTPBool &) {
@@ -2174,6 +2237,7 @@ void CoreBridgeController::UpdateStarGiftPrice(
 		out[u"savedId"_q] = savedIdQ;
 		out[u"amount"_q] = static_cast<qint64>(amount);
 		out[u"isTon"_q] = isTon;
+		out[u"unlisted"_q] = (amount <= 0);
 		if (capturedSession) {
 			out[u"peerId"_q] = QString::number(
 				static_cast<qulonglong>(capturedSession->userPeerId().value));
@@ -3298,6 +3362,135 @@ void CoreBridgeController::GlobalSearchTabbed(
 		return;
 	}
 	const bool isAppend = (offsetId > 0 || offsetRate > 0);
+	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
+
+	if (tab == "channels" || tab == "apps") {
+		if (query.isEmpty()) {
+			QJsonObject empty;
+			empty[u"tab"_q] = QString::fromStdString(tab);
+			empty[u"query"_q] = query;
+			empty[u"append"_q] = false;
+			empty[u"hasMore"_q] = false;
+			empty[u"nextRate"_q] = 0;
+			empty[u"nextOffsetPeerId"_q] = u"0"_q;
+			empty[u"nextOffsetId"_q] = u"0"_q;
+			empty[u"items"_q] = QJsonArray();
+			PostJsonEvent("global_search_tabbed_results", ToUtf8Json(empty));
+			return;
+		}
+		const bool wantApps = (tab == "apps");
+		auto appendMatchingPeer = [wantApps](
+				not_null<PeerData*> peer,
+				std::set<uint64> &seen,
+				QJsonArray &items) {
+			if (!seen.insert(peer->id.value).second) {
+				return;
+			}
+			if (wantApps) {
+				auto *user = peer->asUser();
+				if (!user || !user->isBot() || !user->botInfo || !user->botInfo->hasMainApp) {
+					return;
+				}
+				QJsonObject item;
+				item[u"peerId"_q] = QString::number(peer->id.value);
+				item[u"peerTitle"_q] = user->name();
+				const auto uname = user->username();
+				item[u"senderName"_q] = uname.isEmpty() ? QString() : (u"@"_q + uname);
+				item[u"colorIndex"_q] = static_cast<int>(peer->colorIndex());
+				item[u"initials"_q] = PeerInitials(user->name());
+				item[u"hasAvatar"_q] = user->hasUserpic();
+				item[u"msgId"_q] = u"0"_q;
+				item[u"date"_q] = 0;
+				item[u"text"_q] = user->about().left(140);
+				item[u"mediaType"_q] = u"app"_q;
+				items.append(item);
+			} else {
+				auto *ch = peer->asChannel();
+				if (!ch || ch->isMegagroup()) {
+					return;
+				}
+				QJsonObject item;
+				item[u"peerId"_q] = QString::number(peer->id.value);
+				item[u"peerTitle"_q] = ch->name();
+				const auto uname = ch->username();
+				const int members = ch->membersCount();
+				QString sub = uname.isEmpty() ? QString() : (u"@"_q + uname);
+				if (members > 0) {
+					const QString memStr = QLocale(QLocale::English)
+						.toString(members)
+						.replace(QLatin1Char(','), QLatin1Char(' '));
+					sub = sub.isEmpty()
+						? QStringLiteral("%1 subscribers").arg(memStr)
+						: QStringLiteral("%1 · %2 subscribers").arg(sub, memStr);
+				}
+				item[u"senderName"_q] = sub;
+				item[u"colorIndex"_q] = static_cast<int>(peer->colorIndex());
+				item[u"initials"_q] = PeerInitials(ch->name());
+				item[u"hasAvatar"_q] = ch->hasUserpic();
+				item[u"msgId"_q] = u"0"_q;
+				item[u"date"_q] = members;
+				item[u"text"_q] = ch->about().left(140);
+				item[u"mediaType"_q] = u"channel"_q;
+				items.append(item);
+			}
+		};
+
+		_session->api().request(MTPcontacts_Search(
+			MTP_flags(0),
+			MTP_string(query),
+			MTP_int(40)
+		)).done([alive, capturedSession, this, tab, query, appendMatchingPeer](
+				const MTPcontacts_Found &result) {
+			if (!*alive || _session != capturedSession || !_session) return;
+			const auto &data = result.data();
+			capturedSession->data().processUsers(data.vusers());
+			capturedSession->data().processChats(data.vchats());
+			std::set<uint64> seen;
+			QJsonArray items;
+			for (const auto &row : capturedSession->data().chatsList()->indexed()->all()) {
+				if (auto *h = row->history()) {
+					const auto peer = h->peer;
+					if (peer->name().contains(query, Qt::CaseInsensitive)
+							|| peer->username().contains(query, Qt::CaseInsensitive)) {
+						appendMatchingPeer(peer, seen, items);
+					}
+				}
+			}
+			for (const auto &mtpPeer : data.vmy_results().v) {
+				if (auto *p = capturedSession->data().peerLoaded(peerFromMTP(mtpPeer))) {
+					appendMatchingPeer(p, seen, items);
+				}
+			}
+			for (const auto &mtpPeer : data.vresults().v) {
+				if (auto *p = capturedSession->data().peerLoaded(peerFromMTP(mtpPeer))) {
+					appendMatchingPeer(p, seen, items);
+				}
+			}
+			QJsonObject out;
+			out[u"tab"_q] = QString::fromStdString(tab);
+			out[u"query"_q] = query;
+			out[u"append"_q] = false;
+			out[u"hasMore"_q] = false;
+			out[u"nextRate"_q] = 0;
+			out[u"nextOffsetPeerId"_q] = u"0"_q;
+			out[u"nextOffsetId"_q] = u"0"_q;
+			out[u"items"_q] = items;
+			PostJsonEvent("global_search_tabbed_results", ToUtf8Json(out));
+		}).fail([alive, tab, query](const MTP::Error &error) {
+			if (!*alive) return;
+			QJsonObject out;
+			out[u"tab"_q] = QString::fromStdString(tab);
+			out[u"query"_q] = query;
+			out[u"append"_q] = false;
+			out[u"hasMore"_q] = false;
+			out[u"items"_q] = QJsonArray();
+			out[u"error"_q] = error.type();
+			PostJsonEvent("global_search_tabbed_results", ToUtf8Json(out));
+		}).send();
+		return;
+	}
+
 	MTPInputPeer offsetPeer = MTP_inputPeerEmpty();
 	if (offsetPeerIdRaw != 0) {
 		if (auto *op = _session->data().peerLoaded(
@@ -3305,21 +3498,8 @@ void CoreBridgeController::GlobalSearchTabbed(
 			offsetPeer = op->input();
 		}
 	}
-	const auto alive = _aliveToken;
-	auto *capturedSession = _session;
-	_session->api().request(MTPmessages_SearchGlobal(
-		MTP_flags(MTPmessages_SearchGlobal::Flags(0)), // Omit f_folder_id to search all chats including archive.
-		MTP_int(0),
-		MTPInputChannel(),
-		MTP_string(query),
-		SearchFilterFromTab(tab),
-		MTP_int(0),
-		MTP_int(0),
-		MTP_int(offsetRate),
-		offsetPeer,
-		MTP_int(offsetId),
-		MTP_int(40)
-	)).done([this, alive, capturedSession, tab, query, isAppend](
+
+	const auto onMessagesDone = [this, alive, capturedSession, tab, query, isAppend](
 			const MTPmessages_Messages &result) {
 		if (!*alive || _session != capturedSession || !_session) return;
 		const QVector<MTPMessage> *msgs = nullptr;
@@ -3388,7 +3568,9 @@ void CoreBridgeController::GlobalSearchTabbed(
 		out[u"nextOffsetId"_q] = QString::number(lastMsgId);
 		out[u"items"_q] = items;
 		PostJsonEvent("global_search_tabbed_results", ToUtf8Json(out));
-	}).fail([this, alive, tab, query, isAppend](const MTP::Error &error) {
+	};
+	const auto onMessagesFail = [alive, tab, query, isAppend](
+			const MTP::Error &error) {
 		if (!*alive) return;
 		QJsonObject out;
 		out[u"tab"_q] = QString::fromStdString(tab);
@@ -3398,7 +3580,49 @@ void CoreBridgeController::GlobalSearchTabbed(
 		out[u"items"_q] = QJsonArray();
 		out[u"error"_q] = error.type();
 		PostJsonEvent("global_search_tabbed_results", ToUtf8Json(out));
-	}).send();
+	};
+
+	if (tab == "posts") {
+		if (query.isEmpty()) {
+			QJsonObject empty;
+			empty[u"tab"_q] = u"posts"_q;
+			empty[u"query"_q] = query;
+			empty[u"append"_q] = false;
+			empty[u"hasMore"_q] = false;
+			empty[u"nextRate"_q] = 0;
+			empty[u"nextOffsetPeerId"_q] = u"0"_q;
+			empty[u"nextOffsetId"_q] = u"0"_q;
+			empty[u"items"_q] = QJsonArray();
+			PostJsonEvent("global_search_tabbed_results", ToUtf8Json(empty));
+			return;
+		}
+		using Flag = MTPchannels_SearchPosts::Flag;
+		_session->api().request(MTPchannels_SearchPosts(
+			MTP_flags(Flag::f_query),
+			MTP_string(),
+			MTP_string(query),
+			MTP_int(offsetRate),
+			offsetPeer,
+			MTP_int(offsetId),
+			MTP_int(40),
+			MTP_long(0)
+		)).done(onMessagesDone).fail(onMessagesFail).send();
+		return;
+	}
+
+	_session->api().request(MTPmessages_SearchGlobal(
+		MTP_flags(MTPmessages_SearchGlobal::Flags(0)), // Omit f_folder_id to search all chats including archive.
+		MTP_int(0),
+		MTPInputChannel(),
+		MTP_string(query),
+		SearchFilterFromTab(tab),
+		MTP_int(0),
+		MTP_int(0),
+		MTP_int(offsetRate),
+		offsetPeer,
+		MTP_int(offsetId),
+		MTP_int(40)
+	)).done(onMessagesDone).fail(onMessagesFail).send();
 }
 
 void CoreBridgeController::CancelExportChat() {

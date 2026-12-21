@@ -36,7 +36,6 @@ import 'date_separator.dart';
 import 'edit_history_modal.dart';
 import 'emoji_sticker_picker.dart';
 import 'extera_m3_controls.dart';
-import 'extera_settings_modal.dart';
 import 'forum_topics_pane.dart';
 import 'forward_picker_dialog.dart';
 import 'glass_surface.dart';
@@ -51,6 +50,7 @@ import 'profile_modal.dart';
 import 'progressive_blur_bar.dart';
 import 'saved_sublists_pane.dart';
 import 'scheduled_messages_modal.dart';
+import 'smooth_scroll.dart';
 import 'solar_icon.dart';
 import 'star_gift_shop_modal.dart';
 import 'window_caption_controls.dart';
@@ -89,16 +89,20 @@ class _ChatViewState extends State<ChatView> {
   final FocusNode _searchFocus = FocusNode();
   final Map<int, BuildContext> _mountedMessageContexts = <int, BuildContext>{};
 
-  bool _showScrollToBottom = false;
+  final ValueNotifier<bool> _showScrollToBottom = ValueNotifier<bool>(false);
   bool _emojiPickerOpen = false;
   bool _searchJumpListOpen = false;
   bool _selectionMode = false;
   final Set<int> _selectedMsgIds = <int>{};
-  final Map<int, List<ChatMessage>> _pinnedByPeer = <int, List<ChatMessage>>{};
-  final Map<int, Set<int>> _unpinnedMsgIdsByPeer = <int, Set<int>>{};
+  final Map<({int peerId, int topicId}), List<ChatMessage>> _pinnedByThread =
+      <({int peerId, int topicId}), List<ChatMessage>>{};
+  final Map<({int peerId, int topicId}), Set<int>> _unpinnedMsgIdsByThread =
+      <({int peerId, int topicId}), Set<int>>{};
   int _activePinIndex = 0;
   int _lastPeerId = 0;
+  int _lastTopicRootId = 0;
   int _lastObservedPeerId = 0;
+  int _lastObservedTopicRootId = 0;
   int? _lastEditingMsgId;
   String? _draftBeforeEdit;
   int? _pendingJumpMsgId;
@@ -128,8 +132,9 @@ class _ChatViewState extends State<ChatView> {
   DateTime _lastLoadNewerAt = DateTime.fromMillisecondsSinceEpoch(0);
   List<ChatMessage>? _memoMessagesRef;
   List<_TimelineEntry> _memoTimelineEntries = const <_TimelineEntry>[];
-  List<ChatMessage> _memoPhotoGallery = const <ChatMessage>[];
+  List<ChatMessage> _memoMediaGallery = const <ChatMessage>[];
   int _memoPinnedPeerId = 0;
+  int _memoPinnedTopicId = 0;
   int _memoPinnedVersion = -1;
   List<ChatMessage>? _memoPinnedMessagesRef;
 
@@ -239,9 +244,13 @@ class _ChatViewState extends State<ChatView> {
   int _lastResolvedUsernameSeq = -1;
   bool _needsInitialUnreadScroll = false;
   int _initialScrollPeerId = 0;
+  int _initialScrollTopicId = 0;
   bool _didMarkReadOnCurrentChat = false;
   int _jumpGeneration = 0;
   int _lastJumpCheckMessagesTick = -1;
+  String _knownThreadKey = '';
+  int _knownMaxMsgId = 0;
+  final Set<int> _newlyArrivedMsgIds = <int>{};
   VoidCallback? _activeSavePickerListener;
   Timer? _activeSavePickerTimeout;
 
@@ -252,6 +261,7 @@ class _ChatViewState extends State<ChatView> {
     _composerController.addListener(_onComposerTextChanged);
     widget.store.messagesTick.addListener(_onStoreChanged);
     widget.store.composerTick.addListener(_onStoreChanged);
+    widget.store.chatJumpTick.addListener(_onChatJumpTick);
     widget.store.closeEmojiPickerTick.addListener(_onCloseEmojiPickerTick);
     widget.store.jumpReadyNotifier.addListener(_onJumpReady);
     widget.store.clipboardPasteNotifier.addListener(_onClipboardPaste);
@@ -260,6 +270,7 @@ class _ChatViewState extends State<ChatView> {
         (_lastResolvedUsernamePayload?['seq'] as int?) ?? -1;
     widget.store.resolvedUsernameNotifier.addListener(_onResolvedUsername);
     _lastObservedPeerId = widget.store.activePeerId;
+    _lastObservedTopicRootId = widget.store.activeTopicRootId;
     _syncEditingState(widget.store);
   }
 
@@ -457,6 +468,7 @@ class _ChatViewState extends State<ChatView> {
     if (oldWidget.store != widget.store) {
       oldWidget.store.messagesTick.removeListener(_onStoreChanged);
       oldWidget.store.composerTick.removeListener(_onStoreChanged);
+      oldWidget.store.chatJumpTick.removeListener(_onChatJumpTick);
       oldWidget.store.closeEmojiPickerTick.removeListener(_onCloseEmojiPickerTick);
       oldWidget.store.jumpReadyNotifier.removeListener(_onJumpReady);
       oldWidget.store.clipboardPasteNotifier.removeListener(_onClipboardPaste);
@@ -464,6 +476,7 @@ class _ChatViewState extends State<ChatView> {
           .removeListener(_onResolvedUsername);
       widget.store.messagesTick.addListener(_onStoreChanged);
       widget.store.composerTick.addListener(_onStoreChanged);
+      widget.store.chatJumpTick.addListener(_onChatJumpTick);
       widget.store.closeEmojiPickerTick.addListener(_onCloseEmojiPickerTick);
       widget.store.jumpReadyNotifier.addListener(_onJumpReady);
       widget.store.clipboardPasteNotifier.addListener(_onClipboardPaste);
@@ -473,6 +486,7 @@ class _ChatViewState extends State<ChatView> {
           (_lastResolvedUsernamePayload?['seq'] as int?) ?? -1;
       widget.store.resolvedUsernameNotifier.addListener(_onResolvedUsername);
       _lastObservedPeerId = widget.store.activePeerId;
+      _lastObservedTopicRootId = widget.store.activeTopicRootId;
       _syncEditingState(widget.store);
     }
   }
@@ -482,6 +496,7 @@ class _ChatViewState extends State<ChatView> {
     _cancelSavePicker();
     widget.store.messagesTick.removeListener(_onStoreChanged);
     widget.store.composerTick.removeListener(_onStoreChanged);
+    widget.store.chatJumpTick.removeListener(_onChatJumpTick);
     widget.store.closeEmojiPickerTick.removeListener(_onCloseEmojiPickerTick);
     widget.store.jumpReadyNotifier.removeListener(_onJumpReady);
     widget.store.clipboardPasteNotifier.removeListener(_onClipboardPaste);
@@ -492,12 +507,36 @@ class _ChatViewState extends State<ChatView> {
     _composerController.removeListener(_onComposerTextChanged);
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
+    _showScrollToBottom.dispose();
     _composerController.dispose();
     _composerFocus.dispose();
     _searchController.dispose();
     _searchFocus.dispose();
     _mountedMessageContexts.clear();
     super.dispose();
+  }
+
+  void _onChatJumpTick() {
+    if (!mounted || widget.store.activePeerId == 0 || _needsInitialUnreadScroll) {
+      return;
+    }
+    final store = widget.store;
+    final isSavedMessages =
+        store.activePeerId != 0 && store.activePeerId == store.session.selfId;
+    final savedTagActive = isSavedMessages &&
+        (store.savedTagSearchMessages.isNotEmpty ||
+            store.savedTagSearchLoading);
+    final displayMessages =
+        savedTagActive ? store.savedTagSearchMessages : store.visibleMessages;
+    if (displayMessages.isEmpty) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || widget.store.activePeerId != store.activePeerId) {
+        return;
+      }
+      _jumpToFirstUnread(displayMessages, animate: true);
+    });
   }
 
   void _onStoreChanged() {
@@ -518,8 +557,10 @@ class _ChatViewState extends State<ChatView> {
     }
     _lastPendingAttachmentCount = pendingCount;
 
-    if (store.activePeerId != _lastObservedPeerId) {
+    if (store.activePeerId != _lastObservedPeerId ||
+        store.activeTopicRootId != _lastObservedTopicRootId) {
       _lastObservedPeerId = store.activePeerId;
+      _lastObservedTopicRootId = store.activeTopicRootId;
       _customEmojiSpans.clear();
       _highlightedMsgId = null;
       _highlightTimer?.cancel();
@@ -756,15 +797,22 @@ class _ChatViewState extends State<ChatView> {
     if (pos.pixels <= 48 &&
         !widget.store.hasMoreNewer &&
         !_didMarkReadOnCurrentChat &&
-        widget.store.activePeerId != 0 &&
-        (_activeDialogUnreadCount(widget.store) > 0 ||
-            widget.store.readInboxMaxId > 0)) {
-      _didMarkReadOnCurrentChat = true;
-      widget.store.markActiveChatRead();
+        widget.store.activePeerId != 0) {
+      if (widget.store.activeTopicRootId != 0) {
+        _didMarkReadOnCurrentChat = true;
+        widget.store.markTopicRead(
+          widget.store.activePeerId,
+          widget.store.activeTopicRootId,
+        );
+      } else if (_activeDialogUnreadCount(widget.store) > 0 ||
+          widget.store.readInboxMaxId > 0) {
+        _didMarkReadOnCurrentChat = true;
+        widget.store.markActiveChatRead();
+      }
     }
     final showBtn = pos.pixels > 200 || widget.store.hasMoreNewer;
-    if (showBtn != _showScrollToBottom) {
-      setState(() => _showScrollToBottom = showBtn);
+    if (showBtn != _showScrollToBottom.value) {
+      _showScrollToBottom.value = showBtn;
     }
   }
 
@@ -1124,35 +1172,27 @@ class _ChatViewState extends State<ChatView> {
     store.showToast('Sent without sound');
   }
 
-  void _unregisterPinnedMessage(ChatMessage msg) {
-    final peerId = msg.peerId;
-    if (peerId == 0 || msg.msgId <= 0) {
-      return;
-    }
-    setState(() {
-      _unpinnedMsgIdsByPeer
-          .putIfAbsent(peerId, () => <int>{})
-          .add(msg.msgId);
-      _pinnedByPeer[peerId]?.removeWhere((m) => m.msgId == msg.msgId);
-      _activePinIndex = 0;
-      _pinCacheVersion++;
-    });
-  }
-
   bool _isMessagePinned(ChatMessage msg) {
     final peerId = msg.peerId;
+    final topicId = widget.store.activeTopicRootId;
+    final key = (peerId: peerId, topicId: topicId);
     if (peerId == 0 || msg.msgId <= 0) {
       return false;
     }
-    if ((_unpinnedMsgIdsByPeer[peerId]?.contains(msg.msgId) ?? false)) {
+    if (topicId != 0 && msg.topicRootId != 0 && msg.topicRootId != topicId) {
       return false;
     }
-    if (_pinnedByPeer[peerId]?.any((m) => m.msgId == msg.msgId) ?? false) {
+    if ((_unpinnedMsgIdsByThread[key]?.contains(msg.msgId) ?? false)) {
+      return false;
+    }
+    if (_pinnedByThread[key]?.any((m) => m.msgId == msg.msgId) ?? false) {
       return true;
     }
     return widget.store
-        .pinnedMessagesFor(peerId)
-        .any((m) => m.msgId == msg.msgId);
+        .pinnedMessagesFor(peerId, topicRootId: topicId)
+        .any((m) =>
+            m.msgId == msg.msgId &&
+            (topicId == 0 || m.topicRootId == 0 || m.topicRootId == topicId));
   }
 
   void _executeDoubleTapAction(ChatMessage msg) {
@@ -1189,9 +1229,13 @@ class _ChatViewState extends State<ChatView> {
     if (peerId == 0 || msg.msgId <= 0) {
       return;
     }
+    final topicId = msg.topicRootId != 0
+        ? msg.topicRootId
+        : widget.store.activeTopicRootId;
+    final key = (peerId: peerId, topicId: topicId);
     setState(() {
-      _unpinnedMsgIdsByPeer[peerId]?.remove(msg.msgId);
-      final list = _pinnedByPeer.putIfAbsent(peerId, () => <ChatMessage>[]);
+      _unpinnedMsgIdsByThread[key]?.remove(msg.msgId);
+      final list = _pinnedByThread.putIfAbsent(key, () => <ChatMessage>[]);
       list.removeWhere((m) => m.msgId == msg.msgId);
       list.insert(0, msg);
       _activePinIndex = 0;
@@ -1201,22 +1245,28 @@ class _ChatViewState extends State<ChatView> {
 
   List<ChatMessage> _resolvePinnedMessages(
     int peerId,
-    List<ChatMessage> messages,
-  ) {
+    List<ChatMessage> messages, {
+    int topicRootId = 0,
+  }) {
     if (peerId == 0) {
       return const <ChatMessage>[];
     }
-    final serverPins = widget.store.pinnedMessagesFor(peerId);
+    final serverPins = widget.store.pinnedMessagesFor(
+      peerId,
+      topicRootId: topicRootId,
+    );
     if (identical(_memoPinnedMessagesRef, messages) &&
         identical(_memoServerPinnedRef, serverPins) &&
         _memoPinnedPeerId == peerId &&
+        _memoPinnedTopicId == topicRootId &&
         _memoPinnedVersion == _pinCacheVersion) {
       return _memoPinnedMessages;
     }
-    final unpinned = _unpinnedMsgIdsByPeer[peerId] ?? const <int>{};
+    final key = (peerId: peerId, topicId: topicRootId);
+    final unpinned = _unpinnedMsgIdsByThread[key] ?? const <int>{};
     final byId = <int, ChatMessage>{};
     for (final m in messages) {
-      if (!m.isService) {
+      if (!m.isService && (topicRootId == 0 || m.topicRootId == topicRootId)) {
         byId[m.msgId] = m;
       }
     }
@@ -1224,15 +1274,19 @@ class _ChatViewState extends State<ChatView> {
     final result = <ChatMessage>[];
     final seen = <int>{};
 
-    final tracked = _pinnedByPeer[peerId] ?? const <ChatMessage>[];
+    final tracked = _pinnedByThread[key] ?? const <ChatMessage>[];
     for (final m in tracked) {
-      if (!unpinned.contains(m.msgId) && seen.add(m.msgId)) {
+      if ((topicRootId == 0 || m.topicRootId == 0 || m.topicRootId == topicRootId) &&
+          !unpinned.contains(m.msgId) &&
+          seen.add(m.msgId)) {
         result.add(byId[m.msgId] ?? m);
       }
     }
 
     for (final m in serverPins) {
-      if (!unpinned.contains(m.msgId) && seen.add(m.msgId)) {
+      if ((topicRootId == 0 || m.topicRootId == 0 || m.topicRootId == topicRootId) &&
+          !unpinned.contains(m.msgId) &&
+          seen.add(m.msgId)) {
         result.add(byId[m.msgId] ?? m);
       }
     }
@@ -1240,6 +1294,9 @@ class _ChatViewState extends State<ChatView> {
     for (var i = messages.length - 1; i >= 0; i--) {
       final m = messages[i];
       if (!m.isService || m.replyToMsgId <= 0) {
+        continue;
+      }
+      if (topicRootId != 0 && m.topicRootId != topicRootId) {
         continue;
       }
       if (!m.text.toLowerCase().contains('pinned')) {
@@ -1253,6 +1310,7 @@ class _ChatViewState extends State<ChatView> {
       }
     }
     _memoPinnedPeerId = peerId;
+    _memoPinnedTopicId = topicRootId;
     _memoPinnedVersion = _pinCacheVersion;
     _memoPinnedMessagesRef = messages;
     _memoServerPinnedRef = serverPins;
@@ -1260,13 +1318,16 @@ class _ChatViewState extends State<ChatView> {
     return result;
   }
 
-  void _unpinMessage(ChatMessage msg) {
-    widget.store.pinMessage(msg, unpin: true);
+  void _unregisterPinnedMessage(ChatMessage msg) {
+    final topicId = msg.topicRootId != 0
+        ? msg.topicRootId
+        : widget.store.activeTopicRootId;
+    final key = (peerId: msg.peerId, topicId: topicId);
     setState(() {
-      _unpinnedMsgIdsByPeer
-          .putIfAbsent(msg.peerId, () => <int>{})
+      _unpinnedMsgIdsByThread
+          .putIfAbsent(key, () => <int>{})
           .add(msg.msgId);
-      _pinnedByPeer[msg.peerId]?.removeWhere((m) => m.msgId == msg.msgId);
+      _pinnedByThread[key]?.removeWhere((m) => m.msgId == msg.msgId);
       _activePinIndex = 0;
       _pinCacheVersion++;
     });
@@ -1529,7 +1590,14 @@ class _ChatViewState extends State<ChatView> {
     }
     if (!_didMarkReadOnCurrentChat && widget.store.activePeerId != 0) {
       _didMarkReadOnCurrentChat = true;
-      widget.store.markActiveChatRead();
+      if (widget.store.activeTopicRootId != 0) {
+        widget.store.markTopicRead(
+          widget.store.activePeerId,
+          widget.store.activeTopicRootId,
+        );
+      } else {
+        widget.store.markActiveChatRead();
+      }
     }
     if (!_scrollController.hasClients) {
       return;
@@ -1544,6 +1612,54 @@ class _ChatViewState extends State<ChatView> {
       ),
       curve: Material3Tokens.curveFor(config.transitionMode),
     );
+  }
+
+  int? _findFirstUnreadIndex(List<ChatMessage> displayMessages) {
+    final store = widget.store;
+    final pid = store.activePeerId;
+    if (pid == 0 || displayMessages.isEmpty) {
+      return null;
+    }
+    final explicitUnreadId = store.firstUnreadMsgId;
+    if (explicitUnreadId > 0) {
+      for (var i = 0; i < displayMessages.length; i++) {
+        final m = displayMessages[i];
+        if (!m.isService && m.msgId >= explicitUnreadId) {
+          return i;
+        }
+      }
+    }
+    final effectiveRead = store.effectiveInboxReadTillId(pid);
+    final readMaxId = effectiveRead > 0 ? effectiveRead : store.readInboxMaxId;
+    if (readMaxId > 0) {
+      for (var i = 0; i < displayMessages.length; i++) {
+        final m = displayMessages[i];
+        if (m.msgId > readMaxId && !m.isOut && !m.isService) {
+          return i;
+        }
+      }
+    }
+    return null;
+  }
+
+  void _jumpToFirstUnread(
+    List<ChatMessage> displayMessages, {
+    bool animate = false,
+  }) {
+    final targetIdx = _findFirstUnreadIndex(displayMessages);
+    if (targetIdx != null) {
+      _jumpToMessageIndex(
+        displayMessages,
+        targetIdx,
+        highlight: false,
+        alignment: 0.72,
+        animate: animate,
+      );
+    } else if (animate) {
+      _scrollToBottom();
+    } else if (_scrollController.hasClients) {
+      _scrollController.jumpTo(0);
+    }
   }
 
   bool _isSameDay(int aSec, int bSec) {
@@ -1653,6 +1769,7 @@ class _ChatViewState extends State<ChatView> {
     int msgIndex, {
     bool highlight = true,
     double alignment = 0.5,
+    bool animate = false,
   }) {
     if (msgIndex < 0 || msgIndex >= messages.length) {
       return;
@@ -1664,7 +1781,9 @@ class _ChatViewState extends State<ChatView> {
     }
     final effectsEnabled = widget.store.coreSettings
         .isAnimationEnabled(PowerSavingBits.chatEffects);
-    final animDur = Duration(milliseconds: (effectsEnabled && highlight) ? 160 : 0);
+    final animDur = Duration(
+      milliseconds: (effectsEnabled && (highlight || animate)) ? 180 : 0,
+    );
 
     final mountedCtx = _mountedMessageContexts[targetId];
     if (mountedCtx != null && mountedCtx.mounted) {
@@ -1922,10 +2041,12 @@ class _ChatViewState extends State<ChatView> {
     final p = store.palette;
     final config = store.config;
 
-    if (store.activePeerId != _lastPeerId) {
+    if (store.activePeerId != _lastPeerId ||
+        store.activeTopicRootId != _lastTopicRootId) {
       _lastPeerId = store.activePeerId;
+      _lastTopicRootId = store.activeTopicRootId;
       _jumpGeneration++;
-      _showScrollToBottom = false;
+      _showScrollToBottom.value = false;
       _matchCursor = 0;
       _mountedMessageContexts.clear();
       _replyQuoteText = '';
@@ -1938,13 +2059,22 @@ class _ChatViewState extends State<ChatView> {
       _searchDateLabel = '';
       _savedSublistsOpen = false;
       _didMarkReadOnCurrentChat = false;
+      _knownThreadKey = '${store.activePeerId}:${store.activeTopicRootId}';
+      _knownMaxMsgId = 0;
+      _newlyArrivedMsgIds.clear();
       if (store.activePeerId != 0) {
         _needsInitialUnreadScroll = true;
         _initialScrollPeerId = store.activePeerId;
+        _initialScrollTopicId = store.activeTopicRootId;
+        store.loadPinnedMessages(
+          store.activePeerId,
+          topicRootId: store.activeTopicRootId,
+        );
         _startInitialHistoryWindow();
       } else {
         _needsInitialUnreadScroll = false;
         _initialScrollPeerId = 0;
+        _initialScrollTopicId = 0;
         _initialHistoryTimer?.cancel();
         _awaitingInitialHistory = false;
       }
@@ -2013,10 +2143,22 @@ class _ChatViewState extends State<ChatView> {
         break;
       }
     }
-    final activeUnreadCount = activeDialog?.unreadCount ?? 0;
+    int activeUnreadCount = activeDialog?.unreadCount ?? 0;
+    if (store.activeTopicRootId != 0) {
+      for (final t in store.forumTopicsFor(store.activePeerId)) {
+        if (t.rootId == store.activeTopicRootId) {
+          activeUnreadCount = t.unreadCount;
+          break;
+        }
+      }
+    }
     final isMuted = peerInfo?.isMuted ?? activeDialog?.isMuted ?? false;
 
-    final pinnedMessages = _resolvePinnedMessages(store.activePeerId, messages);
+    final pinnedMessages = _resolvePinnedMessages(
+      store.activePeerId,
+      messages,
+      topicRootId: store.activeTopicRootId,
+    );
     final hasPinnedBar = pinnedMessages.isNotEmpty;
     final safePinIdx =
         hasPinnedBar ? _activePinIndex.clamp(0, pinnedMessages.length - 1) : 0;
@@ -2131,6 +2273,8 @@ class _ChatViewState extends State<ChatView> {
           if (peerId == 0) {
             return;
           }
+          final topicId = store.activeTopicRootId;
+          store.loadPinnedMessages(peerId, topicRootId: topicId);
           showPinnedMessagesSheet(
             context,
             store,
@@ -2148,22 +2292,20 @@ class _ChatViewState extends State<ChatView> {
             },
             onUnpinMessage: _unregisterPinnedMessage,
             onUnpinAll: () {
+              final key = (peerId: peerId, topicId: topicId);
               setState(() {
                 for (final m in pinnedMessages) {
-                  _unpinnedMsgIdsByPeer
-                      .putIfAbsent(m.peerId, () => <int>{})
+                  _unpinnedMsgIdsByThread
+                      .putIfAbsent(key, () => <int>{})
                       .add(m.msgId);
                 }
-                _pinnedByPeer[peerId]?.clear();
+                _pinnedByThread[key]?.clear();
                 _activePinIndex = 0;
                 _pinCacheVersion++;
               });
             },
           );
         },
-        onUnpinPinned: activePinnedMessage == null
-            ? null
-            : () => _unpinMessage(activePinnedMessage),
         searchController: _searchController,
         searchFocus: _searchFocus,
         matchCount: matches.length,
@@ -2389,31 +2531,77 @@ class _ChatViewState extends State<ChatView> {
     if (!identical(_memoMessagesRef, displayMessages)) {
       _memoMessagesRef = displayMessages;
       _memoTimelineEntries = _buildTimelineEntries(displayMessages);
-      _memoPhotoGallery = displayMessages
-          .where((m) => !m.isService && m.mediaType == 'photo')
-          .toList(growable: false);
-    }
-    final photoGallery = _memoPhotoGallery;
+      _memoMediaGallery = displayMessages
+          .where(
+            (m) =>
+                !m.isService &&
+                (m.mediaType == 'photo' || m.mediaType == 'video'),
+          )
+          .toList(growable: false)
+        ..sort((a, b) => a.msgId.compareTo(b.msgId));
 
-    if (_needsInitialUnreadScroll &&
-        _initialScrollPeerId == store.activePeerId &&
-        displayMessages.isNotEmpty) {
-      _needsInitialUnreadScroll = false;
-      final capturedPeerId = _initialScrollPeerId;
-      final readInboxMaxId = store.readInboxMaxId;
-      int? firstUnreadMsgIdx;
-      if (readInboxMaxId > 0) {
-        for (var mi = 0; mi < displayMessages.length; mi++) {
-          final m = displayMessages[mi];
-          if (m.msgId > readInboxMaxId && !m.isOut && !m.isService) {
-            firstUnreadMsgIdx = mi;
-            break;
+      final threadKey = '${store.activePeerId}:${store.activeTopicRootId}';
+      if (_knownThreadKey != threadKey) {
+        _knownThreadKey = threadKey;
+        _knownMaxMsgId = 0;
+        _newlyArrivedMsgIds.clear();
+      }
+      if (displayMessages.isNotEmpty) {
+        var maxId = _knownMaxMsgId;
+        if (_knownMaxMsgId == 0) {
+          for (final m in displayMessages) {
+            if (m.msgId > maxId) {
+              maxId = m.msgId;
+            }
+          }
+          _knownMaxMsgId = maxId;
+        } else {
+          final startCheck = math.max(0, displayMessages.length - 4);
+          for (var i = startCheck; i < displayMessages.length; i++) {
+            final m = displayMessages[i];
+            if (m.msgId > _knownMaxMsgId) {
+              _newlyArrivedMsgIds.add(m.msgId);
+              if (m.msgId > maxId) {
+                maxId = m.msgId;
+              }
+            }
+          }
+          _knownMaxMsgId = maxId;
+          if (_newlyArrivedMsgIds.isNotEmpty) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              _newlyArrivedMsgIds.clear();
+            });
           }
         }
       }
-      final targetIdx = firstUnreadMsgIdx;
+    }
+    final mediaGallery = _memoMediaGallery;
+    List<ChatMessage> albumGalleryFor(List<ChatMessage> albumMsgs) {
+      if (mediaGallery.isEmpty) {
+        return List<ChatMessage>.of(albumMsgs)
+          ..sort((a, b) => a.msgId.compareTo(b.msgId));
+      }
+      final seen = <int>{for (final m in mediaGallery) m.msgId};
+      final missing = albumMsgs.where((m) => !seen.contains(m.msgId)).toList();
+      if (missing.isEmpty) {
+        return mediaGallery;
+      }
+      return <ChatMessage>[...mediaGallery, ...missing]
+        ..sort((a, b) => a.msgId.compareTo(b.msgId));
+    }
+
+    if (_needsInitialUnreadScroll &&
+        _initialScrollPeerId == store.activePeerId &&
+        _initialScrollTopicId == store.activeTopicRootId &&
+        displayMessages.isNotEmpty) {
+      _needsInitialUnreadScroll = false;
+      final capturedPeerId = _initialScrollPeerId;
+      final capturedTopicId = _initialScrollTopicId;
+      final targetIdx = _findFirstUnreadIndex(displayMessages);
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || widget.store.activePeerId != capturedPeerId) {
+        if (!mounted ||
+            widget.store.activePeerId != capturedPeerId ||
+            widget.store.activeTopicRootId != capturedTopicId) {
           return;
         }
         if (targetIdx != null) {
@@ -2423,7 +2611,7 @@ class _ChatViewState extends State<ChatView> {
             highlight: false,
             alignment: 0.72,
           );
-        } else if (activeUnreadCount == 0 && _scrollController.hasClients) {
+        } else if (_scrollController.hasClients) {
           _scrollController.jumpTo(0);
         }
       });
@@ -2468,32 +2656,43 @@ class _ChatViewState extends State<ChatView> {
     } else {
       final entries = _memoTimelineEntries;
       final showTopLoader = store.hasMoreOlder;
-      final readInboxMaxId = store.readInboxMaxId;
+      final firstUnreadMsgIdx = _findFirstUnreadIndex(displayMessages);
+      final firstUnreadId = firstUnreadMsgIdx != null
+          ? displayMessages[firstUnreadMsgIdx].msgId
+          : 0;
       int? firstUnreadEntryIndex;
-      if (readInboxMaxId > 0) {
+      if (firstUnreadId > 0) {
         for (var ei = 0; ei < entries.length; ei++) {
-          final e = entries[ei];
-          if (e.first.msgId > readInboxMaxId &&
-              !e.first.isOut &&
-              !e.first.isService) {
+          if (entries[ei].msgIds.any((id) => id >= firstUnreadId)) {
             firstUnreadEntryIndex = ei;
             break;
           }
         }
       }
       viewportContent = RepaintBoundary(
-        child: ListView.builder(
-          controller: _scrollController,
-          reverse: true,
-          clipBehavior: Clip.hardEdge,
-          padding: EdgeInsets.fromLTRB(
-            12,
-            streamTopPadding,
-            12,
-            streamBottomPadding,
-          ),
-          itemCount: entries.length + (showTopLoader ? 1 : 0),
-          itemBuilder: (context, index) {
+        child: NotificationListener<UserScrollNotification>(
+          onNotification: (notification) {
+            if (widget.store.config.hideKeyboardOnScroll &&
+                notification.direction != ScrollDirection.idle &&
+                _composerFocus.hasFocus) {
+              _composerFocus.unfocus();
+            }
+            return false;
+          },
+          child: SmoothWheelScroll(
+            controller: _scrollController,
+            child: ListView.builder(
+            controller: _scrollController,
+            reverse: true,
+            clipBehavior: Clip.hardEdge,
+            padding: EdgeInsets.fromLTRB(
+              12,
+              streamTopPadding,
+              12,
+              streamBottomPadding,
+            ),
+            itemCount: entries.length + (showTopLoader ? 1 : 0),
+            itemBuilder: (context, index) {
             if (showTopLoader && index == entries.length) {
               return Padding(
                 padding: const EdgeInsets.symmetric(vertical: 14),
@@ -2557,8 +2756,7 @@ class _ChatViewState extends State<ChatView> {
                     context,
                     store,
                     initialMessage: tileMsg,
-                    galleryMessages:
-                        photoGallery.isNotEmpty ? photoGallery : albumMsgs,
+                    galleryMessages: albumGalleryFor(albumMsgs),
                   );
                 },
               );
@@ -2594,7 +2792,7 @@ class _ChatViewState extends State<ChatView> {
                     context,
                     store,
                     initialMessage: msg,
-                    galleryMessages: photoGallery,
+                    galleryMessages: mediaGallery,
                   );
                 },
               );
@@ -2649,7 +2847,17 @@ class _ChatViewState extends State<ChatView> {
               ],
             );
 
-            final constrained = itemColumn;
+            final animateAppear = _newlyArrivedMsgIds.isNotEmpty &&
+                entry.msgIds.any(_newlyArrivedMsgIds.contains) &&
+                ExteraMotion.animationsEnabled(context);
+
+            final constrained = RepaintBoundary(
+              child: _NewMessageAppear(
+                key: ValueKey<String>('appear_${entry.first.msgId}'),
+                animate: animateAppear,
+                child: itemColumn,
+              ),
+            );
 
             return _TrackedMessageSlot(
               key: ValueKey<int>(entry.first.msgId),
@@ -2660,58 +2868,65 @@ class _ChatViewState extends State<ChatView> {
             );
           },
         ),
+        ),
+        ),
       );
     }
 
     final Widget fabOverlay = Positioned(
       right: 18,
       bottom: fabBottomOffset,
-      child: IgnorePointer(
-        ignoring: !_showScrollToBottom,
-        child: AnimatedSwitcher(
-          duration: ExteraMotion.duration(
-            context,
-            ExteraSprings.snappyDuration,
-          ),
-          reverseDuration: ExteraMotion.duration(
-            context,
-            ExteraSprings.dismissDuration,
-          ),
-          switchInCurve: Curves.linear,
-          switchOutCurve: Curves.linear,
-          transitionBuilder: (child, animation) {
-            final spring = CurvedAnimation(
-              parent: animation,
-              curve: ExteraSprings.snappy,
-              reverseCurve: Curves.easeIn,
-            );
-            return FadeTransition(
-              opacity: CurvedAnimation(
-                parent: animation,
-                curve: Curves.easeOutCubic,
-                reverseCurve: Curves.easeIn,
+      child: ValueListenableBuilder<bool>(
+        valueListenable: _showScrollToBottom,
+        builder: (context, showBtn, _) {
+          return IgnorePointer(
+            ignoring: !showBtn,
+            child: AnimatedSwitcher(
+              duration: ExteraMotion.duration(
+                context,
+                ExteraSprings.snappyDuration,
               ),
-              child: ScaleTransition(
-                scale: Tween<double>(begin: 0.72, end: 1.0).animate(spring),
-                child: child,
+              reverseDuration: ExteraMotion.duration(
+                context,
+                ExteraSprings.dismissDuration,
               ),
-            );
-          },
-          child: _showScrollToBottom
-              ? SelectionContainer.disabled(
-                  key: const ValueKey<String>('scroll_fab_visible'),
-                  child: _ScrollToBottomButton(
-                    palette: p,
-                    config: config,
-                    unreadCount: activeUnreadCount,
-                    isMuted: isMuted,
-                    onTap: _scrollToBottom,
+              switchInCurve: Curves.linear,
+              switchOutCurve: Curves.linear,
+              transitionBuilder: (child, animation) {
+                final spring = CurvedAnimation(
+                  parent: animation,
+                  curve: ExteraSprings.snappy,
+                  reverseCurve: Curves.easeIn,
+                );
+                return FadeTransition(
+                  opacity: CurvedAnimation(
+                    parent: animation,
+                    curve: Curves.easeOutCubic,
+                    reverseCurve: Curves.easeIn,
                   ),
-                )
-              : const SizedBox.shrink(
-                  key: ValueKey<String>('scroll_fab_hidden'),
-                ),
-        ),
+                  child: ScaleTransition(
+                    scale: Tween<double>(begin: 0.72, end: 1.0).animate(spring),
+                    child: child,
+                  ),
+                );
+              },
+              child: showBtn
+                  ? SelectionContainer.disabled(
+                      key: const ValueKey<String>('scroll_fab_visible'),
+                      child: _ScrollToBottomButton(
+                        palette: p,
+                        config: config,
+                        unreadCount: activeUnreadCount,
+                        isMuted: isMuted,
+                        onTap: _scrollToBottom,
+                      ),
+                    )
+                  : const SizedBox.shrink(
+                      key: ValueKey<String>('scroll_fab_hidden'),
+                    ),
+            ),
+          );
+        },
       ),
     );
 
@@ -3174,6 +3389,73 @@ class _TrackedMessageSlotState extends State<_TrackedMessageSlot> {
   }
 }
 
+class _NewMessageAppear extends StatefulWidget {
+  const _NewMessageAppear({
+    super.key,
+    required this.animate,
+    required this.child,
+  });
+
+  final bool animate;
+  final Widget child;
+
+  @override
+  State<_NewMessageAppear> createState() => _NewMessageAppearState();
+}
+
+class _NewMessageAppearState extends State<_NewMessageAppear>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  late final Animation<double> _opacity;
+  late final Animation<Offset> _slide;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 190),
+      value: widget.animate ? 0.0 : 1.0,
+    );
+    _opacity = CurvedAnimation(
+      parent: _ctrl,
+      curve: Curves.easeOutCubic,
+    );
+    _slide = Tween<Offset>(
+      begin: const Offset(0, 0.14),
+      end: Offset.zero,
+    ).animate(
+      CurvedAnimation(
+        parent: _ctrl,
+        curve: Curves.easeOutCubic,
+      ),
+    );
+    if (widget.animate) {
+      _ctrl.forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.animate) {
+      return widget.child;
+    }
+    return FadeTransition(
+      opacity: _opacity,
+      child: SlideTransition(
+        position: _slide,
+        child: widget.child,
+      ),
+    );
+  }
+}
+
 class _ChatHeaderChrome extends StatelessWidget {
   const _ChatHeaderChrome({
     required this.store,
@@ -3190,7 +3472,6 @@ class _ChatHeaderChrome extends StatelessWidget {
     required this.pinnedThumb,
     required this.onTapPinned,
     required this.onOpenPinnedSheet,
-    required this.onUnpinPinned,
     required this.searchController,
     required this.searchFocus,
     required this.matchCount,
@@ -3229,7 +3510,6 @@ class _ChatHeaderChrome extends StatelessWidget {
   final Uint8List? pinnedThumb;
   final VoidCallback onTapPinned;
   final VoidCallback onOpenPinnedSheet;
-  final VoidCallback? onUnpinPinned;
   final TextEditingController searchController;
   final FocusNode searchFocus;
   final int matchCount;
@@ -3253,6 +3533,27 @@ class _ChatHeaderChrome extends StatelessWidget {
   final VoidCallback? onToggleTranslateBar;
   final Widget? translationBar;
 
+  void _onHeaderIdentityTap(BuildContext context, int peerId) {
+    if (store.activeTopicRootId != 0) {
+      if (!store.infoPanelOpen) {
+        store.toggleInfoPanel();
+      }
+      return;
+    }
+    showPeerProfileModal(context, store, peerId: peerId);
+  }
+
+  String _formatSubtitleCounts(String text) {
+    return text.replaceAllMapped(
+      RegExp(r'\b(\d{4,})\b(?=\s+(?:subscribers?|members?|online)\b)'),
+      (m) {
+        final raw = m.group(1)!;
+        final val = int.tryParse(raw);
+        return val != null ? formatGroupedInt(val) : raw;
+      },
+    );
+  }
+
   ({String text, bool isAccent, bool isTyping}) _resolveSubtitle(PeerInfo info) {
     final typing = store.typingFor(info.peerId);
     if (typing.isNotEmpty) {
@@ -3263,13 +3564,17 @@ class _ChatHeaderChrome extends StatelessWidget {
       info.peerId,
       fallback: info.isOnline,
     );
-    final resolved = onlineText.isNotEmpty
+    final rawSub = onlineText.isNotEmpty
         ? onlineText
         : (isOnline && info.peerKind == 'user'
             ? 'online'
             : (info.subtitle.isNotEmpty
                 ? info.subtitle
-                : (info.username.isNotEmpty ? '@${info.username}' : '')));
+                : (info.membersCount > 0 &&
+                        (info.peerKind == 'channel' || info.peerKind == 'group')
+                    ? '${info.membersCount} ${info.peerKind == 'channel' ? (info.membersCount == 1 ? 'subscriber' : 'subscribers') : (info.membersCount == 1 ? 'member' : 'members')}'
+                    : (info.username.isNotEmpty ? '@${info.username}' : ''))));
+    final resolved = _formatSubtitleCounts(rawSub);
     final displayText = (config.ayuStreamerMode &&
             (resolved.startsWith('@') || resolved.startsWith('+')))
         ? store.redactForStreamer(resolved, fallback: 'Streamer Mode')
@@ -3444,12 +3749,6 @@ class _ChatHeaderChrome extends StatelessWidget {
             selected: false,
             icon: 'download',
           ),
-        const (
-          value: 'settings',
-          label: 'Preferences',
-          selected: false,
-          icon: 'settings',
-        ),
       ],
     );
 
@@ -3522,9 +3821,6 @@ class _ChatHeaderChrome extends StatelessWidget {
         if (peerId != 0) {
           showChatExportModal(buttonContext, store, peerId, peerTitle);
         }
-        break;
-      case 'settings':
-        showExteraSettingsModal(buttonContext, store);
         break;
     }
   }
@@ -3855,15 +4151,13 @@ class _ChatHeaderChrome extends StatelessWidget {
                                       info: info,
                                       avatarSize: 32,
                                       compact: false,
-                                      onTapAvatar: () => showPeerProfileModal(
+                                      onTapAvatar: () => _onHeaderIdentityTap(
                                         context,
-                                        store,
-                                        peerId: info.peerId,
+                                        info.peerId,
                                       ),
-                                      onTapTitle: () => showPeerProfileModal(
+                                      onTapTitle: () => _onHeaderIdentityTap(
                                         context,
-                                        store,
-                                        peerId: info.peerId,
+                                        info.peerId,
                                       ),
                                     ),
                                   ),
@@ -3934,7 +4228,6 @@ class _ChatHeaderChrome extends StatelessWidget {
                           skipBackdropBlur: true,
                           onTap: onTapPinned,
                           onOpenSheet: onOpenPinnedSheet,
-                          onUnpin: onUnpinPinned,
                         ),
                       )
                     : const SizedBox(
@@ -4068,15 +4361,13 @@ class _ChatHeaderChrome extends StatelessWidget {
                                       info: info,
                                       avatarSize: 30,
                                       compact: true,
-                                      onTapAvatar: () => showPeerProfileModal(
+                                      onTapAvatar: () => _onHeaderIdentityTap(
                                         context,
-                                        store,
-                                        peerId: info.peerId,
+                                        info.peerId,
                                       ),
-                                      onTapTitle: () => showPeerProfileModal(
+                                      onTapTitle: () => _onHeaderIdentityTap(
                                         context,
-                                        store,
-                                        peerId: info.peerId,
+                                        info.peerId,
                                       ),
                                     ),
                                   ),
@@ -4148,7 +4439,6 @@ class _ChatHeaderChrome extends StatelessWidget {
                           skipBackdropBlur: true,
                           onTap: onTapPinned,
                           onOpenSheet: onOpenPinnedSheet,
-                          onUnpin: onUnpinPinned,
                         ),
                       )
                     : const SizedBox(
@@ -4242,10 +4532,9 @@ class _ChatHeaderChrome extends StatelessWidget {
                             cursor: SystemMouseCursors.click,
                             child: GestureDetector(
                               behavior: HitTestBehavior.opaque,
-                              onTap: () => showPeerProfileModal(
+                              onTap: () => _onHeaderIdentityTap(
                                 context,
-                                store,
-                                peerId: info.peerId,
+                                info.peerId,
                               ),
                               child: PeerAvatar(
                                 size: 36,
@@ -4265,10 +4554,9 @@ class _ChatHeaderChrome extends StatelessWidget {
                             cursor: SystemMouseCursors.click,
                             child: GestureDetector(
                               behavior: HitTestBehavior.opaque,
-                              onTap: () => showPeerProfileModal(
+                              onTap: () => _onHeaderIdentityTap(
                                 context,
-                                store,
-                                peerId: info.peerId,
+                                info.peerId,
                               ),
                               child: Column(
                                 mainAxisAlignment: MainAxisAlignment.center,
@@ -4505,7 +4793,6 @@ class _ChatHeaderChrome extends StatelessWidget {
                     borderless: false,
                     onTap: onTapPinned,
                     onOpenSheet: onOpenPinnedSheet,
-                    onUnpin: onUnpinPinned,
                   )
                 : const SizedBox(
                     key: ValueKey<String>('pinned_classic_empty'),
@@ -4638,7 +4925,6 @@ class _PinnedMessageBar extends StatefulWidget {
     required this.borderless,
     required this.onTap,
     required this.onOpenSheet,
-    this.onUnpin,
     this.skipBackdropBlur = false,
   });
 
@@ -4653,7 +4939,6 @@ class _PinnedMessageBar extends StatefulWidget {
   final bool borderless;
   final VoidCallback onTap;
   final VoidCallback onOpenSheet;
-  final VoidCallback? onUnpin;
   final bool skipBackdropBlur;
 
   @override
@@ -4804,23 +5089,12 @@ class _PinnedMessageBarState extends State<_PinnedMessageBar> {
             const SizedBox(width: 4),
             _HeaderIconButton(
               tooltip: 'Pinned messages (${widget.totalCount})',
-              icon: 'list_pin',
+              icon: 'pinned_list',
               active: false,
               round: widget.floating,
               palette: p,
               onTap: widget.onOpenSheet,
             ),
-            if (widget.onUnpin != null) ...<Widget>[
-              const SizedBox(width: 2),
-              _HeaderIconButton(
-                tooltip: 'Unpin message',
-                icon: 'unpin',
-                active: false,
-                round: widget.floating,
-                palette: p,
-                onTap: widget.onUnpin!,
-              ),
-            ],
           ],
         ),
       ),
@@ -7089,7 +7363,7 @@ class _AlbumPhotoTileState extends State<_AlbumPhotoTile> {
           )
         : const SizedBox.shrink();
     final isPinned = store
-        .pinnedMessagesFor(message.peerId)
+        .pinnedMessagesFor(message.peerId, topicRootId: message.topicRootId)
         .any((m) => m.msgId == message.msgId);
     showMessageContextMenu(
       context: context,
@@ -7571,7 +7845,7 @@ class _SelectionActionBar extends StatelessWidget {
               borderRadius: BorderRadius.circular(24),
               height: ExteraTokens.floatingComposerHeight,
               padding: const EdgeInsets.symmetric(horizontal: 8),
-              skipBackdropBlur: true,
+              skipBackdropBlur: false,
               child: row,
             ),
           ),
@@ -7873,7 +8147,7 @@ class _ChannelBottomBarState extends State<_ChannelBottomBar> {
       borderRadius: BorderRadius.circular(widget.floating ? 24 : 0),
       height: 48,
       padding: const EdgeInsets.symmetric(horizontal: 8),
-      skipBackdropBlur: widget.floating,
+      skipBackdropBlur: false,
       child: Row(
         children: <Widget>[
           _buildIconBtn(
