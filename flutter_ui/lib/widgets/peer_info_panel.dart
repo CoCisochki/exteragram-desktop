@@ -75,7 +75,9 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
   final GlobalKey _bioRowKey = GlobalKey();
   final GlobalKey _phoneRowKey = GlobalKey();
   final GlobalKey _regDateKey = GlobalKey();
+  final GlobalKey _heroStackKey = GlobalKey();
   final GlobalKey _nameBadgesKey = GlobalKey();
+  final GlobalKey _statusBadgeKey = GlobalKey();
   final Set<String> _requestedMediaKeys = <String>{};
   final Map<int, bool> _blockedOverrides = <int, bool>{};
 
@@ -1985,7 +1987,9 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
                               canEditChat,
                             ),
                             avatarExpanded: _avatarExpanded,
+                            heroStackKey: _heroStackKey,
                             nameBadgesKey: _nameBadgesKey,
+                            statusBadgeKey: _statusBadgeKey,
                             onCollapseAvatar: () =>
                                 setState(() => _avatarExpanded = false),
                             onTapExpandedHero: () => showPeerAvatarGallery(
@@ -2390,7 +2394,9 @@ class _ProfileHeroHeader extends StatelessWidget {
     this.avatarExpanded = false,
     this.onTapExpandedHero,
     this.onCollapseAvatar,
+    this.heroStackKey,
     this.nameBadgesKey,
+    this.statusBadgeKey,
     this.onTapEmojiStatus,
     this.onTapExteraBadge,
   });
@@ -2408,7 +2414,9 @@ class _ProfileHeroHeader extends StatelessWidget {
   final bool avatarExpanded;
   final VoidCallback? onTapExpandedHero;
   final VoidCallback? onCollapseAvatar;
+  final GlobalKey? heroStackKey;
   final GlobalKey? nameBadgesKey;
+  final GlobalKey? statusBadgeKey;
   final VoidCallback? onTapEmojiStatus;
   final VoidCallback? onTapExteraBadge;
 
@@ -2756,6 +2764,7 @@ class _ProfileHeroHeader extends StatelessWidget {
 
     return ClipRect(
       child: Stack(
+        key: heroStackKey,
         children: <Widget>[
           Positioned.fill(
             child: Stack(
@@ -2929,7 +2938,7 @@ class _ProfileHeroHeader extends StatelessWidget {
                     ],
                   ),
                 ),
-                SizedBox(height: badgeGift != null ? 28 : 10),
+                SizedBox(height: badgeGift != null ? 34 : 10),
                 KeyedSubtree(
                   key: nameBadgesKey,
                   child: Padding(
@@ -2966,6 +2975,7 @@ class _ProfileHeroHeader extends StatelessWidget {
                           peerId: info.peerId,
                           peerTitle: info.title,
                           size: 16.0,
+                          emojiStatusKey: statusBadgeKey,
                           isVerified: info.isVerified,
                           isPremium: info.isPremium,
                           isScam: info.isScam,
@@ -3092,37 +3102,36 @@ class _ProfileHeroHeader extends StatelessWidget {
                 ),
               ),
             ),
-          if (badgeGift != null)
+          if (badgeGift != null &&
+              heroStackKey != null &&
+              statusBadgeKey != null &&
+              nameBadgesKey != null)
             Positioned.fill(
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   final w = constraints.maxWidth;
                   final badgeMaxW = math.min(
-                    144.0,
-                    math.max(82.0, w * 0.5 - 14.0),
+                    172.0,
+                    math.max(92.0, w - 20.0),
                   );
-                  final double right =
-                      math.max(10.0, (w * 0.5) - 144.0).toDouble();
-                  return Stack(
-                    clipBehavior: Clip.none,
-                    children: <Widget>[
-                      Positioned(
-                        top: 113,
-                        right: right,
-                        child: ProfilePinnedGiftBadge(
-                          gift: badgeGift,
-                          fontFamily: fontFamily,
-                          maxWidth: badgeMaxW,
-                          onTap: () => StarGiftDetailModal.show(
-                            context,
-                            store,
-                            badgeGift,
-                            peerId: info.peerId,
-                            isOwner: isSelf,
-                          ),
-                        ),
-                      ),
-                    ],
+                  return AnchoredProfileGiftBadge(
+                    heroKey: heroStackKey!,
+                    statusIconKey: statusBadgeKey!,
+                    fallbackRowKey: nameBadgesKey!,
+                    gift: badgeGift,
+                    fontFamily: fontFamily,
+                    maxWidth: badgeMaxW,
+                    minTop: 12.0,
+                    gap: 5.0,
+                    syncToken:
+                        '${info.peerId}_${info.title}_${info.emojiStatusDocId}_${badgeGift.id}_${w.round()}',
+                    onTap: () => StarGiftDetailModal.show(
+                      context,
+                      store,
+                      badgeGift,
+                      peerId: info.peerId,
+                      isOwner: isSelf,
+                    ),
                   );
                 },
               ),

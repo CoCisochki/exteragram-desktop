@@ -114,7 +114,9 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
   bool _moreMenuOpen = false;
   bool _avatarExpanded = false;
   final GlobalKey _mutePillKey = GlobalKey();
+  final GlobalKey _heroStackKey = GlobalKey();
   final GlobalKey _nameBadgesKey = GlobalKey();
+  final GlobalKey _statusBadgeKey = GlobalKey();
   final GlobalKey _bioRowKey = GlobalKey();
   final GlobalKey _phoneRowKey = GlobalKey();
   final GlobalKey _regDateKey = GlobalKey();
@@ -1991,7 +1993,7 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
             ? (320.0 + (data.isSelf ? 40.0 : 0.0))
             : (296.0 +
                 (data.isSelf ? 44.0 : 0.0) +
-                (badgeGift != null ? 14.0 : 0.0));
+                (badgeGift != null ? 22.0 : 0.0));
         _lastHeroHeight = heroHeight;
         final participants = showMembersTab
             ? store.chatParticipantsFor(pid, 'recent')
@@ -2170,6 +2172,7 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
 
                                         return ClipRect(
                                           child: Stack(
+                                            key: _heroStackKey,
                                             fit: StackFit.expand,
                                             children: <Widget>[
                                               DecoratedBox(
@@ -2370,7 +2373,7 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
                                                                   SizedBox(
                                                                     height: badgeGift !=
                                                                             null
-                                                                        ? 28
+                                                                        ? 36
                                                                         : 10,
                                                                   ),
                                                                   KeyedSubtree(
@@ -2420,6 +2423,8 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
                                                                               data.title,
                                                                           size:
                                                                               17.0,
+                                                                          emojiStatusKey:
+                                                                              _statusBadgeKey,
                                                                           isVerified:
                                                                               data.isVerified,
                                                                           isPremium:
@@ -2613,46 +2618,33 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
                                                           constraints.maxWidth;
                                                       final badgeMaxW =
                                                           math.min(
-                                                        164.0,
+                                                        190.0,
                                                         math.max(
-                                                            88.0,
-                                                            (w * 0.5) - 16.0),
+                                                            96.0, w - 20.0),
                                                       );
-                                                      final double right =
-                                                          math.max(
-                                                        12.0,
-                                                        (w * 0.5) - 182.0,
-                                                      ).toDouble();
-                                                      return Stack(
-                                                        clipBehavior: Clip.none,
-                                                        children: <Widget>[
-                                                          Positioned(
-                                                            top: 138,
-                                                            right: right,
-                                                            child: Opacity(
-                                                              opacity:
-                                                                  contentOpacity,
-                                                              child:
-                                                                  ProfilePinnedGiftBadge(
-                                                                gift: badgeGift,
-                                                                fontFamily:
-                                                                    fontFamily,
-                                                                maxWidth:
-                                                                    badgeMaxW,
-                                                                onTap: () =>
-                                                                    StarGiftDetailModal
-                                                                        .show(
-                                                                  context,
-                                                                  store,
-                                                                  badgeGift,
-                                                                  peerId: pid,
-                                                                  isOwner:
-                                                                      data.isSelf,
-                                                                ),
-                                                              ),
-                                                            ),
-                                                          ),
-                                                        ],
+                                                      return AnchoredProfileGiftBadge(
+                                                        heroKey: _heroStackKey,
+                                                        statusIconKey:
+                                                            _statusBadgeKey,
+                                                        fallbackRowKey:
+                                                            _nameBadgesKey,
+                                                        gift: badgeGift,
+                                                        fontFamily: fontFamily,
+                                                        maxWidth: badgeMaxW,
+                                                        minTop: 62.0,
+                                                        gap: 5.0,
+                                                        opacity: contentOpacity,
+                                                        syncToken:
+                                                            '${pid}_${data.title}_${data.emojiStatusDocId}_${badgeGift.id}_${w.round()}',
+                                                        onTap: () =>
+                                                            StarGiftDetailModal
+                                                                .show(
+                                                          context,
+                                                          store,
+                                                          badgeGift,
+                                                          peerId: pid,
+                                                          isOwner: data.isSelf,
+                                                        ),
                                                       );
                                                     },
                                                   ),
@@ -6668,6 +6660,168 @@ class ProfilePinnedGiftBadge extends StatelessWidget {
         onTap: onTap,
         child: chip,
       ),
+    );
+  }
+}
+
+/// Positions [ProfilePinnedGiftBadge] directly centered over the worn gift /
+/// emoji-status icon so the caption tracks the gift regardless of name length.
+class AnchoredProfileGiftBadge extends StatefulWidget {
+  const AnchoredProfileGiftBadge({
+    super.key,
+    required this.heroKey,
+    required this.statusIconKey,
+    required this.fallbackRowKey,
+    required this.gift,
+    required this.fontFamily,
+    required this.syncToken,
+    this.maxWidth = 190.0,
+    this.minTop = 12.0,
+    this.gap = 5.0,
+    this.opacity = 1.0,
+    this.onTap,
+  });
+
+  final GlobalKey heroKey;
+  final GlobalKey statusIconKey;
+  final GlobalKey fallbackRowKey;
+  final StarGiftItem gift;
+  final String? fontFamily;
+  final String syncToken;
+  final double maxWidth;
+  final double minTop;
+  final double gap;
+  final double opacity;
+  final VoidCallback? onTap;
+
+  @override
+  State<AnchoredProfileGiftBadge> createState() =>
+      _AnchoredProfileGiftBadgeState();
+}
+
+class _AnchoredProfileGiftBadgeState extends State<AnchoredProfileGiftBadge> {
+  final GlobalKey _pillKey = GlobalKey();
+  double? _left;
+  double? _top;
+  bool _syncScheduled = false;
+  int _retryCount = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _scheduleSync();
+  }
+
+  @override
+  void didUpdateWidget(covariant AnchoredProfileGiftBadge oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.syncToken != widget.syncToken ||
+        oldWidget.maxWidth != widget.maxWidth ||
+        oldWidget.minTop != widget.minTop ||
+        oldWidget.gap != widget.gap ||
+        oldWidget.gift.id != widget.gift.id) {
+      _retryCount = 0;
+      _scheduleSync();
+    }
+  }
+
+  void _scheduleSync() {
+    if (_syncScheduled) {
+      return;
+    }
+    _syncScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _syncScheduled = false;
+      if (mounted) {
+        _measure();
+      }
+    });
+  }
+
+  void _measure() {
+    final heroBox =
+        widget.heroKey.currentContext?.findRenderObject() as RenderBox?;
+    final pillBox = _pillKey.currentContext?.findRenderObject() as RenderBox?;
+    final statusBox =
+        widget.statusIconKey.currentContext?.findRenderObject() as RenderBox?;
+    final fallbackBox =
+        widget.fallbackRowKey.currentContext?.findRenderObject() as RenderBox?;
+    final useStatus =
+        statusBox != null && statusBox.attached && statusBox.hasSize;
+    final targetBox = useStatus ? statusBox : fallbackBox;
+
+    if (heroBox == null ||
+        !heroBox.attached ||
+        !heroBox.hasSize ||
+        pillBox == null ||
+        !pillBox.attached ||
+        !pillBox.hasSize ||
+        targetBox == null ||
+        !targetBox.attached ||
+        !targetBox.hasSize) {
+      if (_retryCount < 12) {
+        _retryCount++;
+        _scheduleSync();
+      }
+      return;
+    }
+
+    final heroW = heroBox.size.width;
+    final heroH = heroBox.size.height;
+    final pillW = pillBox.size.width;
+    final pillH = pillBox.size.height;
+    final targetOrigin =
+        targetBox.localToGlobal(Offset.zero, ancestor: heroBox);
+    final fallbackOrigin =
+        (fallbackBox != null && fallbackBox.attached && fallbackBox.hasSize)
+            ? fallbackBox.localToGlobal(Offset.zero, ancestor: heroBox)
+            : targetOrigin;
+    final anchorTopY = math.min(targetOrigin.dy, fallbackOrigin.dy);
+    final centerX = useStatus
+        ? targetOrigin.dx + targetBox.size.width * 0.5
+        : targetOrigin.dx + math.max(0.0, targetBox.size.width - 10.0);
+    final nextLeft = (centerX - pillW * 0.5)
+        .clamp(10.0, math.max(10.0, heroW - pillW - 10.0))
+        .toDouble();
+    final nextTop = (anchorTopY - pillH - widget.gap)
+        .clamp(widget.minTop, math.max(widget.minTop, heroH - pillH - 6.0))
+        .toDouble();
+
+    if (_left == null ||
+        _top == null ||
+        (_left! - nextLeft).abs() > 0.5 ||
+        (_top! - nextTop).abs() > 0.5) {
+      setState(() {
+        _left = nextLeft;
+        _top = nextTop;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    _scheduleSync();
+    final pill = Opacity(
+      opacity: _left == null ? 0.0 : widget.opacity,
+      child: KeyedSubtree(
+        key: _pillKey,
+        child: ProfilePinnedGiftBadge(
+          gift: widget.gift,
+          fontFamily: widget.fontFamily,
+          maxWidth: widget.maxWidth,
+          onTap: widget.onTap,
+        ),
+      ),
+    );
+    return Stack(
+      clipBehavior: Clip.none,
+      children: <Widget>[
+        Positioned(
+          left: _left ?? 10.0,
+          top: _top ?? widget.minTop,
+          child: pill,
+        ),
+      ],
     );
   }
 }

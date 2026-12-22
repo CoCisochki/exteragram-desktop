@@ -21,6 +21,7 @@ class PeerBadgesRow extends StatelessWidget {
     this.color,
     this.interactive = true,
     this.spacing = 3.0,
+    this.emojiStatusKey,
     this.onTapEmojiStatus,
     this.onTapExteraBadge,
   });
@@ -38,6 +39,7 @@ class PeerBadgesRow extends StatelessWidget {
   final Color? color;
   final bool interactive;
   final double spacing;
+  final Key? emojiStatusKey;
   final VoidCallback? onTapEmojiStatus;
   final VoidCallback? onTapExteraBadge;
 
@@ -75,6 +77,12 @@ class PeerBadgesRow extends StatelessWidget {
                 onTap: onTapEmojiStatus,
                 child: statusGlyph,
               ),
+            );
+          }
+          if (emojiStatusKey != null) {
+            statusGlyph = KeyedSubtree(
+              key: emojiStatusKey,
+              child: statusGlyph,
             );
           }
           items.add(statusGlyph);
