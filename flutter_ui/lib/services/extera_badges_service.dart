@@ -19,11 +19,15 @@ class ExteraBadgeInfo {
     required this.status,
     required this.documentId,
     required this.text,
+    this.underlyingStatus,
+    this.number,
   });
 
   final ExteraBadgeStatus status;
   final int documentId;
   final String text;
+  final ExteraBadgeStatus? underlyingStatus;
+  final int? number;
 
   bool get isDeveloper => status == ExteraBadgeStatus.developer;
   bool get isOfficialChannel => status == ExteraBadgeStatus.officialChannel;
@@ -50,7 +54,10 @@ class ExteraBadgesService {
 
   static const String _compactUrl =
       'https://api.exteragram.app/api/v1/profiles/compact';
+  static const String _profileDetailUrlPrefix =
+      'https://api.exteragram.app/api/v1/profiles/';
   static const Duration _timeout = Duration(seconds: 8);
+  static const Duration _profileDetailTtl = Duration(minutes: 10);
   static const int _bareMask = 0xFFFFFFFFFFFF;
 
   final ValueNotifier<int> badgesTick = ValueNotifier<int>(0);
@@ -61,6 +68,29 @@ class ExteraBadgesService {
   Set<int> _supporterChannels = <int>{};
   Map<int, ({int documentId, String text})> _customBadges =
       <int, ({int documentId, String text})>{};
+  final Map<
+      int,
+      ({
+        String status,
+        String type,
+        int? number,
+        int documentId,
+        String text,
+        bool deleted,
+        DateTime fetchedAt,
+      })> _profileDetails = <int,
+      ({
+        String status,
+        String type,
+        int? number,
+        int documentId,
+        String text,
+        bool deleted,
+        DateTime fetchedAt,
+      })>{};
+  final Map<int, Future<void>> _inflightProfileDetails =
+      <int, Future<void>>{};
+  final Set<HttpClient> _detailClients = <HttpClient>{};
 
   bool _initialized = false;
   bool _disposed = false;
@@ -228,6 +258,101 @@ class ExteraBadgesService {
     return out;
   }
 
+  Future<void> fetchProfileDetail(int bareId) {
+    if (_disposed || bareId <= 0) {
+      return Future<void>.value();
+    }
+    final cached = _profileDetails[bareId];
+    if (cached != null &&
+        DateTime.now().difference(cached.fetchedAt) < _profileDetailTtl) {
+      return Future<void>.value();
+    }
+    final existing = _inflightProfileDetails[bareId];
+    if (existing != null) {
+      return existing;
+    }
+    final future = _runFetchProfileDetail(bareId);
+    _inflightProfileDetails[bareId] = future;
+    return future.whenComplete(() {
+      if (identical(_inflightProfileDetails[bareId], future)) {
+        _inflightProfileDetails.remove(bareId);
+      }
+    });
+  }
+
+  Future<void> _runFetchProfileDetail(int bareId) async {
+    if (_disposed) {
+      return;
+    }
+    final client = HttpClient()..connectionTimeout = _timeout;
+    _detailClients.add(client);
+    try {
+      final req = await client
+          .getUrl(Uri.parse('$_profileDetailUrlPrefix$bareId'))
+          .timeout(_timeout);
+      req.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      req.headers.set(HttpHeaders.userAgentHeader, 'exteraGram-Desktop');
+      final res = await req.close().timeout(_timeout);
+      if (res.statusCode == HttpStatus.notFound) {
+        if (!_disposed) {
+          _profileDetails[bareId] = (
+            status: '',
+            type: '',
+            number: null,
+            documentId: 0,
+            text: '',
+            deleted: false,
+            fetchedAt: DateTime.now(),
+          );
+        }
+        return;
+      }
+      if (res.statusCode != HttpStatus.ok) {
+        return;
+      }
+      final body = await res.transform(utf8.decoder).join().timeout(_timeout);
+      if (_disposed || body.isEmpty) {
+        return;
+      }
+      final decoded = jsonDecode(body);
+      if (decoded is! Map) {
+        return;
+      }
+      final status =
+          (decoded['status'] ?? '').toString().trim().toUpperCase();
+      final type = (decoded['type'] ?? '').toString().trim().toUpperCase();
+      final rawNumber = decoded['number'];
+      final int? number = rawNumber is int
+          ? rawNumber
+          : (rawNumber is num
+              ? rawNumber.toInt()
+              : int.tryParse(rawNumber?.toString().trim() ?? ''));
+      final rawBadge = decoded['badge'];
+      var docId = 0;
+      var text = '';
+      if (rawBadge is Map) {
+        docId = parseUint64Id(rawBadge['documentId'] ?? rawBadge['docId']);
+        text = (rawBadge['text'] ?? '').toString().trim();
+      }
+      final deleted = decoded['deleted'] == true;
+      _profileDetails[bareId] = (
+        status: status,
+        type: type,
+        number: number,
+        documentId: docId,
+        text: text,
+        deleted: deleted,
+        fetchedAt: DateTime.now(),
+      );
+      _bump();
+    } catch (_) {
+      // Ignore network/timeout failures offline.
+    } finally {
+      _detailClients.remove(client);
+      client.close(force: true);
+    }
+  }
+
   ExteraBadgeInfo? badgeForPeer(int peerId, {bool isChannel = false}) {
     final bareId = peerIdToBareId(peerId);
     if (bareId == 0) {
@@ -246,76 +371,97 @@ class ExteraBadgesService {
       return null;
     }
 
-    final isDev = isUserPeer && _developers.contains(bareId);
-    final isOfficial = isChannelPeer && _officialChannels.contains(bareId);
-    final isSup = isUserPeer && _supporters.contains(bareId);
-    final isSupCh = isChannelPeer && _supporterChannels.contains(bareId);
-
-    final custom = _customBadges[bareId];
-    if (custom != null) {
-      final matchesOppositeUser = isChannelPeer &&
-          !isOfficial &&
-          !isSupCh &&
-          (_developers.contains(bareId) || _supporters.contains(bareId));
-      final matchesOppositeChannel = isUserPeer &&
-          !isDev &&
-          !isSup &&
-          (_officialChannels.contains(bareId) ||
-              _supporterChannels.contains(bareId));
-      if (!matchesOppositeUser && !matchesOppositeChannel) {
-        final docId = custom.documentId != 0
-            ? custom.documentId
-            : ((isDev || isOfficial) ? devBadgeDocId : supporterBadgeDocId);
-        final fallbackText = isDev
-            ? 'exteraGram Developer'
-            : (isOfficial
-                ? 'Official exteraGram Channel'
-                : (isSup
-                    ? 'exteraGram Supporter'
-                    : (isSupCh
-                        ? 'exteraGram Supporter Channel'
-                        : 'Verified exteraGram Badge')));
-        return ExteraBadgeInfo(
-          status: ExteraBadgeStatus.custom,
-          documentId: docId,
-          text: custom.text.isNotEmpty ? custom.text : fallbackText,
-        );
-      }
-    }
-
-    if (isChannelPeer) {
-      if (isOfficial) {
-        return const ExteraBadgeInfo(
-          status: ExteraBadgeStatus.officialChannel,
-          documentId: devBadgeDocId,
-          text: 'Official exteraGram Channel',
-        );
-      }
-      if (isSupCh) {
-        return const ExteraBadgeInfo(
-          status: ExteraBadgeStatus.supporterChannel,
-          documentId: supporterBadgeDocId,
-          text: 'exteraGram Supporter Channel',
-        );
-      }
+    final detail = _profileDetails[bareId];
+    if (detail != null && detail.deleted) {
       return null;
     }
+    final detailMatchesKind = detail == null ||
+        detail.type.isEmpty ||
+        (detail.type == 'USER' && isUserPeer) ||
+        (detail.type == 'CHAT' && isChannelPeer);
+    final activeDetail = detailMatchesKind ? detail : null;
+    final detailStatus = activeDetail?.status ?? '';
 
-    if (isUserPeer) {
-      if (isDev) {
-        return const ExteraBadgeInfo(
-          status: ExteraBadgeStatus.developer,
-          documentId: devBadgeDocId,
-          text: 'exteraGram Developer',
-        );
-      }
-      if (isSup) {
-        return const ExteraBadgeInfo(
-          status: ExteraBadgeStatus.supporter,
-          documentId: supporterBadgeDocId,
-          text: 'exteraGram Supporter',
-        );
-      }
+    final isDev = isUserPeer &&
+        (_developers.contains(bareId) || detailStatus == 'DEVELOPER');
+    final isOfficial = isChannelPeer &&
+        (_officialChannels.contains(bareId) || detailStatus == 'DEVELOPER');
+    final isSup = isUserPeer &&
+        (_supporters.contains(bareId) || detailStatus == 'SUPPORTER');
+    final isSupCh = isChannelPeer &&
+        (_supporterChannels.contains(bareId) || detailStatus == 'SUPPORTER');
+
+    final ExteraBadgeStatus? underlyingStatus = isDev
+        ? ExteraBadgeStatus.developer
+        : (isOfficial
+            ? ExteraBadgeStatus.officialChannel
+            : (isSup
+                ? ExteraBadgeStatus.supporter
+                : (isSupCh ? ExteraBadgeStatus.supporterChannel : null)));
+    final number = activeDetail?.number;
+
+    final compactCustom = _customBadges[bareId];
+    final matchesOppositeUser = isChannelPeer &&
+        !isOfficial &&
+        !isSupCh &&
+        (_developers.contains(bareId) || _supporters.contains(bareId));
+    final matchesOppositeChannel = isUserPeer &&
+        !isDev &&
+        !isSup &&
+        (_officialChannels.contains(bareId) ||
+            _supporterChannels.contains(bareId));
+    final allowCompactCustom = compactCustom != null &&
+        !matchesOppositeUser &&
+        !matchesOppositeChannel;
+
+    final defaultDocId =
+        (isDev || isOfficial) ? devBadgeDocId : supporterBadgeDocId;
+    final detailHasCustom = activeDetail != null &&
+        (activeDetail.text.isNotEmpty ||
+            (activeDetail.documentId != 0 &&
+                activeDetail.documentId != defaultDocId));
+
+    if (allowCompactCustom || detailHasCustom) {
+      final customDocId = (activeDetail != null && activeDetail.documentId != 0)
+          ? activeDetail.documentId
+          : (allowCompactCustom ? compactCustom.documentId : 0);
+      final customText = (activeDetail != null && activeDetail.text.isNotEmpty)
+          ? activeDetail.text
+          : (allowCompactCustom ? compactCustom.text : '');
+      final docId = customDocId != 0 ? customDocId : defaultDocId;
+      final fallbackText = switch (underlyingStatus) {
+        ExteraBadgeStatus.developer => 'exteraGram Developer',
+        ExteraBadgeStatus.officialChannel => 'Official exteraGram Channel',
+        ExteraBadgeStatus.supporter => 'exteraGram Supporter',
+        ExteraBadgeStatus.supporterChannel => 'exteraGram Supporter Channel',
+        _ => 'Verified exteraGram Badge',
+      };
+      return ExteraBadgeInfo(
+        status: ExteraBadgeStatus.custom,
+        documentId: docId,
+        text: customText.isNotEmpty ? customText : fallbackText,
+        underlyingStatus: underlyingStatus,
+        number: number,
+      );
+    }
+
+    if (underlyingStatus != null) {
+      final docId = (activeDetail != null && activeDetail.documentId != 0)
+          ? activeDetail.documentId
+          : defaultDocId;
+      final text = switch (underlyingStatus) {
+        ExteraBadgeStatus.officialChannel => 'Official exteraGram Channel',
+        ExteraBadgeStatus.supporterChannel => 'exteraGram Supporter Channel',
+        ExteraBadgeStatus.developer => 'exteraGram Developer',
+        ExteraBadgeStatus.supporter => 'exteraGram Supporter',
+        ExteraBadgeStatus.custom => 'exteraGram Custom Badge',
+      };
+      return ExteraBadgeInfo(
+        status: underlyingStatus,
+        documentId: docId,
+        text: text,
+        number: number,
+      );
     }
     return null;
   }
@@ -330,6 +476,11 @@ class ExteraBadgesService {
     _disposed = true;
     _activeClient?.close(force: true);
     _activeClient = null;
+    for (final client in _detailClients.toList(growable: false)) {
+      client.close(force: true);
+    }
+    _detailClients.clear();
+    _inflightProfileDetails.clear();
     badgesTick.dispose();
   }
 }

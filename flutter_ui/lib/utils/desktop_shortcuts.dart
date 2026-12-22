@@ -15,6 +15,12 @@ class DesktopShortcutController {
   final ChatStore store;
   final GlobalKey<NavigatorState> navKey;
 
+  static VoidCallback? _activeTransientMenuDismiss;
+
+  static void setActiveTransientMenuDismiss(VoidCallback? dismiss) {
+    _activeTransientMenuDismiss = dismiss;
+  }
+
   final ValueNotifier<({List<DialogItem> items, int index})?> mruOverlay =
       ValueNotifier<({List<DialogItem> items, int index})?>(null);
 
@@ -218,6 +224,12 @@ class DesktopShortcutController {
 
     // Layered Escape when no modal dialog is capturing keys above the shell
     if (event is KeyDownEvent && pk == PhysicalKeyboardKey.escape) {
+      if (_activeTransientMenuDismiss != null) {
+        final dismiss = _activeTransientMenuDismiss!;
+        _activeTransientMenuDismiss = null;
+        dismiss();
+        return KeyEventResult.handled;
+      }
       if (mruOverlay.value != null) {
         mruOverlay.value = null;
         return KeyEventResult.handled;

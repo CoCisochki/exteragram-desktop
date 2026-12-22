@@ -315,6 +315,7 @@ class SettingsRootPage extends StatelessWidget {
                     PeerBadgesRow(
                       store: store,
                       peerId: session.selfId,
+                      peerTitle: selfName,
                       size: 18.0,
                       isVerified: selfProfile?.isVerified ?? false,
                       isPremium:

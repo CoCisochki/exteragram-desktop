@@ -950,12 +950,9 @@ class _WalletModalState extends State<_WalletModal> {
                               child: AnimatedSwitcher(
                                 duration: ExteraMotion.duration(
                                   context,
-                                  const Duration(milliseconds: 240),
+                                  ExteraSprings.snappyDuration,
                                 ),
-                                switchInCurve: ExteraMotion.curve(
-                                  context,
-                                  smooth: true,
-                                ),
+                                switchInCurve: ExteraMotion.curve(context),
                                 switchOutCurve: ExteraMotion.curve(
                                   context,
                                   smooth: true,
@@ -986,23 +983,26 @@ class _WalletModalState extends State<_WalletModal> {
                                           keyVal != 'sub_none';
                                   if (isForegroundSub) {
                                     final slide = Tween<Offset>(
-                                      begin: const Offset(1.0, 0.0),
+                                      begin: const Offset(0.24, 0.0),
                                       end: Offset.zero,
                                     ).animate(animation);
                                     return SlideTransition(
                                       position: slide,
-                                      child: child,
+                                      child: FadeTransition(
+                                        opacity: animation,
+                                        child: child,
+                                      ),
                                     );
                                   }
                                   final slide = Tween<Offset>(
-                                    begin: const Offset(-0.18, 0.0),
+                                    begin: const Offset(-0.14, 0.0),
                                     end: Offset.zero,
                                   ).animate(animation);
                                   return SlideTransition(
                                     position: slide,
                                     child: FadeTransition(
                                       opacity: Tween<double>(
-                                        begin: 0.90,
+                                        begin: 0.86,
                                         end: 1.0,
                                       ).animate(animation),
                                       child: child,
@@ -1925,52 +1925,45 @@ class _WalletModalState extends State<_WalletModal> {
           },
         ),
         const SizedBox(height: 14),
-        if (_tab != _WalletTab.activity) ...<Widget>[
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10, left: 2, right: 2),
-            child: Row(
-              children: <Widget>[
-                MouseRegion(
-                  cursor: SystemMouseCursors.click,
-                  child: GestureDetector(
-                    onTap: () => setState(() {
-                      _prevTab = _tab;
-                      _tab = _WalletTab.activity;
-                    }),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        SolarIcon('back', size: 15, color: p.accent),
-                        const SizedBox(width: 6),
-                        Text(
-                          'Activity',
-                          style: TextStyle(
-                            color: p.accent,
-                            fontSize: 13.0,
-                            fontWeight: FontWeight.w600,
-                            fontFamily: fontFamily,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const Spacer(),
-                Text(
-                  _tab == _WalletTab.collectibles
-                      ? 'Collectibles'
-                      : 'TON Connect',
-                  style: TextStyle(
-                    color: p.textSecondary,
-                    fontSize: 12.6,
-                    fontWeight: FontWeight.w600,
-                    fontFamily: fontFamily,
-                  ),
-                ),
-              ],
+        ExteraSlidingPillBar<_WalletTab>(
+          items: <ExteraPillTabItem<_WalletTab>>[
+            const ExteraPillTabItem<_WalletTab>(
+              value: _WalletTab.activity,
+              label: 'Activity',
             ),
-          ),
-        ],
+            const ExteraPillTabItem<_WalletTab>(
+              value: _WalletTab.collectibles,
+              label: 'Collectibles',
+            ),
+            ExteraPillTabItem<_WalletTab>(
+              value: _WalletTab.tonConnect,
+              label: 'TON Connect',
+              badgeCount: state.pendingTonConnectList.length,
+            ),
+          ],
+          selected: _tab,
+          onSelected: (next) {
+            if (_tab == next) {
+              return;
+            }
+            setState(() {
+              _prevTab = _tab;
+              _tab = next;
+            });
+          },
+          pillColor: p.isDark
+              ? Colors.white.withValues(alpha: 0.13)
+              : Colors.black.withValues(alpha: 0.08),
+          backgroundColor: p.settingsCard,
+          activeTextColor: p.textPrimary,
+          inactiveTextColor: p.textSecondary,
+          badgeColor: p.accent,
+          badgeTextColor: p.onAccent,
+          height: 38,
+          padding: const EdgeInsets.all(3),
+          fontFamily: fontFamily,
+        ),
+        const SizedBox(height: 12),
         ClipRect(
           child: AnimatedSize(
             duration: tabDuration,
@@ -3468,9 +3461,10 @@ class _PhysicalBankCardState extends State<_PhysicalBankCard>
     final targetFloatY = !effectsOn
         ? 0.0
         : (_isPressed ? 1.0 : (_isHovered ? -2.0 : 0.0));
+    final tiltCurve = ExteraMotion.curve(context);
     final tiltDuration = ExteraMotion.duration(
       context,
-      const Duration(milliseconds: 170),
+      const Duration(milliseconds: 220),
     );
     final fiatDuration = ExteraMotion.duration(
       context,
@@ -3510,7 +3504,7 @@ class _PhysicalBankCardState extends State<_PhysicalBankCard>
         child: TweenAnimationBuilder<Offset>(
           tween: Tween<Offset>(end: effectiveTilt),
           duration: tiltDuration,
-          curve: Curves.easeOutCubic,
+          curve: tiltCurve,
           builder: (context, tilt, cardBody) {
             final rotX = -tilt.dy * 0.075;
             final rotY = tilt.dx * 0.095;
@@ -3522,6 +3516,12 @@ class _PhysicalBankCardState extends State<_PhysicalBankCard>
                 Matrix4.diagonal3Values(targetScale, targetScale, 1.0),
               );
 
+            final showFoil = effectsOn &&
+                (_isHovered ||
+                    _sheenCtrl.isAnimating ||
+                    tilt.dx.abs() > 0.002 ||
+                    tilt.dy.abs() > 0.002);
+
             return Transform.translate(
               offset: Offset(0.0, targetFloatY),
               child: Transform(
@@ -3529,7 +3529,7 @@ class _PhysicalBankCardState extends State<_PhysicalBankCard>
                 transform: transform,
                 child: AnimatedContainer(
                 duration: tiltDuration,
-                curve: Curves.easeOutCubic,
+                curve: tiltCurve,
                 height: 206,
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(22),
@@ -3578,54 +3578,39 @@ class _PhysicalBankCardState extends State<_PhysicalBankCard>
                               ),
                             ),
                           ],
-                          // Subtle diagonal specular sheen responding to 3D tilt & balance pulses
-                          IgnorePointer(
-                            child: AnimatedBuilder(
-                              animation: _sheenCtrl,
-                              builder: (context, _) {
-                                final pulseSweep = _sheenCtrl.isAnimating
-                                    ? Curves.easeInOutCubic
-                                        .transform(_sheenCtrl.value)
-                                    : 0.0;
-                                final sweepShift = _sheenCtrl.isAnimating
-                                    ? (-1.6 + pulseSweep * 3.2)
-                                    : (tilt.dx * 0.75 + tilt.dy * 0.45);
-                                final sheenAlpha = _sheenCtrl.isAnimating
-                                    ? 0.22 * math.sin(math.pi * pulseSweep)
-                                    : (_isHovered ? 0.14 : 0.06);
-                                return DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    gradient: LinearGradient(
-                                      begin: Alignment(
-                                        -1.1 + sweepShift * 0.55,
-                                        -1.1 + tilt.dy * 0.45,
-                                      ),
-                                      end: Alignment(
-                                        1.1 + sweepShift * 0.55,
-                                        1.1 + tilt.dy * 0.45,
-                                      ),
-                                      stops: const <double>[
-                                        0.0,
-                                        0.38,
-                                        0.50,
-                                        0.62,
-                                        1.0,
-                                      ],
-                                      colors: <Color>[
-                                        Colors.transparent,
-                                        Colors.transparent,
-                                        Colors.white.withValues(
-                                          alpha: sheenAlpha.clamp(0.0, 0.26),
+                          // Pointer-driven iridescent foil highlight on hover + pulse sweep (no-op when static)
+                          if (showFoil)
+                            IgnorePointer(
+                              child: TweenAnimationBuilder<double>(
+                                tween: Tween<double>(
+                                  end: _isHovered ? 1.0 : 0.0,
+                                ),
+                                duration: tiltDuration,
+                                curve: ExteraMotion.curve(
+                                  context,
+                                  smooth: true,
+                                ),
+                                builder: (context, hoverAmount, _) {
+                                  return AnimatedBuilder(
+                                    animation: _sheenCtrl,
+                                    builder: (context, _) {
+                                      final pulseProgress = _sheenCtrl.isAnimating
+                                          ? Curves.easeInOutCubic
+                                              .transform(_sheenCtrl.value)
+                                          : 0.0;
+                                      return CustomPaint(
+                                        painter: _BankCardFoilPainter(
+                                          tilt: tilt,
+                                          hoverAmount: hoverAmount,
+                                          pulseProgress: pulseProgress,
+                                          isPulsing: _sheenCtrl.isAnimating,
                                         ),
-                                        Colors.transparent,
-                                        Colors.transparent,
-                                      ],
-                                    ),
-                                  ),
-                                );
-                              },
+                                      );
+                                    },
+                                  );
+                                },
+                              ),
                             ),
-                          ),
                           for (final st in stickers)
                             _buildCardSticker(st, cardW, cardH),
                           Padding(
@@ -3897,6 +3882,96 @@ class _PhysicalBankCardState extends State<_PhysicalBankCard>
     }
     final half = blocks.length == 12 ? 6 : (blocks.length / 2).ceil();
     return (blocks.sublist(0, half).join(' '), blocks.sublist(half).join(' '));
+  }
+}
+
+class _BankCardFoilPainter extends CustomPainter {
+  const _BankCardFoilPainter({
+    required this.tilt,
+    required this.hoverAmount,
+    required this.pulseProgress,
+    required this.isPulsing,
+  });
+
+  final Offset tilt;
+  final double hoverAmount;
+  final double pulseProgress;
+  final bool isPulsing;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) {
+      return;
+    }
+    final rect = Offset.zero & size;
+
+    if (hoverAmount > 0.004) {
+      final shift = tilt.dx * 0.45 + tilt.dy * 0.28;
+      final foilGrad = LinearGradient(
+        begin: Alignment(-1.15 + shift, -1.05 + tilt.dy * 0.35),
+        end: Alignment(1.15 + shift, 1.05 + tilt.dy * 0.35),
+        stops: const <double>[0.0, 0.32, 0.45, 0.54, 0.65, 1.0],
+        colors: <Color>[
+          Colors.transparent,
+          Colors.transparent,
+          const Color(0xFF9DE8FF).withValues(alpha: 0.09 * hoverAmount),
+          Colors.white.withValues(alpha: 0.14 * hoverAmount),
+          const Color(0xFFFFF1CE).withValues(alpha: 0.08 * hoverAmount),
+          Colors.transparent,
+        ],
+      );
+      canvas.drawRect(rect, Paint()..shader = foilGrad.createShader(rect));
+
+      final spotCenter = Offset(
+        size.width * (0.5 + tilt.dx * 0.34),
+        size.height * (0.5 + tilt.dy * 0.34),
+      );
+      final spotRadius = size.longestSide * 0.58;
+      final spotGrad = RadialGradient(
+        colors: <Color>[
+          Colors.white.withValues(alpha: 0.11 * hoverAmount),
+          const Color(0xFFD6EEFF).withValues(alpha: 0.04 * hoverAmount),
+          Colors.transparent,
+        ],
+        stops: const <double>[0.0, 0.45, 1.0],
+      );
+      canvas.drawRect(
+        rect,
+        Paint()
+          ..shader = spotGrad.createShader(
+            Rect.fromCircle(center: spotCenter, radius: spotRadius),
+          ),
+      );
+    }
+
+    if (isPulsing) {
+      final sweepShift = -1.6 + pulseProgress * 3.2;
+      final pulseAlpha =
+          (0.22 * math.sin(math.pi * pulseProgress)).clamp(0.0, 0.24);
+      if (pulseAlpha > 0.002) {
+        final pulseGrad = LinearGradient(
+          begin: Alignment(-1.1 + sweepShift * 0.55, -1.1),
+          end: Alignment(1.1 + sweepShift * 0.55, 1.1),
+          stops: const <double>[0.0, 0.38, 0.50, 0.62, 1.0],
+          colors: <Color>[
+            Colors.transparent,
+            Colors.transparent,
+            Colors.white.withValues(alpha: pulseAlpha),
+            Colors.transparent,
+            Colors.transparent,
+          ],
+        );
+        canvas.drawRect(rect, Paint()..shader = pulseGrad.createShader(rect));
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _BankCardFoilPainter oldDelegate) {
+    return oldDelegate.tilt != tilt ||
+        oldDelegate.hoverAmount != hoverAmount ||
+        oldDelegate.pulseProgress != pulseProgress ||
+        oldDelegate.isPulsing != isPulsing;
   }
 }
 
@@ -5507,71 +5582,24 @@ class _AddressMicroPills extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = palette;
-    final len = friendlyAddress.length;
-    final head = friendlyAddress.substring(0, math.min(4, len));
-    final midStart = len >= 26 ? 22 : (len ~/ 2 - 2).clamp(0, len);
-    final mid = friendlyAddress.substring(
-      midStart,
-      math.min(midStart + 4, len),
-    );
-    final tail = len > 4 ? friendlyAddress.substring(len - 4) : '';
+    final trimmed = friendlyAddress.trim();
+    final len = trimmed.length;
+    final label = len > 10
+        ? '${trimmed.substring(0, 4)}\u2026${trimmed.substring(len - 4)}'
+        : trimmed;
 
-    final pillBg = p.isDark
-        ? Colors.black.withValues(alpha: 0.56)
-        : Colors.black.withValues(alpha: 0.065);
-
-    Widget pill(String text, {bool blurredMask = false}) {
-      final textWidget = Text(
-        text,
-        style: TextStyle(
-          color: blurredMask
-              ? p.textPrimary.withValues(alpha: 0.56)
-              : p.textPrimary,
-          fontSize: 12.2,
-          fontWeight: FontWeight.w600,
-          letterSpacing: 0.25,
-          fontFamily: fontFamily,
-          fontFamilyFallback: ExteraTypography.fallbackChain,
-        ),
-      );
-
-      return Container(
-        clipBehavior: Clip.antiAlias,
-        padding: const EdgeInsets.symmetric(horizontal: 6.5, vertical: 2),
-        decoration: BoxDecoration(
-          color: pillBg,
-          borderRadius: BorderRadius.circular(6.5),
-        ),
-        child: blurredMask
-            ? Stack(
-                alignment: Alignment.center,
-                children: <Widget>[
-                  ImageFiltered(
-                    imageFilter: ui.ImageFilter.blur(sigmaX: 2.3, sigmaY: 1.6),
-                    child: textWidget,
-                  ),
-                ],
-              )
-            : textWidget,
-      );
-    }
-
-    return FittedBox(
-      fit: BoxFit.scaleDown,
-      alignment: Alignment.centerLeft,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          pill(head),
-          if (mid.isNotEmpty) ...<Widget>[
-            const SizedBox(width: 4),
-            pill(mid, blurredMask: true),
-          ],
-          if (tail.isNotEmpty) ...<Widget>[
-            const SizedBox(width: 4),
-            pill(tail),
-          ],
-        ],
+    return Text(
+      label,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        color: p.textPrimary,
+        fontSize: 14.5,
+        fontWeight: FontWeight.w600,
+        letterSpacing: 0.2,
+        fontFamily: fontFamily,
+        fontFamilyFallback: ExteraTypography.fallbackChain,
+        fontFeatures: const <ui.FontFeature>[ui.FontFeature.tabularFigures()],
       ),
     );
   }

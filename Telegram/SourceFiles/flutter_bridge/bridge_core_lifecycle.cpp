@@ -197,6 +197,9 @@ QString EntityTypeString(EntityType type) {
 	case EntityType::BotCommand: return u"bot_command"_q;
 	case EntityType::Email: return u"email"_q;
 	case EntityType::Phone: return u"phone"_q;
+	case EntityType::BankCard: return u"bank_card"_q;
+	case EntityType::TonAddress: return u"ton_address"_q;
+	case EntityType::FormattedDate: return u"formatted_date"_q;
 	case EntityType::CustomEmoji: return u"custom_emoji"_q;
 	default: return {};
 	}

@@ -505,6 +505,7 @@ class _MainMenuDrawerState extends State<MainMenuDrawer> {
                                               PeerBadgesRow(
                                                 store: store,
                                                 peerId: self.selfId,
+                                                peerTitle: displayName,
                                                 size: 14.5,
                                                 isVerified:
                                                     selfProfile?.isVerified ??

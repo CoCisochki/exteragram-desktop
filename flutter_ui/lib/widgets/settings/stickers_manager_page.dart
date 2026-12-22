@@ -321,7 +321,7 @@ class _StickersManagerPageState extends State<StickersManagerPage> {
           key: const PageStorageKey<SettingsPageId>(
             SettingsPageId.stickersManager,
           ),
-          padding: const EdgeInsets.fromLTRB(0, 66, 0, 24),
+          padding: const EdgeInsets.fromLTRB(0, 76, 0, 24),
           children: <Widget>[
             ExteraSectionHeader(
               title: 'Add Pack by Short Name',

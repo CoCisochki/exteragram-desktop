@@ -311,7 +311,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
 
     return ListView(
       key: const PageStorageKey<SettingsPageId>(SettingsPageId.notifications),
-      padding: const EdgeInsets.fromLTRB(0, 66, 0, 24),
+      padding: const EdgeInsets.fromLTRB(0, 76, 0, 24),
       children: <Widget>[
         ExteraSectionHeader(
           title: 'Notifications for chats',

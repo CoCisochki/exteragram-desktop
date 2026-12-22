@@ -86,6 +86,13 @@ class ChatStore extends ChangeNotifier {
   final ValueNotifier<int> peerPhotosTick = ValueNotifier<int>(0);
   final ValueNotifier<int> collectibleInfoTick = ValueNotifier<int>(0);
   final ValueNotifier<int> uniqueGiftValueTick = ValueNotifier<int>(0);
+  final ValueNotifier<({int seq, String kind, Map<String, dynamic> payload})>
+      deeplinkEventNotifier =
+      ValueNotifier<({int seq, String kind, Map<String, dynamic> payload})>((
+    seq: 0,
+    kind: '',
+    payload: const <String, dynamic>{},
+  ));
   final ValueNotifier<double> dialogsWidthNotifier;
   final ValueNotifier<VoiceRecordState> voiceRecordNotifier =
       ValueNotifier<VoiceRecordState>(const VoiceRecordState.idle());
@@ -355,6 +362,9 @@ class ChatStore extends ChangeNotifier {
   PeerInfo? _peerInfo;
   PeerInfo? get peerInfo => _peerInfo;
 
+  PeerInfo? _topicInfo;
+  PeerInfo? get topicInfo => _topicInfo;
+
   ChatMessage? _replyingTo;
   ChatMessage? get replyingTo => _replyingTo;
 
@@ -387,6 +397,20 @@ class ChatStore extends ChangeNotifier {
       <String, List<ChatMessage>>{};
   List<ChatMessage> sharedMediaFor(int peerId, String kind) =>
       _sharedMedia['$peerId:$kind'] ?? const <ChatMessage>[];
+
+  final Map<String, List<ChatMessage>> _topicSharedMedia =
+      <String, List<ChatMessage>>{};
+  final Map<String, int> _topicSharedMediaCounts = <String, int>{};
+
+  List<ChatMessage> topicSharedMediaFor(
+    int peerId,
+    int topicRootId,
+    String kind,
+  ) =>
+      _topicSharedMedia['$peerId:$topicRootId:$kind'] ?? const <ChatMessage>[];
+
+  int topicSharedMediaCountFor(int peerId, int topicRootId, String kind) =>
+      _topicSharedMediaCounts['$peerId:$topicRootId:$kind'] ?? -1;
 
   String? _toastMessage;
   String? get toastMessage => _toastMessage;
@@ -1814,6 +1838,10 @@ class ChatStore extends ChangeNotifier {
           _nativeAuth = const NativeAuthState(step: 'authorized');
           bridge.loadPasscodeState();
           bridge.setDownloadBoost(_config.downloadBoostLevel);
+          final selfBare = ExteraBadgesService.peerIdToBareId(next.selfId);
+          if (selfBare > 0) {
+            unawaited(exteraBadges.fetchProfileDetail(selfBare));
+          }
         }
         _notifyShell();
         break;
@@ -2340,7 +2368,18 @@ class ChatStore extends ChangeNotifier {
         }
         break;
       case 'topic_info':
-        // Topic-scoped snapshot emitted by bridge; PeerInfoPanel reads shared media directly by peerId+topicRootId.
+        _topicInfo = PeerInfo.fromJson(event.payload);
+        _notifyPeerInfo();
+        break;
+      case 'deeplink_action':
+      case 'chat_invite_info':
+      case 'deeplink_unique_gift':
+        final prev = deeplinkEventNotifier.value;
+        deeplinkEventNotifier.value = (
+          seq: prev.seq + 1,
+          kind: event.kind,
+          payload: event.payload,
+        );
         break;
       case 'avatar_cleared':
         final clearedPeerId = parseUint64Id(event.payload['peerId']);
@@ -2487,12 +2526,22 @@ class ChatStore extends ChangeNotifier {
       case 'shared_media':
         final peerId =
             parseUint64Id(event.payload['peerId']);
+        final topicId = parseUint64Id(event.payload['topicRootId']);
         final kind = event.payload['kind'] as String? ?? 'photos';
         if (peerId != 0) {
           final raw = event.payload['messages'] as List<dynamic>? ?? const [];
           final parsed = raw
               .map((e) => ChatMessage.fromJson(e as Map<String, dynamic>))
               .toList(growable: false);
+          if (topicId > 0) {
+            final tKey = '$peerId:$topicId:$kind';
+            final fullCnt =
+                (event.payload['fullCount'] as num?)?.toInt() ?? parsed.length;
+            _topicSharedMedia[tKey] = parsed;
+            _topicSharedMediaCounts[tKey] = fullCnt;
+            _notifyPeerInfo();
+            break;
+          }
           final key = '$peerId:$kind';
           final existing = _sharedMedia[key];
           if (parsed.isEmpty && existing != null && existing.isNotEmpty) {
@@ -4819,6 +4868,7 @@ class ChatStore extends ChangeNotifier {
     peerPhotosTick.dispose();
     collectibleInfoTick.dispose();
     uniqueGiftValueTick.dispose();
+    deeplinkEventNotifier.dispose();
     dialogsWidthNotifier.dispose();
     voiceRecordNotifier.dispose();
     voicePlaybackNotifier.dispose();
@@ -5029,6 +5079,57 @@ class ChatStore extends ChangeNotifier {
     bridge.messageExtraAction(<String, dynamic>{
       'action': 'mic_test_toggle',
       'enabled': enabled,
+    });
+  }
+
+  void openTelegramUrl(String url) {
+    final trimmed = url.trim();
+    if (trimmed.isEmpty) {
+      return;
+    }
+    bridge.messageExtraAction(<String, dynamic>{
+      'action': 'open_telegram_url',
+      'url': trimmed,
+    });
+  }
+
+  void importChatInvite(String hash) {
+    final clean = hash.trim();
+    if (clean.isEmpty) {
+      return;
+    }
+    bridge.messageExtraAction(<String, dynamic>{
+      'action': 'import_chat_invite',
+      'hash': clean,
+    });
+  }
+
+  void loadTopicInfo(int peerId, int topicRootId) {
+    if (peerId == 0 || topicRootId <= 0) {
+      return;
+    }
+    bridge.messageExtraAction(<String, dynamic>{
+      'action': 'load_topic_info',
+      'peerId': _u64(peerId),
+      'topicRootId': '$topicRootId',
+    });
+  }
+
+  void loadTopicSharedMedia(
+    int peerId,
+    int topicRootId,
+    String kind, {
+    int offsetId = 0,
+  }) {
+    if (peerId == 0 || topicRootId <= 0) {
+      return;
+    }
+    bridge.messageExtraAction(<String, dynamic>{
+      'action': 'load_shared_media_topic',
+      'peerId': _u64(peerId),
+      'topicRootId': '$topicRootId',
+      'kind': kind,
+      'offsetId': offsetId,
     });
   }
 }

@@ -151,6 +151,7 @@ class FolderItem {
     required this.filterId,
     required this.title,
     required this.icon,
+    this.iconEmoji = '',
     required this.unreadCount,
     required this.unmutedUnreadCount,
     required this.mutedUnreadCount,
@@ -166,6 +167,7 @@ class FolderItem {
       filterId: _parseInt(json['filterId']),
       title: _parseString(json['title']),
       icon: _parseString(json['icon'], 'folder'),
+      iconEmoji: _parseString(json['iconEmoji']),
       unreadCount: _parseInt(json['unreadCount']),
       unmutedUnreadCount: _parseInt(json['unmutedUnreadCount']),
       mutedUnreadCount: _parseInt(json['mutedUnreadCount']),
@@ -183,6 +185,7 @@ class FolderItem {
   final int filterId;
   final String title;
   final String icon;
+  final String iconEmoji;
   final int unreadCount;
   final int unmutedUnreadCount;
   final int mutedUnreadCount;
@@ -249,6 +252,7 @@ class DialogItem {
     this.isPremium = false,
     this.isScam = false,
     this.isFake = false,
+    this.isSelf = false,
   });
 
   factory DialogItem.fromJson(Map<String, dynamic> json) {
@@ -296,6 +300,7 @@ class DialogItem {
       isPremium: _parseBool(json['isPremium']),
       isScam: _parseBool(json['isScam']),
       isFake: _parseBool(json['isFake']),
+      isSelf: _parseBool(json['isSelf']),
     );
   }
 
@@ -332,6 +337,7 @@ class DialogItem {
   final bool isPremium;
   final bool isScam;
   final bool isFake;
+  final bool isSelf;
 }
 
 class MessageEntity {
@@ -557,6 +563,7 @@ class ChatMessage {
     this.giftCanConvert = false,
     this.giftCanUpgrade = false,
     this.canViewReactions = true,
+    this.canEdit = false,
   });
 
   factory ChatMessage.fromJson(Map<String, dynamic> json) {
@@ -601,6 +608,7 @@ class ChatMessage {
             .toList(growable: false))
         .where((row) => row.isNotEmpty)
         .toList(growable: false);
+    final isOutVal = _parseBool(json['isOut']);
     return ChatMessage(
       msgId: parseUint64Id(json['msgId']),
       peerId: parseUint64Id(json['peerId']),
@@ -612,7 +620,10 @@ class ChatMessage {
       fromHasAvatar: _parseBool(json['fromHasAvatar']),
       date: _parseInt(json['date']),
       editDate: _parseInt(json['editDate']),
-      isOut: _parseBool(json['isOut']),
+      isOut: isOutVal,
+      canEdit: json['canEdit'] != null
+          ? _parseBool(json['canEdit'], isOutVal)
+          : isOutVal,
       isRead: _parseBool(json['isRead'], true),
       isService: _parseBool(json['isService']),
       text: _parseString(json['text']),
@@ -962,6 +973,7 @@ class ChatMessage {
   final bool giftCanConvert;
   final bool giftCanUpgrade;
   final bool canViewReactions;
+  final bool canEdit;
 
   bool get hasSpoiler => mediaSpoiler;
 
@@ -1009,6 +1021,7 @@ class ChatMessage {
     bool? giftCanConvert,
     bool? giftCanUpgrade,
     bool? canViewReactions,
+    bool? canEdit,
   }) {
     return ChatMessage(
       msgId: msgId,
@@ -1022,6 +1035,7 @@ class ChatMessage {
       date: date,
       editDate: editDate,
       isOut: isOut,
+      canEdit: canEdit ?? this.canEdit,
       isRead: isRead,
       isService: isService,
       text: text,
@@ -1283,6 +1297,25 @@ class PeerInfo {
     this.wornCollectibleEdgeColor = 0,
     this.wornCollectiblePatternColor = 0,
     this.wornCollectibleTextColor = 0,
+    this.wornCollectibleFromStatus = false,
+    this.topicRootId = 0,
+    this.topicTitle = '',
+    this.topicColorId = 0,
+    this.topicIconId = 0,
+    this.topicMessagesCount = -1,
+    this.topicUnreadCount = 0,
+    this.topicIsMuted = false,
+    this.topicClosed = false,
+    this.topicHidden = false,
+    this.topicIsGeneral = false,
+    this.topicLink = '',
+    this.topicCreatorId = 0,
+    this.topicCreatorName = '',
+    this.topicCreationDate = 0,
+    this.topicCanEdit = false,
+    this.topicCanTogglePinned = false,
+    this.topicCanToggleClosed = false,
+    this.topicCanDelete = false,
     this.isScam = false,
     this.isFake = false,
     this.isContact = false,
@@ -1412,6 +1445,25 @@ class PeerInfo {
       wornCollectiblePatternColor:
           _parseInt(json['wornCollectiblePatternColor']),
       wornCollectibleTextColor: _parseInt(json['wornCollectibleTextColor']),
+      wornCollectibleFromStatus: _parseBool(json['wornCollectibleFromStatus']),
+      topicRootId: parseUint64Id(json['topicRootId']),
+      topicTitle: _parseString(json['topicTitle']),
+      topicColorId: _parseInt(json['topicColorId']),
+      topicIconId: parseUint64Id(json['topicIconId']),
+      topicMessagesCount: _parseInt(json['topicMessagesCount'], -1),
+      topicUnreadCount: _parseInt(json['topicUnreadCount']),
+      topicIsMuted: _parseBool(json['topicIsMuted']),
+      topicClosed: _parseBool(json['topicClosed']),
+      topicHidden: _parseBool(json['topicHidden']),
+      topicIsGeneral: _parseBool(json['topicIsGeneral']),
+      topicLink: _parseString(json['topicLink']),
+      topicCreatorId: parseUint64Id(json['topicCreatorId']),
+      topicCreatorName: _parseString(json['topicCreatorName']),
+      topicCreationDate: _parseInt(json['topicCreationDate']),
+      topicCanEdit: _parseBool(json['topicCanEdit']),
+      topicCanTogglePinned: _parseBool(json['topicCanTogglePinned']),
+      topicCanToggleClosed: _parseBool(json['topicCanToggleClosed']),
+      topicCanDelete: _parseBool(json['topicCanDelete']),
       isScam: _parseBool(json['isScam']),
       isFake: _parseBool(json['isFake']),
       isContact: _parseBool(json['isContact']),
@@ -1507,6 +1559,25 @@ class PeerInfo {
   final int wornCollectibleEdgeColor;
   final int wornCollectiblePatternColor;
   final int wornCollectibleTextColor;
+  final bool wornCollectibleFromStatus;
+  final int topicRootId;
+  final String topicTitle;
+  final int topicColorId;
+  final int topicIconId;
+  final int topicMessagesCount;
+  final int topicUnreadCount;
+  final bool topicIsMuted;
+  final bool topicClosed;
+  final bool topicHidden;
+  final bool topicIsGeneral;
+  final String topicLink;
+  final int topicCreatorId;
+  final String topicCreatorName;
+  final int topicCreationDate;
+  final bool topicCanEdit;
+  final bool topicCanTogglePinned;
+  final bool topicCanToggleClosed;
+  final bool topicCanDelete;
   final bool isScam;
   final bool isFake;
   final bool isContact;
@@ -1548,6 +1619,8 @@ class GlobalSearchPeer {
     required this.colorIndex,
     required this.initials,
     required this.hasAvatar,
+    this.isForum = false,
+    this.isSelf = false,
   });
 
   factory GlobalSearchPeer.fromJson(Map<String, dynamic> json) {
@@ -1560,6 +1633,8 @@ class GlobalSearchPeer {
       colorIndex: _parseInt(json['colorIndex']),
       initials: _parseString(json['initials'], '?'),
       hasAvatar: _parseBool(json['hasAvatar']),
+      isForum: _parseBool(json['isForum']),
+      isSelf: _parseBool(json['isSelf']),
     );
   }
 
@@ -1571,6 +1646,8 @@ class GlobalSearchPeer {
   final int colorIndex;
   final String initials;
   final bool hasAvatar;
+  final bool isForum;
+  final bool isSelf;
 }
 
 class VoicePlaybackState {
@@ -2055,6 +2132,43 @@ class VoiceRecordState {
   final String error;
 }
 
+class FolderPeerBrief {
+  const FolderPeerBrief({
+    required this.peerId,
+    this.title = '',
+    this.peerKind = 'user',
+    this.isSelf = false,
+    this.isForum = false,
+    this.colorIndex = 0,
+    this.initials = '?',
+    this.hasAvatar = false,
+  });
+
+  factory FolderPeerBrief.fromJson(Map<String, dynamic> json) {
+    return FolderPeerBrief(
+      peerId: parseUint64Id(json['peerId']),
+      title: _parseString(json['title']),
+      peerKind: _parseString(json['peerKind'], 'user'),
+      isSelf: _parseBool(json['isSelf']),
+      isForum: _parseBool(json['isForum']),
+      colorIndex: _parseInt(json['colorIndex']),
+      initials: _parseString(json['initials'], '?'),
+      hasAvatar: _parseBool(json['hasAvatar']),
+    );
+  }
+
+  final int peerId;
+  final String title;
+  final String peerKind;
+  final bool isSelf;
+  final bool isForum;
+  final int colorIndex;
+  final String initials;
+  final bool hasAvatar;
+}
+
+typedef ChatFolderPeerBrief = FolderPeerBrief;
+
 class ChatFolderDetail {
   const ChatFolderDetail({
     required this.id,
@@ -2073,6 +2187,8 @@ class ChatFolderDetail {
     required this.excludeCount,
     this.includePeerIds = const <int>[],
     this.excludePeerIds = const <int>[],
+    this.includePeers = const <FolderPeerBrief>[],
+    this.excludePeers = const <FolderPeerBrief>[],
     this.colorIndex = -1,
     this.titleEntities = const <MessageEntity>[],
     this.titleStatic = true,
@@ -2081,6 +2197,28 @@ class ChatFolderDetail {
   factory ChatFolderDetail.fromJson(Map<String, dynamic> json) {
     final incRaw = json['includePeerIds'] as List<dynamic>? ?? const [];
     final excRaw = json['excludePeerIds'] as List<dynamic>? ?? const [];
+    final incPeersRaw = _parseList(json['includePeers']);
+    final excPeersRaw = _parseList(json['excludePeers']);
+    final incPeers = incPeersRaw
+        .map(_parseMap)
+        .whereType<Map<String, dynamic>>()
+        .map(FolderPeerBrief.fromJson)
+        .where((p) => p.peerId != 0)
+        .toList(growable: false);
+    final excPeers = excPeersRaw
+        .map(_parseMap)
+        .whereType<Map<String, dynamic>>()
+        .map(FolderPeerBrief.fromJson)
+        .where((p) => p.peerId != 0)
+        .toList(growable: false);
+    final incIds = incRaw
+        .map(parseUint64Id)
+        .where((id) => id != 0)
+        .toList(growable: false);
+    final excIds = excRaw
+        .map(parseUint64Id)
+        .where((id) => id != 0)
+        .toList(growable: false);
     final rawTitleEntities = _parseList(json['titleEntities']);
     return ChatFolderDetail(
       id: json['id'] as int? ?? 0,
@@ -2097,14 +2235,14 @@ class ChatFolderDetail {
       excludeArchived: json['excludeArchived'] as bool? ?? false,
       includeCount: json['includeCount'] as int? ?? 0,
       excludeCount: json['excludeCount'] as int? ?? 0,
-      includePeerIds: incRaw
-          .map(parseUint64Id)
-          .where((id) => id != 0)
-          .toList(growable: false),
-      excludePeerIds: excRaw
-          .map(parseUint64Id)
-          .where((id) => id != 0)
-          .toList(growable: false),
+      includePeerIds: incIds.isNotEmpty
+          ? incIds
+          : incPeers.map((p) => p.peerId).toList(growable: false),
+      excludePeerIds: excIds.isNotEmpty
+          ? excIds
+          : excPeers.map((p) => p.peerId).toList(growable: false),
+      includePeers: incPeers,
+      excludePeers: excPeers,
       colorIndex: (json['colorIndex'] as num?)?.toInt() ?? -1,
       titleEntities: rawTitleEntities
           .map(_parseMap)
@@ -2131,6 +2269,8 @@ class ChatFolderDetail {
   final int excludeCount;
   final List<int> includePeerIds;
   final List<int> excludePeerIds;
+  final List<FolderPeerBrief> includePeers;
+  final List<FolderPeerBrief> excludePeers;
   final int colorIndex;
   final List<MessageEntity> titleEntities;
   final bool titleStatic;
@@ -2549,6 +2689,10 @@ class ForumTopicItem {
     this.lastMediaMsgId = 0,
     this.lastSenderId = 0,
     this.lastSenderName = '',
+    this.messagesCount = -1,
+    this.link = '',
+    this.creatorId = 0,
+    this.creationDate = 0,
   });
 
   factory ForumTopicItem.fromJson(Map<String, dynamic> json) {
@@ -2583,6 +2727,10 @@ class ForumTopicItem {
       lastMediaMsgId: parseUint64Id(json['lastMediaMsgId']),
       lastSenderId: parseUint64Id(json['lastSenderId']),
       lastSenderName: _parseString(json['lastSenderName']),
+      messagesCount: _parseInt(json['messagesCount'], -1),
+      link: _parseString(json['link']),
+      creatorId: parseUint64Id(json['creatorId']),
+      creationDate: _parseInt(json['creationDate']),
     );
   }
 
@@ -2611,6 +2759,10 @@ class ForumTopicItem {
   final int lastMediaMsgId;
   final int lastSenderId;
   final String lastSenderName;
+  final int messagesCount;
+  final String link;
+  final int creatorId;
+  final int creationDate;
 
   ForumTopicItem copyWith({
     int? unreadCount,
@@ -2620,6 +2772,7 @@ class ForumTopicItem {
     bool? isMuted,
     bool? closed,
     bool? isPinned,
+    int? messagesCount,
   }) {
     return ForumTopicItem(
       rootId: rootId,
@@ -2647,6 +2800,10 @@ class ForumTopicItem {
       lastMediaMsgId: lastMediaMsgId,
       lastSenderId: lastSenderId,
       lastSenderName: lastSenderName,
+      messagesCount: messagesCount ?? this.messagesCount,
+      link: link,
+      creatorId: creatorId,
+      creationDate: creationDate,
     );
   }
 }
@@ -4205,6 +4362,7 @@ class StarGiftItem {
     this.crafted = false,
     this.burned = false,
     this.worn = false,
+    this.wornInStatus = false,
     this.convertStars = 0,
     this.upgradeStars = 0,
     this.modelDocId = 0,
@@ -4302,6 +4460,7 @@ class StarGiftItem {
       crafted: json['crafted'] as bool? ?? false,
       burned: json['burned'] as bool? ?? false,
       worn: json['worn'] as bool? ?? false,
+      wornInStatus: _parseBool(json['wornInStatus']),
       convertStars: _parseInt(json['convertStars']),
       upgradeStars: _parseInt(json['upgradeStars']),
       modelDocId: parseUint64Id(json['modelDocId']),
@@ -4375,6 +4534,7 @@ class StarGiftItem {
   final bool crafted;
   final bool burned;
   final bool worn;
+  final bool wornInStatus;
   final int convertStars;
   final int upgradeStars;
   final int modelDocId;
@@ -4486,6 +4646,8 @@ class GlobalSearchMessageItem {
     required this.date,
     required this.text,
     required this.mediaType,
+    this.isForum = false,
+    this.isSelf = false,
   });
 
   factory GlobalSearchMessageItem.fromJson(Map<String, dynamic> json) {
@@ -4500,6 +4662,8 @@ class GlobalSearchMessageItem {
       date: (json['date'] as num?)?.toInt() ?? 0,
       text: json['text'] as String? ?? '',
       mediaType: json['mediaType'] as String? ?? '',
+      isForum: _parseBool(json['isForum']),
+      isSelf: _parseBool(json['isSelf']),
     );
   }
 
@@ -4513,6 +4677,8 @@ class GlobalSearchMessageItem {
   final int date;
   final String text;
   final String mediaType;
+  final bool isForum;
+  final bool isSelf;
 }
 
 class ChatExportProgress {

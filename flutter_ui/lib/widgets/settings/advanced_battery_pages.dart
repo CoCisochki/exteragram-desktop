@@ -45,7 +45,7 @@ class AdvancedPage extends StatelessWidget {
     final core = store.coreSettings;
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(0, 66, 0, 24),
+      padding: const EdgeInsets.fromLTRB(0, 76, 0, 24),
       children: <Widget>[
         ExteraSectionHeader(
           title: 'Network & Storage',
@@ -320,7 +320,7 @@ class BatteryPage extends StatelessWidget {
     final core = store.coreSettings;
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(0, 66, 0, 24),
+      padding: const EdgeInsets.fromLTRB(0, 76, 0, 24),
       children: <Widget>[
         ExteraSectionHeader(
           title: 'Animated Elements',
@@ -502,7 +502,7 @@ class _ExperimentalPageState extends State<ExperimentalPage> {
     }
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(0, 66, 0, 24),
+      padding: const EdgeInsets.fromLTRB(0, 76, 0, 24),
       children: <Widget>[
         Padding(
           padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),

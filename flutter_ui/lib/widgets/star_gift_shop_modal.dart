@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../bridge/native_bridge.dart';
 import '../kit/extera_kit.dart';
 import '../models/chat_models.dart';
 import '../state/chat_store.dart';
@@ -110,6 +111,15 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
   StarGiftItem? _selectedOwnedGift;
   bool _transferPayStars = true;
   bool _myGiftsLoaded = false;
+  bool _myGiftsFetching = false;
+  bool _resaleFetching = false;
+  bool _auctionsFetching = false;
+  bool _recipientSearchFetching = false;
+  StreamSubscription<BridgeJsonEvent>? _shopEventSub;
+  Timer? _myGiftsFetchTimer;
+  Timer? _resaleFetchTimer;
+  Timer? _auctionsFetchTimer;
+  Timer? _recipientSearchTimer;
 
   // Shared gift action feedback
   bool _actionBusy = false;
@@ -128,6 +138,7 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
         widget.store.starGiftActionNotifier.value?['seq'] as int? ?? 0;
     widget.store.starGiftSendResultNotifier.addListener(_onSendResult);
     widget.store.starGiftActionNotifier.addListener(_onGiftActionResult);
+    _shopEventSub = widget.store.bridge.jsonStream.listen(_onShopBridgeEvent);
     widget.store.loadStarGiftCatalog();
     widget.store.loadPremiumStars();
     widget.store.loadContacts();
@@ -136,9 +147,47 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
     }
   }
 
+  void _onShopBridgeEvent(BridgeJsonEvent event) {
+    if (!mounted) {
+      return;
+    }
+    switch (event.kind) {
+      case 'star_gifts':
+        final pid = parseUint64Id(event.payload['peerId']);
+        if (pid == widget.store.session.selfId && _myGiftsFetching) {
+          _myGiftsFetchTimer?.cancel();
+          setState(() => _myGiftsFetching = false);
+        }
+        break;
+      case 'resale_star_gifts':
+        if (_resaleFetching) {
+          _resaleFetchTimer?.cancel();
+          setState(() => _resaleFetching = false);
+        }
+        break;
+      case 'star_gift_auctions':
+        if (_auctionsFetching) {
+          _auctionsFetchTimer?.cancel();
+          setState(() => _auctionsFetching = false);
+        }
+        break;
+      case 'global_search_results':
+        if (_recipientSearchFetching) {
+          _recipientSearchTimer?.cancel();
+          setState(() => _recipientSearchFetching = false);
+        }
+        break;
+    }
+  }
+
   @override
   void dispose() {
     _countdownTimer?.cancel();
+    _myGiftsFetchTimer?.cancel();
+    _resaleFetchTimer?.cancel();
+    _auctionsFetchTimer?.cancel();
+    _recipientSearchTimer?.cancel();
+    _shopEventSub?.cancel();
     widget.store.starGiftSendResultNotifier.removeListener(_onSendResult);
     widget.store.starGiftActionNotifier.removeListener(_onGiftActionResult);
     _captionCtrl.dispose();
@@ -242,15 +291,40 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
       final selfId = widget.store.session.selfId;
       if (!_myGiftsLoaded && selfId != 0) {
         _myGiftsLoaded = true;
-        widget.store.loadStarGifts(peerId: selfId);
+        _startMyGiftsFetch(selfId);
       }
     } else if (next == _ShopTab.marketplace) {
       _ensureResaleLoaded();
     } else if (next == _ShopTab.auctions) {
-      widget.store.starGiftAuctionAction(
-        const <String, dynamic>{'action': 'load_active'},
-      );
+      _startAuctionsFetch();
     }
+  }
+
+  void _startMyGiftsFetch(int selfId) {
+    if (selfId == 0) {
+      return;
+    }
+    _myGiftsFetchTimer?.cancel();
+    setState(() => _myGiftsFetching = true);
+    widget.store.loadStarGifts(peerId: selfId);
+    _myGiftsFetchTimer = Timer(const Duration(seconds: 5), () {
+      if (mounted && _myGiftsFetching) {
+        setState(() => _myGiftsFetching = false);
+      }
+    });
+  }
+
+  void _startAuctionsFetch() {
+    _auctionsFetchTimer?.cancel();
+    setState(() => _auctionsFetching = true);
+    widget.store.starGiftAuctionAction(
+      const <String, dynamic>{'action': 'load_active'},
+    );
+    _auctionsFetchTimer = Timer(const Duration(seconds: 5), () {
+      if (mounted && _auctionsFetching) {
+        setState(() => _auctionsFetching = false);
+      }
+    });
   }
 
   void _ensureResaleLoaded() {
@@ -279,6 +353,15 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
   void _loadResaleForCurrentModel({String offset = ''}) {
     if (_resaleModelGiftId == 0) {
       return;
+    }
+    if (offset.isEmpty) {
+      _resaleFetchTimer?.cancel();
+      setState(() => _resaleFetching = true);
+      _resaleFetchTimer = Timer(const Duration(seconds: 5), () {
+        if (mounted && _resaleFetching) {
+          setState(() => _resaleFetching = false);
+        }
+      });
     }
     widget.store.loadResaleStarGifts(
       _resaleModelGiftId,
@@ -536,6 +619,176 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
                   ? () => Navigator.of(context).pop()
                   : _navigateBack;
 
+              final viewKey = _pickingRecipient
+                  ? 'picker'
+                  : _selectedGift != null
+                      ? 'send_${_selectedGift!.id}'
+                      : _selectedOwnedGift != null
+                          ? 'owned_${_selectedOwnedGift!.savedId}_${_selectedOwnedGift!.docId}'
+                          : _selectedResaleGift != null
+                              ? 'resale_${_selectedResaleGift!.slug}'
+                              : _selectedAuction != null
+                                  ? 'auction_${_selectedAuction!.giftId}'
+                                  : 'tab_${_tab.name}';
+
+              final activeBody = _pickingRecipient
+                  ? _RecipientPickerScope(
+                      store: store,
+                      builder: () =>
+                          _buildRecipientPicker(p, config, fontFamily),
+                    )
+                  : _selectedGift != null
+                      ? _ShopSliceScope<int>(
+                          store: store,
+                          selector: (s) => s.premiumStars.starsBalance,
+                          builder: (context, starsBalance) => _buildSendSheet(
+                            p: p,
+                            config: config,
+                            fontFamily: fontFamily,
+                            gift: _selectedGift!,
+                            starsBalance: starsBalance,
+                            animateStickers: animateStickers,
+                          ),
+                        )
+                      : _selectedOwnedGift != null
+                          ? _ShopSliceScope<(List<StarGiftItem>, int)>(
+                              store: store,
+                              selector: (s) => (
+                                s.starGiftsFor(s.session.selfId),
+                                s.premiumStars.starsBalance,
+                              ),
+                              builder: (context, _) => _buildSendOwnedGiftSheet(
+                                p: p,
+                                config: config,
+                                fontFamily: fontFamily,
+                                gift: _selectedOwnedGift!,
+                                animateStickers: animateStickers,
+                              ),
+                            )
+                          : _selectedResaleGift != null
+                              ? _ShopSliceScope<(int, int)>(
+                                  store: store,
+                                  selector: (s) => (
+                                    s.premiumStars.starsBalance,
+                                    s.walletState.balanceNano,
+                                  ),
+                                  builder: (context, _) => _buildBuyResaleSheet(
+                                    p: p,
+                                    config: config,
+                                    fontFamily: fontFamily,
+                                    gift: _selectedResaleGift!,
+                                    animateStickers: animateStickers,
+                                  ),
+                                )
+                              : _selectedAuction != null
+                                  ? _ShopSliceScope<
+                                      (
+                                        List<StarGiftAuctionState>,
+                                        StarGiftAuctionState?,
+                                      )>(
+                                      store: store,
+                                      selector: (s) => (
+                                        s.activeStarGiftAuctions,
+                                        s.starGiftAuctionState,
+                                      ),
+                                      builder: (context, _) =>
+                                          _buildAuctionBidSheet(
+                                        p: p,
+                                        config: config,
+                                        fontFamily: fontFamily,
+                                        fallbackAuction: _selectedAuction!,
+                                        animateStickers: animateStickers,
+                                      ),
+                                    )
+                                  : switch (_tab) {
+                                      _ShopTab.catalog => _ShopSliceScope<
+                                          List<StarGiftCatalogItem>>(
+                                          store: store,
+                                          selector: (s) => s.starGiftCatalog,
+                                          builder: (context, catalog) =>
+                                              _buildCatalogView(
+                                            p: p,
+                                            config: config,
+                                            fontFamily: fontFamily,
+                                            catalog: catalog,
+                                            animateStickers: animateStickers,
+                                          ),
+                                        ),
+                                      _ShopTab.myGifts =>
+                                        _ShopSliceScope<List<StarGiftItem>>(
+                                          store: store,
+                                          selector: (s) =>
+                                              s.starGiftsFor(s.session.selfId),
+                                          builder: (context, _) =>
+                                              _buildMyGiftsView(
+                                            p: p,
+                                            config: config,
+                                            fontFamily: fontFamily,
+                                            animateStickers: animateStickers,
+                                          ),
+                                        ),
+                                      _ShopTab.marketplace => _ShopSliceScope<
+                                          (
+                                            List<StarGiftCatalogItem>,
+                                            List<StarGiftItem>,
+                                            bool,
+                                          )>(
+                                          store: store,
+                                          selector: (s) => (
+                                            s.starGiftCatalog,
+                                            s.resaleStarGifts,
+                                            s.resaleStarGiftsHasMore,
+                                          ),
+                                          builder: (context, slice) {
+                                            final catalog = slice.$1;
+                                            if (_resaleModelGiftId == 0 &&
+                                                catalog.isNotEmpty &&
+                                                !_resaleAutoLoadPending) {
+                                              _resaleAutoLoadPending = true;
+                                              WidgetsBinding.instance
+                                                  .addPostFrameCallback(
+                                                (_) {
+                                                  _resaleAutoLoadPending =
+                                                      false;
+                                                  if (mounted &&
+                                                      _tab ==
+                                                          _ShopTab.marketplace &&
+                                                      _resaleModelGiftId == 0 &&
+                                                      widget
+                                                          .store
+                                                          .starGiftCatalog
+                                                          .isNotEmpty) {
+                                                    setState(
+                                                      _ensureResaleLoaded,
+                                                    );
+                                                  }
+                                                },
+                                              );
+                                            }
+                                            return _buildMarketplaceView(
+                                              p: p,
+                                              config: config,
+                                              fontFamily: fontFamily,
+                                              catalog: catalog,
+                                              animateStickers: animateStickers,
+                                            );
+                                          },
+                                        ),
+                                      _ShopTab.auctions => _ShopSliceScope<
+                                          List<StarGiftAuctionState>>(
+                                          store: store,
+                                          selector: (s) =>
+                                              s.activeStarGiftAuctions,
+                                          builder: (context, _) =>
+                                              _buildAuctionsView(
+                                            p: p,
+                                            config: config,
+                                            fontFamily: fontFamily,
+                                            animateStickers: animateStickers,
+                                          ),
+                                        ),
+                                    };
+
               return SelectionContainer.disabled(
                 child: GlassSurface(
                   palette: p,
@@ -548,186 +801,42 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
                   child: Stack(
                     children: <Widget>[
                       Positioned.fill(
-                        child: _pickingRecipient
-                            ? _RecipientPickerScope(
-                                store: store,
-                                builder: () =>
-                                    _buildRecipientPicker(p, config, fontFamily),
-                              )
-                            : _selectedGift != null
-                                ? _ShopSliceScope<int>(
-                                    store: store,
-                                    selector: (s) => s.premiumStars.starsBalance,
-                                    builder: (context, starsBalance) =>
-                                        _buildSendSheet(
-                                      p: p,
-                                      config: config,
-                                      fontFamily: fontFamily,
-                                      gift: _selectedGift!,
-                                      starsBalance: starsBalance,
-                                      animateStickers: animateStickers,
-                                    ),
-                                  )
-                                : _selectedOwnedGift != null
-                                    ? _ShopSliceScope<
-                                        (List<StarGiftItem>, int)>(
-                                        store: store,
-                                        selector: (s) => (
-                                          s.starGiftsFor(s.session.selfId),
-                                          s.premiumStars.starsBalance,
-                                        ),
-                                        builder: (context, _) =>
-                                            _buildSendOwnedGiftSheet(
-                                          p: p,
-                                          config: config,
-                                          fontFamily: fontFamily,
-                                          gift: _selectedOwnedGift!,
-                                          animateStickers: animateStickers,
-                                        ),
-                                      )
-                                    : _selectedResaleGift != null
-                                        ? _ShopSliceScope<(int, int)>(
-                                            store: store,
-                                            selector: (s) => (
-                                              s.premiumStars.starsBalance,
-                                              s.walletState.balanceNano,
-                                            ),
-                                            builder: (context, _) =>
-                                                _buildBuyResaleSheet(
-                                              p: p,
-                                              config: config,
-                                              fontFamily: fontFamily,
-                                              gift: _selectedResaleGift!,
-                                              animateStickers: animateStickers,
-                                            ),
-                                          )
-                                        : _selectedAuction != null
-                                            ? _ShopSliceScope<
-                                                (
-                                                  List<StarGiftAuctionState>,
-                                                  StarGiftAuctionState?,
-                                                )>(
-                                                store: store,
-                                                selector: (s) => (
-                                                  s.activeStarGiftAuctions,
-                                                  s.starGiftAuctionState,
-                                                ),
-                                                builder: (context, _) =>
-                                                    _buildAuctionBidSheet(
-                                                  p: p,
-                                                  config: config,
-                                                  fontFamily: fontFamily,
-                                                  fallbackAuction:
-                                                      _selectedAuction!,
-                                                  animateStickers:
-                                                      animateStickers,
-                                                ),
-                                              )
-                                            : switch (_tab) {
-                                                _ShopTab.catalog =>
-                                                  _ShopSliceScope<
-                                                      List<StarGiftCatalogItem>>(
-                                                    store: store,
-                                                    selector: (s) =>
-                                                        s.starGiftCatalog,
-                                                    builder:
-                                                        (context, catalog) =>
-                                                            _buildCatalogView(
-                                                      p: p,
-                                                      config: config,
-                                                      fontFamily: fontFamily,
-                                                      catalog: catalog,
-                                                      animateStickers:
-                                                          animateStickers,
-                                                    ),
-                                                  ),
-                                                _ShopTab.myGifts =>
-                                                  _ShopSliceScope<
-                                                      List<StarGiftItem>>(
-                                                    store: store,
-                                                    selector: (s) =>
-                                                        s.starGiftsFor(
-                                                      s.session.selfId,
-                                                    ),
-                                                    builder: (context, _) =>
-                                                        _buildMyGiftsView(
-                                                      p: p,
-                                                      config: config,
-                                                      fontFamily: fontFamily,
-                                                      animateStickers:
-                                                          animateStickers,
-                                                    ),
-                                                  ),
-                                                _ShopTab.marketplace =>
-                                                  _ShopSliceScope<
-                                                      (
-                                                        List<StarGiftCatalogItem>,
-                                                        List<StarGiftItem>,
-                                                        bool,
-                                                      )>(
-                                                    store: store,
-                                                    selector: (s) => (
-                                                      s.starGiftCatalog,
-                                                      s.resaleStarGifts,
-                                                      s.resaleStarGiftsHasMore,
-                                                    ),
-                                                    builder: (context, slice) {
-                                                      final catalog = slice.$1;
-                                                      if (_resaleModelGiftId ==
-                                                              0 &&
-                                                          catalog.isNotEmpty &&
-                                                          !_resaleAutoLoadPending) {
-                                                        _resaleAutoLoadPending =
-                                                            true;
-                                                        WidgetsBinding.instance
-                                                            .addPostFrameCallback(
-                                                          (_) {
-                                                            _resaleAutoLoadPending =
-                                                                false;
-                                                            if (mounted &&
-                                                                _tab ==
-                                                                    _ShopTab
-                                                                        .marketplace &&
-                                                                _resaleModelGiftId ==
-                                                                    0 &&
-                                                                widget
-                                                                    .store
-                                                                    .starGiftCatalog
-                                                                    .isNotEmpty) {
-                                                              setState(
-                                                                _ensureResaleLoaded,
-                                                              );
-                                                            }
-                                                          },
-                                                        );
-                                                      }
-                                                      return _buildMarketplaceView(
-                                                        p: p,
-                                                        config: config,
-                                                        fontFamily: fontFamily,
-                                                        catalog: catalog,
-                                                        animateStickers:
-                                                            animateStickers,
-                                                      );
-                                                    },
-                                                  ),
-                                                _ShopTab.auctions =>
-                                                  _ShopSliceScope<
-                                                      List<
-                                                          StarGiftAuctionState>>(
-                                                    store: store,
-                                                    selector: (s) =>
-                                                        s.activeStarGiftAuctions,
-                                                    builder: (context, _) =>
-                                                        _buildAuctionsView(
-                                                      p: p,
-                                                      config: config,
-                                                      fontFamily: fontFamily,
-                                                      animateStickers:
-                                                          animateStickers,
-                                                    ),
-                                                  ),
-                                              },
+                        child: AnimatedSwitcher(
+                          duration: ExteraMotion.duration(
+                            context,
+                            const Duration(milliseconds: 220),
+                          ),
+                          switchInCurve: ExteraMotion.curve(context),
+                          switchOutCurve: ExteraMotion.curve(
+                            context,
+                            smooth: true,
+                          ),
+                          layoutBuilder: (currentChild, previousChildren) {
+                            return Stack(
+                              fit: StackFit.expand,
+                              children: <Widget>[
+                                ...previousChildren,
+                                if (currentChild != null) currentChild,
+                              ],
+                            );
+                          },
+                          transitionBuilder: (child, animation) {
+                            return FadeTransition(
+                              opacity: animation,
+                              child: SlideTransition(
+                                position: Tween<Offset>(
+                                  begin: const Offset(0.0, 0.03),
+                                  end: Offset.zero,
+                                ).animate(animation),
+                                child: child,
+                              ),
+                            );
+                          },
+                          child: KeyedSubtree(
+                            key: ValueKey<String>(viewKey),
+                            child: activeBody,
+                          ),
+                        ),
                       ),
                       if (!_pickingRecipient &&
                           _selectedGift == null &&
@@ -1199,11 +1308,23 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
               fontFamily: fontFamily,
               autofocus: true,
               onChanged: (val) {
-                setState(() {});
+                _recipientSearchTimer?.cancel();
+                final trimmed = val.trim();
+                setState(() {
+                  _recipientSearchFetching = trimmed.length >= 2;
+                });
+                if (trimmed.length >= 2) {
+                  _recipientSearchTimer = Timer(const Duration(seconds: 3), () {
+                    if (mounted && _recipientSearchFetching) {
+                      setState(() => _recipientSearchFetching = false);
+                    }
+                  });
+                }
                 store.searchGlobalDebounced(val);
               },
               onClear: () {
-                setState(() {});
+                _recipientSearchTimer?.cancel();
+                setState(() => _recipientSearchFetching = false);
                 store.searchGlobalDebounced('');
               },
             ),
@@ -1257,15 +1378,65 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
               if (sortedKeys.isEmpty && query.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 28),
-                  child: Text(
-                    'No matching recipients found.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: p.textSecondary,
-                      fontSize: 13.0,
-                      fontFamily: fontFamily,
-                      fontFamilyFallback: ExteraTypography.fallbackChain,
-                    ),
+                  child: _recipientSearchFetching
+                      ? Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            ExteraM3Loader(
+                              color: p.accent,
+                              size: 26,
+                              enabled: config.newLoadingStyle,
+                            ),
+                            const SizedBox(height: 10),
+                            Text(
+                              'Searching recipients…',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: p.textSecondary,
+                                fontSize: 13.0,
+                                fontFamily: fontFamily,
+                                fontFamilyFallback:
+                                    ExteraTypography.fallbackChain,
+                              ),
+                            ),
+                          ],
+                        )
+                      : Text(
+                          'No matching recipients found.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: p.textSecondary,
+                            fontSize: 13.0,
+                            fontFamily: fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                )
+              else if (sortedKeys.isEmpty &&
+                  store.dialogs.isEmpty &&
+                  store.contacts.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 32),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      ExteraM3Loader(
+                        color: p.accent,
+                        size: 28,
+                        enabled: config.newLoadingStyle,
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        'Loading recipients…',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: p.textSecondary,
+                          fontSize: 13.0,
+                          fontFamily: fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               for (final key in sortedKeys) ...<Widget>[
@@ -1706,21 +1877,45 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
         Expanded(
           child: resale.isEmpty
               ? Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      SolarIcon('filter_trade', size: 32, color: p.textMuted),
-                      const SizedBox(height: 10),
-                      Text(
-                        'No resale listings for this model',
-                        style: TextStyle(
-                          color: p.textSecondary,
-                          fontSize: 13.0,
-                          fontFamily: fontFamily,
+                  child: _resaleFetching
+                      ? Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            ExteraM3Loader(
+                              color: p.accent,
+                              size: 30,
+                              enabled: config.newLoadingStyle,
+                            ),
+                            const SizedBox(height: 12),
+                            Text(
+                              'Loading resale listings…',
+                              style: TextStyle(
+                                color: p.textSecondary,
+                                fontSize: 13.0,
+                                fontFamily: fontFamily,
+                              ),
+                            ),
+                          ],
+                        )
+                      : Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            SolarIcon(
+                              'filter_trade',
+                              size: 32,
+                              color: p.textMuted,
+                            ),
+                            const SizedBox(height: 10),
+                            Text(
+                              'No resale listings for this model',
+                              style: TextStyle(
+                                color: p.textSecondary,
+                                fontSize: 13.0,
+                                fontFamily: fontFamily,
+                              ),
+                            ),
+                          ],
                         ),
-                      ),
-                    ],
-                  ),
                 )
               : CustomScrollView(
                   slivers: <Widget>[
@@ -1995,9 +2190,7 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
               ),
               const Spacer(),
               GestureDetector(
-                onTap: () => store.starGiftAuctionAction(
-                  const <String, dynamic>{'action': 'load_active'},
-                ),
+                onTap: _startAuctionsFetch,
                 child: Text(
                   'Refresh',
                   style: TextStyle(
@@ -2014,21 +2207,45 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
         Expanded(
           child: auctions.isEmpty
               ? Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      SolarIcon('settings_stars', size: 32, color: p.textMuted),
-                      const SizedBox(height: 10),
-                      Text(
-                        'No active auctions right now',
-                        style: TextStyle(
-                          color: p.textSecondary,
-                          fontSize: 13.0,
-                          fontFamily: fontFamily,
+                  child: _auctionsFetching
+                      ? Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            ExteraM3Loader(
+                              color: p.accent,
+                              size: 30,
+                              enabled: config.newLoadingStyle,
+                            ),
+                            const SizedBox(height: 12),
+                            Text(
+                              'Loading active auctions…',
+                              style: TextStyle(
+                                color: p.textSecondary,
+                                fontSize: 13.0,
+                                fontFamily: fontFamily,
+                              ),
+                            ),
+                          ],
+                        )
+                      : Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            SolarIcon(
+                              'settings_stars',
+                              size: 32,
+                              color: p.textMuted,
+                            ),
+                            const SizedBox(height: 10),
+                            Text(
+                              'No active auctions right now',
+                              style: TextStyle(
+                                color: p.textSecondary,
+                                fontSize: 13.0,
+                                fontFamily: fontFamily,
+                              ),
+                            ),
+                          ],
                         ),
-                      ),
-                    ],
-                  ),
                 )
               : ListView.builder(
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
@@ -2414,11 +2631,7 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
               ),
               const Spacer(),
               GestureDetector(
-                onTap: () {
-                  if (selfId != 0) {
-                    store.loadStarGifts(peerId: selfId);
-                  }
-                },
+                onTap: () => _startMyGiftsFetch(selfId),
                 child: Text(
                   'Refresh',
                   style: TextStyle(
@@ -2437,34 +2650,55 @@ class _StarGiftShopModalState extends State<_StarGiftShopModal> {
               ? Center(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 28),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        SolarIcon('gift', size: 34, color: p.textMuted),
-                        const SizedBox(height: 10),
-                        Text(
-                          'No collectible gifts to send',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            color: p.textPrimary,
-                            fontSize: 14.0,
-                            fontWeight: FontWeight.w600,
-                            fontFamily: fontFamily,
+                    child: _myGiftsFetching
+                        ? Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              ExteraM3Loader(
+                                color: p.accent,
+                                size: 30,
+                                enabled: config.newLoadingStyle,
+                              ),
+                              const SizedBox(height: 12),
+                              Text(
+                                'Loading your collectibles…',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: p.textSecondary,
+                                  fontSize: 13.0,
+                                  fontFamily: fontFamily,
+                                ),
+                              ),
+                            ],
+                          )
+                        : Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              SolarIcon('gift', size: 34, color: p.textMuted),
+                              const SizedBox(height: 10),
+                              Text(
+                                'No collectible gifts to send',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: p.textPrimary,
+                                  fontSize: 14.0,
+                                  fontWeight: FontWeight.w600,
+                                  fontFamily: fontFamily,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Upgrade a limited gift or buy a collectible to transfer it to friends.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: p.textSecondary,
+                                  fontSize: 12.4,
+                                  height: 1.35,
+                                  fontFamily: fontFamily,
+                                ),
+                              ),
+                            ],
                           ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          'Upgrade a limited gift or buy a collectible to transfer it to friends.',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            color: p.textSecondary,
-                            fontSize: 12.4,
-                            height: 1.35,
-                            fontFamily: fontFamily,
-                          ),
-                        ),
-                      ],
-                    ),
                   ),
                 )
               : CustomScrollView(

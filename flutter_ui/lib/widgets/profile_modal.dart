@@ -44,39 +44,16 @@ Future<void> showPeerProfileModal(
   required int peerId,
   String? initialTab,
 }) {
-  final duration = ExteraMotion.duration(
-    context,
-    const Duration(milliseconds: 240),
-  );
-  final curve = ExteraSprings.smooth;
-
-  return showGeneralDialog<void>(
+  return showExteraDialog<void>(
     context: context,
     barrierDismissible: true,
     barrierLabel: 'Close profile',
     barrierColor: Colors.black.withValues(alpha: 0.54),
-    transitionDuration: duration,
-    pageBuilder: (dialogCtx, _, __) {
-      return _PeerProfileModal(
-        store: store,
-        peerId: peerId,
-        initialTab: initialTab,
-      );
-    },
-    transitionBuilder: (_, animation, __, child) {
-      final curved = CurvedAnimation(parent: animation, curve: curve);
-      final fadeCurved = CurvedAnimation(
-        parent: animation,
-        curve: Curves.easeOutCubic,
-      );
-      return FadeTransition(
-        opacity: fadeCurved,
-        child: ScaleTransition(
-          scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
-          child: child,
-        ),
-      );
-    },
+    builder: (dialogCtx) => _PeerProfileModal(
+      store: store,
+      peerId: peerId,
+      initialTab: initialTab,
+    ),
   );
 }
 
@@ -945,39 +922,11 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
 
         // Collectible / accent radial backdrop resolution (prioritizing worn collectible)
         final giftPriority = prioritizeProfileGifts(gifts);
-        final wornGift = data.wornCollectibleId != 0
-            ? StarGiftItem(
-                id: data.wornCollectibleId,
-                uniqueId: data.wornCollectibleId,
-                docId: data.wornCollectibleDocId,
-                patternDocId: data.wornCollectiblePatternDocId,
-                stars: 0,
-                message: '',
-                date: 0,
-                anonymous: false,
-                pinned: false,
-                upgradable: false,
-                limitedCount: 0,
-                limitedLeft: 0,
-                title: data.wornCollectibleTitle.isNotEmpty
-                    ? data.wornCollectibleTitle
-                    : 'Collectible',
-                number: 0,
-                slug: data.wornCollectibleSlug,
-                fromName: '',
-                isUnique: true,
-                worn: true,
-                backdropCenter: data.wornCollectibleCenterColor,
-                backdropCenterColor: data.wornCollectibleCenterColor,
-                backdropEdge: data.wornCollectibleEdgeColor,
-                backdropEdgeColor: data.wornCollectibleEdgeColor,
-                backdropPattern: data.wornCollectiblePatternColor,
-                backdropText: data.wornCollectibleTextColor,
-                ownerPeerId: pid,
-              )
+        final wornGift = (info != null && info.wornCollectibleFromStatus)
+            ? wornCollectibleGiftFor(info)
             : null;
         final backdropGift = giftPriority.backdropGift;
-        final badgeGift = giftPriority.badgeGift ?? wornGift;
+        final badgeGift = wornGift ?? giftPriority.badgeGift;
         final hasWornBackdrop = data.wornCollectibleId != 0 &&
             (data.wornCollectibleCenterColor != 0 ||
                 data.wornCollectibleEdgeColor != 0);
@@ -2040,7 +1989,9 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
         final starLevel = data.info?.starsRatingLevel ?? 0;
         final heroHeight = _avatarExpanded
             ? (320.0 + (data.isSelf ? 40.0 : 0.0))
-            : (296.0 + (data.isSelf ? 44.0 : 0.0));
+            : (296.0 +
+                (data.isSelf ? 44.0 : 0.0) +
+                (badgeGift != null ? 14.0 : 0.0));
         _lastHeroHeight = heroHeight;
         final participants = showMembersTab
             ? store.chatParticipantsFor(pid, 'recent')
@@ -2053,8 +2004,8 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
             !data.isSelf &&
             !info.isContact;
         final giftTabThumbs = gifts
-            .where((g) => g.docId != 0)
-            .take(1)
+            .where((g) => g.docId != 0 && !g.refunded && (data.isSelf || !g.hidden))
+            .take(3)
             .map((g) => g.docId)
             .toList(growable: false);
 
@@ -2326,7 +2277,13 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
                                                             onTapExteraBadge: () =>
                                                                 showExteraBadgePerksModal(
                                                                     context,
-                                                                    store),
+                                                                    store,
+                                                                    peerId: pid,
+                                                                    peerTitle:
+                                                                        data.title,
+                                                                    isChannel:
+                                                                        data.peerKind ==
+                                                                            'channel'),
                                                             onTapPhoto: () =>
                                                                 _openAvatarGallery(
                                                               data.title,
@@ -2413,8 +2370,8 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
                                                                   SizedBox(
                                                                     height: badgeGift !=
                                                                             null
-                                                                        ? 20
-                                                                        : 12,
+                                                                        ? 28
+                                                                        : 10,
                                                                   ),
                                                                   KeyedSubtree(
                                                                     key:
@@ -2459,6 +2416,8 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
                                                                               store,
                                                                           peerId:
                                                                               pid,
+                                                                          peerTitle:
+                                                                              data.title,
                                                                           size:
                                                                               17.0,
                                                                           isVerified:
@@ -2479,7 +2438,13 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
                                                                               ? handleTapEmojiStatus
                                                                               : null,
                                                                           onTapExteraBadge: () =>
-                                                                              showExteraBadgePerksModal(context, store),
+                                                                              showExteraBadgePerksModal(
+                                                                                context,
+                                                                                store,
+                                                                                peerId: pid,
+                                                                                peerTitle: data.title,
+                                                                                isChannel: data.peerKind == 'channel',
+                                                                              ),
                                                                         ),
                                                                       ],
                                                                     ),
@@ -2650,24 +2615,20 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
                                                           math.min(
                                                         164.0,
                                                         math.max(
-                                                            88.0, w - 24.0),
+                                                            88.0,
+                                                            (w * 0.5) - 16.0),
                                                       );
-                                                      final double left =
-                                                          (w * 0.5 + 18.0)
-                                                              .clamp(
-                                                                12.0,
-                                                                math.max(
-                                                                  12.0,
-                                                                  w - badgeMaxW - 12.0,
-                                                                ),
-                                                              )
-                                                              .toDouble();
+                                                      final double right =
+                                                          math.max(
+                                                        12.0,
+                                                        (w * 0.5) - 182.0,
+                                                      ).toDouble();
                                                       return Stack(
                                                         clipBehavior: Clip.none,
                                                         children: <Widget>[
                                                           Positioned(
-                                                            top: 132,
-                                                            left: left,
+                                                            top: 138,
+                                                            right: right,
                                                             child: Opacity(
                                                               opacity:
                                                                   contentOpacity,
@@ -2802,6 +2763,8 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
                                                                             store,
                                                                         peerId:
                                                                             pid,
+                                                                        peerTitle:
+                                                                            data.title,
                                                                         size:
                                                                             14.5,
                                                                         isVerified:
@@ -2822,7 +2785,13 @@ class _PeerProfileModalState extends State<_PeerProfileModal> {
                                                                             ? handleTapEmojiStatus
                                                                             : null,
                                                                         onTapExteraBadge: () =>
-                                                                            showExteraBadgePerksModal(context, store),
+                                                                            showExteraBadgePerksModal(
+                                                                              context,
+                                                                              store,
+                                                                              peerId: pid,
+                                                                              peerTitle: data.title,
+                                                                              isChannel: data.peerKind == 'channel',
+                                                                            ),
                                                                       ),
                                                                     ],
                                                                   ),
@@ -6512,10 +6481,7 @@ class _ProfileBackdropPatternPainter extends CustomPainter {
   StarGiftItem? wornBackdrop;
   StarGiftItem? pinnedBackdrop;
   StarGiftItem? anyBackdrop;
-  StarGiftItem? pinnedUnique;
-  StarGiftItem? wornUnique;
-  StarGiftItem? anyPinned;
-  StarGiftItem? anyWorn;
+  StarGiftItem? wornInStatusGift;
 
   for (final g in gifts) {
     final hasBackdrop = g.isUnique &&
@@ -6528,10 +6494,9 @@ class _ProfileBackdropPatternPainter extends CustomPainter {
       if (g.pinned && pinnedBackdrop == null) pinnedBackdrop = g;
       anyBackdrop ??= g;
     }
-    if (g.pinned && g.isUnique && pinnedUnique == null) pinnedUnique = g;
-    if (g.worn && g.isUnique && wornUnique == null) wornUnique = g;
-    if (g.pinned && g.title.isNotEmpty && anyPinned == null) anyPinned = g;
-    if (g.worn && g.title.isNotEmpty && anyWorn == null) anyWorn = g;
+    if (g.wornInStatus && wornInStatusGift == null) {
+      wornInStatusGift = g;
+    }
   }
 
   int priority(StarGiftItem g) {
@@ -6549,7 +6514,7 @@ class _ProfileBackdropPatternPainter extends CustomPainter {
 
   return (
     backdropGift: wornBackdrop ?? pinnedBackdrop ?? anyBackdrop,
-    badgeGift: wornUnique ?? pinnedUnique ?? anyWorn ?? anyPinned,
+    badgeGift: wornInStatusGift,
     orbitingGifts: orbiting.take(6).toList(growable: false),
   );
 }
@@ -6592,7 +6557,7 @@ class ProfileFloatingGiftsOverlay extends StatelessWidget {
           Offset(cx - r1 + 6, 52),
           Offset(cx + r2, 34),
           Offset(cx - r2 - 6, 50),
-          Offset(cx + r1 - 2, 68),
+          Offset(cx + r1 - 2, 58),
         ];
         return Stack(
           clipBehavior: Clip.none,
@@ -11011,6 +10976,7 @@ Widget _buildExpandedAvatarHero(
                   PeerBadgesRow(
                     store: store,
                     peerId: pid,
+                    peerTitle: title,
                     size: 17.0,
                     isVerified: isVerified,
                     isPremium: isPremium,
@@ -11360,13 +11326,14 @@ Future<void> showAnchoredGlassPopup(
       ? GlassSurfaceStyle.frosted
       : cfg.glassSurfaceStyle;
 
-  return showGeneralDialog<void>(
+  return showExteraDialog<void>(
     context: context,
     barrierDismissible: true,
     barrierLabel: 'Close popup',
     barrierColor: Colors.transparent,
     transitionDuration: const Duration(milliseconds: 170),
-    pageBuilder: (dlgCtx, _, __) {
+    reverseTransitionDuration: const Duration(milliseconds: 130),
+    builder: (dlgCtx) {
       final screen = MediaQuery.sizeOf(dlgCtx);
       final estH = items.length * 40.0 + 16.0;
       final rawLeft =
@@ -11395,8 +11362,11 @@ Future<void> showAnchoredGlassPopup(
               width: width,
               child: TweenAnimationBuilder<double>(
                 tween: Tween<double>(begin: 0.92, end: 1.0),
-                duration: const Duration(milliseconds: 180),
-                curve: Curves.easeOutCubic,
+                duration: ExteraMotion.duration(
+                  dlgCtx,
+                  const Duration(milliseconds: 180),
+                ),
+                curve: ExteraMotion.curve(dlgCtx),
                 builder: (_, s, child) => Transform.scale(
                   scale: s,
                   alignment: alignLeft ? Alignment.topLeft : Alignment.topRight,
@@ -11435,8 +11405,11 @@ Future<void> showAnchoredGlassPopup(
         ),
       );
     },
-    transitionBuilder: (_, anim, __, child) => FadeTransition(
-      opacity: CurvedAnimation(parent: anim, curve: Curves.easeOutCubic),
+    transitionBuilder: (dlgCtx, anim, _, child) => FadeTransition(
+      opacity: CurvedAnimation(
+        parent: anim,
+        curve: ExteraMotion.curve(dlgCtx, smooth: true),
+      ),
       child: child,
     ),
   );
@@ -12386,20 +12359,24 @@ Future<void> showEmojiStatusPopover(
     store.loadStickers();
   }
   store.loadStarGifts(peerId: peerId);
-  return showGeneralDialog<void>(
+  return showExteraDialog<void>(
     context: context,
     barrierDismissible: true,
     barrierLabel: 'Close emoji status picker',
     barrierColor: Colors.transparent,
     transitionDuration: const Duration(milliseconds: 180),
-    pageBuilder: (dlgCtx, _, __) => _EmojiStatusPopoverDialog(
+    reverseTransitionDuration: const Duration(milliseconds: 130),
+    builder: (dlgCtx) => _EmojiStatusPopoverDialog(
       store: store,
       anchorGlobal: anchorGlobal,
       peerId: peerId,
       currentDocId: currentDocId,
     ),
-    transitionBuilder: (_, anim, __, child) => FadeTransition(
-      opacity: CurvedAnimation(parent: anim, curve: Curves.easeOutCubic),
+    transitionBuilder: (dlgCtx, anim, _, child) => FadeTransition(
+      opacity: CurvedAnimation(
+        parent: anim,
+        curve: ExteraMotion.curve(dlgCtx, smooth: true),
+      ),
       child: child,
     ),
   );
@@ -12585,8 +12562,11 @@ class _EmojiStatusPopoverDialogState extends State<_EmojiStatusPopoverDialog> {
             height: popH,
             child: TweenAnimationBuilder<double>(
               tween: Tween<double>(begin: 0.94, end: 1.0),
-              duration: const Duration(milliseconds: 180),
-              curve: Curves.easeOutCubic,
+              duration: ExteraMotion.duration(
+                context,
+                const Duration(milliseconds: 180),
+              ),
+              curve: ExteraMotion.curve(context),
               builder: (_, s, child) => Transform.scale(
                 scale: s,
                 alignment: Alignment.topCenter,

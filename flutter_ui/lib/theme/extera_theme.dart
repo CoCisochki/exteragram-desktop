@@ -213,6 +213,13 @@ abstract final class ExteraTypography {
     'Noto Sans',
     'Adwaita Sans',
     'Noto Color Emoji',
+    'DejaVu Sans',
+    'Noto Sans Symbols 2',
+    'Iosevka Nerd Font',
+    'JetBrainsMono Nerd Font Mono',
+    'JetBrainsMono Nerd Font',
+    'FiraCode Nerd Font',
+    'DejaVu Serif',
   ];
 
   static String fontFamily(FontMode mode) {

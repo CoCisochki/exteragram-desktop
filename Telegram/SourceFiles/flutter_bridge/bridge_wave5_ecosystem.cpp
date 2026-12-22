@@ -1058,10 +1058,17 @@ void SerializeStarGiftFields(
 			}
 		}
 		o[u"worn"_q] = worn;
+		{
+			PeerData *wornPeer = targetPeer ? targetPeer : session->user().get();
+			const auto status = wornPeer->emojiStatusId();
+			o[u"wornInStatus"_q] = static_cast<bool>(
+				status.collectible && status.collectible->id == unique->id);
+		}
 	} else {
 		o[u"modelDocId"_q] = u"0"_q;
 		o[u"patternDocId"_q] = u"0"_q;
 		o[u"worn"_q] = false;
+		o[u"wornInStatus"_q] = false;
 		o[u"resaleTonOnly"_q] = static_cast<bool>(info.resellTonOnly);
 		o[u"resellTonOnly"_q] = static_cast<bool>(info.resellTonOnly);
 		o[u"uniqueId"_q] = QString();
@@ -1281,6 +1288,46 @@ void EmitUnavailableWalletState() {
 }
 
 } // namespace
+
+void OpenUniqueGiftBySlugFromBridge(
+		CoreBridgeController &ctrl,
+		not_null<Main::Session*> session,
+		const QString &slug,
+		const std::shared_ptr<bool> &alive) {
+	if (slug.isEmpty()) {
+		return;
+	}
+	CoreBridgeController *ctrlPtr = &ctrl;
+	session->api().request(MTPpayments_GetUniqueStarGift(
+		MTP_string(slug)
+	)).done([ctrlPtr, session, alive, slug](
+			const MTPpayments_UniqueStarGift &result) {
+		if (!*alive) {
+			return;
+		}
+		const auto &data = result.data();
+		session->data().processUsers(data.vusers());
+		session->data().processChats(data.vchats());
+		if (const auto gift = Api::FromTL(session, data.vgift())) {
+			QJsonObject o;
+			SerializeStarGiftFields(*ctrlPtr, session, *gift, nullptr, o);
+			o[u"slug"_q] = slug;
+			QJsonObject out;
+			out[u"slug"_q] = slug;
+			out[u"gift"_q] = o;
+			out[u"error"_q] = QString();
+			PostJsonEvent("deeplink_unique_gift", ToUtf8Json(out));
+		}
+	}).fail([alive, slug](const MTP::Error &error) {
+		if (!*alive) {
+			return;
+		}
+		QJsonObject out;
+		out[u"slug"_q] = slug;
+		out[u"error"_q] = error.type();
+		PostJsonEvent("deeplink_unique_gift", ToUtf8Json(out));
+	}).send();
+}
 
 // ---------------------------------------------------------------------------
 // 5A. Telegram Premium, Stars, Star Gifts & Boosts
@@ -3431,6 +3478,7 @@ void CoreBridgeController::GlobalSearchTabbed(
 				item[u"msgId"_q] = u"0"_q;
 				item[u"date"_q] = members;
 				item[u"text"_q] = ch->about().left(140);
+				item[u"isForum"_q] = ch->isForum();
 				item[u"mediaType"_q] = u"channel"_q;
 				items.append(item);
 			}
@@ -3545,6 +3593,7 @@ void CoreBridgeController::GlobalSearchTabbed(
 					QJsonObject item;
 					item[u"peerId"_q] = QString::number(peerId.value);
 					item[u"peerTitle"_q] = chatPeer ? chatPeer->name() : u"Chat"_q;
+					item[u"isForum"_q] = chatPeer ? chatPeer->isForum() : false;
 					item[u"senderName"_q] = fromPeer ? fromPeer->name() : QString();
 					item[u"colorIndex"_q] = chatPeer ? static_cast<int>(chatPeer->colorIndex()) : 0;
 					item[u"initials"_q] = chatPeer ? PeerInitials(chatPeer->name()) : u"?"_q;

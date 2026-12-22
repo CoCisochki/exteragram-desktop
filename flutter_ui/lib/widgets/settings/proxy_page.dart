@@ -88,7 +88,7 @@ class _ProxyPageState extends State<ProxyPage> {
         : 'system';
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(0, 66, 0, 24),
+      padding: const EdgeInsets.fromLTRB(0, 76, 0, 24),
       children: <Widget>[
         ExteraSectionHeader(
           title: 'Connection Type',

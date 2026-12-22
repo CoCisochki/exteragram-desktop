@@ -395,47 +395,26 @@ class BubbleBlockquoteCard extends StatelessWidget {
       fontFamilyFallback: ExteraTypography.fallbackChain,
     );
 
-    final measureSpan = TextSpan(
-      style: bodyStyle,
-      children: <InlineSpan>[formattedSpan],
-    );
-    final placeholderDims = <PlaceholderDimensions>[];
-    final defaultEmojiSize = (bodyStyle.fontSize ?? 13.0) * 1.18;
-    void collectPlaceholders(InlineSpan span) {
-      if (span is WidgetSpan) {
-        placeholderDims.add(
-          PlaceholderDimensions(
-            size: Size(defaultEmojiSize, defaultEmojiSize),
-            alignment: span.alignment,
-            baseline: span.baseline,
-          ),
-        );
-      } else if (span is TextSpan && span.children != null) {
-        for (final child in span.children!) {
-          collectPlaceholders(child);
-        }
-      }
-    }
-
-    collectPlaceholders(measureSpan);
-    final painter = TextPainter(
-      text: measureSpan,
-      textDirection: TextDirection.ltr,
-    );
-    if (placeholderDims.isNotEmpty) {
-      painter.setPlaceholderDimensions(placeholderDims);
-    }
-    painter.layout(maxWidth: math.max(120.0, maxInnerWidth - 32.0));
-    final lineCount = painter.computeLineMetrics().length;
-    painter.dispose();
-    final canCollapse = expandable || lineCount > 3;
-
     final animDuration = Material3Tokens.durationFor(
       config.transitionMode,
       springMs: 220,
       standardMs: 150,
     );
     final animCurve = Material3Tokens.curveFor(config.transitionMode);
+    final canCollapse = expandable;
+    final quoteBody = AnimatedSize(
+      duration: animDuration,
+      curve: animCurve,
+      alignment: Alignment.topLeft,
+      child: Text.rich(
+        formattedSpan,
+        maxLines: (canCollapse && !isExpanded) ? 3 : null,
+        overflow: (canCollapse && !isExpanded)
+            ? TextOverflow.ellipsis
+            : TextOverflow.visible,
+        style: bodyStyle,
+      ),
+    );
 
     return ClipRRect(
       borderRadius: BorderRadius.circular(6),
@@ -467,19 +446,7 @@ class BubbleBlockquoteCard extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  AnimatedSize(
-                    duration: animDuration,
-                    curve: animCurve,
-                    alignment: Alignment.topLeft,
-                    child: Text.rich(
-                      formattedSpan,
-                      maxLines: (canCollapse && !isExpanded) ? 3 : null,
-                      overflow: (canCollapse && !isExpanded)
-                          ? TextOverflow.ellipsis
-                          : TextOverflow.visible,
-                      style: bodyStyle,
-                    ),
-                  ),
+                  quoteBody,
                   if (canCollapse)
                     SelectionContainer.disabled(
                       child: Padding(
@@ -842,6 +809,12 @@ class _BubbleWebpagePreviewBodyState extends State<_BubbleWebpagePreviewBody> {
         message.webpageSite.toLowerCase().contains('youtube') ||
             message.webpageUrl.toLowerCase().contains('youtu.be') ||
             message.webpageUrl.toLowerCase().contains('vimeo');
+    final hasTextContent = message.webpageSite.trim().isNotEmpty ||
+        message.webpageTitle.trim().isNotEmpty ||
+        message.webpageDescription.trim().isNotEmpty;
+    if (!hasTextContent && message.webPageThumbDocId == 0) {
+      return const SizedBox.shrink();
+    }
 
     Widget buildTextBlock() {
       return Column(
@@ -970,8 +943,10 @@ class _BubbleWebpagePreviewBodyState extends State<_BubbleWebpagePreviewBody> {
                                   crossAxisAlignment:
                                       CrossAxisAlignment.stretch,
                                   children: <Widget>[
-                                    buildTextBlock(),
-                                    const SizedBox(height: 6),
+                                    if (hasTextContent) ...<Widget>[
+                                      buildTextBlock(),
+                                      const SizedBox(height: 6),
+                                    ],
                                     ClipRRect(
                                       borderRadius: BorderRadius.circular(8),
                                       child: AspectRatio(
@@ -1012,8 +987,10 @@ class _BubbleWebpagePreviewBodyState extends State<_BubbleWebpagePreviewBody> {
                               return Row(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: <Widget>[
-                                  Expanded(child: buildTextBlock()),
-                                  const SizedBox(width: 8),
+                                  if (hasTextContent) ...<Widget>[
+                                    Expanded(child: buildTextBlock()),
+                                    const SizedBox(width: 8),
+                                  ],
                                   ClipRRect(
                                     borderRadius: BorderRadius.circular(6),
                                     child: SizedBox(

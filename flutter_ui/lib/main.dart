@@ -13,6 +13,8 @@ import 'state/extera_config.dart';
 import 'theme/extera_motion.dart';
 import 'theme/extera_theme.dart';
 import 'utils/desktop_shortcuts.dart';
+import 'utils/telegram_deeplinks.dart';
+import 'utils/url_launcher.dart';
 import 'widgets/auth_gate_view.dart';
 import 'widgets/boosts_modal.dart';
 import 'widgets/call_overlay.dart';
@@ -62,6 +64,7 @@ class _ExteraGramAppState extends State<ExteraGramApp> {
   Timer? _devCmdTimer;
   String? _devCmdPath;
   int _lastBotAlertSeq = 0;
+  int _lastDeeplinkSeq = 0;
 
   ExteraThemeMode? _cachedThemeMode;
   int _cachedMonetSeed = -1;
@@ -75,6 +78,12 @@ class _ExteraGramAppState extends State<ExteraGramApp> {
     _store = ChatStore(_bridge);
     _store.botCallbackAlertNotifier.addListener(_onBotCallbackAlert);
     _store.openChatTargetNotifier.addListener(_onOpenChatTarget);
+    _store.deeplinkEventNotifier.addListener(_onDeeplinkEvent);
+    telegramUrlInterceptor = (url) => TelegramDeeplinks.open(
+          _navKey.currentContext,
+          _store,
+          url,
+        );
     _shortcuts = DesktopShortcutController(store: _store, navKey: _navKey);
     HardwareKeyboard.instance.addHandler(_shortcuts.handleHardwareKey);
     final cmdPath = Platform.environment['EXTERAGRAM_DEV_CMD_FILE'] ??
@@ -526,10 +535,29 @@ class _ExteraGramAppState extends State<ExteraGramApp> {
     }
   }
 
+  void _onDeeplinkEvent() {
+    final ev = _store.deeplinkEventNotifier.value;
+    if (ev.seq == _lastDeeplinkSeq || ev.kind.isEmpty) {
+      return;
+    }
+    _lastDeeplinkSeq = ev.seq;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = _navKey.currentContext;
+      if (!mounted || ctx == null) {
+        return;
+      }
+      TelegramDeeplinks.handleBridgeEvent(ctx, _store, ev.kind, ev.payload);
+    });
+  }
+
   @override
   void dispose() {
+    if (identical(telegramUrlInterceptor, null) == false) {
+      telegramUrlInterceptor = null;
+    }
     _store.botCallbackAlertNotifier.removeListener(_onBotCallbackAlert);
     _store.openChatTargetNotifier.removeListener(_onOpenChatTarget);
+    _store.deeplinkEventNotifier.removeListener(_onDeeplinkEvent);
     HardwareKeyboard.instance.removeHandler(_shortcuts.handleHardwareKey);
     _devCmdTimer?.cancel();
     _shortcuts.dispose();

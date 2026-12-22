@@ -245,7 +245,14 @@ extension ChatStoreMessages on ChatStore {
     if (_activePeerId == 0 || text.trim().isEmpty) {
       return;
     }
-    if (_editingMessage != null || entities.isEmpty) {
+    if (_editingMessage != null) {
+      final editing = _editingMessage!;
+      _editingMessage = null;
+      editMessageWithEntities(editing.peerId, editing.msgId, text, entities);
+      _notify();
+      return;
+    }
+    if (entities.isEmpty) {
       sendText(text);
       return;
     }
@@ -264,6 +271,70 @@ extension ChatStoreMessages on ChatStore {
 
   void editMessage(int peerId, int msgId, String text) {
     bridge.editMessage(peerId, msgId, text);
+  }
+
+  void editMessageWithEntities(
+    int peerId,
+    int msgId,
+    String text,
+    List<Map<String, dynamic>> entities,
+  ) {
+    if (peerId == 0 || msgId <= 0) {
+      return;
+    }
+    if (_editingMessage?.msgId == msgId && _editingMessage?.peerId == peerId) {
+      _editingMessage = null;
+      _notify();
+    }
+    bridge.messageExtraAction(<String, dynamic>{
+      'action': 'edit_message_entities',
+      'peerId': ChatStore._u64(peerId),
+      'msgId': msgId,
+      'text': text,
+      'entitiesJson': jsonEncode(entities),
+    });
+  }
+
+  void sendTextExWithEntities(
+    int peerId,
+    String text,
+    List<Map<String, dynamic>> entities, {
+    int replyToMsgId = 0,
+    int topicRootId = 0,
+    String quoteText = '',
+    int quoteOffset = 0,
+    bool? silent,
+    int scheduleDate = 0,
+    bool disableWebPagePreview = false,
+    bool invertMedia = false,
+    int effectId = 0,
+  }) {
+    if (peerId == 0 || text.trim().isEmpty) {
+      return;
+    }
+    final resolvedReply =
+        replyToMsgId != 0 ? replyToMsgId : (_replyingTo?.msgId ?? 0);
+    final resolvedTopic =
+        topicRootId != 0 ? topicRootId : _activeTopicRootId;
+    bridge.messageExtraAction(<String, dynamic>{
+      'action': 'send_text_ex_entities',
+      'peerId': ChatStore._u64(peerId),
+      'text': text,
+      'entitiesJson': jsonEncode(entities),
+      'replyToMsgId': resolvedReply,
+      'topicRootId': resolvedTopic,
+      'quoteText': quoteText,
+      'quoteOffset': quoteOffset,
+      if (silent != null) 'silent': silent,
+      'scheduleDate': scheduleDate,
+      'disableWebPreview': disableWebPagePreview,
+      'invertMedia': invertMedia,
+      if (effectId != 0) 'effectId': ChatStore._u64(effectId),
+    });
+    if (_replyingTo != null) {
+      _replyingTo = null;
+      _notify();
+    }
   }
 
   void forwardMessage(ChatMessage msg, int toPeerId) {

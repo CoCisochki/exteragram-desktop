@@ -332,7 +332,7 @@ class _PrivacyPageState extends State<PrivacyPage> {
         rawLoginEmail.contains('@');
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(0, 66, 0, 24),
+      padding: const EdgeInsets.fromLTRB(0, 76, 0, 24),
       children: <Widget>[
         ExteraSectionHeader(
           title: 'Security',
@@ -627,7 +627,7 @@ class _BlockedUsersPageState extends State<BlockedUsersPage> {
     final peers = widget.store.blockedPeers;
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(0, 66, 0, 24),
+      padding: const EdgeInsets.fromLTRB(0, 76, 0, 24),
       children: <Widget>[
         ExteraSectionHeader(
           title: widget.store.blockedTotal == 0
@@ -776,7 +776,7 @@ class _AutoDeleteTtlPageState extends State<AutoDeleteTtlPage> {
         _normalizeAccountDays(widget.store.privacyTtl.accountTtlDays);
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(0, 66, 0, 24),
+      padding: const EdgeInsets.fromLTRB(0, 76, 0, 24),
       children: <Widget>[
         ExteraSectionHeader(
           title: 'Auto-Delete Messages in New Chats',

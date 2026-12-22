@@ -29,6 +29,120 @@ const List<int> _kTopicColorIds = <int>[
 
 Color forumTopicColorFor(int colorId) => _topicColorFor(colorId);
 
+class ForumTopicIcon extends StatelessWidget {
+  const ForumTopicIcon({
+    super.key,
+    required this.store,
+    required this.title,
+    required this.colorId,
+    this.iconId = 0,
+    this.isGeneral = false,
+    this.size = 22.0,
+    this.animate = true,
+    this.colorOverride,
+    this.fontFamily,
+  });
+
+  final ChatStore store;
+  final String title;
+  final int colorId;
+  final int iconId;
+  final bool isGeneral;
+  final double size;
+  final bool animate;
+  final Color? colorOverride;
+  final String? fontFamily;
+
+  String _firstLetter() {
+    final trimmed = title.trim();
+    if (trimmed.isEmpty) {
+      return '#';
+    }
+    return trimmed.characters.first.toUpperCase();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final resolvedColor = colorOverride ?? _topicColorFor(colorId);
+    if (isGeneral) {
+      if (size > 28.0) {
+        final pillColor = colorOverride ?? store.palette.accent;
+        return Container(
+          width: size,
+          height: size,
+          decoration: BoxDecoration(
+            color: pillColor.withValues(alpha: 0.16),
+            borderRadius: BorderRadius.circular((size * 0.32).clamp(8.0, 18.0)),
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            '#',
+            style: TextStyle(
+              color: pillColor,
+              fontSize: size * 0.50,
+              fontWeight: FontWeight.w700,
+              height: 1.0,
+              fontFamily: fontFamily,
+              fontFamilyFallback: ExteraTypography.fallbackChain,
+            ),
+          ),
+        );
+      }
+      return Text(
+        '#',
+        style: TextStyle(
+          color: colorOverride ?? store.palette.textSecondary,
+          fontSize: size * 0.91,
+          fontWeight: FontWeight.w600,
+          height: 1.0,
+          fontFamily: fontFamily,
+          fontFamilyFallback: ExteraTypography.fallbackChain,
+        ),
+      );
+    }
+    if (iconId != 0) {
+      return AnimatedCustomEmoji(
+        store: store,
+        docId: iconId,
+        fallbackEmoji: _firstLetter(),
+        size: size,
+        animate: animate,
+        fallbackStyle: TextStyle(
+          color: resolvedColor,
+          fontWeight: FontWeight.w600,
+          fontFamily: fontFamily,
+          fontFamilyFallback: ExteraTypography.fallbackChain,
+        ),
+        color: resolvedColor,
+      );
+    }
+    final bubbleSize = size > 28.0 ? size : (size + 4.0);
+    return SizedBox(
+      width: bubbleSize,
+      height: bubbleSize,
+      child: CustomPaint(
+        painter: _TopicSpeechBubblePainter(color: _topicColorFor(colorId)),
+        child: Center(
+          child: Padding(
+            padding: EdgeInsets.only(bottom: bubbleSize * 0.08),
+            child: Text(
+              _firstLetter(),
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: bubbleSize * 0.44,
+                fontWeight: FontWeight.w700,
+                height: 1.0,
+                fontFamily: fontFamily,
+                fontFamilyFallback: ExteraTypography.fallbackChain,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 Color _topicColorFor(int colorId) {
   switch (colorId) {
     case 0x6FB9F0:
@@ -887,6 +1001,7 @@ class _ForumTopicsPaneState extends State<ForumTopicsPane> {
                           color: topic.isGeneral
                               ? p.textSecondary
                               : _topicColorFor(topic.colorId),
+                          colorId: topic.colorId,
                           isGeneral: topic.isGeneral,
                           iconDocId: topic.iconId,
                           store: store,
@@ -981,6 +1096,7 @@ class _TopicRow extends StatefulWidget {
     this.lastMediaMsgId = 0,
     required this.timeText,
     required this.color,
+    this.colorId = 0,
     required this.isGeneral,
     this.iconDocId = 0,
     required this.store,
@@ -1011,6 +1127,7 @@ class _TopicRow extends StatefulWidget {
   final int lastMediaMsgId;
   final String timeText;
   final Color color;
+  final int colorId;
   final bool isGeneral;
   final int iconDocId;
   final ChatStore store;
@@ -1053,52 +1170,19 @@ class _TopicRowState extends State<_TopicRow> {
   }
 
   Widget _buildTopicIcon(bool solidSelected) {
-    if (widget.isGeneral) {
-      return Text(
-        '#',
-        style: TextStyle(
-          color: solidSelected ? Colors.white : widget.palette.textSecondary,
-          fontSize: 20,
-          fontWeight: FontWeight.w600,
-          height: 1.0,
-          fontFamily: widget.fontFamily,
-          fontFamilyFallback: ExteraTypography.fallbackChain,
-        ),
-      );
-    }
-    if (widget.iconDocId != 0) {
-      return AnimatedCustomEmoji(
-        store: widget.store,
-        docId: widget.iconDocId,
-        fallbackEmoji: _firstLetter(widget.title),
-        size: 24,
-        animate: widget.store.coreSettings
-            .isAnimationEnabled(PowerSavingBits.emojiChat),
-        color: solidSelected ? Colors.white : widget.color,
-      );
-    }
-    return SizedBox(
-      width: 26,
-      height: 26,
-      child: CustomPaint(
-        painter: _TopicSpeechBubblePainter(color: widget.color),
-        child: Center(
-          child: Padding(
-            padding: const EdgeInsets.only(bottom: 2),
-            child: Text(
-              _firstLetter(widget.title),
-              style: TextStyle(
-                color: Colors.white,
-                fontSize: 11.5,
-                fontWeight: FontWeight.w700,
-                height: 1.0,
-                fontFamily: widget.fontFamily,
-                fontFamilyFallback: ExteraTypography.fallbackChain,
-              ),
-            ),
-          ),
-        ),
-      ),
+    return ForumTopicIcon(
+      store: widget.store,
+      title: widget.title,
+      colorId: widget.colorId,
+      iconId: widget.iconDocId,
+      isGeneral: widget.isGeneral,
+      size: 22.0,
+      animate: widget.store.coreSettings
+          .isAnimationEnabled(PowerSavingBits.emojiChat),
+      colorOverride: solidSelected
+          ? Colors.white
+          : (widget.isGeneral ? widget.palette.textSecondary : widget.color),
+      fontFamily: widget.fontFamily,
     );
   }
 

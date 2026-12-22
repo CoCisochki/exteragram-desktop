@@ -438,31 +438,54 @@ class _GlobalSearchDialogState extends State<_GlobalSearchDialog> {
         separatorBuilder: (_, __) => const SizedBox(width: 8),
         itemBuilder: (context, idx) {
           final d = peers[idx];
+          final isSaved = d.isSelf ||
+              (d.peerId != 0 &&
+                  store.session.selfId != 0 &&
+                  d.peerId == store.session.selfId);
+          final label = isSaved ? 'Saved' : d.title.split(' ').first;
           return MouseRegion(
             cursor: SystemMouseCursors.click,
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTap: () {
-                store.openChat(d.peerId);
-                Navigator.of(context).pop();
-              },
+              onTap: () => _openSearchTarget(
+                context,
+                store,
+                peerId: d.peerId,
+                itemIsForum: d.isForum,
+              ),
               child: SizedBox(
                 width: 56,
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
-                    PeerAvatar(
-                      size: 42,
-                      colorIndex: d.colorIndex,
-                      initials: d.initials,
-                      store: store,
-                      peerId: d.peerId,
-                      hasAvatar: d.hasAvatar,
-                      avatarCorners: avatarCorners,
-                    ),
+                    if (isSaved)
+                      Container(
+                        width: 42,
+                        height: 42,
+                        decoration: BoxDecoration(
+                          color: p.accent,
+                          shape: BoxShape.circle,
+                        ),
+                        alignment: Alignment.center,
+                        child: const SolarIcon(
+                          'saved',
+                          size: 21,
+                          color: Colors.white,
+                        ),
+                      )
+                    else
+                      PeerAvatar(
+                        size: 42,
+                        colorIndex: d.colorIndex,
+                        initials: d.initials,
+                        store: store,
+                        peerId: d.peerId,
+                        hasAvatar: d.hasAvatar,
+                        avatarCorners: avatarCorners,
+                      ),
                     const SizedBox(height: 4),
                     Text(
-                      d.title.split(' ').first,
+                      label,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       textAlign: TextAlign.center,
@@ -535,24 +558,78 @@ class _GlobalSearchDialogState extends State<_GlobalSearchDialog> {
     );
   }
 
+  bool _isPeerForum(ChatStore store, int peerId, {bool itemIsForum = false}) {
+    if (itemIsForum) {
+      return true;
+    }
+    for (final d in store.dialogs) {
+      if (d.peerId == peerId) {
+        return d.isForum;
+      }
+    }
+    for (final g in store.globalSearchResults) {
+      if (g.peerId == peerId) {
+        return g.isForum;
+      }
+    }
+    final profile = store.profileFor(peerId);
+    if (profile != null && profile.peerId == peerId) {
+      return profile.isForum;
+    }
+    return false;
+  }
+
+  void _openSearchTarget(
+    BuildContext context,
+    ChatStore store, {
+    required int peerId,
+    int msgId = 0,
+    bool itemIsForum = false,
+  }) {
+    if (peerId == 0) {
+      return;
+    }
+    final isForum = _isPeerForum(store, peerId, itemIsForum: itemIsForum);
+    if (msgId != 0) {
+      if (isForum) {
+        store.openForumPane(peerId);
+      }
+      store.jumpToMessage(peerId, msgId);
+    } else if (isForum) {
+      store.openForumPane(peerId);
+    } else {
+      store.closeForumPane();
+      store.openChat(peerId);
+    }
+    Navigator.of(context).pop();
+  }
+
   Widget _buildTabBar(ExteraPalette p, String fontFamily) {
+    final pillItems = _kSearchTabs
+        .map(
+          (t) => ExteraPillTabItem<String>(
+            value: t.id,
+            label: t.label,
+          ),
+        )
+        .toList(growable: false);
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       padding: const EdgeInsets.symmetric(horizontal: 14),
-      child: Row(
-        children: <Widget>[
-          for (var i = 0; i < _kSearchTabs.length; i++) ...<Widget>[
-            if (i > 0) const SizedBox(width: 5),
-            _SearchTabPill(
-              palette: p,
-              fontFamily: fontFamily,
-              label: _kSearchTabs[i].label,
-              icon: _kSearchTabs[i].icon,
-              selected: _tab == _kSearchTabs[i].id,
-              onTap: () => _selectTab(_kSearchTabs[i].id),
-            ),
-          ],
-        ],
+      child: SizedBox(
+        width: 820,
+        child: ExteraSlidingPillBar<String>(
+          items: pillItems,
+          selected: _tab,
+          onSelected: _selectTab,
+          pillColor: p.accentSoft,
+          backgroundColor: p.searchBg.withValues(alpha: 0.6),
+          activeTextColor: p.accent,
+          inactiveTextColor: p.textSecondary,
+          height: 34,
+          borderRadius: 12,
+          fontFamily: fontFamily,
+        ),
       ),
     );
   }
@@ -640,15 +717,22 @@ class _GlobalSearchDialogState extends State<_GlobalSearchDialog> {
       String initials,
       bool hasAvatar,
       bool isVerified,
+      bool isForum,
+      bool isSelf,
     })>[];
 
     for (final d in store.dialogs) {
       if (!matchesKind(d.peerKind)) continue;
-      if (query.isNotEmpty && !d.title.toLowerCase().contains(query)) continue;
+      final isSaved = d.isSelf ||
+          (d.peerId != 0 &&
+              store.session.selfId != 0 &&
+              d.peerId == store.session.selfId);
+      final title = isSaved ? 'Saved Messages' : d.title;
+      if (query.isNotEmpty && !title.toLowerCase().contains(query)) continue;
       if (seen.add(d.peerId)) {
         peers.add((
           peerId: d.peerId,
-          title: d.title,
+          title: title,
           subtitle: d.peerKind == 'channel'
               ? 'Channel'
               : (d.peerKind == 'bot'
@@ -659,31 +743,42 @@ class _GlobalSearchDialogState extends State<_GlobalSearchDialog> {
           initials: d.initials,
           hasAvatar: d.hasAvatar,
           isVerified: d.isVerified,
+          isForum: d.isForum,
+          isSelf: isSaved,
         ));
       }
     }
     if (query.isNotEmpty) {
       for (final g in store.globalSearchResults) {
         if (!matchesKind(g.peerKind)) continue;
+        final isSaved = g.isSelf ||
+            (g.peerId != 0 &&
+                store.session.selfId != 0 &&
+                g.peerId == store.session.selfId);
         if (seen.add(g.peerId)) {
           peers.add((
             peerId: g.peerId,
-            title: g.title,
+            title: isSaved ? 'Saved Messages' : g.title,
             subtitle: g.username.isNotEmpty ? '@${g.username}' : g.peerKind,
             peerKind: g.peerKind,
             colorIndex: g.colorIndex,
             initials: g.initials,
             hasAvatar: g.hasAvatar,
             isVerified: g.isVerified,
+            isForum: g.isForum,
+            isSelf: isSaved,
           ));
         }
       }
       if (_tab == 'channels' || _tab == 'apps') {
         for (final item in store.globalSearchTabbedItems) {
           if (item.peerId != 0 && seen.add(item.peerId)) {
+            final isSaved = item.isSelf ||
+                (store.session.selfId != 0 &&
+                    item.peerId == store.session.selfId);
             peers.add((
               peerId: item.peerId,
-              title: item.peerTitle,
+              title: isSaved ? 'Saved Messages' : item.peerTitle,
               subtitle: item.senderName.isNotEmpty
                   ? item.senderName
                   : (_tab == 'apps' ? 'Mini App / Bot' : 'Channel'),
@@ -692,6 +787,8 @@ class _GlobalSearchDialogState extends State<_GlobalSearchDialog> {
               initials: item.initials,
               hasAvatar: item.hasAvatar,
               isVerified: false,
+              isForum: item.isForum,
+              isSelf: isSaved,
             ));
           }
         }
@@ -739,11 +836,14 @@ class _GlobalSearchDialogState extends State<_GlobalSearchDialog> {
                 initials: peers[i].initials,
                 hasAvatar: peers[i].hasAvatar,
                 isVerified: peers[i].isVerified,
+                isSelf: peers[i].isSelf,
                 avatarCorners: avatarCorners,
-                onTap: () {
-                  store.openChat(peers[i].peerId);
-                  Navigator.of(context).pop();
-                },
+                onTap: () => _openSearchTarget(
+                  context,
+                  store,
+                  peerId: peers[i].peerId,
+                  itemIsForum: peers[i].isForum,
+                ),
               ),
               if (i < peers.length - 1 || msgItems.isNotEmpty)
                 Padding(
@@ -776,14 +876,13 @@ class _GlobalSearchDialogState extends State<_GlobalSearchDialog> {
                   item: msgItems[i],
                   query: _controller.text.trim(),
                   avatarCorners: avatarCorners,
-                  onTap: () {
-                    if (msgItems[i].msgId != 0) {
-                      store.jumpToMessage(msgItems[i].peerId, msgItems[i].msgId);
-                    } else if (msgItems[i].peerId != 0) {
-                      store.openChat(msgItems[i].peerId);
-                    }
-                    Navigator.of(context).pop();
-                  },
+                  onTap: () => _openSearchTarget(
+                    context,
+                    store,
+                    peerId: msgItems[i].peerId,
+                    msgId: msgItems[i].msgId,
+                    itemIsForum: msgItems[i].isForum,
+                  ),
                 ),
                 if (i < msgItems.length - 1)
                   Padding(
@@ -842,14 +941,13 @@ class _GlobalSearchDialogState extends State<_GlobalSearchDialog> {
                       cursor: SystemMouseCursors.click,
                       child: GestureDetector(
                         behavior: HitTestBehavior.opaque,
-                        onTap: () {
-                          if (item.msgId != 0) {
-                            store.jumpToMessage(item.peerId, item.msgId);
-                          } else {
-                            store.openChat(item.peerId);
-                          }
-                          Navigator.of(context).pop();
-                        },
+                        onTap: () => _openSearchTarget(
+                          context,
+                          store,
+                          peerId: item.peerId,
+                          msgId: item.msgId,
+                          itemIsForum: item.isForum,
+                        ),
                         child: ClipRRect(
                           borderRadius: BorderRadius.circular(10),
                           child: Stack(
@@ -1071,17 +1169,12 @@ class _GlobalSearchDialogState extends State<_GlobalSearchDialog> {
                       behavior: HitTestBehavior.opaque,
                       onTap: downloads[i].peerId == 0
                           ? null
-                          : () {
-                              if (downloads[i].msgId != 0) {
-                                store.jumpToMessage(
-                                  downloads[i].peerId,
-                                  downloads[i].msgId,
-                                );
-                              } else {
-                                store.openChat(downloads[i].peerId);
-                              }
-                              Navigator.of(context).pop();
-                            },
+                          : () => _openSearchTarget(
+                                context,
+                                store,
+                                peerId: downloads[i].peerId,
+                                msgId: downloads[i].msgId,
+                              ),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 14,
@@ -1320,14 +1413,13 @@ class _GlobalSearchDialogState extends State<_GlobalSearchDialog> {
                   item: item,
                   query: _controller.text.trim(),
                   avatarCorners: avatarCorners,
-                  onTap: () {
-                    if (item.msgId != 0) {
-                      store.jumpToMessage(item.peerId, item.msgId);
-                    } else if (item.peerId != 0) {
-                      store.openChat(item.peerId);
-                    }
-                    Navigator.of(context).pop();
-                  },
+                  onTap: () => _openSearchTarget(
+                    context,
+                    store,
+                    peerId: item.peerId,
+                    msgId: item.msgId,
+                    itemIsForum: item.isForum,
+                  ),
                 ),
                 if (showDivider)
                   Padding(
@@ -1424,85 +1516,6 @@ class _GlobalSearchDialogState extends State<_GlobalSearchDialog> {
           ),
         );
       },
-    );
-  }
-}
-
-class _SearchTabPill extends StatefulWidget {
-  const _SearchTabPill({
-    required this.palette,
-    required this.fontFamily,
-    required this.label,
-    required this.icon,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final ExteraPalette palette;
-  final String fontFamily;
-  final String label;
-  final String icon;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  State<_SearchTabPill> createState() => _SearchTabPillState();
-}
-
-class _SearchTabPillState extends State<_SearchTabPill> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = widget.palette;
-    final bg = widget.selected
-        ? p.accent
-        : _hovered
-            ? (p.isDark
-                ? Colors.white.withValues(alpha: 0.09)
-                : Colors.black.withValues(alpha: 0.08))
-            : (p.isDark
-                ? Colors.white.withValues(alpha: 0.05)
-                : Colors.black.withValues(alpha: 0.05));
-    final fg = widget.selected ? p.onAccent : p.textSecondary;
-
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 140),
-          curve: Curves.easeOutCubic,
-          height: 32,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(11),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              SolarIcon(widget.icon, size: 13.5, color: fg),
-              const SizedBox(width: 5),
-              Text(
-                widget.label,
-                maxLines: 1,
-                style: TextStyle(
-                  color: fg,
-                  fontSize: 12.6,
-                  fontWeight:
-                      widget.selected ? FontWeight.w500 : FontWeight.w400,
-                  fontFamily: widget.fontFamily,
-                  fontFamilyFallback: ExteraTypography.fallbackChain,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
     );
   }
 }
@@ -1628,6 +1641,7 @@ class _PeerSearchRow extends StatefulWidget {
     required this.initials,
     required this.hasAvatar,
     required this.isVerified,
+    this.isSelf = false,
     required this.avatarCorners,
     required this.onTap,
   });
@@ -1643,6 +1657,7 @@ class _PeerSearchRow extends StatefulWidget {
   final String initials;
   final bool hasAvatar;
   final bool isVerified;
+  final bool isSelf;
   final double avatarCorners;
   final VoidCallback onTap;
 
@@ -1669,15 +1684,31 @@ class _PeerSearchRowState extends State<_PeerSearchRow> {
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
           child: Row(
             children: <Widget>[
-              PeerAvatar(
-                size: 38,
-                colorIndex: widget.colorIndex,
-                initials: widget.initials,
-                store: widget.store,
-                peerId: widget.peerId,
-                hasAvatar: widget.hasAvatar,
-                avatarCorners: widget.avatarCorners,
-              ),
+              if (widget.isSelf)
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: p.accent,
+                    shape: BoxShape.circle,
+                  ),
+                  alignment: Alignment.center,
+                  child: const SolarIcon(
+                    'saved',
+                    size: 19,
+                    color: Colors.white,
+                  ),
+                )
+              else
+                PeerAvatar(
+                  size: 38,
+                  colorIndex: widget.colorIndex,
+                  initials: widget.initials,
+                  store: widget.store,
+                  peerId: widget.peerId,
+                  hasAvatar: widget.hasAvatar,
+                  avatarCorners: widget.avatarCorners,
+                ),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(

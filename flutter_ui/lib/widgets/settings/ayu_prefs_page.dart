@@ -207,7 +207,7 @@ class _AyuPreferencesPageState extends State<AyuPreferencesPage> {
 
     return ListView(
       key: const PageStorageKey<SettingsPageId>(SettingsPageId.ayuPreferences),
-      padding: const EdgeInsets.fromLTRB(0, 66, 0, 24),
+      padding: const EdgeInsets.fromLTRB(0, 76, 0, 24),
       children: <Widget>[
         _AyuHeroHeader(
           palette: p,
@@ -739,7 +739,7 @@ class _LocalHiddenChatsPageState extends State<LocalHiddenChatsPage> {
         .toList(growable: false);
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(0, 66, 0, 24),
+      padding: const EdgeInsets.fromLTRB(0, 76, 0, 24),
       children: <Widget>[
         ExteraSectionHeader(
           title: 'Local Overrides (${overrides.length})',

@@ -15,8 +15,8 @@ import '../state/chat_store.dart';
 import '../state/extera_config.dart';
 import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
+import '../utils/telegram_deeplinks.dart';
 import '../utils/url_launcher.dart';
-import 'addlist_dialog.dart';
 import 'animated_custom_emoji.dart';
 import 'apple_emoji_atlas.dart';
 import 'attachment_preview_dialog.dart';
@@ -38,6 +38,7 @@ import 'emoji_sticker_picker.dart';
 import 'extera_m3_controls.dart';
 import 'forum_topics_pane.dart';
 import 'forward_picker_dialog.dart';
+import 'gift_visual_helpers.dart';
 import 'glass_surface.dart';
 import 'media_viewer_dialog.dart';
 import 'message_bubble.dart';
@@ -53,6 +54,7 @@ import 'scheduled_messages_modal.dart';
 import 'smooth_scroll.dart';
 import 'solar_icon.dart';
 import 'star_gift_shop_modal.dart';
+import 'topic_info_modal.dart';
 import 'window_caption_controls.dart';
 
 class _ComposerCustomEmojiSpan {
@@ -662,6 +664,231 @@ class _ChatViewState extends State<ChatView> {
     }
   }
 
+  static ({
+    String text,
+    List<_ComposerCustomEmojiSpan> customSpans,
+  }) _hydrateEditingMessage(ChatMessage editing) {
+    var cur = editing.text;
+    final spans = <_ComposerCustomEmojiSpan>[];
+    for (final e in editing.entities) {
+      if (e.type == 'custom_emoji') {
+        final docId = parseUint64Id(e.data);
+        final start = e.offset.clamp(0, cur.length);
+        final end = (e.offset + e.length).clamp(start, cur.length);
+        if (docId != 0 && end > start) {
+          spans.add(
+            _ComposerCustomEmojiSpan(
+              offset: start,
+              length: end - start,
+              docId: docId,
+              fallback: cur.substring(start, end),
+            ),
+          );
+        }
+      }
+    }
+
+    void shiftCustomSpans(int pos, int delta) {
+      for (final s in spans) {
+        if (s.offset >= pos) {
+          s.offset += delta;
+        }
+      }
+    }
+
+    final edits = <({
+      int offset,
+      int length,
+      String prefix,
+      String suffix,
+      bool quote,
+      bool collapsedQuote,
+    })>[];
+    for (final e in editing.entities) {
+      final start = e.offset.clamp(0, cur.length);
+      final end = (e.offset + e.length).clamp(start, cur.length);
+      if (end <= start) {
+        continue;
+      }
+      final len = end - start;
+      switch (e.type) {
+        case 'bold':
+          edits.add((
+            offset: start,
+            length: len,
+            prefix: '**',
+            suffix: '**',
+            quote: false,
+            collapsedQuote: false,
+          ));
+          break;
+        case 'italic':
+          edits.add((
+            offset: start,
+            length: len,
+            prefix: '__',
+            suffix: '__',
+            quote: false,
+            collapsedQuote: false,
+          ));
+          break;
+        case 'underline':
+          edits.add((
+            offset: start,
+            length: len,
+            prefix: '<u>',
+            suffix: '</u>',
+            quote: false,
+            collapsedQuote: false,
+          ));
+          break;
+        case 'strike':
+          edits.add((
+            offset: start,
+            length: len,
+            prefix: '~~',
+            suffix: '~~',
+            quote: false,
+            collapsedQuote: false,
+          ));
+          break;
+        case 'spoiler':
+          edits.add((
+            offset: start,
+            length: len,
+            prefix: '||',
+            suffix: '||',
+            quote: false,
+            collapsedQuote: false,
+          ));
+          break;
+        case 'code':
+          edits.add((
+            offset: start,
+            length: len,
+            prefix: '`',
+            suffix: '`',
+            quote: false,
+            collapsedQuote: false,
+          ));
+          break;
+        case 'pre':
+          final lang = e.data.trim();
+          edits.add((
+            offset: start,
+            length: len,
+            prefix: lang.isNotEmpty ? '```$lang\n' : '```\n',
+            suffix: '\n```',
+            quote: false,
+            collapsedQuote: false,
+          ));
+          break;
+        case 'custom_url':
+        case 'text_url':
+          if (e.data.isNotEmpty) {
+            edits.add((
+              offset: start,
+              length: len,
+              prefix: '[',
+              suffix: '](${e.data})',
+              quote: false,
+              collapsedQuote: false,
+            ));
+          }
+          break;
+        case 'blockquote':
+        case 'expandable_blockquote':
+          edits.add((
+            offset: start,
+            length: len,
+            prefix: '',
+            suffix: '',
+            quote: true,
+            collapsedQuote: e.type == 'expandable_blockquote' ||
+                e.data == '1' ||
+                e.data == 'collapsed',
+          ));
+          break;
+      }
+    }
+
+    // Apply inner spans before outer spans when end offsets tie so outer markers
+    // never shift subsequent inner edits out of alignment, and shift any
+    // remaining unapplied edits whenever text is inserted.
+    edits.sort((a, b) {
+      final byEnd = (b.offset + b.length).compareTo(a.offset + a.length);
+      if (byEnd != 0) {
+        return byEnd;
+      }
+      return b.offset.compareTo(a.offset);
+    });
+
+    void shiftRemainingEdits(int fromIndex, int pos, int delta) {
+      if (delta == 0) {
+        return;
+      }
+      for (var j = fromIndex + 1; j < edits.length; j++) {
+        final e = edits[j];
+        var nextOffset = e.offset;
+        var nextEnd = e.offset + e.length;
+        if (nextOffset >= pos) {
+          nextOffset += delta;
+        }
+        if (nextEnd >= pos) {
+          nextEnd += delta;
+        }
+        if (nextOffset != e.offset || nextEnd != e.offset + e.length) {
+          edits[j] = (
+            offset: nextOffset,
+            length: (nextEnd - nextOffset).clamp(0, cur.length + delta),
+            prefix: e.prefix,
+            suffix: e.suffix,
+            quote: e.quote,
+            collapsedQuote: e.collapsedQuote,
+          );
+        }
+      }
+    }
+
+    for (var idx = 0; idx < edits.length; idx++) {
+      final ed = edits[idx];
+      final start = ed.offset.clamp(0, cur.length);
+      final end = (ed.offset + ed.length).clamp(start, cur.length);
+      if (ed.quote) {
+        final marker = ed.collapsedQuote ? '>** ' : '> ';
+        final sub = cur.substring(start, end);
+        final lines = sub.split('\n');
+        final outBuf = StringBuffer();
+        var runningOffset = start;
+        for (var i = 0; i < lines.length; i++) {
+          if (i > 0) {
+            outBuf.write('\n');
+            runningOffset += 1;
+          }
+          outBuf.write(marker);
+          shiftCustomSpans(runningOffset, marker.length);
+          shiftRemainingEdits(idx, runningOffset, marker.length);
+          runningOffset += marker.length + lines[i].length;
+          outBuf.write(lines[i]);
+        }
+        final repl = outBuf.toString();
+        cur = cur.replaceRange(start, end, repl);
+      } else {
+        if (ed.suffix.isNotEmpty) {
+          cur = cur.replaceRange(end, end, ed.suffix);
+          shiftCustomSpans(end, ed.suffix.length);
+          shiftRemainingEdits(idx, end, ed.suffix.length);
+        }
+        if (ed.prefix.isNotEmpty) {
+          cur = cur.replaceRange(start, start, ed.prefix);
+          shiftCustomSpans(start, ed.prefix.length);
+          shiftRemainingEdits(idx, start, ed.prefix.length);
+        }
+      }
+    }
+    return (text: cur, customSpans: spans);
+  }
+
   void _syncEditingState(ChatStore store) {
     final editing = store.editingMessage;
     final nextEditId = editing?.msgId;
@@ -674,12 +901,14 @@ class _ChatViewState extends State<ChatView> {
         _draftBeforeEdit = _composerController.text;
       }
       _lastEditingMsgId = editing.msgId;
+      final hydrated = _hydrateEditingMessage(editing);
+      _customEmojiSpans.addAll(hydrated.customSpans);
       _suppressEntitySync = true;
       _composerController.value = TextEditingValue(
-        text: editing.text,
-        selection: TextSelection.collapsed(offset: editing.text.length),
+        text: hydrated.text,
+        selection: TextSelection.collapsed(offset: hydrated.text.length),
       );
-      _lastTrackedComposerText = editing.text;
+      _lastTrackedComposerText = hydrated.text;
       _suppressEntitySync = false;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
@@ -844,168 +1073,320 @@ class _ChatViewState extends State<ChatView> {
     String raw,
     List<_ComposerCustomEmojiSpan> customSpans,
   ) {
-    final deletions = <({int start, int length})>[];
-    final entities = <Map<String, dynamic>>[];
-    final rawEntities = <({String type, int start, int end, String data})>[];
+    var cur = raw;
+    final spans = <_ComposerCustomEmojiSpan>[
+      for (final ce in customSpans)
+        _ComposerCustomEmojiSpan(
+          offset: ce.offset,
+          length: ce.length,
+          docId: ce.docId,
+          fallback: ce.fallback,
+        ),
+    ];
+    final mutEntities = <({
+      String type,
+      int start,
+      int end,
+      String data,
+      bool atomic,
+    })>[];
 
-    // Line-leading blockquotes (`> ...`)
-    final quotePattern = RegExp(r'^> (.+)$', multiLine: true);
-    for (final m in quotePattern.allMatches(raw)) {
-      deletions.add((start: m.start, length: 2));
-      rawEntities.add((
-        type: 'blockquote',
-        start: m.start + 2,
-        end: m.end,
-        data: '',
+    String deleteRange(int delStart, int delLen) {
+      if (delLen <= 0 || delStart < 0 || delStart >= cur.length) {
+        return cur;
+      }
+      final delEnd = (delStart + delLen).clamp(delStart, cur.length);
+      final actualLen = delEnd - delStart;
+      cur = cur.replaceRange(delStart, delEnd, '');
+      for (var i = 0; i < mutEntities.length; i++) {
+        final e = mutEntities[i];
+        var s = e.start;
+        var end = e.end;
+        if (end <= delStart) {
+          continue;
+        }
+        if (s >= delEnd) {
+          s -= actualLen;
+          end -= actualLen;
+        } else {
+          if (s > delStart) {
+            s = delStart;
+          }
+          if (end >= delEnd) {
+            end -= actualLen;
+          } else if (end > delStart) {
+            end = delStart;
+          }
+        }
+        mutEntities[i] = (
+          type: e.type,
+          start: s,
+          end: end,
+          data: e.data,
+          atomic: e.atomic,
+        );
+      }
+      for (final ce in spans) {
+        if (ce.offset >= delEnd) {
+          ce.offset -= actualLen;
+        } else if (ce.offset > delStart) {
+          ce.offset = delStart;
+        }
+      }
+      return cur;
+    }
+
+    bool inAtomic(int start, int end) {
+      for (final e in mutEntities) {
+        if (e.atomic && start < e.end && end > e.start) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    // 1. Fenced code blocks (```lang\n...\n```) — atomic so inner markdown stays literal.
+    final preRe = RegExp(r'```([a-zA-Z0-9_+-]*)[ \t]*\n?([\s\S]*?)\n?```');
+    while (true) {
+      RegExpMatch? match;
+      for (final m in preRe.allMatches(cur)) {
+        if (!inAtomic(m.start, m.end)) {
+          match = m;
+          break;
+        }
+      }
+      if (match == null) {
+        break;
+      }
+      final lang = (match.group(1) ?? '').trim();
+      final body = match.group(2) ?? '';
+      if (body.isEmpty) {
+        break;
+      }
+      final fullStart = match.start;
+      final fullEnd = match.end;
+      final bodyStart = cur.indexOf(body, fullStart + 3);
+      if (bodyStart < 0) {
+        break;
+      }
+      final bodyEnd = bodyStart + body.length;
+      mutEntities.add((
+        type: 'pre',
+        start: bodyStart,
+        end: bodyEnd,
+        data: lang,
+        atomic: true,
       ));
+      deleteRange(bodyEnd, fullEnd - bodyEnd);
+      deleteRange(fullStart, bodyStart - fullStart);
     }
 
-    // Inline wrappers & links: ```pre```, `code`, **bold**, __italic__, ~~strike~~, ||spoiler||, <u>underline</u>, [text](url)
-    final inlinePattern = RegExp(
-      r'```([\s\S]+?)```|`([^`]+)`|\*\*(.+?)\*\*|__(.+?)__|~~(.+?)~~|\|\|(.+?)\|\||<u>(.*?)</u>|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)',
-      dotAll: true,
+    // 2. Inline code (`...`) — atomic.
+    final codeRe = RegExp(r'`([^`\n]+)`');
+    while (true) {
+      RegExpMatch? match;
+      for (final m in codeRe.allMatches(cur)) {
+        if (!inAtomic(m.start, m.end)) {
+          match = m;
+          break;
+        }
+      }
+      if (match == null) {
+        break;
+      }
+      final mStart = match.start;
+      final mEnd = match.end;
+      mutEntities.add((
+        type: 'code',
+        start: mStart + 1,
+        end: mEnd - 1,
+        data: '',
+        atomic: true,
+      ));
+      deleteRange(mEnd - 1, 1);
+      deleteRange(mStart, 1);
+    }
+
+    // 3. Contiguous blockquote groups (`>** ` collapsed or `> ` standard).
+    final quoteBlockRe = RegExp(
+      r'(?:^>\*\* [^\n]*(?:\n>\*\* [^\n]*)*)|(?:^> [^\n]*(?:\n> [^\n]*)*)',
+      multiLine: true,
     );
-    final occupied = <({int start, int end})>[];
-    for (final m in inlinePattern.allMatches(raw)) {
-      if (occupied.any((o) => m.start < o.end && m.end > o.start)) {
-        continue;
-      }
-      occupied.add((start: m.start, end: m.end));
-      if (m.group(1) != null) {
-        deletions.add((start: m.start, length: 3));
-        deletions.add((start: m.end - 3, length: 3));
-        rawEntities.add((
-          type: 'pre',
-          start: m.start + 3,
-          end: m.end - 3,
-          data: '',
-        ));
-      } else if (m.group(2) != null) {
-        deletions.add((start: m.start, length: 1));
-        deletions.add((start: m.end - 1, length: 1));
-        rawEntities.add((
-          type: 'code',
-          start: m.start + 1,
-          end: m.end - 1,
-          data: '',
-        ));
-      } else if (m.group(3) != null) {
-        deletions.add((start: m.start, length: 2));
-        deletions.add((start: m.end - 2, length: 2));
-        rawEntities.add((
-          type: 'bold',
-          start: m.start + 2,
-          end: m.end - 2,
-          data: '',
-        ));
-      } else if (m.group(4) != null) {
-        deletions.add((start: m.start, length: 2));
-        deletions.add((start: m.end - 2, length: 2));
-        rawEntities.add((
-          type: 'italic',
-          start: m.start + 2,
-          end: m.end - 2,
-          data: '',
-        ));
-      } else if (m.group(5) != null) {
-        deletions.add((start: m.start, length: 2));
-        deletions.add((start: m.end - 2, length: 2));
-        rawEntities.add((
-          type: 'strike',
-          start: m.start + 2,
-          end: m.end - 2,
-          data: '',
-        ));
-      } else if (m.group(6) != null) {
-        deletions.add((start: m.start, length: 2));
-        deletions.add((start: m.end - 2, length: 2));
-        rawEntities.add((
-          type: 'spoiler',
-          start: m.start + 2,
-          end: m.end - 2,
-          data: '',
-        ));
-      } else if (m.group(7) != null) {
-        deletions.add((start: m.start, length: 3));
-        deletions.add((start: m.end - 4, length: 4));
-        rawEntities.add((
-          type: 'underline',
-          start: m.start + 3,
-          end: m.end - 4,
-          data: '',
-        ));
-      } else if (m.group(8) != null && m.group(9) != null) {
-        final label = m.group(8)!;
-        final url = m.group(9)!;
-        deletions.add((start: m.start, length: 1));
-        final tailStart = m.start + 1 + label.length;
-        deletions.add((start: tailStart, length: m.end - tailStart));
-        rawEntities.add((
-          type: 'custom_url',
-          start: m.start + 1,
-          end: tailStart,
-          data: url,
-        ));
-      }
-    }
-
-    int mapOffset(int rawPos) {
-      var shift = 0;
-      for (final d in deletions) {
-        if (d.start + d.length <= rawPos) {
-          shift += d.length;
-        } else if (d.start < rawPos) {
-          shift += rawPos - d.start;
+    while (true) {
+      RegExpMatch? match;
+      for (final m in quoteBlockRe.allMatches(cur)) {
+        if (!inAtomic(m.start, m.end)) {
+          match = m;
+          break;
         }
       }
-      return rawPos - shift;
-    }
-
-    String plainText = raw;
-    if (deletions.isNotEmpty) {
-      final sortedDel = List<({int start, int length})>.from(deletions)
-        ..sort((a, b) => a.start.compareTo(b.start));
-      final sb = StringBuffer();
-      var cursor = 0;
-      for (final d in sortedDel) {
-        if (d.start > cursor) {
-          sb.write(raw.substring(cursor, d.start));
+      if (match == null) {
+        break;
+      }
+      final blkStart = match.start;
+      var blkEnd = match.end;
+      final blockText = cur.substring(blkStart, blkEnd);
+      final isCollapsed = blockText.startsWith('>** ');
+      final marker = isCollapsed ? '>** ' : '> ';
+      final quoteEntityIdx = mutEntities.length;
+      mutEntities.add((
+        type: 'blockquote',
+        start: blkStart,
+        end: blkEnd,
+        data: isCollapsed ? '1' : '',
+        atomic: false,
+      ));
+      // Strip prefixes from bottom line up so earlier offsets stay valid.
+      final lines = blockText.split('\n');
+      final lineOffsets = <int>[];
+      var pos = blkStart;
+      for (final line in lines) {
+        lineOffsets.add(pos);
+        pos += line.length + 1;
+      }
+      for (var i = lineOffsets.length - 1; i >= 0; i--) {
+        if (cur.substring(lineOffsets[i]).startsWith(marker)) {
+          deleteRange(lineOffsets[i], marker.length);
+          blkEnd -= marker.length;
         }
-        cursor = math.max(cursor, d.start + d.length);
       }
-      if (cursor < raw.length) {
-        sb.write(raw.substring(cursor));
-      }
-      plainText = sb.toString();
+      final q = mutEntities[quoteEntityIdx];
+      mutEntities[quoteEntityIdx] = (
+        type: q.type,
+        start: blkStart,
+        end: blkEnd,
+        data: q.data,
+        atomic: false,
+      );
     }
 
-    for (final e in rawEntities) {
-      final outStart = mapOffset(e.start);
-      final outEnd = mapOffset(e.end);
-      final outLen = outEnd - outStart;
-      if (outStart >= 0 && outLen > 0 && outStart + outLen <= plainText.length) {
+    // 4. Custom links ([label](url)), allowing tg://, t.me/, mailto:, http(s)://, tonsite://.
+    final linkRe = RegExp(
+      r'\[([^\]]+)\]\(((?:https?:\/\/|tg:\/\/|tc:\/\/|tonsite:\/\/|mailto:|t\.me\/|telegram\.me\/)[^\s)]+)\)',
+    );
+    while (true) {
+      RegExpMatch? match;
+      for (final m in linkRe.allMatches(cur)) {
+        if (!inAtomic(m.start, m.end)) {
+          match = m;
+          break;
+        }
+      }
+      if (match == null) {
+        break;
+      }
+      final label = match.group(1)!;
+      final url = match.group(2)!;
+      final labelStart = match.start + 1;
+      final labelEnd = labelStart + label.length;
+      mutEntities.add((
+        type: 'custom_url',
+        start: labelStart,
+        end: labelEnd,
+        data: url,
+        atomic: false,
+      ));
+      deleteRange(labelEnd, match.end - labelEnd);
+      deleteRange(match.start, 1);
+    }
+
+    // 5. Nestable inline wrappers (applied repeatedly so **__text__** and ||**text**|| stack cleanly).
+    final inlineRules = <({
+      RegExp re,
+      String type,
+      int openLen,
+      int closeLen,
+    })>[
+      (
+        re: RegExp(r'\*\*(.+?)\*\*', dotAll: true),
+        type: 'bold',
+        openLen: 2,
+        closeLen: 2,
+      ),
+      (
+        re: RegExp(r'__(.+?)__', dotAll: true),
+        type: 'italic',
+        openLen: 2,
+        closeLen: 2,
+      ),
+      (
+        re: RegExp(r'~~(.+?)~~', dotAll: true),
+        type: 'strike',
+        openLen: 2,
+        closeLen: 2,
+      ),
+      (
+        re: RegExp(r'\|\|(.+?)\|\|', dotAll: true),
+        type: 'spoiler',
+        openLen: 2,
+        closeLen: 2,
+      ),
+      (
+        re: RegExp(r'<u>(.*?)</u>', dotAll: true),
+        type: 'underline',
+        openLen: 3,
+        closeLen: 4,
+      ),
+    ];
+
+    var changed = true;
+    var guard = 0;
+    while (changed && guard++ < 64) {
+      changed = false;
+      for (final rule in inlineRules) {
+        for (final m in rule.re.allMatches(cur)) {
+          if (inAtomic(m.start, m.end)) {
+            continue;
+          }
+          final contentLen = m.end - m.start - rule.openLen - rule.closeLen;
+          if (contentLen <= 0) {
+            continue;
+          }
+          mutEntities.add((
+            type: rule.type,
+            start: m.start + rule.openLen,
+            end: m.end - rule.closeLen,
+            data: '',
+            atomic: false,
+          ));
+          deleteRange(m.end - rule.closeLen, rule.closeLen);
+          deleteRange(m.start, rule.openLen);
+          changed = true;
+          break;
+        }
+        if (changed) {
+          break;
+        }
+      }
+    }
+
+    final entities = <Map<String, dynamic>>[];
+    for (final e in mutEntities) {
+      final len = e.end - e.start;
+      if (e.start >= 0 && len > 0 && e.end <= cur.length) {
         entities.add(<String, dynamic>{
           'type': e.type,
-          'offset': outStart,
-          'length': outLen,
+          'offset': e.start,
+          'length': len,
           'data': e.data,
         });
       }
     }
-    for (final ce in customSpans) {
-      final outStart = mapOffset(ce.offset);
-      final outEnd = mapOffset(ce.offset + ce.length);
-      final outLen = outEnd - outStart;
-      if (outStart >= 0 && outLen > 0 && outStart + outLen <= plainText.length) {
+    for (final ce in spans) {
+      if (ce.offset >= 0 && ce.length > 0 && ce.offset + ce.length <= cur.length) {
         entities.add(<String, dynamic>{
           'type': 'custom_emoji',
-          'offset': outStart,
-          'length': outLen,
+          'offset': ce.offset,
+          'length': ce.length,
           'data': '${ce.docId}',
         });
       }
     }
-    return (text: plainText, entities: entities);
+    entities.sort((a, b) {
+      final c = (a['offset'] as int).compareTo(b['offset'] as int);
+      return c != 0 ? c : (b['length'] as int).compareTo(a['length'] as int);
+    });
+    return (text: cur, entities: entities);
   }
 
   void _send() {
@@ -1025,18 +1406,26 @@ class _ChatViewState extends State<ChatView> {
     }
     _draftBeforeEdit = null;
     _lastEditingMsgId = null;
-    if (widget.store.editingMessage == null) {
-      final parsed = _parseComposerFormatting(text, _customEmojiSpans);
-      _customEmojiSpans.clear();
+    final editing = widget.store.editingMessage;
+    final parsed = _parseComposerFormatting(text, _customEmojiSpans);
+    final finalText = parsed.text.trim().isNotEmpty ? parsed.text : text;
+    _customEmojiSpans.clear();
+    if (editing != null) {
+      widget.store.editMessageWithEntities(
+        editing.peerId,
+        editing.msgId,
+        finalText,
+        parsed.entities,
+      );
+    } else {
       final useEx = _disableWebPreview ||
           _invertMedia ||
           _replyQuoteText.isNotEmpty;
       if (useEx) {
-        final finalStr =
-            parsed.text.trim().isNotEmpty ? parsed.text : text;
-        widget.store.sendMessageEx(
+        widget.store.sendTextExWithEntities(
           widget.store.activePeerId,
-          finalStr,
+          finalText,
+          parsed.entities,
           replyToMsgId: widget.store.replyingTo?.msgId ?? 0,
           topicRootId: widget.store.activeTopicRootId,
           quoteText: _replyQuoteText,
@@ -1047,13 +1436,10 @@ class _ChatViewState extends State<ChatView> {
         _disableWebPreview = false;
         _invertMedia = false;
       } else if (parsed.entities.isNotEmpty && parsed.text.trim().isNotEmpty) {
-        widget.store.sendTextWithEntities(parsed.text, parsed.entities);
+        widget.store.sendTextWithEntities(finalText, parsed.entities);
       } else {
         widget.store.sendText(text);
       }
-    } else {
-      _customEmojiSpans.clear();
-      widget.store.sendText(text);
     }
     _draftSaveTimer?.cancel();
     _suppressDraftSave = true;
@@ -1071,9 +1457,9 @@ class _ChatViewState extends State<ChatView> {
   }
 
   Future<void> _scheduleSend() async {
-    final text = _composerController.text.trim();
+    final text = _composerController.text;
     final peerId = widget.store.activePeerId;
-    if (text.isEmpty || peerId == 0) {
+    if (text.trim().isEmpty || peerId == 0) {
       return;
     }
     final isUser = widget.store.peerInfo?.peerKind == 'user';
@@ -1087,12 +1473,17 @@ class _ChatViewState extends State<ChatView> {
     if (!mounted || scheduledAt == null) {
       return;
     }
-    if (_disableWebPreview || _invertMedia || _replyQuoteText.isNotEmpty) {
-      final parsed = _parseComposerFormatting(text, _customEmojiSpans);
-      _customEmojiSpans.clear();
-      widget.store.sendMessageEx(
+    final parsed = _parseComposerFormatting(text, _customEmojiSpans);
+    final finalText = parsed.text.trim().isNotEmpty ? parsed.text : text.trim();
+    _customEmojiSpans.clear();
+    if (_disableWebPreview ||
+        _invertMedia ||
+        _replyQuoteText.isNotEmpty ||
+        parsed.entities.isNotEmpty) {
+      widget.store.sendTextExWithEntities(
         peerId,
-        parsed.text.trim().isNotEmpty ? parsed.text : text,
+        finalText,
+        parsed.entities,
         replyToMsgId: widget.store.replyingTo?.msgId ?? 0,
         topicRootId: widget.store.activeTopicRootId,
         quoteText: _replyQuoteText,
@@ -1106,7 +1497,7 @@ class _ChatViewState extends State<ChatView> {
     } else {
       widget.store.sendScheduledText(
         peerId,
-        text,
+        finalText,
         scheduledAt,
         replyToMsgId: widget.store.replyingTo?.msgId ?? 0,
       );
@@ -1127,39 +1518,44 @@ class _ChatViewState extends State<ChatView> {
   void _sendSilent() {
     final store = widget.store;
     final raw = _composerController.text;
-    if (raw.trim().isNotEmpty &&
-        store.editingMessage == null &&
-        (_disableWebPreview || _invertMedia || _replyQuoteText.isNotEmpty)) {
+    if (raw.trim().isNotEmpty && store.editingMessage == null) {
       final parsed = _parseComposerFormatting(raw, _customEmojiSpans);
-      _customEmojiSpans.clear();
-      store.sendMessageEx(
-        store.activePeerId,
-        parsed.text.trim().isNotEmpty ? parsed.text : raw,
-        replyToMsgId: store.replyingTo?.msgId ?? 0,
-        topicRootId: store.activeTopicRootId,
-        quoteText: _replyQuoteText,
-        silent: true,
-        disableWebPagePreview: _disableWebPreview,
-        invertMedia: _invertMedia,
-      );
-      _replyQuoteText = '';
-      _disableWebPreview = false;
-      _invertMedia = false;
-      _draftSaveTimer?.cancel();
-      _suppressDraftSave = true;
-      _suppressEntitySync = true;
-      _composerController.clear();
-      _lastTrackedComposerText = '';
-      _suppressEntitySync = false;
-      _suppressDraftSave = false;
-      store.saveDraft(
-        store.activePeerId,
-        '',
-        topicRootId: store.activeTopicRootId,
-      );
-      _composerFocus.requestFocus();
-      store.showToast('Sent without sound');
-      return;
+      if (_disableWebPreview ||
+          _invertMedia ||
+          _replyQuoteText.isNotEmpty ||
+          parsed.entities.isNotEmpty) {
+        final finalText = parsed.text.trim().isNotEmpty ? parsed.text : raw;
+        _customEmojiSpans.clear();
+        store.sendTextExWithEntities(
+          store.activePeerId,
+          finalText,
+          parsed.entities,
+          replyToMsgId: store.replyingTo?.msgId ?? 0,
+          topicRootId: store.activeTopicRootId,
+          quoteText: _replyQuoteText,
+          silent: true,
+          disableWebPagePreview: _disableWebPreview,
+          invertMedia: _invertMedia,
+        );
+        _replyQuoteText = '';
+        _disableWebPreview = false;
+        _invertMedia = false;
+        _draftSaveTimer?.cancel();
+        _suppressDraftSave = true;
+        _suppressEntitySync = true;
+        _composerController.clear();
+        _lastTrackedComposerText = '';
+        _suppressEntitySync = false;
+        _suppressDraftSave = false;
+        store.saveDraft(
+          store.activePeerId,
+          '',
+          topicRootId: store.activeTopicRootId,
+        );
+        _composerFocus.requestFocus();
+        store.showToast('Sent without sound');
+        return;
+      }
     }
     final wasSilent = store.coreSettings.sendSilentByDefault;
     if (!wasSilent) {
@@ -2144,15 +2540,21 @@ class _ChatViewState extends State<ChatView> {
       }
     }
     int activeUnreadCount = activeDialog?.unreadCount ?? 0;
+    ForumTopicItem? activeForumTopic;
     if (store.activeTopicRootId != 0) {
       for (final t in store.forumTopicsFor(store.activePeerId)) {
         if (t.rootId == store.activeTopicRootId) {
           activeUnreadCount = t.unreadCount;
+          activeForumTopic = t;
           break;
         }
       }
     }
-    final isMuted = peerInfo?.isMuted ?? activeDialog?.isMuted ?? false;
+    final isOpenForumTopic =
+        (peerInfo?.isForum ?? false) && store.activeTopicRootId > 0;
+    final isMuted = isOpenForumTopic
+        ? (activeForumTopic?.isMuted ?? peerInfo?.topicIsMuted ?? false)
+        : (peerInfo?.isMuted ?? activeDialog?.isMuted ?? false);
 
     final pinnedMessages = _resolvePinnedMessages(
       store.activePeerId,
@@ -2227,7 +2629,8 @@ class _ChatViewState extends State<ChatView> {
     final double barsBottom =
         headerBarBottom + pinnedExtra + translationExtra + searchExtra;
     final isSavedMessages = store.activePeerId != 0 &&
-        store.activePeerId == store.session.selfId;
+        (store.activePeerId == store.session.selfId ||
+            (peerInfo?.isSelf ?? false));
     final savedTagActive = isSavedMessages &&
         (store.savedTagSearchMessages.isNotEmpty ||
             store.savedTagSearchLoading);
@@ -2763,6 +3166,7 @@ class _ChatViewState extends State<ChatView> {
             } else {
               final msg = entry.message!;
               bubbleWidget = MessageBubble(
+                key: ValueKey<String>('msg_${msg.peerId}_${msg.msgId}'),
                 message: msg,
                 isFirstInGroup: isFirstInGroup,
                 isLastInGroup: isLastInGroup,
@@ -3533,7 +3937,69 @@ class _ChatHeaderChrome extends StatelessWidget {
   final VoidCallback? onToggleTranslateBar;
   final Widget? translationBar;
 
+  bool _isSavedPeer(PeerInfo? info) {
+    if (info != null && info.isSelf) {
+      return true;
+    }
+    final pid = info?.peerId ?? store.activePeerId;
+    return isSavedMessages ||
+        (pid != 0 && store.session.selfId != 0 && pid == store.session.selfId);
+  }
+
+  Widget _buildHeaderAvatar(PeerInfo info, double size) {
+    if (_isSavedPeer(info)) {
+      return Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          color: palette.accent,
+          shape: BoxShape.circle,
+        ),
+        alignment: Alignment.center,
+        child: SolarIcon(
+          'saved',
+          size: size * 0.52,
+          color: Colors.white,
+        ),
+      );
+    }
+    return TickerMode(
+      enabled: store.coreSettings
+          .isAnimationEnabled(PowerSavingBits.chatUserpics),
+      child: PeerAvatar(
+        size: size,
+        colorIndex: info.colorIndex,
+        initials: info.initials,
+        avatarCorners: config.avatarCorners,
+        store: store,
+        peerId: info.peerId,
+        hasAvatar: info.hasAvatar,
+      ),
+    );
+  }
+
   void _onHeaderIdentityTap(BuildContext context, int peerId) {
+    final info = peerInfo;
+    if (_isSavedPeer(info)) {
+      if (store.activeSavedSublistPeerId == 0 &&
+          onToggleSavedSublists != null) {
+        onToggleSavedSublists!();
+        return;
+      }
+      if (peerId != 0) {
+        showPeerProfileModal(context, store, peerId: peerId);
+      }
+      return;
+    }
+    if (info != null && info.isForum && store.activeTopicRootId > 0) {
+      showTopicInfoModal(
+        context,
+        store,
+        peerId: peerId,
+        topicRootId: store.activeTopicRootId,
+      );
+      return;
+    }
     if (store.activeTopicRootId != 0) {
       if (!store.infoPanelOpen) {
         store.toggleInfoPanel();
@@ -3541,6 +4007,165 @@ class _ChatHeaderChrome extends StatelessWidget {
       return;
     }
     showPeerProfileModal(context, store, peerId: peerId);
+  }
+
+  ForumTopicItem? _findActiveForumTopic(PeerInfo info) {
+    if (!info.isForum || store.activeTopicRootId <= 0) {
+      return null;
+    }
+    for (final t in store.forumTopicsFor(info.peerId)) {
+      if (t.rootId == store.activeTopicRootId) {
+        return t;
+      }
+    }
+    return null;
+  }
+
+  Widget _buildHeaderTitleRow(
+    BuildContext context,
+    PeerInfo info,
+    TextStyle titleStyle,
+    bool isMuted, {
+    bool centerRow = false,
+  }) {
+    final isOpenTopic = info.isForum && store.activeTopicRootId > 0;
+    if (isOpenTopic) {
+      final topic = _findActiveForumTopic(info);
+      final topicTitle = (topic?.title.isNotEmpty ?? false)
+          ? topic!.title
+          : (store.activeTopicTitle.isNotEmpty
+              ? store.activeTopicTitle
+              : (info.topicTitle.isNotEmpty
+                  ? info.topicTitle
+                  : 'Topic #${store.activeTopicRootId}'));
+      final topicIconId = (topic?.iconId ?? 0) != 0
+          ? topic!.iconId
+          : info.topicIconId;
+      final topicColorId = topic?.colorId ??
+          (store.activeTopicColorId != 0
+              ? store.activeTopicColorId
+              : info.topicColorId);
+      final isGeneral =
+          (topic?.isGeneral ?? false) || store.activeTopicRootId == 1;
+      final iconColor = forumTopicColorFor(topicColorId);
+      final topicIcon = topicIconId != 0
+          ? AnimatedCustomEmoji(
+              store: store,
+              docId: topicIconId,
+              size: 18,
+              animate: store.coreSettings
+                  .isAnimationEnabled(PowerSavingBits.emojiStatus),
+              fallbackWidget: isGeneral
+                  ? SolarIcon('hashtag', size: 17, color: palette.textSecondary)
+                  : SolarIcon('chat', size: 17, color: iconColor),
+            )
+          : (isGeneral
+              ? SolarIcon('hashtag', size: 17, color: palette.textSecondary)
+              : Container(
+                  width: 19,
+                  height: 19,
+                  decoration: BoxDecoration(
+                    color: iconColor.withValues(alpha: 0.18),
+                    shape: BoxShape.circle,
+                  ),
+                  alignment: Alignment.center,
+                  child: SolarIcon('hashtag', size: 12, color: iconColor),
+                ));
+      return Row(
+        mainAxisSize: centerRow ? MainAxisSize.min : MainAxisSize.max,
+        children: <Widget>[
+          topicIcon,
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text.rich(
+              TextSpan(
+                children: buildAppleEmojiSpans(topicTitle, style: titleStyle),
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          if (isMuted) ...<Widget>[
+            const SizedBox(width: 5),
+            SolarIcon(
+              'list_mute',
+              size: 13,
+              color: palette.iconSecondary,
+            ),
+          ],
+          if (config.ayuGhostEnabled) _buildGhostBadge(),
+        ],
+      );
+    }
+    var savedSublistTitle = '';
+    if (store.activeSavedSublistPeerId != 0) {
+      for (final s in store.savedSublists) {
+        if (s.peerId == store.activeSavedSublistPeerId) {
+          savedSublistTitle = s.title;
+          break;
+        }
+      }
+    }
+    final isSaved = _isSavedPeer(info);
+    final baseTitle = isSaved ? 'Saved Messages' : info.title;
+    final titleText = store.activeTopicRootId > 0
+        ? '$baseTitle  ·  Comments'
+        : (store.activeSavedSublistPeerId != 0
+            ? (savedSublistTitle.isNotEmpty
+                ? '$baseTitle  ·  $savedSublistTitle'
+                : baseTitle)
+            : baseTitle);
+    return Row(
+      mainAxisSize: centerRow ? MainAxisSize.min : MainAxisSize.max,
+      children: <Widget>[
+        Flexible(
+          child: Text.rich(
+            TextSpan(
+              children: buildAppleEmojiSpans(titleText, style: titleStyle),
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        if (!isSaved)
+          Padding(
+            padding: const EdgeInsets.only(left: 4),
+            child: TickerMode(
+              enabled: store.coreSettings
+                  .isAnimationEnabled(PowerSavingBits.emojiStatus),
+              child: PeerBadgesRow(
+                store: store,
+                peerId: info.peerId,
+                peerTitle: info.title,
+                size: 15,
+                isVerified: info.isVerified,
+                isPremium: info.isPremium,
+                isScam: info.isScam,
+                isFake: info.isFake,
+                isChannel: info.peerKind == 'channel',
+                emojiStatusDocId: info.emojiStatusDocId,
+                color: palette.accent,
+                onTapExteraBadge: () => showExteraBadgePerksModal(
+                  context,
+                  store,
+                  peerId: info.peerId,
+                  peerTitle: info.title,
+                  isChannel: info.peerKind == 'channel',
+                ),
+              ),
+            ),
+          ),
+        if (isMuted) ...<Widget>[
+          const SizedBox(width: 4),
+          SolarIcon(
+            'list_mute',
+            size: 13,
+            color: palette.iconSecondary,
+          ),
+        ],
+        if (config.ayuGhostEnabled) _buildGhostBadge(),
+      ],
+    );
   }
 
   String _formatSubtitleCounts(String text) {
@@ -3555,6 +4180,25 @@ class _ChatHeaderChrome extends StatelessWidget {
   }
 
   ({String text, bool isAccent, bool isTyping}) _resolveSubtitle(PeerInfo info) {
+    if (info.isForum && store.activeTopicRootId > 0) {
+      final topic = _findActiveForumTopic(info);
+      final count = (info.topicRootId == store.activeTopicRootId &&
+              info.topicMessagesCount >= 0)
+          ? info.topicMessagesCount
+          : (topic?.messagesCount ?? -1);
+      final label = count >= 0
+          ? '${formatGroupedInt(count)} ${count == 1 ? 'message' : 'messages'}'
+          : 'Topic';
+      return (text: label, isAccent: false, isTyping: false);
+    }
+    if (_isSavedPeer(info)) {
+      final subText = store.activeSavedSublistPeerId != 0
+          ? 'Saved Messages'
+          : (savedSublistsOpen
+              ? 'tap to view as messages'
+              : 'tap to view as chats');
+      return (text: subText, isAccent: false, isTyping: false);
+    }
     final typing = store.typingFor(info.peerId);
     if (typing.isNotEmpty) {
       return (text: typing, isAccent: true, isTyping: true);
@@ -3625,6 +4269,7 @@ class _ChatHeaderChrome extends StatelessWidget {
     final isUser = info?.peerKind == 'user';
     final isChannelOrGroup =
         info?.peerKind == 'channel' || info?.peerKind == 'group';
+    final isSaved = _isSavedPeer(info);
     final hasSearchQuery =
         store.inChatSearchOpen && searchController.text.trim().isNotEmpty;
 
@@ -3651,19 +4296,20 @@ class _ChatHeaderChrome extends StatelessWidget {
             selected: false,
             icon: 'clear',
           ),
-        if (peerId != 0)
-          const (
+        if (peerId != 0 && !isSaved)
+          (
             value: 'view_profile',
-            label: 'View Profile',
+            label: isUser ? 'View Profile' : 'Peer Info',
             selected: false,
-            icon: 'profile',
+            icon: isUser ? 'profile' : 'info',
           ),
-        (
-          value: 'peer_info',
-          label: 'Peer Info',
-          selected: store.infoPanelOpen,
-          icon: 'info',
-        ),
+        if (peerId != 0 && (info?.isForum ?? false))
+          const (
+            value: 'view_topics',
+            label: 'View Topics',
+            selected: false,
+            icon: 'all_chats',
+          ),
         if (peerId != 0 && isChannelOrGroup)
           (
             value: 'manage_chat',
@@ -3687,7 +4333,7 @@ class _ChatHeaderChrome extends StatelessWidget {
             selected: false,
             icon: 'check_double',
           ),
-        if (peerId != 0 && isUser) ...const <({
+        if (peerId != 0 && isUser && !isSaved) ...const <({
           String value,
           String label,
           bool selected,
@@ -3715,7 +4361,7 @@ class _ChatHeaderChrome extends StatelessWidget {
             selected: store.chatTranslationEnabledFor(peerId),
             icon: 'translate',
           ),
-        if (isSavedMessages && onToggleSavedSublists != null)
+        if (isSaved && onToggleSavedSublists != null)
           (
             value: 'saved_sublists',
             label: savedSublistsOpen ? 'View as Messages' : 'View as Chats',
@@ -3767,8 +4413,10 @@ class _ChatHeaderChrome extends StatelessWidget {
           showPeerProfileModal(buttonContext, store, peerId: peerId);
         }
         break;
-      case 'peer_info':
-        store.toggleInfoPanel();
+      case 'view_topics':
+        if (peerId != 0) {
+          store.openForumPane(peerId);
+        }
         break;
       case 'manage_chat':
         if (peerId != 0) {
@@ -3825,7 +4473,8 @@ class _ChatHeaderChrome extends StatelessWidget {
     }
   }
 
-  Widget _buildPeerIdentity({
+  Widget _buildPeerIdentity(
+    BuildContext context, {
     required PeerInfo info,
     required double avatarSize,
     required bool compact,
@@ -3834,29 +4483,19 @@ class _ChatHeaderChrome extends StatelessWidget {
   }) {
     final p = palette;
     final fontFamily = ExteraTypography.fontFamily(config.fontMode);
+    final showHeaderAvatar = config.showChatHeaderAvatar &&
+        !(info.isForum && store.activeTopicRootId > 0);
 
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
-        if (config.showChatHeaderAvatar) ...<Widget>[
+        if (showHeaderAvatar) ...<Widget>[
           MouseRegion(
             cursor: SystemMouseCursors.click,
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: onTapAvatar,
-              child: TickerMode(
-                enabled: store.coreSettings
-                    .isAnimationEnabled(PowerSavingBits.chatUserpics),
-                child: PeerAvatar(
-                  size: avatarSize,
-                  colorIndex: info.colorIndex,
-                  initials: info.initials,
-                  avatarCorners: config.avatarCorners,
-                  store: store,
-                  peerId: info.peerId,
-                  hasAvatar: info.hasAvatar,
-                ),
-              ),
+              child: _buildHeaderAvatar(info, avatarSize),
             ),
           ),
           SizedBox(width: compact ? 9 : 10),
@@ -3873,80 +4512,19 @@ class _ChatHeaderChrome extends StatelessWidget {
                 ? CrossAxisAlignment.center
                 : CrossAxisAlignment.start,
             children: <Widget>[
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  Flexible(
-                    child: Builder(
-                      builder: (context) {
-                        String savedSublistTitle = '';
-                        if (store.activeSavedSublistPeerId != 0) {
-                          for (final s in store.savedSublists) {
-                            if (s.peerId == store.activeSavedSublistPeerId) {
-                              savedSublistTitle = s.title;
-                              break;
-                            }
-                          }
-                        }
-                        final titleText = store.activeTopicRootId > 0
-                            ? (store.activeTopicTitle.isNotEmpty
-                                ? '${info.title}  ·  # ${store.activeTopicTitle}'
-                                : '${info.title}  ·  Comments')
-                            : (store.activeSavedSublistPeerId != 0
-                                ? (savedSublistTitle.isNotEmpty
-                                    ? '${info.title}  ·  $savedSublistTitle'
-                                    : info.title)
-                                : info.title);
-                        final titleStyle = TextStyle(
-                          color: p.textPrimary,
-                          fontSize: compact ? 14 : 14.5,
-                          fontWeight: FontWeight.w600,
-                          height: 1.15,
-                          fontFamily: fontFamily,
-                          fontFamilyFallback: ExteraTypography.fallbackChain,
-                        );
-                        return Text.rich(
-                          TextSpan(
-                            children: buildAppleEmojiSpans(
-                              titleText,
-                              style: titleStyle,
-                            ),
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        );
-                      },
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.only(left: 4),
-                    child: TickerMode(
-                      enabled: store.coreSettings
-                          .isAnimationEnabled(PowerSavingBits.emojiStatus),
-                      child: PeerBadgesRow(
-                        store: store,
-                        peerId: info.peerId,
-                        size: 15,
-                        isVerified: info.isVerified,
-                        isPremium: info.isPremium,
-                        isScam: info.isScam,
-                        isFake: info.isFake,
-                        isChannel: info.peerKind == 'channel',
-                        emojiStatusDocId: info.emojiStatusDocId,
-                        color: p.accent,
-                      ),
-                    ),
-                  ),
-                  if (isMuted) ...<Widget>[
-                    const SizedBox(width: 4),
-                    SolarIcon(
-                      'list_mute',
-                      size: 13,
-                      color: p.iconSecondary,
-                    ),
-                  ],
-                  if (config.ayuGhostEnabled) _buildGhostBadge(),
-                ],
+              _buildHeaderTitleRow(
+                context,
+                info,
+                TextStyle(
+                  color: p.textPrimary,
+                  fontSize: compact ? 14 : 14.5,
+                  fontWeight: FontWeight.w600,
+                  height: 1.15,
+                  fontFamily: fontFamily,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+                isMuted,
+                centerRow: true,
               ),
               ValueListenableBuilder<String>(
                 valueListenable: store.typingNotifier(info.peerId),
@@ -4007,10 +4585,11 @@ class _ChatHeaderChrome extends StatelessWidget {
 
   Widget _buildActionIcons({required bool roundButtons}) {
     final p = palette;
+    final isSaved = _isSavedPeer(peerInfo);
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
-        if (isSavedMessages && onToggleSavedSublists != null) ...<Widget>[
+        if (isSaved && onToggleSavedSublists != null) ...<Widget>[
           _HeaderIconButton(
             tooltip: savedSublistsOpen ? 'View as Messages' : 'View as Chats',
             icon: 'contacts',
@@ -4121,7 +4700,11 @@ class _ChatHeaderChrome extends StatelessWidget {
                               padding: EdgeInsets.only(
                                 left: showBack
                                     ? 4
-                                    : (config.showChatHeaderAvatar ? 7 : 16),
+                                    : ((config.showChatHeaderAvatar &&
+                                            !(info.isForum &&
+                                                store.activeTopicRootId > 0))
+                                        ? 7
+                                        : 16),
                                 right: 16,
                               ),
                               child: Row(
@@ -4148,6 +4731,7 @@ class _ChatHeaderChrome extends StatelessWidget {
                                   ],
                                   Flexible(
                                     child: _buildPeerIdentity(
+                                      context,
                                       info: info,
                                       avatarSize: 32,
                                       compact: false,
@@ -4331,7 +4915,11 @@ class _ChatHeaderChrome extends StatelessWidget {
                               padding: EdgeInsets.only(
                                 left: showBack
                                     ? 4
-                                    : (config.showChatHeaderAvatar ? 7 : 16),
+                                    : ((config.showChatHeaderAvatar &&
+                                            !(info.isForum &&
+                                                store.activeTopicRootId > 0))
+                                        ? 7
+                                        : 16),
                                 right: 16,
                               ),
                               child: Row(
@@ -4358,6 +4946,7 @@ class _ChatHeaderChrome extends StatelessWidget {
                                   ],
                                   Flexible(
                                     child: _buildPeerIdentity(
+                                      context,
                                       info: info,
                                       avatarSize: 30,
                                       compact: true,
@@ -4527,7 +5116,9 @@ class _ChatHeaderChrome extends StatelessWidget {
                   ? const SizedBox.expand()
                   : Row(
                       children: <Widget>[
-                        if (config.showChatHeaderAvatar) ...<Widget>[
+                        if (config.showChatHeaderAvatar &&
+                            !(info.isForum &&
+                                store.activeTopicRootId > 0)) ...<Widget>[
                           MouseRegion(
                             cursor: SystemMouseCursors.click,
                             child: GestureDetector(
@@ -4536,15 +5127,7 @@ class _ChatHeaderChrome extends StatelessWidget {
                                 context,
                                 info.peerId,
                               ),
-                              child: PeerAvatar(
-                                size: 36,
-                                colorIndex: info.colorIndex,
-                                initials: info.initials,
-                                avatarCorners: config.avatarCorners,
-                                store: store,
-                                peerId: info.peerId,
-                                hasAvatar: info.hasAvatar,
-                              ),
+                              child: _buildHeaderAvatar(info, 36),
                             ),
                           ),
                           const SizedBox(width: 11),
@@ -4564,97 +5147,19 @@ class _ChatHeaderChrome extends StatelessWidget {
                                     ? CrossAxisAlignment.center
                                     : CrossAxisAlignment.start,
                                 children: <Widget>[
-                                  Row(
-                                    mainAxisSize: config.centerTitle
-                                        ? MainAxisSize.min
-                                        : MainAxisSize.max,
-                                    children: <Widget>[
-                                      Flexible(
-                                        child: Builder(
-                                          builder: (context) {
-                                            String savedSublistTitle = '';
-                                            if (store
-                                                    .activeSavedSublistPeerId !=
-                                                0) {
-                                              for (final s
-                                                  in store.savedSublists) {
-                                                if (s.peerId ==
-                                                    store
-                                                        .activeSavedSublistPeerId) {
-                                                  savedSublistTitle = s.title;
-                                                  break;
-                                                }
-                                              }
-                                            }
-                                            final classicTitle = store
-                                                        .activeTopicRootId >
-                                                    0
-                                                ? (store.activeTopicTitle
-                                                        .isNotEmpty
-                                                    ? '${info.title}  ·  # ${store.activeTopicTitle}'
-                                                    : '${info.title}  ·  Comments')
-                                                : (store.activeSavedSublistPeerId !=
-                                                        0
-                                                    ? (savedSublistTitle
-                                                            .isNotEmpty
-                                                        ? '${info.title}  ·  $savedSublistTitle'
-                                                        : info.title)
-                                                    : info.title);
-                                            return Text.rich(
-                                              TextSpan(
-                                                children: buildAppleEmojiSpans(
-                                                  classicTitle,
-                                                  style: TextStyle(
-                                                    color: p.textPrimary,
-                                                    fontSize: 14.5,
-                                                    fontWeight: FontWeight.w600,
-                                                    fontFamily: fontFamily,
-                                                    fontFamilyFallback:
-                                                        ExteraTypography
-                                                            .fallbackChain,
-                                                  ),
-                                                ),
-                                              ),
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                            );
-                                          },
-                                        ),
-                                      ),
-                                      Padding(
-                                        padding: const EdgeInsets.only(left: 4),
-                                        child: TickerMode(
-                                          enabled: store.coreSettings
-                                              .isAnimationEnabled(
-                                                PowerSavingBits.emojiStatus,
-                                              ),
-                                          child: PeerBadgesRow(
-                                            store: store,
-                                            peerId: info.peerId,
-                                            size: 15,
-                                            isVerified: info.isVerified,
-                                            isPremium: info.isPremium,
-                                            isScam: info.isScam,
-                                            isFake: info.isFake,
-                                            isChannel:
-                                                info.peerKind == 'channel',
-                                            emojiStatusDocId:
-                                                info.emojiStatusDocId,
-                                            color: p.accent,
-                                          ),
-                                        ),
-                                      ),
-                                      if (isMuted) ...<Widget>[
-                                        const SizedBox(width: 4),
-                                        SolarIcon(
-                                          'list_mute',
-                                          size: 13,
-                                          color: p.iconSecondary,
-                                        ),
-                                      ],
-                                      if (config.ayuGhostEnabled)
-                                        _buildGhostBadge(),
-                                    ],
+                                  _buildHeaderTitleRow(
+                                    context,
+                                    info,
+                                    TextStyle(
+                                      color: p.textPrimary,
+                                      fontSize: 14.5,
+                                      fontWeight: FontWeight.w600,
+                                      fontFamily: fontFamily,
+                                      fontFamilyFallback:
+                                          ExteraTypography.fallbackChain,
+                                    ),
+                                    isMuted,
+                                    centerRow: config.centerTitle,
                                   ),
                                   ValueListenableBuilder<String>(
                                     valueListenable:
@@ -5566,8 +6071,16 @@ class _ScrollToBottomButtonState extends State<_ScrollToBottomButton> {
   bool _hovered = false;
 
   String _formatUnread(int count) {
+    if (widget.config.disableNumberRounding) {
+      return formatGroupedInt(count);
+    }
     if (count > 9999) {
-      return '9999+';
+      if (count >= 1000000) {
+        final m = (count / 1000000.0).toStringAsFixed(1);
+        return '${m.endsWith('.0') ? m.substring(0, m.length - 2) : m}M';
+      }
+      final k = (count / 1000.0).toStringAsFixed(1);
+      return '${k.endsWith('.0') ? k.substring(0, k.length - 2) : k}K';
     }
     return '$count';
   }
@@ -6510,6 +7023,7 @@ class _AlbumBubble extends StatelessWidget {
                                   child: PeerBadgesRow(
                                     store: store,
                                     peerId: first.fromId,
+                                    peerTitle: first.fromName,
                                     size: 14,
                                     isVerified: cached?.isVerified ?? false,
                                     isPremium: cached?.isPremium ?? false,
@@ -6918,55 +7432,8 @@ class _AlbumCaptionRichTextState extends State<_AlbumCaptionRichText> {
     if (trimmed.isEmpty) {
       return;
     }
-    final uri = Uri.tryParse(trimmed);
-    if (uri != null) {
-      if (uri.scheme == 'tg' && uri.host == 'resolve') {
-        final domain = uri.queryParameters['domain']?.trim() ?? '';
-        if (domain.isNotEmpty && uri.queryParameters['post'] == null) {
-          widget.store.resolveUsernameInfo('@$domain');
-          return;
-        }
-      }
-      if (uri.scheme == 'tg' && uri.host == 'addlist') {
-        final slug = uri.queryParameters['slug']?.trim() ?? '';
-        if (slug.isNotEmpty) {
-          showAddlistFolderDialog(context, widget.store, slug);
-          return;
-        }
-      }
-      final host = uri.host.toLowerCase();
-      if (host == 't.me' || host == 'telegram.me') {
-        final segs = uri.pathSegments.where((s) => s.isNotEmpty).toList();
-        if (segs.length >= 2 && segs.first.toLowerCase() == 'addlist') {
-          showAddlistFolderDialog(context, widget.store, segs[1]);
-          return;
-        }
-        const reserved = <String>{
-          'joinchat',
-          'addstickers',
-          'addemoji',
-          'addtheme',
-          'addlist',
-          's',
-          'c',
-          'iv',
-          'share',
-          'proxy',
-          'socks',
-          'bg',
-          'login',
-          'contact',
-        };
-        if (segs.length == 1 &&
-            !segs.first.startsWith('+') &&
-            !reserved.contains(segs.first.toLowerCase())) {
-          widget.store.resolveUsernameInfo('@${segs.first}');
-          return;
-        }
-      }
-    }
     unawaited(
-      openExternalUrl(trimmed).then((ok) {
+      TelegramDeeplinks.open(context, widget.store, trimmed).then((ok) {
         if (!ok) {
           Clipboard.setData(ClipboardData(text: trimmed));
           widget.store.showToast('Link copied');

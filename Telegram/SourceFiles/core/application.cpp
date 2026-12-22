@@ -1358,6 +1358,11 @@ void Application::checkStartUrls() {
 					controller,
 					url.toString(QUrl::FullyEncoded));
 				return false;
+			} else if (cNewUiMode() && !passcodeLocked()) {
+				FlutterBridge::ActivateHost();
+				FlutterBridge::DispatchOpenTelegramUrl(
+					url.toString(QUrl::FullyEncoded).toStdString());
+				return false;
 			} else if (_lastActivePrimaryWindow) {
 				const auto local = TryConvertUrlToLocal(url.toString());
 				return IsGetPremiumLocalUrl(local)
@@ -1407,6 +1412,15 @@ void Application::registerWindowActivation(not_null<QWidget*> window) {
 
 bool Application::openLocalUrl(const QString &url, QVariant context) {
 	const auto urlTrimmed = url.trimmed();
+	if (cNewUiMode()
+		&& urlTrimmed.startsWith(u"tg://"_q, Qt::CaseInsensitive)
+		&& !passcodeLocked()
+		&& context.value<ClickHandlerContext>().itemId == FullMsgId()
+		&& !context.value<ClickHandlerContext>().sessionWindow.get()) {
+		FlutterBridge::ActivateHost();
+		FlutterBridge::DispatchOpenTelegramUrl(urlTrimmed.toStdString());
+		return true;
+	}
 	const auto protocol = u"tg://"_q;
 	if (urlTrimmed.startsWith(protocol, Qt::CaseInsensitive)
 		&& !passcodeLocked()) {

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 
+import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
 import 'glass_surface.dart';
 import 'solar_icon.dart';
@@ -752,13 +753,23 @@ Future<T?> showExteraGlassMenu<T>({
   final radius = menuStyle == MessageMenuStyle.glass ? 22.0 : 14.0;
   final useRim =
       menuStyle == MessageMenuStyle.glass && outlineStyle != GlassOutlineStyle.hidden;
+  final enterCurve = ExteraMotion.curve(context);
+  final fadeCurve = ExteraMotion.curve(context, smooth: true);
+  final routeDuration = ExteraMotion.duration(
+    context,
+    const Duration(milliseconds: 180),
+  );
+  final scaleDuration = ExteraMotion.duration(
+    context,
+    const Duration(milliseconds: 190),
+  );
 
   return showGeneralDialog<T>(
     context: context,
     barrierDismissible: true,
     barrierLabel: 'Dismiss menu',
     barrierColor: Colors.transparent,
-    transitionDuration: const Duration(milliseconds: 180),
+    transitionDuration: routeDuration,
     pageBuilder: (ctx, _, __) {
       final screen = MediaQuery.sizeOf(ctx);
       final menuH = options.length * 38.0 + 12.0;
@@ -786,8 +797,8 @@ Future<T?> showExteraGlassMenu<T>({
               width: width,
               child: TweenAnimationBuilder<double>(
                 tween: Tween<double>(begin: 0.92, end: 1.0),
-                duration: const Duration(milliseconds: 190),
-                curve: Curves.easeOutCubic,
+                duration: scaleDuration,
+                curve: enterCurve,
                 builder: (_, s, child) => Transform.scale(
                   scale: s,
                   alignment: Alignment.topRight,
@@ -811,6 +822,7 @@ Future<T?> showExteraGlassMenu<T>({
                           fontFamily: fontFamily,
                           label: opt.label,
                           selected: opt.selected,
+                          icon: opt.icon,
                           isPillHover: menuStyle == MessageMenuStyle.glass,
                           onTap: () => Navigator.of(ctx).pop(opt.value),
                         ),
@@ -825,7 +837,7 @@ Future<T?> showExteraGlassMenu<T>({
     },
     transitionBuilder: (_, anim, __, child) {
       return FadeTransition(
-        opacity: CurvedAnimation(parent: anim, curve: Curves.easeOutCubic),
+        opacity: CurvedAnimation(parent: anim, curve: fadeCurve),
         child: child,
       );
     },
@@ -838,6 +850,7 @@ class _ExteraDropdownRow<T> extends StatefulWidget {
     required this.fontFamily,
     required this.label,
     required this.selected,
+    required this.icon,
     required this.isPillHover,
     required this.onTap,
   });
@@ -846,6 +859,7 @@ class _ExteraDropdownRow<T> extends StatefulWidget {
   final String? fontFamily;
   final String label;
   final bool selected;
+  final String? icon;
   final bool isPillHover;
   final VoidCallback onTap;
 
@@ -879,6 +893,14 @@ class _ExteraDropdownRowState<T> extends State<_ExteraDropdownRow<T>> {
           ),
           child: Row(
             children: <Widget>[
+              if (widget.icon != null && widget.icon!.isNotEmpty) ...<Widget>[
+                SolarIcon(
+                  widget.icon!,
+                  size: 17,
+                  color: widget.selected ? p.accent : p.iconSecondary,
+                ),
+                const SizedBox(width: 10),
+              ],
               Expanded(
                 child: Text(
                   widget.label,

@@ -302,7 +302,7 @@ class _FoldersPageState extends State<FoldersPage> {
 
     return ListView(
       key: const PageStorageKey<SettingsPageId>(SettingsPageId.manageFolders),
-      padding: const EdgeInsets.fromLTRB(0, 66, 0, 24),
+      padding: const EdgeInsets.fromLTRB(0, 76, 0, 24),
       children: <Widget>[
         Padding(
           padding: const EdgeInsets.fromLTRB(24, 14, 24, 12),
@@ -720,6 +720,15 @@ class _FolderEditorDialog extends StatefulWidget {
   State<_FolderEditorDialog> createState() => _FolderEditorDialogState();
 }
 
+typedef _FolderPickerPeer = ({
+  int peerId,
+  String title,
+  String subtitle,
+  int colorIndex,
+  String initials,
+  bool hasAvatar,
+});
+
 class _FolderEditorDialogState extends State<_FolderEditorDialog> {
   late final TextEditingController _titleCtrl;
   late final TextEditingController _includeSearchCtrl;
@@ -738,6 +747,9 @@ class _FolderEditorDialogState extends State<_FolderEditorDialog> {
 
   final Set<int> _includedPeerIds = <int>{};
   final Set<int> _excludedPeerIds = <int>{};
+  final Map<int, _FolderPickerPeer> _rememberedPeers =
+      <int, _FolderPickerPeer>{};
+  final Set<int> _requestedPeerProfiles = <int>{};
   String _includeQuery = '';
   String _excludeQuery = '';
 
@@ -763,7 +775,17 @@ class _FolderEditorDialogState extends State<_FolderEditorDialog> {
     _excludeArchived = f?.excludeArchived ?? true;
     if (f != null) {
       _includedPeerIds.addAll(f.includePeerIds);
+      for (final peer in f.includePeers) {
+        if (peer.peerId != 0) {
+          _includedPeerIds.add(peer.peerId);
+        }
+      }
       _excludedPeerIds.addAll(f.excludePeerIds);
+      for (final peer in f.excludePeers) {
+        if (peer.peerId != 0) {
+          _excludedPeerIds.add(peer.peerId);
+        }
+      }
     }
     widget.store.loadContacts();
   }
@@ -776,19 +798,11 @@ class _FolderEditorDialogState extends State<_FolderEditorDialog> {
     super.dispose();
   }
 
-  List<({int peerId, String title, String subtitle, int colorIndex, String initials, bool hasAvatar})>
-      _filterPeers(String query, Set<int> selectedSet) {
+  List<_FolderPickerPeer> _filterPeers(String query, Set<int> selectedSet) {
     final q = query.trim().toLowerCase();
     final qClean = q.startsWith('@') ? q.substring(1) : q;
     final seen = <int>{};
-    final all = <({
-      int peerId,
-      String title,
-      String subtitle,
-      int colorIndex,
-      String initials,
-      bool hasAvatar,
-    })>[];
+    final all = <_FolderPickerPeer>[];
 
     void addPeer({
       required int peerId,
@@ -801,21 +815,26 @@ class _FolderEditorDialogState extends State<_FolderEditorDialog> {
       if (peerId == 0 || !seen.add(peerId)) {
         return;
       }
+      final cleanTitle = title.trim().isNotEmpty ? title.trim() : 'Chat $peerId';
+      final cleanInitials = initials.trim().isNotEmpty
+          ? initials.trim()
+          : cleanTitle.substring(0, 1).toUpperCase();
       all.add((
         peerId: peerId,
-        title: title,
+        title: cleanTitle,
         subtitle: subtitle,
         colorIndex: colorIndex,
-        initials: initials,
+        initials: cleanInitials,
         hasAvatar: hasAvatar,
       ));
     }
 
     for (final d in widget.store.dialogs) {
+      final prof = widget.store.profileFor(d.peerId);
       addPeer(
         peerId: d.peerId,
-        title: d.title,
-        subtitle: '',
+        title: d.isSelf ? 'Saved Messages' : d.title,
+        subtitle: prof?.username ?? '',
         colorIndex: d.colorIndex,
         initials: d.initials,
         hasAvatar: d.hasAvatar,
@@ -831,11 +850,58 @@ class _FolderEditorDialogState extends State<_FolderEditorDialog> {
         hasAvatar: c.hasAvatar,
       );
     }
+    final existing = widget.existing;
+    if (existing != null) {
+      for (final bp in existing.includePeers) {
+        final prof = widget.store.profileFor(bp.peerId);
+        addPeer(
+          peerId: bp.peerId,
+          title: bp.isSelf
+              ? 'Saved Messages'
+              : (bp.title.trim().isNotEmpty
+                  ? bp.title
+                  : (prof?.title ?? '')),
+          subtitle: prof?.username ?? '',
+          colorIndex: bp.colorIndex,
+          initials: bp.initials.trim().isNotEmpty
+              ? bp.initials
+              : (prof?.initials ?? ''),
+          hasAvatar: bp.hasAvatar,
+        );
+      }
+      for (final bp in existing.excludePeers) {
+        final prof = widget.store.profileFor(bp.peerId);
+        addPeer(
+          peerId: bp.peerId,
+          title: bp.isSelf
+              ? 'Saved Messages'
+              : (bp.title.trim().isNotEmpty
+                  ? bp.title
+                  : (prof?.title ?? '')),
+          subtitle: prof?.username ?? '',
+          colorIndex: bp.colorIndex,
+          initials: bp.initials.trim().isNotEmpty
+              ? bp.initials
+              : (prof?.initials ?? ''),
+          hasAvatar: bp.hasAvatar,
+        );
+      }
+    }
+    for (final remembered in _rememberedPeers.values) {
+      addPeer(
+        peerId: remembered.peerId,
+        title: remembered.title,
+        subtitle: remembered.subtitle,
+        colorIndex: remembered.colorIndex,
+        initials: remembered.initials,
+        hasAvatar: remembered.hasAvatar,
+      );
+    }
     if (q.isNotEmpty) {
       for (final g in widget.store.globalSearchResults) {
         addPeer(
           peerId: g.peerId,
-          title: g.title,
+          title: g.isSelf ? 'Saved Messages' : g.title,
           subtitle: g.username,
           colorIndex: g.colorIndex,
           initials: g.initials,
@@ -844,23 +910,43 @@ class _FolderEditorDialogState extends State<_FolderEditorDialog> {
       }
     }
 
+    for (final id in selectedSet) {
+      if (id == 0 || seen.contains(id)) {
+        continue;
+      }
+      final prof = widget.store.profileFor(id);
+      if (prof != null) {
+        addPeer(
+          peerId: id,
+          title: prof.isSelf ? 'Saved Messages' : prof.title,
+          subtitle: prof.username,
+          colorIndex: prof.colorIndex,
+          initials: prof.initials,
+          hasAvatar: prof.hasAvatar,
+        );
+      } else {
+        final isSelf = id == widget.store.session.selfId;
+        addPeer(
+          peerId: id,
+          title: isSelf ? 'Saved Messages' : 'Chat $id',
+          subtitle: '',
+          colorIndex: id.abs() % 7,
+          initials: isSelf ? 'S' : '#',
+          hasAvatar: true,
+        );
+        if (_requestedPeerProfiles.add(id)) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) {
+              widget.store.loadProfileInfo(id);
+            }
+          });
+        }
+      }
+    }
+
     if (q.isEmpty) {
-      final selected = <({
-        int peerId,
-        String title,
-        String subtitle,
-        int colorIndex,
-        String initials,
-        bool hasAvatar,
-      })>[];
-      final rest = <({
-        int peerId,
-        String title,
-        String subtitle,
-        int colorIndex,
-        String initials,
-        bool hasAvatar,
-      })>[];
+      final selected = <_FolderPickerPeer>[];
+      final rest = <_FolderPickerPeer>[];
       for (final p in all) {
         if (selectedSet.contains(p.peerId)) {
           selected.add(p);
@@ -868,14 +954,7 @@ class _FolderEditorDialogState extends State<_FolderEditorDialog> {
           rest.add(p);
         }
       }
-      return <({
-        int peerId,
-        String title,
-        String subtitle,
-        int colorIndex,
-        String initials,
-        bool hasAvatar,
-      })>[...selected, ...rest];
+      return <_FolderPickerPeer>[...selected, ...rest];
     }
 
     return all.where((p) {
@@ -959,6 +1038,7 @@ class _FolderEditorDialogState extends State<_FolderEditorDialog> {
                       behavior: HitTestBehavior.opaque,
                       onTap: () {
                         setState(() {
+                          _rememberedPeers[peer.peerId] = peer;
                           if (selected) {
                             selectedSet.remove(peer.peerId);
                           } else {
@@ -1194,49 +1274,65 @@ class _FolderEditorDialogState extends State<_FolderEditorDialog> {
                     ),
                   ),
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 10, 14, 2),
-                    child: SizedBox(
-                      height: 38,
-                      child: ListView.separated(
-                        scrollDirection: Axis.horizontal,
-                        itemCount: _kFolderFilterIcons.length,
-                        separatorBuilder: (_, __) => const SizedBox(width: 6),
-                        itemBuilder: (context, idx) {
-                          final iconName = _kFolderFilterIcons[idx];
-                          final selected = _selectedIcon == iconName;
-                          return MouseRegion(
-                            cursor: SystemMouseCursors.click,
-                            child: GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTap: () =>
-                                  setState(() => _selectedIcon = iconName),
-                              child: AnimatedContainer(
-                                duration: const Duration(milliseconds: 110),
-                                width: 36,
-                                height: 36,
-                                decoration: BoxDecoration(
-                                  color: selected
-                                      ? p.accentSoft
-                                      : p.settingsCard,
-                                  borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(
-                                    color: selected
+                    padding: const EdgeInsets.fromLTRB(14, 12, 14, 4),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Text(
+                          'Folder Icon',
+                          style: TextStyle(
+                            color: p.textSecondary,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w500,
+                            fontFamily: ff,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: <Widget>[
+                            for (final iconName in _kFolderFilterIcons)
+                              ExteraSpringTap(
+                                pressScale: 0.90,
+                                onTap: () =>
+                                    setState(() => _selectedIcon = iconName),
+                                child: AnimatedContainer(
+                                  duration: ExteraMotion.duration(
+                                    context,
+                                    const Duration(milliseconds: 140),
+                                  ),
+                                  curve: ExteraMotion.curve(context),
+                                  width: 38,
+                                  height: 38,
+                                  decoration: BoxDecoration(
+                                    color: _selectedIcon == iconName
+                                        ? p.accentSoft
+                                        : p.settingsCard,
+                                    borderRadius: BorderRadius.circular(11),
+                                    border: Border.all(
+                                      color: _selectedIcon == iconName
+                                          ? p.accent
+                                          : p.divider.withValues(alpha: 0.4),
+                                      width:
+                                          _selectedIcon == iconName ? 1.5 : 0.75,
+                                    ),
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: SolarIcon(
+                                    iconName,
+                                    size: 20,
+                                    color: _selectedIcon == iconName
                                         ? p.accent
-                                        : p.divider.withValues(alpha: 0.4),
-                                    width: selected ? 1.5 : 0.75,
+                                        : p.iconSecondary,
                                   ),
                                 ),
-                                alignment: Alignment.center,
-                                child: SolarIcon(
-                                  iconName,
-                                  size: 19,
-                                  color: selected ? p.accent : p.iconSecondary,
-                                ),
                               ),
-                            ),
-                          );
-                        },
-                      ),
+                          ],
+                        ),
+                      ],
                     ),
                   ),
                   _buildColorTagPicker(p, ff),

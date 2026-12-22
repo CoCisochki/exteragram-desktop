@@ -376,10 +376,10 @@ class _ProfileQrDialogState extends State<_ProfileQrDialog> {
         final screen = MediaQuery.sizeOf(context);
         final sheetWidth =
             math.min(420.0, math.max(280.0, screen.width - 32.0));
-        final sheetHeight =
-            math.min(620.0, math.max(440.0, screen.height - 32.0));
+        final availableHeight = math.max(120.0, screen.height - 32.0);
         final qrDimension =
-            math.min(248.0, math.max(176.0, sheetWidth - 124.0));
+            math.min(sheetWidth - 110.0, screen.height - 260.0)
+                .clamp(150.0, 248.0);
         final cardBg = _darkCard ? const Color(0xFF1E2026) : Colors.white;
         final sheetRadius = BorderRadius.circular(26);
         final animDuration = ExteraMotion.duration(
@@ -405,26 +405,30 @@ class _ProfileQrDialogState extends State<_ProfileQrDialog> {
                 ),
                 child: ClipRRect(
                   borderRadius: sheetRadius,
-                  child: SizedBox(
-                    width: sheetWidth,
-                    height: sheetHeight,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minWidth: sheetWidth,
+                      maxWidth: sheetWidth,
+                      maxHeight: availableHeight,
+                    ),
                     child: Stack(
-                      fit: StackFit.expand,
                       children: <Widget>[
-                        AnimatedContainer(
-                          duration: animDuration,
-                          curve: Curves.easeOutCubic,
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF18181A),
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: <Color>[
-                                preset.backdropTop,
-                                const Color(0xFF18181A),
-                                preset.backdropBottom,
-                              ],
-                              stops: const <double>[0.0, 0.52, 1.0],
+                        Positioned.fill(
+                          child: AnimatedContainer(
+                            duration: animDuration,
+                            curve: Curves.easeOutCubic,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF18181A),
+                              gradient: LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: <Color>[
+                                  preset.backdropTop,
+                                  const Color(0xFF18181A),
+                                  preset.backdropBottom,
+                                ],
+                                stops: const <double>[0.0, 0.52, 1.0],
+                              ),
                             ),
                           ),
                         ),
@@ -471,213 +475,226 @@ class _ProfileQrDialogState extends State<_ProfileQrDialog> {
                             ),
                           ),
                         ),
-                        Column(
-                          children: <Widget>[
-                            Padding(
-                              padding:
-                                  const EdgeInsets.fromLTRB(18, 18, 18, 0),
-                              child: Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                children: <Widget>[
-                                  _QrGlassCircleButton(
-                                    size: 40,
-                                    tooltip: 'Close',
-                                    onTap: () => Navigator.of(context).pop(),
-                                    child: const SolarIcon(
-                                      'close',
-                                      size: 18,
-                                      color: Colors.white,
+                        SingleChildScrollView(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: <Widget>[
+                              Padding(
+                                padding:
+                                    const EdgeInsets.fromLTRB(18, 18, 18, 0),
+                                child: Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: <Widget>[
+                                    _QrGlassCircleButton(
+                                      size: 40,
+                                      tooltip: 'Close',
+                                      onTap: () => Navigator.of(context).pop(),
+                                      child: const SolarIcon(
+                                        'close',
+                                        size: 18,
+                                        color: Colors.white,
+                                      ),
                                     ),
-                                  ),
-                                  _QrGlassPillButton(
-                                    tooltip: isTon
-                                        ? 'Copy TON address'
-                                        : 'Copy link',
-                                    onTap: () => _copyLink(isTon),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: <Widget>[
-                                        SolarIcon(
-                                          _copied ? 'check' : 'copy',
-                                          size: 16,
-                                          color: Colors.white,
-                                        ),
-                                        const SizedBox(width: 7),
-                                        Text(
-                                          _copied
-                                              ? 'Copied'
-                                              : (isTon
-                                                  ? 'Copy Address'
-                                                  : 'Copy Link'),
-                                          style: TextStyle(
+                                    _QrGlassPillButton(
+                                      tooltip: isTon
+                                          ? 'Copy TON address'
+                                          : 'Copy link',
+                                      onTap: () => _copyLink(isTon),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: <Widget>[
+                                          SolarIcon(
+                                            _copied ? 'check' : 'copy',
+                                            size: 16,
                                             color: Colors.white,
-                                            fontSize: 13.5,
-                                            fontWeight: FontWeight.w600,
-                                            fontFamily: fontFamily,
-                                            fontFamilyFallback: ExteraTypography
-                                                .fallbackChain,
                                           ),
+                                          const SizedBox(width: 7),
+                                          Text(
+                                            _copied
+                                                ? 'Copied'
+                                                : (isTon
+                                                    ? 'Copy Address'
+                                                    : 'Copy Link'),
+                                            style: TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.w600,
+                                              fontFamily: fontFamily,
+                                              fontFamilyFallback:
+                                                  ExteraTypography
+                                                      .fallbackChain,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 20,
+                                  vertical: 20,
+                                ),
+                                child: Center(
+                                  child: DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(28),
+                                      boxShadow: <BoxShadow>[
+                                        BoxShadow(
+                                          color: Colors.black
+                                              .withValues(alpha: 0.36),
+                                          blurRadius: 28,
+                                          offset: const Offset(0, 12),
                                         ),
                                       ],
                                     ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            Expanded(
-                              child: Center(
-                                child: DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    borderRadius: BorderRadius.circular(28),
-                                    boxShadow: <BoxShadow>[
-                                      BoxShadow(
-                                        color: Colors.black
-                                            .withValues(alpha: 0.36),
-                                        blurRadius: 28,
-                                        offset: const Offset(0, 12),
-                                      ),
-                                    ],
-                                  ),
-                                  child: RepaintBoundary(
-                                    key: _qrCaptureKey,
-                                    child: ClipRRect(
-                                      borderRadius: BorderRadius.circular(28),
-                                      child: AnimatedContainer(
-                                        duration: animDuration,
-                                        curve: Curves.easeOutCubic,
-                                        padding: const EdgeInsets.all(24),
-                                        decoration: BoxDecoration(
-                                          color: cardBg,
-                                          borderRadius:
-                                              BorderRadius.circular(28),
-                                        ),
-                                        child: Column(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: <Widget>[
-                                            SizedBox.square(
-                                              dimension: qrDimension,
-                                              child: hasQr
-                                                  ? QrMatrixView(
-                                                      qrSize: qr.size,
-                                                      qrBits: qr.bits,
-                                                      dimension: qrDimension,
-                                                      moduleColor: preset
-                                                          .moduleSolid(_darkCard),
-                                                      foregroundGradient: preset
-                                                          .moduleGradient(
-                                                              _darkCard),
-                                                      backgroundColor: cardBg,
-                                                      quietZone: 2,
-                                                      borderRadius: 12,
-                                                      showShadow: false,
-                                                      centerEmblemSize: 52,
-                                                      centerEmblem:
-                                                          _buildCenterEmblem(
-                                                        isTon,
-                                                        preset,
+                                    child: RepaintBoundary(
+                                      key: _qrCaptureKey,
+                                      child: ClipRRect(
+                                        borderRadius: BorderRadius.circular(28),
+                                        child: AnimatedContainer(
+                                          duration: animDuration,
+                                          curve: Curves.easeOutCubic,
+                                          padding: const EdgeInsets.all(24),
+                                          decoration: BoxDecoration(
+                                            color: cardBg,
+                                            borderRadius:
+                                                BorderRadius.circular(28),
+                                          ),
+                                          child: Column(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: <Widget>[
+                                              SizedBox.square(
+                                                dimension: qrDimension,
+                                                child: hasQr
+                                                    ? QrMatrixView(
+                                                        qrSize: qr.size,
+                                                        qrBits: qr.bits,
+                                                        dimension: qrDimension,
+                                                        moduleColor: preset
+                                                            .moduleSolid(
+                                                                _darkCard),
+                                                        foregroundGradient:
+                                                            preset
+                                                                .moduleGradient(
+                                                                    _darkCard),
+                                                        backgroundColor: cardBg,
+                                                        quietZone: 2,
+                                                        borderRadius: 12,
+                                                        showShadow: false,
+                                                        centerEmblemSize: 52,
+                                                        centerEmblem:
+                                                            _buildCenterEmblem(
+                                                          isTon,
+                                                          preset,
+                                                        ),
+                                                      )
+                                                    : Center(
+                                                        child: ExteraM3Loader(
+                                                          color: p.accent,
+                                                          size: 28,
+                                                          enabled: config
+                                                              .newLoadingStyle,
+                                                        ),
                                                       ),
-                                                    )
-                                                  : Center(
-                                                      child: ExteraM3Loader(
-                                                        color: p.accent,
-                                                        size: 28,
-                                                        enabled: config
-                                                            .newLoadingStyle,
-                                                      ),
-                                                    ),
-                                            ),
-                                            const SizedBox(height: 18),
-                                            ConstrainedBox(
-                                              constraints: BoxConstraints(
-                                                maxWidth: qrDimension,
                                               ),
-                                              child: Text(
-                                                cardLabel,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                textAlign: TextAlign.center,
-                                                style: TextStyle(
-                                                  color:
-                                                      preset.labelInk(_darkCard),
-                                                  fontSize: 19.0,
-                                                  fontWeight: FontWeight.w700,
-                                                  letterSpacing: 0.6,
-                                                  height: 1.15,
-                                                  fontFamily: isTon
-                                                      ? 'RobotoMono'
-                                                      : fontFamily,
-                                                  fontFamilyFallback:
-                                                      ExteraTypography
-                                                          .fallbackChain,
+                                              const SizedBox(height: 18),
+                                              ConstrainedBox(
+                                                constraints: BoxConstraints(
+                                                  maxWidth: qrDimension,
+                                                ),
+                                                child: Text(
+                                                  cardLabel,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  textAlign: TextAlign.center,
+                                                  style: TextStyle(
+                                                    color: preset
+                                                        .labelInk(_darkCard),
+                                                    fontSize: 19.0,
+                                                    fontWeight: FontWeight.w700,
+                                                    letterSpacing: 0.6,
+                                                    height: 1.15,
+                                                    fontFamily: isTon
+                                                        ? 'RobotoMono'
+                                                        : fontFamily,
+                                                    fontFamilyFallback:
+                                                        ExteraTypography
+                                                            .fallbackChain,
+                                                  ),
                                                 ),
                                               ),
-                                            ),
-                                          ],
+                                            ],
+                                          ),
                                         ),
                                       ),
                                     ),
                                   ),
                                 ),
                               ),
-                            ),
-                            Padding(
-                              padding:
-                                  const EdgeInsets.fromLTRB(20, 0, 20, 20),
-                              child: Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                children: <Widget>[
-                                  _QrGlassCircleButton(
-                                    size: 46,
-                                    tooltip: 'Share',
-                                    onTap: () =>
-                                        _copyLink(isTon, shareToast: true),
-                                    child: const SolarIcon(
-                                      'share',
-                                      size: 20,
-                                      color: Colors.white,
+                              Padding(
+                                padding:
+                                    const EdgeInsets.fromLTRB(20, 0, 20, 20),
+                                child: Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: <Widget>[
+                                    _QrGlassCircleButton(
+                                      size: 46,
+                                      tooltip: 'Share',
+                                      onTap: () =>
+                                          _copyLink(isTon, shareToast: true),
+                                      child: const SolarIcon(
+                                        'share',
+                                        size: 20,
+                                        color: Colors.white,
+                                      ),
                                     ),
-                                  ),
-                                  _QrModeCapsule(
-                                    presetColor: preset.emblemColor,
-                                    darkCard: _darkCard,
-                                    showPattern: _showPattern,
-                                    onCyclePreset: () => setState(() {
-                                      _presetIndex = (_presetIndex + 1) %
-                                          _kQrPresets.length;
-                                    }),
-                                    onToggleDarkCard: () => setState(
-                                      () => _darkCard = !_darkCard,
+                                    _QrModeCapsule(
+                                      presetColor: preset.emblemColor,
+                                      darkCard: _darkCard,
+                                      showPattern: _showPattern,
+                                      onCyclePreset: () => setState(() {
+                                        _presetIndex = (_presetIndex + 1) %
+                                            _kQrPresets.length;
+                                      }),
+                                      onToggleDarkCard: () => setState(
+                                        () => _darkCard = !_darkCard,
+                                      ),
+                                      onTogglePattern: () => setState(
+                                        () => _showPattern = !_showPattern,
+                                      ),
                                     ),
-                                    onTogglePattern: () => setState(
-                                      () => _showPattern = !_showPattern,
+                                    _QrGlassCircleButton(
+                                      size: 46,
+                                      tooltip:
+                                          _saving ? 'Saving...' : 'Save PNG',
+                                      enabled: hasQr && !_saving,
+                                      onTap: (hasQr && !_saving)
+                                          ? () =>
+                                              unawaited(_savePng(displayTitle))
+                                          : null,
+                                      child: _saving
+                                          ? ExteraM3Loader(
+                                              color: Colors.white,
+                                              size: 18,
+                                              enabled: config.newLoadingStyle,
+                                            )
+                                          : const SolarIcon(
+                                              'download',
+                                              size: 20,
+                                              color: Colors.white,
+                                            ),
                                     ),
-                                  ),
-                                  _QrGlassCircleButton(
-                                    size: 46,
-                                    tooltip:
-                                        _saving ? 'Saving...' : 'Save PNG',
-                                    enabled: hasQr && !_saving,
-                                    onTap: (hasQr && !_saving)
-                                        ? () => unawaited(_savePng(displayTitle))
-                                        : null,
-                                    child: _saving
-                                        ? ExteraM3Loader(
-                                            color: Colors.white,
-                                            size: 18,
-                                            enabled: config.newLoadingStyle,
-                                          )
-                                        : const SolarIcon(
-                                            'download',
-                                            size: 20,
-                                            color: Colors.white,
-                                          ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ],
                     ),

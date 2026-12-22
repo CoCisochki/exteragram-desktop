@@ -245,6 +245,21 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
 
   Timer? _searchDebounce;
   Timer? _reloadTimer;
+  Timer? _infoSaveTimer;
+
+  bool _hasAnyAdminAccess(ChatAdminState admin) {
+    return admin.canManageAdmins ||
+        admin.canBanUsers ||
+        admin.canGetStatistics ||
+        (admin.isChannel && admin.canEditInfo) ||
+        (admin.isMegagroup &&
+            ((admin.canEditInfo && (admin.defaultRightsMask & (1 << 13)) != 0) ||
+                (admin.canManageTopics &&
+                    (admin.defaultRightsMask & (1 << 14)) != 0)));
+  }
+
+  bool _canViewRestricted(ChatAdminState admin) =>
+      admin.isMegagroup && (admin.canBanUsers || admin.canManageAdmins);
 
   List<({int value, String label})> _visibleTabsFor(ChatAdminState? admin) {
     if (admin == null) {
@@ -265,10 +280,7 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
     if (admin == null) {
       return _memberFilter;
     }
-    if (admin.isBasicGroup && _memberFilter == 'restricted') {
-      return 'recent';
-    }
-    if (admin.isChannel && _memberFilter == 'restricted') {
+    if (_memberFilter == 'restricted' && !_canViewRestricted(admin)) {
       return 'recent';
     }
     return _memberFilter;
@@ -317,11 +329,14 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
     final action = event.payload['action'] as String? ?? '';
     if (!ok) {
       _pendingDiscussionPeerId = null;
-      _pendingInfoSaveCount = 0;
+      _infoSaveTimer?.cancel();
       final current = widget.store.chatAdmin;
-      if (current != null && current.peerId == widget.peerId) {
-        setState(() => _syncFromAdmin(current, force: true));
-      }
+      setState(() {
+        _pendingInfoSaveCount = 0;
+        if (current != null && current.peerId == widget.peerId) {
+          _syncFromAdmin(current, force: true);
+        }
+      });
       return;
     }
 
@@ -330,7 +345,12 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
       case 'edit_about':
       case 'update_username':
         if (_pendingInfoSaveCount > 0) {
-          _pendingInfoSaveCount--;
+          setState(() {
+            _pendingInfoSaveCount--;
+            if (_pendingInfoSaveCount == 0) {
+              _infoSaveTimer?.cancel();
+            }
+          });
           if (_pendingInfoSaveCount == 0) {
             widget.store.showToast('Changes saved');
           }
@@ -428,6 +448,7 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
     _photoPickSub?.cancel();
     _searchDebounce?.cancel();
     _reloadTimer?.cancel();
+    _infoSaveTimer?.cancel();
     _titleCtrl.dispose();
     _aboutCtrl.dispose();
     _usernameCtrl.dispose();
@@ -678,7 +699,7 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
   }
 
   void _saveInfo(ChatAdminState admin) {
-    if (!admin.canEditInfo) {
+    if (!admin.canEditInfo || _pendingInfoSaveCount > 0) {
       return;
     }
     final nextTitle = _titleCtrl.text.trim();
@@ -713,7 +734,15 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
       );
       count++;
     }
-    _pendingInfoSaveCount = count;
+    if (count > 0) {
+      _infoSaveTimer?.cancel();
+      setState(() => _pendingInfoSaveCount = count);
+      _infoSaveTimer = Timer(const Duration(seconds: 8), () {
+        if (mounted && _pendingInfoSaveCount > 0) {
+          setState(() => _pendingInfoSaveCount = 0);
+        }
+      });
+    }
   }
 
   void _pickChatPhoto() {
@@ -1342,6 +1371,7 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
     final config = widget.store.config;
     final canEdit = admin.canEditInfo;
     final hasAvatar = _resolvedHasAvatar();
+    final isSavingInfo = _pendingInfoSaveCount > 0;
     final nextUsername = _normalizeUsername(_usernameCtrl.text);
     final hasDirty = _titleCtrl.text.trim() != admin.title ||
         _aboutCtrl.text != admin.about ||
@@ -1486,15 +1516,46 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
                 ),
               ],
               const SizedBox(height: 12),
-              ExteraPrimaryButton(
-                palette: p,
-                fontFamily: fontFamily,
-                label: 'Save',
-                icon: 'check',
-                onTap: canEdit && hasDirty && _titleCtrl.text.trim().isNotEmpty
-                    ? () => _saveInfo(admin)
-                    : null,
-              ),
+              if (isSavingInfo)
+                Container(
+                  height: 44,
+                  padding: const EdgeInsets.symmetric(horizontal: 18),
+                  decoration: BoxDecoration(
+                    color: p.accent.withValues(alpha: 0.48),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: <Widget>[
+                      ExteraM3Loader(
+                        color: p.onAccent,
+                        size: 16,
+                        enabled: config.newLoadingStyle,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        'Saving…',
+                        style: TextStyle(
+                          color: p.onAccent,
+                          fontSize: 14.0,
+                          fontWeight: FontWeight.w500,
+                          fontFamily: fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              else
+                ExteraPrimaryButton(
+                  palette: p,
+                  fontFamily: fontFamily,
+                  label: 'Save',
+                  icon: 'check',
+                  onTap: canEdit && hasDirty && _titleCtrl.text.trim().isNotEmpty
+                      ? () => _saveInfo(admin)
+                      : null,
+                ),
             ],
           ),
           if (!canEdit)
@@ -2055,7 +2116,31 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
       );
     }
 
+    final canViewRestricted = _canViewRestricted(admin);
+    if (filter == 'restricted' && !canViewRestricted) {
+      return _AdminEmptyState(
+        palette: p,
+        icon: 'privacy',
+        message: 'Only administrators can view restricted users.',
+        fontFamily: fontFamily,
+      );
+    }
+
     final rawList = widget.store.chatParticipantsFor(widget.peerId, filter);
+    final isNonAdmin = !_hasAnyAdminAccess(admin);
+    final membersHiddenForNonAdmin = admin.participantsHidden &&
+        isNonAdmin &&
+        (filter == 'recent' || filter == 'bots');
+    if (membersHiddenForNonAdmin && rawList.isEmpty) {
+      return _AdminEmptyState(
+        palette: p,
+        icon: 'eye_off',
+        message:
+            'Member list is hidden by group administrators.\nOnly admins can view all members.',
+        fontFamily: fontFamily,
+      );
+    }
+
     final q = _searchCtrl.text.trim().toLowerCase();
     final items = q.isEmpty
         ? rawList
@@ -2087,7 +2172,7 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
         filter == 'recent' || filter == 'restricted' || filter == 'bots';
     final memberFilters = <({String key, String label})>[
       (key: 'recent', label: 'All'),
-      if (admin.isMegagroup) (key: 'restricted', label: 'Restricted'),
+      if (canViewRestricted) (key: 'restricted', label: 'Restricted'),
       (key: 'bots', label: 'Bots'),
     ];
 
@@ -2160,6 +2245,31 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
                   );
                 },
               ),
+            ),
+          ),
+        if (membersHiddenForNonAdmin)
+          Container(
+            margin: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: p.accentSoft,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              children: <Widget>[
+                SolarIcon('eye_off', size: 15, color: p.accent),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Members are hidden by group administrators. Only admins can view the full list.',
+                    style: TextStyle(
+                      color: p.textSecondary,
+                      fontSize: 12.0,
+                      fontFamily: fontFamily,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         Expanded(
@@ -2632,8 +2742,11 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
                       context,
                       const Duration(milliseconds: 200),
                     ),
-                    switchInCurve: Curves.easeOutCubic,
-                    switchOutCurve: Curves.easeInCubic,
+                    switchInCurve: ExteraMotion.curve(context),
+                    switchOutCurve: ExteraMotion.curve(
+                      context,
+                      smooth: true,
+                    ),
                     child: KeyedSubtree(
                       key: ValueKey<int>(effectiveTab),
                       child: switch (effectiveTab) {

@@ -12,6 +12,7 @@ class AnimatedCustomEmoji extends StatefulWidget {
     this.size = 20.0,
     this.animate = true,
     this.fallbackStyle,
+    this.fallbackWidget,
     this.color,
   });
 
@@ -21,6 +22,7 @@ class AnimatedCustomEmoji extends StatefulWidget {
   final double size;
   final bool animate;
   final TextStyle? fallbackStyle;
+  final Widget? fallbackWidget;
   final Color? color;
 
   @override
@@ -95,17 +97,28 @@ class _AnimatedCustomEmojiState extends State<AnimatedCustomEmoji> {
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    if (widget.docId == 0) {
-      if (widget.fallbackEmoji.isEmpty) {
-        return SizedBox(width: widget.size, height: widget.size);
-      }
+  Widget _buildFallback() {
+    if (widget.fallbackEmoji.isNotEmpty) {
       return AppleEmojiGlyph(
         emoji: widget.fallbackEmoji,
         size: widget.size,
         style: widget.fallbackStyle,
       );
+    }
+    if (widget.fallbackWidget != null) {
+      return SizedBox(
+        width: widget.size,
+        height: widget.size,
+        child: Center(child: widget.fallbackWidget),
+      );
+    }
+    return SizedBox(width: widget.size, height: widget.size);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.docId == 0) {
+      return _buildFallback();
     }
     final targetPx = _targetPx(widget.size);
     final frame = widget.store.customEmojiFrameFor(
@@ -136,13 +149,6 @@ class _AnimatedCustomEmojiState extends State<AnimatedCustomEmoji> {
         ),
       );
     }
-    if (widget.fallbackEmoji.isEmpty) {
-      return SizedBox(width: widget.size, height: widget.size);
-    }
-    return AppleEmojiGlyph(
-      emoji: widget.fallbackEmoji,
-      size: widget.size,
-      style: widget.fallbackStyle,
-    );
+    return _buildFallback();
   }
 }

@@ -13,6 +13,7 @@ import '../state/chat_store.dart';
 import '../state/extera_config.dart';
 import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
+import '../utils/desktop_shortcuts.dart';
 import 'animated_custom_emoji.dart';
 import 'apple_emoji_atlas.dart';
 import 'extera_m3_controls.dart';
@@ -1002,17 +1003,40 @@ class _ComposerBarState extends State<ComposerBar> {
           ...store.chatParticipantsFor(peerId, 'recent'),
           ...store.chatParticipantsFor(peerId, 'admins'),
         ];
+        final seenPeerIds = <int>{};
+        final participantById = <int, ChatParticipantItem>{};
         for (final pt in cachedParticipants) {
-          final handle = pt.username.isNotEmpty
-              ? '@${pt.username}'
-              : '@${pt.name}';
+          if (pt.peerId != 0) {
+            participantById.putIfAbsent(pt.peerId, () => pt);
+          }
+        }
+        String mentionInsertFor(int id, String username, String displayName) {
+          if (username.isNotEmpty) {
+            return '@$username';
+          }
+          final clean = displayName.trim().isNotEmpty
+              ? displayName.trim()
+              : 'User';
+          final bareId = ((id >> 48) & 0xFF) == 0 ? (id & 0xFFFFFFFFFFFF) : 0;
+          if (bareId != 0) {
+            final safeLabel = clean.replaceAll('[', '(').replaceAll(']', ')');
+            return '[$safeLabel](tg://user?id=$bareId)';
+          }
+          return '@$clean';
+        }
+        for (final pt in cachedParticipants) {
+          final insert = mentionInsertFor(pt.peerId, pt.username, pt.name);
+          final dedupeKey = pt.username.isNotEmpty
+              ? '@${pt.username.toLowerCase()}'
+              : 'id:${pt.peerId != 0 ? pt.peerId : pt.name.toLowerCase()}';
           final hay = '${pt.username} ${pt.name}'.toLowerCase();
           if (q.isEmpty || hay.contains(q)) {
-            if (seen.add(handle.toLowerCase())) {
+            if ((pt.peerId == 0 || seenPeerIds.add(pt.peerId)) &&
+                seen.add(dedupeKey)) {
               items.add(
                 _AutocompleteItem(
-                  insertText: handle,
-                  title: pt.name.isNotEmpty ? pt.name : handle,
+                  insertText: insert,
+                  title: pt.name.isNotEmpty ? pt.name : insert,
                   subtitle: pt.username.isNotEmpty ? '@${pt.username}' : '',
                   icon: 'profile',
                 ),
@@ -1026,14 +1050,24 @@ class _ComposerBarState extends State<ComposerBar> {
           for (var i = msgs.length - 1; i >= 0 && items.length < 8; i--) {
             final m = msgs[i];
             if (m.isService || m.fromName.trim().isEmpty) continue;
-            final handle = '@${m.fromName.trim()}';
-            if (q.isEmpty || m.fromName.toLowerCase().contains(q)) {
-              if (seen.add(handle.toLowerCase())) {
+            if (m.fromId != 0 && seenPeerIds.contains(m.fromId)) continue;
+            final known = m.fromId != 0 ? participantById[m.fromId] : null;
+            final uname = known?.username ?? '';
+            final display = m.fromName.trim();
+            final insert = mentionInsertFor(m.fromId, uname, display);
+            final dedupeKey = uname.isNotEmpty
+                ? '@${uname.toLowerCase()}'
+                : 'id:${m.fromId != 0 ? m.fromId : display.toLowerCase()}';
+            if (q.isEmpty ||
+                display.toLowerCase().contains(q) ||
+                uname.toLowerCase().contains(q)) {
+              if ((m.fromId == 0 || seenPeerIds.add(m.fromId)) &&
+                  seen.add(dedupeKey)) {
                 items.add(
                   _AutocompleteItem(
-                    insertText: handle,
-                    title: m.fromName.trim(),
-                    subtitle: '',
+                    insertText: insert,
+                    title: display,
+                    subtitle: uname.isNotEmpty ? '@$uname' : '',
                     icon: 'profile',
                   ),
                 );
@@ -1238,7 +1272,7 @@ class _ComposerBarState extends State<ComposerBar> {
     widget.focusNode.requestFocus();
   }
 
-  void _applyQuoteFormat() {
+  void _toggleLinePrefix(String prefix, {String? alternatePrefix}) {
     final value = widget.controller.value;
     final text = value.text;
     final sel = value.selection;
@@ -1249,27 +1283,51 @@ class _ComposerBarState extends State<ComposerBar> {
 
     if (start == end) {
       final lineStart = start == 0 ? 0 : text.lastIndexOf('\n', start - 1) + 1;
-      if (text.substring(lineStart).startsWith('> ')) {
-        final nextText = text.replaceRange(lineStart, lineStart + 2, '');
-        final nextCursor = (start - 2).clamp(lineStart, nextText.length);
+      final tail = text.substring(lineStart);
+      if (tail.startsWith(prefix)) {
+        final nextText =
+            text.replaceRange(lineStart, lineStart + prefix.length, '');
+        final nextCursor =
+            (start - prefix.length).clamp(lineStart, nextText.length);
+        widget.controller.value = TextEditingValue(
+          text: nextText,
+          selection: TextSelection.collapsed(offset: nextCursor),
+        );
+      } else if (alternatePrefix != null && tail.startsWith(alternatePrefix)) {
+        final nextText = text.replaceRange(
+          lineStart,
+          lineStart + alternatePrefix.length,
+          prefix,
+        );
+        final nextCursor =
+            (start - alternatePrefix.length + prefix.length).clamp(
+          lineStart,
+          nextText.length,
+        );
         widget.controller.value = TextEditingValue(
           text: nextText,
           selection: TextSelection.collapsed(offset: nextCursor),
         );
       } else {
-        final nextText = text.replaceRange(lineStart, lineStart, '> ');
+        final nextText = text.replaceRange(lineStart, lineStart, prefix);
         widget.controller.value = TextEditingValue(
           text: nextText,
-          selection: TextSelection.collapsed(offset: start + 2),
+          selection: TextSelection.collapsed(offset: start + prefix.length),
         );
       }
     } else {
       final selected = text.substring(start, end);
       final lines = selected.split('\n');
-      final allQuoted = lines.every((l) => l.startsWith('> '));
-      final transformed = lines
-          .map((l) => allQuoted ? l.substring(2) : '> $l')
-          .join('\n');
+      final allPrefixed = lines.every((l) => l.startsWith(prefix));
+      final transformed = lines.map((l) {
+        if (allPrefixed) {
+          return l.substring(prefix.length);
+        }
+        if (alternatePrefix != null && l.startsWith(alternatePrefix)) {
+          return '$prefix${l.substring(alternatePrefix.length)}';
+        }
+        return '$prefix$l';
+      }).join('\n');
       final nextText = text.replaceRange(start, end, transformed);
       widget.controller.value = TextEditingValue(
         text: nextText,
@@ -1278,6 +1336,82 @@ class _ComposerBarState extends State<ComposerBar> {
           extentOffset: start + transformed.length,
         ),
       );
+    }
+    widget.focusNode.requestFocus();
+  }
+
+  void _applyQuoteFormat() =>
+      _toggleLinePrefix('> ', alternatePrefix: '>** ');
+
+  void _applyCollapsedQuoteFormat() =>
+      _toggleLinePrefix('>** ', alternatePrefix: '> ');
+
+  void _applyCodeBlockFormat() {
+    final value = widget.controller.value;
+    final text = value.text;
+    final sel = value.selection;
+    final rawStart = sel.isValid ? sel.start.clamp(0, text.length) : text.length;
+    final rawEnd = sel.isValid ? sel.end.clamp(0, text.length) : text.length;
+    final start = rawStart <= rawEnd ? rawStart : rawEnd;
+    final end = rawStart <= rawEnd ? rawEnd : rawStart;
+
+    if (start == end) {
+      const inserted = '```\n\n```';
+      final nextText = text.replaceRange(start, end, inserted);
+      widget.controller.value = TextEditingValue(
+        text: nextText,
+        selection: TextSelection.collapsed(offset: start + 4),
+      );
+    } else {
+      final selected = text.substring(start, end);
+      final innerMatch = RegExp(
+        r'^```(?:[a-zA-Z0-9_+-]*\n)?([\s\S]*?)\n?```$',
+      ).firstMatch(selected);
+      if (innerMatch != null) {
+        final inner = innerMatch.group(1)!;
+        final nextText = text.replaceRange(start, end, inner);
+        widget.controller.value = TextEditingValue(
+          text: nextText,
+          selection: TextSelection(
+            baseOffset: start,
+            extentOffset: start + inner.length,
+          ),
+        );
+      } else if (start >= 4 &&
+          end + 4 <= text.length &&
+          text.substring(start - 4, start) == '```\n' &&
+          text.substring(end, end + 4) == '\n```') {
+        final nextText = text.replaceRange(start - 4, end + 4, selected);
+        widget.controller.value = TextEditingValue(
+          text: nextText,
+          selection: TextSelection(
+            baseOffset: start - 4,
+            extentOffset: end - 4,
+          ),
+        );
+      } else if (start >= 3 &&
+          end + 3 <= text.length &&
+          text.substring(start - 3, start) == '```' &&
+          text.substring(end, end + 3) == '```') {
+        final nextText = text.replaceRange(start - 3, end + 3, selected);
+        widget.controller.value = TextEditingValue(
+          text: nextText,
+          selection: TextSelection(
+            baseOffset: start - 3,
+            extentOffset: end - 3,
+          ),
+        );
+      } else {
+        final wrapped = '```\n$selected\n```';
+        final nextText = text.replaceRange(start, end, wrapped);
+        widget.controller.value = TextEditingValue(
+          text: nextText,
+          selection: TextSelection(
+            baseOffset: start + 4,
+            extentOffset: start + 4 + selected.length,
+          ),
+        );
+      }
     }
     widget.focusNode.requestFocus();
   }
@@ -1316,13 +1450,18 @@ class _ComposerBarState extends State<ComposerBar> {
     final targetEnd = start < end ? end : text.length;
     final slice = text.substring(targetStart, targetEnd);
     final stripped = slice
+        .replaceAll(RegExp(r'^>\*\* |^> ', multiLine: true), '')
+        .replaceAllMapped(
+          RegExp(r'```(?:[a-zA-Z0-9_+-]*\n)?([\s\S]*?)\n?```'),
+          (m) => m[1]!,
+        )
+        .replaceAllMapped(RegExp(r'\[([^\]]+)\]\([^\s)]+\)'), (m) => m[1]!)
         .replaceAllMapped(RegExp(r'\*\*(.+?)\*\*', dotAll: true), (m) => m[1]!)
         .replaceAllMapped(RegExp(r'__(.+?)__', dotAll: true), (m) => m[1]!)
         .replaceAllMapped(RegExp(r'~~(.+?)~~', dotAll: true), (m) => m[1]!)
         .replaceAllMapped(RegExp(r'\|\|(.+?)\|\|', dotAll: true), (m) => m[1]!)
         .replaceAllMapped(RegExp(r'<u>(.*?)</u>', dotAll: true), (m) => m[1]!)
-        .replaceAllMapped(RegExp(r'`([^`]+)`'), (m) => m[1]!)
-        .replaceAll(RegExp(r'^> ', multiLine: true), '');
+        .replaceAllMapped(RegExp(r'`([^`]+)`'), (m) => m[1]!);
     final nextText = text.replaceRange(targetStart, targetEnd, stripped);
     widget.controller.value = TextEditingValue(
       text: nextText,
@@ -1751,7 +1890,9 @@ class _ComposerBarState extends State<ComposerBar> {
           : widget.onPasteImage,
       onTyping: widget.onTyping,
       onFormatWrap: _applyWrapFormat,
+      onFormatCodeBlock: _applyCodeBlockFormat,
       onFormatQuote: _applyQuoteFormat,
+      onFormatCollapsedQuote: _applyCollapsedQuoteFormat,
       onFormatLink: _applyLinkFormat,
       onClearFormat: _clearFormatting,
       onEditLastMessage: widget.onEditLastMessage,
@@ -1800,9 +1941,15 @@ class _ComposerBarState extends State<ComposerBar> {
       skipBackdropBlur: skipBackdropBlur,
       onBold: () => _applyWrapFormat('**', '**'),
       onItalic: () => _applyWrapFormat('__', '__'),
+      onUnderline: () => _applyWrapFormat('<u>', '</u>'),
+      onStrike: () => _applyWrapFormat('~~', '~~'),
       onMono: () => _applyWrapFormat('`', '`'),
+      onCodeBlock: _applyCodeBlockFormat,
       onSpoiler: () => _applyWrapFormat('||', '||'),
       onQuote: _applyQuoteFormat,
+      onCollapsedQuote: _applyCollapsedQuoteFormat,
+      onLink: _applyLinkFormat,
+      onClearFormat: _clearFormatting,
       onClose: () => setState(() => _formattingBarOpen = false),
     );
   }
@@ -3597,7 +3744,9 @@ class _ComposerTextField extends StatefulWidget {
     required this.onPasteImage,
     this.onTyping,
     this.onFormatWrap,
+    this.onFormatCodeBlock,
     this.onFormatQuote,
+    this.onFormatCollapsedQuote,
     this.onFormatLink,
     this.onClearFormat,
     this.onEditLastMessage,
@@ -3619,7 +3768,9 @@ class _ComposerTextField extends StatefulWidget {
   final VoidCallback? onPasteImage;
   final VoidCallback? onTyping;
   final void Function(String prefix, String suffix)? onFormatWrap;
+  final VoidCallback? onFormatCodeBlock;
   final VoidCallback? onFormatQuote;
+  final VoidCallback? onFormatCollapsedQuote;
   final VoidCallback? onFormatLink;
   final VoidCallback? onClearFormat;
   final VoidCallback? onEditLastMessage;
@@ -3633,16 +3784,103 @@ class _ComposerTextField extends StatefulWidget {
 }
 
 class _ComposerTextFieldState extends State<_ComposerTextField> {
+  FocusNode? _hookedFocusNode;
+  FocusOnKeyEventCallback? _chainedOnKeyEvent;
+  EditableTextState? _toolbarEditableState;
+  bool _contextMenuOpen = false;
+
   @override
   void initState() {
     super.initState();
+    _attachFocusNode(widget.focusNode);
     HardwareKeyboard.instance.addHandler(_handleHardwareKey);
   }
 
   @override
+  void didUpdateWidget(_ComposerTextField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.focusNode, widget.focusNode)) {
+      _attachFocusNode(widget.focusNode);
+    }
+  }
+
+  @override
   void dispose() {
+    _detachFocusNode();
+    _toolbarEditableState = null;
+    _contextMenuOpen = false;
     HardwareKeyboard.instance.removeHandler(_handleHardwareKey);
     super.dispose();
+  }
+
+  void _attachFocusNode(FocusNode node) {
+    if (identical(_hookedFocusNode, node) &&
+        identical(node.onKeyEvent, _handleFocusNodeKeyEvent)) {
+      return;
+    }
+    _detachFocusNode();
+    _hookedFocusNode = node;
+    final prev = node.onKeyEvent;
+    _chainedOnKeyEvent = identical(prev, _handleFocusNodeKeyEvent) ? null : prev;
+    node.onKeyEvent = _handleFocusNodeKeyEvent;
+  }
+
+  void _detachFocusNode() {
+    final node = _hookedFocusNode;
+    if (node != null && identical(node.onKeyEvent, _handleFocusNodeKeyEvent)) {
+      node.onKeyEvent = _chainedOnKeyEvent;
+    }
+    _hookedFocusNode = null;
+    _chainedOnKeyEvent = null;
+  }
+
+  // Handle Escape (context menu / edit / reply) and empty-composer ArrowUp
+  // directly on focusNode before EditableText's internal Actions consume them.
+  KeyEventResult _handleFocusNodeKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is KeyDownEvent &&
+        event.physicalKey == PhysicalKeyboardKey.escape &&
+        _contextMenuOpen) {
+      _toolbarEditableState?.hideToolbar();
+      ContextMenuController.removeAny();
+      _toolbarEditableState = null;
+      _contextMenuOpen = false;
+      return KeyEventResult.handled;
+    }
+    if (widget.onAutocompleteKeyEvent != null) {
+      final acRes = widget.onAutocompleteKeyEvent!(event);
+      if (acRes == KeyEventResult.handled) {
+        return KeyEventResult.handled;
+      }
+    }
+    if (event is KeyDownEvent) {
+      final pk = event.physicalKey;
+      final hw = HardwareKeyboard.instance;
+      final ctrlOrMeta = hw.isControlPressed || hw.isMetaPressed;
+      if (pk == PhysicalKeyboardKey.escape) {
+        if (widget.editingMessage != null) {
+          widget.onCancelEdit?.call();
+          return KeyEventResult.handled;
+        }
+        if (widget.replyingTo != null) {
+          widget.onCancelReply();
+          return KeyEventResult.handled;
+        }
+      }
+      if (pk == PhysicalKeyboardKey.arrowUp &&
+          !ctrlOrMeta &&
+          !hw.isAltPressed &&
+          !hw.isShiftPressed &&
+          widget.controller.text.isEmpty &&
+          widget.editingMessage == null &&
+          widget.onEditLastMessage != null) {
+        widget.onEditLastMessage!();
+        return KeyEventResult.handled;
+      }
+    }
+    if (_chainedOnKeyEvent != null) {
+      return _chainedOnKeyEvent!(node, event);
+    }
+    return KeyEventResult.ignored;
   }
 
   // HardwareKeyboard runs before TextField's PasteTextIntent consumes Ctrl+V,
@@ -3785,6 +4023,17 @@ class _ComposerTextFieldState extends State<_ComposerTextField> {
           },
         ),
         _ComposerContextMenuItem(
+          glyph: 'U',
+          glyphWeight: FontWeight.w600,
+          glyphUnderline: true,
+          label: 'Underline',
+          shortcut: 'Ctrl+U',
+          onTap: () {
+            closeMenu();
+            widget.onFormatWrap!('<u>', '</u>');
+          },
+        ),
+        _ComposerContextMenuItem(
           glyph: 'S',
           glyphWeight: FontWeight.w600,
           glyphStrike: true,
@@ -3804,6 +4053,18 @@ class _ComposerTextFieldState extends State<_ComposerTextField> {
             widget.onFormatWrap!('`', '`');
           },
         ),
+        if (widget.onFormatCodeBlock != null)
+          _ComposerContextMenuItem(
+            glyph: '{}',
+            glyphWeight: FontWeight.w700,
+            glyphMono: true,
+            label: 'Code Block',
+            shortcut: 'Ctrl+Shift+C',
+            onTap: () {
+              closeMenu();
+              widget.onFormatCodeBlock!();
+            },
+          ),
         _ComposerContextMenuItem(
           icon: 'eye_off',
           label: 'Spoiler',
@@ -3817,9 +4078,20 @@ class _ComposerTextFieldState extends State<_ComposerTextField> {
           _ComposerContextMenuItem(
             icon: 'mini_quote',
             label: 'Quote',
+            shortcut: 'Ctrl+Shift+.',
             onTap: () {
               closeMenu();
               widget.onFormatQuote!();
+            },
+          ),
+        if (widget.onFormatCollapsedQuote != null)
+          _ComposerContextMenuItem(
+            icon: 'mini_quote',
+            subIcon: 'arrow_down',
+            label: 'Expandable Quote',
+            onTap: () {
+              closeMenu();
+              widget.onFormatCollapsedQuote!();
             },
           ),
         if (widget.onFormatLink != null)
@@ -3832,6 +4104,16 @@ class _ComposerTextFieldState extends State<_ComposerTextField> {
               widget.onFormatLink!();
             },
           ),
+        if (widget.onClearFormat != null)
+          _ComposerContextMenuItem(
+            icon: 'clear',
+            label: 'Clear Formatting',
+            shortcut: 'Ctrl+Shift+N',
+            onTap: () {
+              closeMenu();
+              widget.onClearFormat!();
+            },
+          ),
       ],
     ];
 
@@ -3839,61 +4121,97 @@ class _ComposerTextFieldState extends State<_ComposerTextField> {
         ? GlassSurfaceStyle.frosted
         : config.glassSurfaceStyle;
 
-    return TextSelectionToolbar(
-      anchorAbove: anchor,
-      anchorBelow: anchor,
-      toolbarBuilder: (ctx, child) {
-        return GlassSurface(
-          palette: p,
-          baseColor: p.elevatedBg,
-          surfaceStyle: effectiveSurface,
-          outlineStyle: config.glassOutlineStyle == GlassOutlineStyle.hidden
-              ? GlassOutlineStyle.glare
-              : config.glassOutlineStyle,
-          borderRadius: BorderRadius.circular(18),
-          width: 236,
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          shadows: <BoxShadow>[
-            BoxShadow(
-              color: p.isDark
-                  ? const Color(0x46000000)
-                  : const Color(0x26000000),
-              blurRadius: 22,
-              offset: const Offset(0, 8),
-            ),
-          ],
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 380),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  for (final item in items)
-                    _ComposerMenuRow(
-                      palette: p,
-                      fontFamily: fontFamily,
-                      item: item,
-                    ),
-                  if (items.isNotEmpty && formatItems.isNotEmpty)
-                    Container(
-                      height: 0.75,
-                      margin: const EdgeInsets.fromLTRB(12, 4, 12, 4),
-                      color: p.divider.withValues(alpha: p.isDark ? 0.42 : 0.72),
-                    ),
-                  for (final item in formatItems)
-                    _ComposerMenuRow(
-                      palette: p,
-                      fontFamily: fontFamily,
-                      item: item,
-                    ),
+    return _ToolbarLifecycleHost(
+      onMount: () {
+        _toolbarEditableState = editableTextState;
+        _contextMenuOpen = true;
+        DesktopShortcutController.setActiveTransientMenuDismiss(closeMenu);
+      },
+      onUnmount: () {
+        if (identical(_toolbarEditableState, editableTextState)) {
+          _toolbarEditableState = null;
+          _contextMenuOpen = false;
+          DesktopShortcutController.setActiveTransientMenuDismiss(null);
+        }
+      },
+      child: TextSelectionToolbar(
+        anchorAbove: anchor,
+        anchorBelow: anchor,
+        toolbarBuilder: (ctx, child) {
+          final maxMenuH = (MediaQuery.sizeOf(ctx).height * 0.72)
+              .clamp(200.0, 440.0)
+              .toDouble();
+          return Material(
+            type: MaterialType.transparency,
+            child: DefaultTextStyle(
+              style: TextStyle(
+                decoration: TextDecoration.none,
+                color: p.textPrimary,
+                fontFamily: fontFamily,
+                fontFamilyFallback: ExteraTypography.fallbackChain,
+              ),
+              child: GlassSurface(
+                palette: p,
+                baseColor: p.elevatedBg,
+                surfaceStyle: effectiveSurface,
+                outlineStyle:
+                    config.glassOutlineStyle == GlassOutlineStyle.hidden
+                        ? GlassOutlineStyle.glare
+                        : config.glassOutlineStyle,
+                borderRadius: BorderRadius.circular(18),
+                width: 236,
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                shadows: <BoxShadow>[
+                  BoxShadow(
+                    color: p.isDark
+                        ? const Color(0x46000000)
+                        : const Color(0x26000000),
+                    blurRadius: 22,
+                    offset: const Offset(0, 8),
+                  ),
                 ],
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: maxMenuH),
+                  child: Scrollbar(
+                    thickness: 3.0,
+                    radius: const Radius.circular(99),
+                    child: SingleChildScrollView(
+                      primary: false,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: <Widget>[
+                          for (final item in items)
+                            _ComposerMenuRow(
+                              palette: p,
+                              fontFamily: fontFamily,
+                              item: item,
+                            ),
+                          if (items.isNotEmpty && formatItems.isNotEmpty)
+                            Container(
+                              height: 0.75,
+                              margin: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+                              color: p.divider.withValues(
+                                alpha: p.isDark ? 0.42 : 0.72,
+                              ),
+                            ),
+                          for (final item in formatItems)
+                            _ComposerMenuRow(
+                              palette: p,
+                              fontFamily: fontFamily,
+                              item: item,
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
               ),
             ),
-          ),
-        );
-      },
-      children: const <Widget>[SizedBox.shrink()],
+          );
+        },
+        children: const <Widget>[SizedBox.shrink()],
+      ),
     );
   }
 
@@ -3967,6 +4285,10 @@ class _ComposerTextFieldState extends State<_ComposerTextField> {
                 widget.onFormatWrap!('`', '`');
                 return KeyEventResult.handled;
               }
+              if (shift && pk == PhysicalKeyboardKey.keyC) {
+                widget.onFormatCodeBlock?.call();
+                return KeyEventResult.handled;
+              }
               if (shift && pk == PhysicalKeyboardKey.keyP) {
                 widget.onFormatWrap!('||', '||');
                 return KeyEventResult.handled;
@@ -3983,6 +4305,13 @@ class _ComposerTextFieldState extends State<_ComposerTextField> {
                 widget.onClearFormat?.call();
                 return KeyEventResult.handled;
               }
+            }
+            if (ctrlOrMeta &&
+                hw.isAltPressed &&
+                hw.isShiftPressed &&
+                pk == PhysicalKeyboardKey.period) {
+              widget.onFormatCollapsedQuote?.call();
+              return KeyEventResult.handled;
             }
           }
           return KeyEventResult.ignored;
@@ -5405,9 +5734,15 @@ class _FormattingToolbar extends StatelessWidget {
     this.skipBackdropBlur = false,
     required this.onBold,
     required this.onItalic,
+    required this.onUnderline,
+    required this.onStrike,
     required this.onMono,
+    required this.onCodeBlock,
     required this.onSpoiler,
     required this.onQuote,
+    required this.onCollapsedQuote,
+    required this.onLink,
+    required this.onClearFormat,
     required this.onClose,
   });
 
@@ -5417,9 +5752,15 @@ class _FormattingToolbar extends StatelessWidget {
   final bool skipBackdropBlur;
   final VoidCallback onBold;
   final VoidCallback onItalic;
+  final VoidCallback onUnderline;
+  final VoidCallback onStrike;
   final VoidCallback onMono;
+  final VoidCallback onCodeBlock;
   final VoidCallback onSpoiler;
   final VoidCallback onQuote;
+  final VoidCallback onCollapsedQuote;
+  final VoidCallback onLink;
+  final VoidCallback onClearFormat;
   final VoidCallback onClose;
 
   @override
@@ -5427,63 +5768,121 @@ class _FormattingToolbar extends StatelessWidget {
     final p = palette;
     final fontFamily = ExteraTypography.fontFamily(config.fontMode);
 
-    final row = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        _FormatChip(
-          palette: p,
-          fontFamily: fontFamily,
-          tooltip: 'Bold (**text**) · Ctrl+B',
-          label: 'B',
-          fontWeight: FontWeight.w800,
-          onTap: onBold,
-        ),
-        const SizedBox(width: 2),
-        _FormatChip(
-          palette: p,
-          fontFamily: fontFamily,
-          tooltip: 'Italic (__text__) · Ctrl+I',
-          label: 'I',
-          fontStyle: FontStyle.italic,
-          fontWeight: FontWeight.w600,
-          onTap: onItalic,
-        ),
-        const SizedBox(width: 2),
-        _FormatChip(
-          palette: p,
-          fontFamily: fontFamily,
-          tooltip: 'Monospace (`text`) · Ctrl+Shift+M',
-          icon: 'code',
-          onTap: onMono,
-        ),
-        const SizedBox(width: 2),
-        _FormatChip(
-          palette: p,
-          fontFamily: fontFamily,
-          tooltip: 'Spoiler (||text||) · Ctrl+Shift+P',
-          icon: 'eye_off',
-          onTap: onSpoiler,
-        ),
-        const SizedBox(width: 2),
-        _FormatChip(
-          palette: p,
-          fontFamily: fontFamily,
-          tooltip: 'Quote (> text)',
-          icon: 'mini_quote',
-          onTap: onQuote,
-        ),
-        Container(
-          width: 1,
-          height: 16,
-          margin: const EdgeInsets.symmetric(horizontal: 5),
-          color: p.divider.withValues(alpha: p.isDark ? 0.45 : 0.75),
-        ),
-        _BannerCloseButton(
-          palette: p,
-          tooltip: 'Hide formatting',
-          onTap: onClose,
-        ),
-      ],
+    final row = SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          _FormatChip(
+            palette: p,
+            fontFamily: fontFamily,
+            tooltip: 'Bold (**text**) · Ctrl+B',
+            label: 'B',
+            fontWeight: FontWeight.w800,
+            onTap: onBold,
+          ),
+          const SizedBox(width: 2),
+          _FormatChip(
+            palette: p,
+            fontFamily: fontFamily,
+            tooltip: 'Italic (__text__) · Ctrl+I',
+            label: 'I',
+            fontStyle: FontStyle.italic,
+            fontWeight: FontWeight.w600,
+            onTap: onItalic,
+          ),
+          const SizedBox(width: 2),
+          _FormatChip(
+            palette: p,
+            fontFamily: fontFamily,
+            tooltip: 'Underline (<u>text</u>) · Ctrl+U',
+            label: 'U',
+            fontUnderline: true,
+            fontWeight: FontWeight.w600,
+            onTap: onUnderline,
+          ),
+          const SizedBox(width: 2),
+          _FormatChip(
+            palette: p,
+            fontFamily: fontFamily,
+            tooltip: 'Strikethrough (~~text~~) · Ctrl+Shift+X',
+            label: 'S',
+            fontStrike: true,
+            fontWeight: FontWeight.w600,
+            onTap: onStrike,
+          ),
+          const SizedBox(width: 2),
+          _FormatChip(
+            palette: p,
+            fontFamily: fontFamily,
+            tooltip: 'Monospace (`text`) · Ctrl+Shift+M',
+            icon: 'code',
+            onTap: onMono,
+          ),
+          const SizedBox(width: 2),
+          _FormatChip(
+            palette: p,
+            fontFamily: fontFamily,
+            tooltip: 'Code block (```) · Ctrl+Shift+C',
+            label: '{}',
+            fontMono: true,
+            fontWeight: FontWeight.w700,
+            onTap: onCodeBlock,
+          ),
+          const SizedBox(width: 2),
+          _FormatChip(
+            palette: p,
+            fontFamily: fontFamily,
+            tooltip: 'Spoiler (||text||) · Ctrl+Shift+P',
+            icon: 'eye_off',
+            onTap: onSpoiler,
+          ),
+          const SizedBox(width: 2),
+          _FormatChip(
+            palette: p,
+            fontFamily: fontFamily,
+            tooltip: 'Quote (> text) · Ctrl+Shift+.',
+            icon: 'mini_quote',
+            onTap: onQuote,
+          ),
+          const SizedBox(width: 2),
+          _FormatChip(
+            palette: p,
+            fontFamily: fontFamily,
+            tooltip: 'Expandable quote (>** text)',
+            icon: 'mini_quote',
+            subIcon: 'arrow_down',
+            onTap: onCollapsedQuote,
+          ),
+          const SizedBox(width: 2),
+          _FormatChip(
+            palette: p,
+            fontFamily: fontFamily,
+            tooltip: 'Create link ([text](url)) · Ctrl+K',
+            icon: 'link',
+            onTap: onLink,
+          ),
+          const SizedBox(width: 2),
+          _FormatChip(
+            palette: p,
+            fontFamily: fontFamily,
+            tooltip: 'Clear formatting · Ctrl+Shift+N',
+            icon: 'clear',
+            onTap: onClearFormat,
+          ),
+          Container(
+            width: 1,
+            height: 16,
+            margin: const EdgeInsets.symmetric(horizontal: 5),
+            color: p.divider.withValues(alpha: p.isDark ? 0.45 : 0.75),
+          ),
+          _BannerCloseButton(
+            palette: p,
+            tooltip: 'Hide formatting',
+            onTap: onClose,
+          ),
+        ],
+      ),
     );
 
     if (!floating) {
@@ -5529,8 +5928,12 @@ class _FormatChip extends StatefulWidget {
     required this.onTap,
     this.label,
     this.icon,
+    this.subIcon,
     this.fontWeight = FontWeight.w600,
     this.fontStyle = FontStyle.normal,
+    this.fontUnderline = false,
+    this.fontStrike = false,
+    this.fontMono = false,
   });
 
   final ExteraPalette palette;
@@ -5539,8 +5942,12 @@ class _FormatChip extends StatefulWidget {
   final VoidCallback onTap;
   final String? label;
   final String? icon;
+  final String? subIcon;
   final FontWeight fontWeight;
   final FontStyle fontStyle;
+  final bool fontUnderline;
+  final bool fontStrike;
+  final bool fontMono;
 
   @override
   State<_FormatChip> createState() => _FormatChipState();
@@ -5552,6 +5959,7 @@ class _FormatChipState extends State<_FormatChip> {
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
+    final fgColor = _hovered ? p.accent : p.textPrimary;
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
@@ -5571,19 +5979,54 @@ class _FormatChipState extends State<_FormatChip> {
             ),
             alignment: Alignment.center,
             child: widget.icon != null
-                ? SolarIcon(
-                    widget.icon!,
-                    size: 16,
-                    color: _hovered ? p.accent : p.textPrimary,
-                  )
+                ? (widget.subIcon != null
+                    ? SizedBox(
+                        width: 20,
+                        height: 18,
+                        child: Stack(
+                          clipBehavior: Clip.none,
+                          children: <Widget>[
+                            Positioned(
+                              left: 1,
+                              top: 1,
+                              child: SolarIcon(
+                                widget.icon!,
+                                size: 13,
+                                color: fgColor,
+                              ),
+                            ),
+                            Positioned(
+                              right: 0,
+                              bottom: 0,
+                              child: SolarIcon(
+                                widget.subIcon!,
+                                size: 10,
+                                color: fgColor,
+                              ),
+                            ),
+                          ],
+                        ),
+                      )
+                    : SolarIcon(
+                        widget.icon!,
+                        size: 16,
+                        color: fgColor,
+                      ))
                 : Text(
                     widget.label ?? '',
                     style: TextStyle(
-                      color: _hovered ? p.accent : p.textPrimary,
-                      fontSize: 13.5,
+                      color: fgColor,
+                      fontSize: widget.fontMono ? 11.5 : 13.5,
                       fontWeight: widget.fontWeight,
                       fontStyle: widget.fontStyle,
-                      fontFamily: widget.fontFamily,
+                      decoration: widget.fontStrike
+                          ? TextDecoration.lineThrough
+                          : (widget.fontUnderline
+                              ? TextDecoration.underline
+                              : TextDecoration.none),
+                      fontFamily: widget.fontMono
+                          ? ExteraTypography.monoFamily
+                          : widget.fontFamily,
                       fontFamilyFallback: ExteraTypography.fallbackChain,
                     ),
                   ),
@@ -6389,20 +6832,26 @@ class _AutocompleteRowState extends State<_AutocompleteRow> {
 class _ComposerContextMenuItem {
   const _ComposerContextMenuItem({
     this.icon,
+    this.subIcon,
     this.glyph,
     this.glyphWeight = FontWeight.w600,
     this.glyphItalic = false,
+    this.glyphUnderline = false,
     this.glyphStrike = false,
+    this.glyphMono = false,
     required this.label,
     this.shortcut = '',
     required this.onTap,
   });
 
   final String? icon;
+  final String? subIcon;
   final String? glyph;
   final FontWeight glyphWeight;
   final bool glyphItalic;
+  final bool glyphUnderline;
   final bool glyphStrike;
+  final bool glyphMono;
   final String label;
   final String shortcut;
   final VoidCallback onTap;
@@ -6438,7 +6887,7 @@ class _ComposerMenuRowState extends State<_ComposerMenuRow> {
         behavior: HitTestBehavior.opaque,
         onTap: item.onTap,
         child: Container(
-          height: 34,
+          height: 30,
           margin: const EdgeInsets.symmetric(horizontal: 5),
           padding: const EdgeInsets.symmetric(horizontal: 10),
           decoration: BoxDecoration(
@@ -6452,20 +6901,52 @@ class _ComposerMenuRowState extends State<_ComposerMenuRow> {
                 height: 18,
                 child: Center(
                   child: item.icon != null
-                      ? SolarIcon(item.icon!, size: 17, color: p.textPrimary)
+                      ? (item.subIcon != null
+                          ? SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: Stack(
+                                clipBehavior: Clip.none,
+                                children: <Widget>[
+                                  Positioned(
+                                    left: 0,
+                                    top: 1,
+                                    child: SolarIcon(
+                                      item.icon!,
+                                      size: 13,
+                                      color: p.textPrimary,
+                                    ),
+                                  ),
+                                  Positioned(
+                                    right: 0,
+                                    bottom: 0,
+                                    child: SolarIcon(
+                                      item.subIcon!,
+                                      size: 9.5,
+                                      color: p.textPrimary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            )
+                          : SolarIcon(item.icon!, size: 17, color: p.textPrimary))
                       : Text(
                           item.glyph ?? '',
                           style: TextStyle(
                             color: p.textPrimary,
-                            fontSize: 13.5,
+                            fontSize: item.glyphMono ? 11.5 : 13.5,
                             fontWeight: item.glyphWeight,
                             fontStyle: item.glyphItalic
                                 ? FontStyle.italic
                                 : FontStyle.normal,
                             decoration: item.glyphStrike
                                 ? TextDecoration.lineThrough
-                                : TextDecoration.none,
-                            fontFamily: widget.fontFamily,
+                                : (item.glyphUnderline
+                                    ? TextDecoration.underline
+                                    : TextDecoration.none),
+                            fontFamily: item.glyphMono
+                                ? ExteraTypography.monoFamily
+                                : widget.fontFamily,
                             fontFamilyFallback: ExteraTypography.fallbackChain,
                           ),
                         ),
@@ -6481,6 +6962,7 @@ class _ComposerMenuRowState extends State<_ComposerMenuRow> {
                     color: p.textPrimary,
                     fontSize: 13.0,
                     fontWeight: FontWeight.w500,
+                    decoration: TextDecoration.none,
                     fontFamily: widget.fontFamily,
                     fontFamilyFallback: ExteraTypography.fallbackChain,
                   ),
@@ -6493,6 +6975,7 @@ class _ComposerMenuRowState extends State<_ComposerMenuRow> {
                   style: TextStyle(
                     color: p.textMuted,
                     fontSize: 11.0,
+                    decoration: TextDecoration.none,
                     fontFamily: widget.fontFamily,
                     fontFamilyFallback: ExteraTypography.fallbackChain,
                   ),
@@ -6504,6 +6987,38 @@ class _ComposerMenuRowState extends State<_ComposerMenuRow> {
       ),
     );
   }
+}
+
+class _ToolbarLifecycleHost extends StatefulWidget {
+  const _ToolbarLifecycleHost({
+    required this.onMount,
+    required this.onUnmount,
+    required this.child,
+  });
+
+  final VoidCallback onMount;
+  final VoidCallback onUnmount;
+  final Widget child;
+
+  @override
+  State<_ToolbarLifecycleHost> createState() => _ToolbarLifecycleHostState();
+}
+
+class _ToolbarLifecycleHostState extends State<_ToolbarLifecycleHost> {
+  @override
+  void initState() {
+    super.initState();
+    widget.onMount();
+  }
+
+  @override
+  void dispose() {
+    widget.onUnmount();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 class _ComposerStatusStrip extends StatelessWidget {

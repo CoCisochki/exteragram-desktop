@@ -364,7 +364,7 @@ class _StoragePageState extends State<StoragePage> {
         _pendingTtlIdx ?? _ttlIndexFromSeconds(detailed.timeLimitSeconds);
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(0, 66, 0, 24),
+      padding: const EdgeInsets.fromLTRB(0, 76, 0, 24),
       children: <Widget>[
         ExteraSectionHeader(
           title: 'Disk and Network Usage',

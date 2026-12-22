@@ -976,6 +976,35 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
     );
   }
 
+  String _resolvePeerTitle(
+    ChatStore store,
+    int peerId, {
+    String explicitName = '',
+  }) {
+    final explicit = explicitName.trim();
+    if (explicit.isNotEmpty) {
+      return explicit;
+    }
+    if (peerId == 0) {
+      return '';
+    }
+    final info = store.profileFor(peerId) ??
+        (store.peerInfo?.peerId == peerId ? store.peerInfo : null);
+    if (info != null && info.title.trim().isNotEmpty) {
+      return info.title.trim();
+    }
+    for (final d in store.dialogs) {
+      if (d.peerId == peerId && d.title.trim().isNotEmpty) {
+        return d.title.trim();
+      }
+    }
+    if (peerId == store.session.selfId &&
+        store.session.selfName.trim().isNotEmpty) {
+      return store.session.selfName.trim();
+    }
+    return '';
+  }
+
   Widget _buildMainView(
     BuildContext context,
     ChatStore store,
@@ -984,7 +1013,13 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
     ExteraConfig config,
     String fontFamily,
   ) {
-    final sender = gift.anonymous ? 'Anonymous' : gift.fromName;
+    final sender = gift.anonymous
+        ? 'Anonymous'
+        : _resolvePeerTitle(
+            store,
+            gift.fromPeerId,
+            explicitName: gift.fromName,
+          );
     final dateText = _formatDate(gift.date);
     final pid = _effectivePeerId;
     final canManage = widget.isOwner && gift.savedId.isNotEmpty;
@@ -1022,18 +1057,25 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
         gift.giftAddress.isNotEmpty ? gift.giftAddress : gift.giftAddress.isEmpty && isTonNft ? gift.ownerAddress : '';
     final tgPeerId =
         gift.ownerPeerId != 0 ? gift.ownerPeerId : (widget.isOwner ? pid : 0);
-    final tgPeerInfo = tgPeerId != 0 ? store.profileFor(tgPeerId) : null;
-    final tgOwnerName = gift.ownerName.isNotEmpty
-        ? gift.ownerName
-        : (tgPeerInfo != null && tgPeerInfo.title.trim().isNotEmpty
-            ? tgPeerInfo.title.trim()
-            : (tgPeerId != 0
-                ? 'Peer ${ExteraBadgesService.peerIdToBareId(tgPeerId)}'
-                : ''));
+    final resolvedTgOwner = _resolvePeerTitle(
+      store,
+      tgPeerId,
+      explicitName: gift.ownerName,
+    );
+    final tgOwnerName = resolvedTgOwner.isNotEmpty
+        ? resolvedTgOwner
+        : (tgPeerId != 0
+            ? 'Peer ${ExteraBadgesService.peerIdToBareId(tgPeerId)}'
+            : '');
+    final resolvedOwner = _resolvePeerTitle(
+      store,
+      gift.ownerPeerId,
+      explicitName: gift.ownerName,
+    );
     final ownerLabel = isTonNft
         ? _shortAddress(gift.ownerAddress)
-        : (gift.ownerName.isNotEmpty
-            ? gift.ownerName
+        : (resolvedOwner.isNotEmpty
+            ? resolvedOwner
             : (gift.ownerPeerId != 0
                 ? 'Peer ${ExteraBadgesService.peerIdToBareId(gift.ownerPeerId)}'
                 : ''));
@@ -1725,10 +1767,13 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
     final isVisibleOnProfile = gift.saved && !gift.hidden;
     final dateText = _formatDateTime(gift.date);
     final hasSenderPeer = !gift.anonymous && gift.fromPeerId != 0;
+    final resolvedSender = sender.isNotEmpty
+        ? sender
+        : (hasSenderPeer ? _resolvePeerTitle(store, gift.fromPeerId) : '');
     final senderLabel = gift.anonymous
         ? 'Anonymous'
-        : (sender.isNotEmpty
-            ? sender
+        : (resolvedSender.isNotEmpty
+            ? resolvedSender
             : (hasSenderPeer
                 ? 'Peer ${ExteraBadgesService.peerIdToBareId(gift.fromPeerId)}'
                 : ''));
@@ -1762,7 +1807,7 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
           onActionPillTap: hasSenderPeer
               ? () {
                   final targetId = gift.fromPeerId;
-                  final targetTitle = sender;
+                  final targetTitle = resolvedSender;
                   final navCtx = Navigator.of(context).context;
                   Navigator.of(context).pop();
                   showSendStarGiftModal(

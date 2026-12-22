@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' show FontFeature;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -694,6 +695,8 @@ class _TelegramPremiumPageState extends State<TelegramPremiumPage> {
   ];
 
   int _selectedPlanIndex = 0;
+  bool _retryingOptions = false;
+  PremiumStarsState? _retrySnapshot;
 
   @override
   void initState() {
@@ -701,9 +704,88 @@ class _TelegramPremiumPageState extends State<TelegramPremiumPage> {
     widget.store.loadPremiumStars();
   }
 
-  void _openPremiumBot() {
+  String? _extractInvoiceSlug(PremiumOptionItem opt) {
+    final rawUrl = opt.botUrl.trim();
+    if (rawUrl.isNotEmpty) {
+      final uri = Uri.tryParse(rawUrl);
+      if (uri != null) {
+        final scheme = uri.scheme.toLowerCase();
+        final host = uri.host.toLowerCase();
+        if (scheme == 'tg' &&
+            (host == 'invoice' ||
+                (uri.pathSegments.isNotEmpty &&
+                    uri.pathSegments.first == 'invoice'))) {
+          final slug = (uri.queryParameters['slug'] ?? '').trim();
+          if (slug.isNotEmpty) {
+            return slug;
+          }
+        }
+        if (host == 't.me' ||
+            host == 'www.t.me' ||
+            host == 'telegram.me' ||
+            host == 'www.telegram.me' ||
+            host == 'telegram.dog') {
+          if (uri.pathSegments.isNotEmpty &&
+              uri.pathSegments.first.startsWith(r'$') &&
+              uri.pathSegments.first.length > 1) {
+            return uri.pathSegments.first.substring(1);
+          }
+          if (uri.pathSegments.length >= 2 &&
+              uri.pathSegments.first == 'invoice' &&
+              uri.pathSegments[1].trim().isNotEmpty) {
+            return uri.pathSegments[1].trim();
+          }
+        }
+      }
+    }
+    final prod = opt.storeProduct.trim();
+    if (prod.isNotEmpty && rawUrl.isEmpty) {
+      return prod;
+    }
+    return null;
+  }
+
+  void _openPremiumBot([PremiumOptionItem? opt]) {
+    if (opt != null) {
+      final slug = _extractInvoiceSlug(opt);
+      if (slug != null && slug.isNotEmpty) {
+        InvoiceCheckoutModal.show(
+          context,
+          widget.store,
+          slug: slug,
+        );
+        return;
+      }
+      final botUrl = opt.botUrl.trim();
+      if (botUrl.isNotEmpty) {
+        unawaited(openExternalUrl(botUrl));
+        return;
+      }
+      final storeProd = opt.storeProduct.trim();
+      if (storeProd.isNotEmpty) {
+        InvoiceCheckoutModal.show(
+          context,
+          widget.store,
+          slug: storeProd,
+        );
+        return;
+      }
+    }
     widget.store.resolveUsername('PremiumBot');
     widget.store.showToast('Opening @PremiumBot');
+  }
+
+  void _retryLoadOptions() {
+    setState(() {
+      _retryingOptions = true;
+      _retrySnapshot = widget.store.premiumStars;
+    });
+    widget.store.loadPremiumStars();
+    Future<void>.delayed(const Duration(seconds: 6), () {
+      if (mounted && _retryingOptions) {
+        setState(() => _retryingOptions = false);
+      }
+    });
   }
 
   void _openGiftPremiumModal() {
@@ -722,80 +804,33 @@ class _TelegramPremiumPageState extends State<TelegramPremiumPage> {
     );
   }
 
-  void _openFeatureDetail(_PremiumFeatureSpec feat, Color badgeColor) {
+  void _openFeatureDetail(int initialIndex, {PremiumOptionItem? selectedOpt}) {
     final p = widget.palette;
     final cfg = widget.config;
+    final ps = widget.store.premiumStars;
+    final subscribeLabel = ps.isPremium
+        ? 'Manage Subscription'
+        : (selectedOpt != null && selectedOpt.total.trim().isNotEmpty
+            ? 'Subscribe for ${selectedOpt.total.trim()}'
+            : 'Subscribe to Premium');
+
     showExteraDialog<void>(
       context: context,
       barrierColor: Colors.black54,
-      builder: (ctx) => ExteraDialogShell(
+      builder: (ctx) => _PremiumFeatureDetailDialog(
         palette: p,
         config: cfg,
-        title: feat.title,
         fontFamily: widget.fontFamily,
-        width: 410,
-        maxHeight: 560,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(18, 8, 18, 18),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Center(
-                child: Container(
-                  width: 60,
-                  height: 60,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: <Color>[
-                        Color.lerp(badgeColor, Colors.white, 0.16) ?? badgeColor,
-                        badgeColor,
-                      ],
-                    ),
-                  ),
-                  child: Center(
-                    child: feat.badgeText != null
-                        ? Text(
-                            feat.badgeText!,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 20,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          )
-                        : SolarIcon(feat.icon!, size: 28, color: Colors.white),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 14),
-              Text(
-                feat.detail,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: p.textSecondary,
-                  fontSize: 13.5,
-                  height: 1.4,
-                  fontFamily: widget.fontFamily,
-                  fontFamilyFallback: ExteraTypography.fallbackChain,
-                ),
-              ),
-              if (feat.title == 'Doubled Limits') ...<Widget>[
-                const SizedBox(height: 14),
-                _buildComparisonTable(p, cfg),
-              ],
-              const SizedBox(height: 16),
-              ExteraPrimaryButton(
-                palette: p,
-                fontFamily: widget.fontFamily,
-                label: 'Done',
-                onTap: () => Navigator.of(ctx).pop(),
-              ),
-            ],
-          ),
-        ),
+        features: _kFeatures,
+        initialIndex: initialIndex,
+        isPremium: ps.isPremium,
+        subscribeLabel: subscribeLabel,
+        comparisonTable: _buildComparisonTable(p, cfg),
+        onSubscribe: () {
+          if (mounted) {
+            _openPremiumBot(ps.isPremium ? null : selectedOpt);
+          }
+        },
       ),
     );
   }
@@ -803,12 +838,13 @@ class _TelegramPremiumPageState extends State<TelegramPremiumPage> {
   Widget _buildFeatureRow(
     ExteraPalette p,
     _PremiumFeatureSpec feat,
-    int index,
-  ) {
+    int index, {
+    PremiumOptionItem? selectedOpt,
+  }) {
     final badgeColor = _spectrumColor(index, _kFeatures.length);
     return _InteractiveCardRow(
       palette: p,
-      onTap: () => _openFeatureDetail(feat, badgeColor),
+      onTap: () => _openFeatureDetail(index, selectedOpt: selectedOpt),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       child: Row(
         children: <Widget>[
@@ -1221,7 +1257,12 @@ class _TelegramPremiumPageState extends State<TelegramPremiumPage> {
                   dividerIndent: 64,
                   children: <Widget>[
                     for (var i = 0; i < _kFeatures.length; i++)
-                      _buildFeatureRow(p, _kFeatures[i], i),
+                      _buildFeatureRow(
+                        p,
+                        _kFeatures[i],
+                        i,
+                        selectedOpt: selectedOpt,
+                      ),
                   ],
                 ),
                 const SizedBox(height: 12),
@@ -1293,12 +1334,12 @@ class _TelegramPremiumPageState extends State<TelegramPremiumPage> {
                     ),
                   ],
                 ),
-                if (opts.isNotEmpty) ...<Widget>[
-                  ExteraSectionHeader(
-                    title: 'Subscription Plans',
-                    palette: p,
-                    fontFamily: widget.fontFamily,
-                  ),
+                ExteraSectionHeader(
+                  title: 'Subscription Plans',
+                  palette: p,
+                  fontFamily: widget.fontFamily,
+                ),
+                if (opts.isNotEmpty)
                   ExteraSectionCard(
                     palette: p,
                     radius: widget.config.sectionRadius,
@@ -1307,8 +1348,78 @@ class _TelegramPremiumPageState extends State<TelegramPremiumPage> {
                       for (var i = 0; i < opts.length; i++)
                         _buildOptionRow(p, opts[i], i, i == clampedIdx),
                     ],
+                  )
+                else if (!ps.loaded ||
+                    (_retryingOptions && identical(ps, _retrySnapshot)))
+                  ExteraSectionCard(
+                    palette: p,
+                    radius: widget.config.sectionRadius,
+                    showDividers: false,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 20,
+                    ),
+                    children: <Widget>[
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: <Widget>[
+                          ExteraM3Loader(
+                            color: p.accent,
+                            size: 20,
+                            enabled: widget.config.newLoadingStyle,
+                          ),
+                          const SizedBox(width: 12),
+                          Text(
+                            'Loading subscription plans...',
+                            style: TextStyle(
+                              color: p.textSecondary,
+                              fontSize: 13.5,
+                              fontFamily: widget.fontFamily,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  )
+                else
+                  ExteraSectionCard(
+                    palette: p,
+                    radius: widget.config.sectionRadius,
+                    showDividers: false,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 16,
+                    ),
+                    children: <Widget>[
+                      Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Text(
+                            'Unable to load subscription plans',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: p.textSecondary,
+                              fontSize: 13.2,
+                              fontFamily: widget.fontFamily,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          ExteraTonalButton(
+                            palette: p,
+                            fontFamily: widget.fontFamily,
+                            label: 'Retry',
+                            height: 36,
+                            radius: 12,
+                            onTap: _retryLoadOptions,
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
-                ],
                 ExteraSectionCaption(
                   text:
                       'Subscriptions are billed through @PremiumBot and sync automatically across all devices.',
@@ -1340,7 +1451,8 @@ class _TelegramPremiumPageState extends State<TelegramPremiumPage> {
                     cursor: SystemMouseCursors.click,
                     child: GestureDetector(
                       behavior: HitTestBehavior.opaque,
-                      onTap: _openPremiumBot,
+                      onTap: () =>
+                          _openPremiumBot(ps.isPremium ? null : selectedOpt),
                       child: Container(
                         height: 48,
                         alignment: Alignment.center,
@@ -2655,7 +2767,10 @@ class _TelegramStarsPageState extends State<TelegramStarsPage> {
     ExteraConfig cfg,
     PremiumStarsState ps,
   ) {
-    final bal = _splitStarsBalance(ps.starsBalance, ps.starsBalanceNano);
+    final animationsEnabled = ExteraMotion.animationsEnabled(context) &&
+        widget.store.coreSettings
+            .isAnimationEnabled(PowerSavingBits.animations);
+    final targetBalance = ps.starsBalance + (ps.starsBalanceNano / 1e9);
 
     return ExteraSectionCard(
       palette: p,
@@ -2682,8 +2797,7 @@ class _TelegramStarsPageState extends State<TelegramStarsPage> {
                       kind: Premium3dKind.goldenStar,
                       size: 42,
                       interactive: false,
-                      animationsEnabled: widget.store.coreSettings
-                          .isAnimationEnabled(PowerSavingBits.animations),
+                      animationsEnabled: animationsEnabled,
                       isDark: p.isDark,
                     ),
                   ],
@@ -2702,34 +2816,64 @@ class _TelegramStarsPageState extends State<TelegramStarsPage> {
                   ),
                 )
               else
-                RichText(
-                  text: TextSpan(
-                    style: TextStyle(
-                      fontFamily: widget.fontFamily,
-                      fontFamilyFallback: ExteraTypography.fallbackChain,
-                    ),
-                    children: <InlineSpan>[
-                      TextSpan(
-                        text: bal.whole,
+                TweenAnimationBuilder<double>(
+                  tween: Tween<double>(begin: 0.0, end: targetBalance),
+                  duration: animationsEnabled
+                      ? const Duration(milliseconds: 520)
+                      : Duration.zero,
+                  curve: ExteraMotion.curve(context, smooth: true),
+                  builder: (context, animatedVal, _) {
+                    final settled = (animatedVal - targetBalance).abs() < 1e-6;
+                    final bal = settled
+                        ? _splitStarsBalance(
+                            ps.starsBalance,
+                            ps.starsBalanceNano,
+                          )
+                        : _splitStarsBalance(
+                            animatedVal.truncate(),
+                            ps.starsBalanceNano != 0
+                                ? ((animatedVal - animatedVal.truncate())
+                                            .abs() *
+                                        1e9)
+                                    .round()
+                                : 0,
+                          );
+                    return RichText(
+                      text: TextSpan(
                         style: TextStyle(
-                          color: p.textPrimary,
-                          fontSize: 35.0,
-                          fontWeight: FontWeight.w700,
-                          height: 1.05,
+                          fontFamily: widget.fontFamily,
+                          fontFamilyFallback: ExteraTypography.fallbackChain,
                         ),
-                      ),
-                      if (bal.frac.isNotEmpty)
-                        TextSpan(
-                          text: bal.frac,
-                          style: TextStyle(
-                            color: p.textSecondary,
-                            fontSize: 22.0,
-                            fontWeight: FontWeight.w500,
-                            height: 1.05,
+                        children: <InlineSpan>[
+                          TextSpan(
+                            text: bal.whole,
+                            style: TextStyle(
+                              color: p.textPrimary,
+                              fontSize: 35.0,
+                              fontWeight: FontWeight.w700,
+                              height: 1.05,
+                              fontFeatures: const <FontFeature>[
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
                           ),
-                        ),
-                    ],
-                  ),
+                          if (bal.frac.isNotEmpty)
+                            TextSpan(
+                              text: bal.frac,
+                              style: TextStyle(
+                                color: p.textSecondary,
+                                fontSize: 22.0,
+                                fontWeight: FontWeight.w500,
+                                height: 1.05,
+                                fontFeatures: const <FontFeature>[
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ),
+                    );
+                  },
                 ),
             ],
           ),
@@ -5228,6 +5372,311 @@ class _InteractiveCardRowState extends State<_InteractiveCardRow> {
           padding: widget.padding,
           child: widget.child,
         ),
+      ),
+    );
+  }
+}
+
+class _PremiumFeatureDetailDialog extends StatefulWidget {
+  const _PremiumFeatureDetailDialog({
+    required this.palette,
+    required this.config,
+    required this.fontFamily,
+    required this.features,
+    required this.initialIndex,
+    required this.isPremium,
+    required this.subscribeLabel,
+    required this.comparisonTable,
+    required this.onSubscribe,
+  });
+
+  final ExteraPalette palette;
+  final ExteraConfig config;
+  final String? fontFamily;
+  final List<_PremiumFeatureSpec> features;
+  final int initialIndex;
+  final bool isPremium;
+  final String subscribeLabel;
+  final Widget comparisonTable;
+  final VoidCallback onSubscribe;
+
+  @override
+  State<_PremiumFeatureDetailDialog> createState() =>
+      _PremiumFeatureDetailDialogState();
+}
+
+class _PremiumFeatureDetailDialogState
+    extends State<_PremiumFeatureDetailDialog> {
+  late int _index;
+
+  @override
+  void initState() {
+    super.initState();
+    _index = widget.initialIndex.clamp(0, widget.features.length - 1);
+  }
+
+  void _step(int delta) {
+    final len = widget.features.length;
+    if (len <= 1) {
+      return;
+    }
+    setState(() {
+      _index = (_index + delta + len) % len;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final cfg = widget.config;
+    final feat = widget.features[_index];
+    final badgeColor = _spectrumColor(_index, widget.features.length);
+    final switchDuration = ExteraMotion.duration(
+      context,
+      const Duration(milliseconds: 180),
+    );
+
+    return ExteraDialogShell(
+      palette: p,
+      config: cfg,
+      title: feat.title,
+      fontFamily: widget.fontFamily,
+      width: 428,
+      maxHeight: 590,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Flexible(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(18, 8, 18, 12),
+              child: AnimatedSwitcher(
+                duration: switchDuration,
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeInCubic,
+                child: Column(
+                  key: ValueKey<int>(_index),
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Center(
+                      child: Container(
+                        width: 60,
+                        height: 60,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: <Color>[
+                              Color.lerp(badgeColor, Colors.white, 0.16) ??
+                                  badgeColor,
+                              badgeColor,
+                            ],
+                          ),
+                        ),
+                        child: Center(
+                          child: feat.badgeText != null
+                              ? Text(
+                                  feat.badgeText!,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 20,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                )
+                              : SolarIcon(
+                                  feat.icon!,
+                                  size: 28,
+                                  color: Colors.white,
+                                ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Text(
+                      feat.detail,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: p.textSecondary,
+                        fontSize: 13.5,
+                        height: 1.4,
+                        fontFamily: widget.fontFamily,
+                        fontFamilyFallback: ExteraTypography.fallbackChain,
+                      ),
+                    ),
+                    if (feat.title == 'Doubled Limits') ...<Widget>[
+                      const SizedBox(height: 14),
+                      widget.comparisonTable,
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 4, 18, 18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: ExteraSpringTap(
+                        pressScale: 0.95,
+                        onTap: () => _step(-1),
+                        child: Container(
+                          height: 36,
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          decoration: BoxDecoration(
+                            color: p.settingsCard,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: p.divider.withValues(alpha: 0.45),
+                              width: 0.75,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: <Widget>[
+                              SolarIcon(
+                                'chevron_left',
+                                size: 16,
+                                color: p.iconPrimary,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                'Previous',
+                                style: TextStyle(
+                                  color: p.textPrimary,
+                                  fontSize: 12.8,
+                                  fontWeight: FontWeight.w500,
+                                  fontFamily: widget.fontFamily,
+                                  fontFamilyFallback:
+                                      ExteraTypography.fallbackChain,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: Text(
+                        '${_index + 1} / ${widget.features.length}',
+                        style: TextStyle(
+                          color: p.textSecondary,
+                          fontSize: 12.2,
+                          fontWeight: FontWeight.w600,
+                          fontFamily: widget.fontFamily,
+                          fontFeatures: const <FontFeature>[
+                            FontFeature.tabularFigures(),
+                          ],
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: ExteraSpringTap(
+                        pressScale: 0.95,
+                        onTap: () => _step(1),
+                        child: Container(
+                          height: 36,
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          decoration: BoxDecoration(
+                            color: p.settingsCard,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: p.divider.withValues(alpha: 0.45),
+                              width: 0.75,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: <Widget>[
+                              Text(
+                                'Next',
+                                style: TextStyle(
+                                  color: p.textPrimary,
+                                  fontSize: 12.8,
+                                  fontWeight: FontWeight.w500,
+                                  fontFamily: widget.fontFamily,
+                                  fontFamilyFallback:
+                                      ExteraTypography.fallbackChain,
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              SolarIcon(
+                                'chevron_right',
+                                size: 16,
+                                color: p.iconPrimary,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                if (!widget.isPremium)
+                  ExteraSpringTap(
+                    pressScale: 0.97,
+                    onTap: () {
+                      Navigator.of(context).pop();
+                      widget.onSubscribe();
+                    },
+                    child: Container(
+                      height: 44,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        gradient: const LinearGradient(
+                          begin: Alignment.centerLeft,
+                          end: Alignment.centerRight,
+                          colors: <Color>[
+                            Color(0xFF4D94FF),
+                            Color(0xFF8B5CF6),
+                            Color(0xFFB55CE8),
+                          ],
+                        ),
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          const SolarIcon(
+                            'settings_premium',
+                            size: 17,
+                            color: Colors.white,
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            widget.subscribeLabel,
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 14.0,
+                              fontWeight: FontWeight.w700,
+                              fontFamily: widget.fontFamily,
+                              fontFamilyFallback:
+                                  ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                else
+                  ExteraPrimaryButton(
+                    palette: p,
+                    fontFamily: widget.fontFamily,
+                    label: 'Done',
+                    onTap: () => Navigator.of(context).pop(),
+                  ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

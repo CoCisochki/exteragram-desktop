@@ -16,8 +16,8 @@ import '../state/chat_store.dart';
 import '../state/extera_config.dart';
 import '../theme/extera_motion.dart';
 import '../theme/extera_theme.dart';
+import '../utils/telegram_deeplinks.dart';
 import '../utils/url_launcher.dart';
-import 'addlist_dialog.dart';
 import 'animated_custom_emoji.dart';
 import 'animated_media_frame.dart';
 import 'apple_emoji_atlas.dart';
@@ -213,8 +213,9 @@ class _MessageBubbleState extends State<MessageBubble>
   final Set<int> _expandedBlockquotes = <int>{};
   final Set<int> _copiedCodeBlocks = <int>{};
   final Map<int, Timer> _copyResetTimers = <int, Timer>{};
-  final List<TapGestureRecognizer> _textRecognizers =
-      <TapGestureRecognizer>[];
+  final Map<Object, TapGestureRecognizer> _recognizerCache =
+      <Object, TapGestureRecognizer>{};
+  Object? _recognizerCacheKey;
   int? _hoveredLinkEntityIndex;
   int _spoilerGeneration = 0;
   int _effectBurstSeq = 0;
@@ -492,6 +493,7 @@ class _MessageBubbleState extends State<MessageBubble>
         oldWidget.message.peerId != widget.message.peerId) {
       _dismissCurrencyTooltip();
       _hoveredLinkEntityIndex = null;
+      _selectedText = '';
       _revealedSpoilers.clear();
       _spoilerGeneration++;
       _effectBurstSeq = 0;
@@ -529,10 +531,11 @@ class _MessageBubbleState extends State<MessageBubble>
   }
 
   void _disposeRecognizers() {
-    for (final recognizer in _textRecognizers) {
+    for (final recognizer in _recognizerCache.values) {
       recognizer.dispose();
     }
-    _textRecognizers.clear();
+    _recognizerCache.clear();
+    _recognizerCacheKey = null;
   }
 
   void _cancelCopyTimers() {
@@ -592,7 +595,8 @@ class _MessageBubbleState extends State<MessageBubble>
       message: msg,
       store: widget.store,
       onReply: widget.onReply,
-      onEdit: msg.isOut && (!msg.isService || msg.mediaType == 'gift')
+      onEdit: (msg.canEdit || msg.isOut) &&
+              (!msg.isService || msg.mediaType == 'gift')
           ? () => widget.store.setEditingMessage(msg)
           : null,
       onForward: () => showForwardPickerDialog(context, widget.store, msg),
@@ -1124,17 +1128,27 @@ class _MessageBubbleState extends State<MessageBubble>
                       _openContextMenuAt(event.position, config);
                     }
                   },
-                  child: GestureDetector(
-                    onTap: widget.selectionMode ? widget.onToggleSelect : null,
-                    child: BubbleGiftCard(
-                      message: msg,
-                      gift: msg.gift!,
-                      palette: p,
-                      config: config,
-                      store: widget.store,
-                      forPreview: false,
-                    ),
-                  ),
+                  child: widget.selectionMode
+                      ? GestureDetector(
+                          behavior: HitTestBehavior.deferToChild,
+                          onTap: widget.onToggleSelect,
+                          child: BubbleGiftCard(
+                            message: msg,
+                            gift: msg.gift!,
+                            palette: p,
+                            config: config,
+                            store: widget.store,
+                            forPreview: false,
+                          ),
+                        )
+                      : BubbleGiftCard(
+                          message: msg,
+                          gift: msg.gift!,
+                          palette: p,
+                          config: config,
+                          store: widget.store,
+                          forPreview: false,
+                        ),
                 ),
               ),
             ),
@@ -1197,8 +1211,10 @@ class _MessageBubbleState extends State<MessageBubble>
               isVideoNote ||
               msg.mediaType == 'dice' ||
               (msg.text.length < 160 &&
-                  msg.webpageTitle.isEmpty &&
-                  msg.webpageSite.isEmpty &&
+                  msg.webpageTitle.trim().isEmpty &&
+                  msg.webpageSite.trim().isEmpty &&
+                  msg.webpageDescription.trim().isEmpty &&
+                  msg.webPageThumbDocId == 0 &&
                   msg.todoList == null &&
                   msg.paidMedia == null &&
                   msg.invoiceTitle.isEmpty &&
@@ -1225,15 +1241,21 @@ class _MessageBubbleState extends State<MessageBubble>
               _openContextMenuAt(event.position, config);
             }
           },
-          child: GestureDetector(
-            onTap: widget.selectionMode ? widget.onToggleSelect : null,
-            child: _buildBubbleCore(
+          child: () {
+            final core = _buildBubbleCore(
               config,
               forPreview: false,
               availableWidth: availBubbleW,
               maxWidthOverride: hasInlineButtons ? effectiveMaxW : null,
-            ),
-          ),
+            );
+            return widget.selectionMode
+                ? GestureDetector(
+                    behavior: HitTestBehavior.deferToChild,
+                    onTap: widget.onToggleSelect,
+                    child: core,
+                  )
+                : core;
+          }(),
         ),
       );
 
@@ -1435,37 +1457,54 @@ class _MessageBubbleState extends State<MessageBubble>
     final progress = (_swipeOffset.abs() / _kSwipeTriggerThreshold).clamp(0.0, 1.0);
     final triggered = _swipeOffset.abs() >= _kSwipeTriggerThreshold;
 
-    return GestureDetector(
+    return RawGestureDetector(
       behavior: HitTestBehavior.translucent,
-      onHorizontalDragStart: (_) {
-        _swipeCtrl.stop();
-        _swipeRawDx = _swipeOffset;
+      gestures: <Type, GestureRecognizerFactory>{
+        HorizontalDragGestureRecognizer:
+            GestureRecognizerFactoryWithHandlers<
+                HorizontalDragGestureRecognizer>(
+          () => HorizontalDragGestureRecognizer(
+            supportedDevices: const <PointerDeviceKind>{
+              PointerDeviceKind.touch,
+              PointerDeviceKind.stylus,
+              PointerDeviceKind.trackpad,
+            },
+          ),
+          (HorizontalDragGestureRecognizer instance) {
+            instance
+              ..onStart = (_) {
+                _swipeCtrl.stop();
+                _swipeRawDx = _swipeOffset;
+              }
+              ..onUpdate = (details) {
+                _swipeRawDx = math.min(0.0, _swipeRawDx + details.delta.dx);
+                final absDx = _swipeRawDx.abs();
+                final next = -_kSwipeMaxOffset *
+                    (1.0 - math.exp(-absDx / _kSwipeMaxOffset));
+                if (next != _swipeOffset) {
+                  final hit = next.abs() >= _kSwipeTriggerThreshold;
+                  setState(() {
+                    _swipeOffset = next;
+                    _swipeThresholdHit = hit;
+                  });
+                }
+              }
+              ..onEnd = (details) {
+                final shouldFire = _swipeThresholdHit ||
+                    _swipeOffset.abs() >= _kSwipeTriggerThreshold;
+                _snapBackSwipe(details.velocity.pixelsPerSecond.dx);
+                if (shouldFire) {
+                  if (isForward) {
+                    showForwardPickerDialog(context, widget.store, msg);
+                  } else {
+                    widget.onReply();
+                  }
+                }
+              }
+              ..onCancel = () => _snapBackSwipe();
+          },
+        ),
       },
-      onHorizontalDragUpdate: (details) {
-        _swipeRawDx = math.min(0.0, _swipeRawDx + details.delta.dx);
-        final absDx = _swipeRawDx.abs();
-        final next = -_kSwipeMaxOffset * (1.0 - math.exp(-absDx / _kSwipeMaxOffset));
-        if (next != _swipeOffset) {
-          final hit = next.abs() >= _kSwipeTriggerThreshold;
-          setState(() {
-            _swipeOffset = next;
-            _swipeThresholdHit = hit;
-          });
-        }
-      },
-      onHorizontalDragEnd: (details) {
-        final shouldFire =
-            _swipeThresholdHit || _swipeOffset.abs() >= _kSwipeTriggerThreshold;
-        _snapBackSwipe(details.velocity.pixelsPerSecond.dx);
-        if (shouldFire) {
-          if (isForward) {
-            showForwardPickerDialog(context, widget.store, msg);
-          } else {
-            widget.onReply();
-          }
-        }
-      },
-      onHorizontalDragCancel: () => _snapBackSwipe(),
       child: Stack(
         alignment: Alignment.centerRight,
         children: <Widget>[
@@ -1575,8 +1614,12 @@ class _MessageBubbleState extends State<MessageBubble>
     final isGif = msg.mediaType == 'gif';
     final isVideo = msg.mediaType == 'video';
     final isVisualMedia = isPhoto || isGif || isVideo;
-    final hasWebpage =
-        msg.webpageTitle.isNotEmpty || msg.webpageSite.isNotEmpty;
+    final hasWebpageBody = msg.webpageTitle.trim().isNotEmpty ||
+        msg.webpageSite.trim().isNotEmpty ||
+        msg.webpageDescription.trim().isNotEmpty ||
+        msg.webPageThumbDocId != 0;
+    final hasWebpage = hasWebpageBody ||
+        (msg.webPageHasIv && msg.webpageUrl.trim().isNotEmpty);
     final hasTodo = msg.todoList != null;
     final hasPaidMedia = msg.paidMedia != null;
     final hasFactcheck = msg.factcheckText.isNotEmpty;
@@ -1596,6 +1639,7 @@ class _MessageBubbleState extends State<MessageBubble>
     final hasAnyReactions = hasReactions || hasPaidReactions;
     final hasOtherMedia = !isVisualMedia &&
         msg.mediaType != 'none' &&
+        msg.mediaType != 'webpage' &&
         !(hasInvoice && msg.mediaType == 'invoice') &&
         !(hasGiveaway &&
             (msg.mediaType == 'giveaway' ||
@@ -1714,57 +1758,63 @@ class _MessageBubbleState extends State<MessageBubble>
     );
     final effectItem = _resolveMessageEffect(msg);
     final inlineMetaWidget = (msg.effectId != 0 || showMetaReplies || showMetaStars)
-        ? Row(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: <Widget>[
-              if (msg.effectId != 0) ...<Widget>[
-                _MessageEffectBadge(
-                  emoji: effectItem?.emoticon ?? '',
-                  isOut: isOut,
-                  palette: p,
-                  animate: !forPreview &&
-                      widget.store.coreSettings.isAnimationEnabled(
-                        PowerSavingBits.chatEffects,
-                      ),
-                  onTap: forPreview
-                      ? null
-                      : () => setState(() => _effectBurstSeq++),
-                ),
-                const SizedBox(width: 4),
-              ],
-              if (showMetaReplies) ...<Widget>[
-                MouseRegion(
-                  cursor: forPreview
-                      ? MouseCursor.defer
-                      : SystemMouseCursors.click,
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
+        ? SelectionContainer.disabled(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: <Widget>[
+                if (msg.effectId != 0) ...<Widget>[
+                  _MessageEffectBadge(
+                    emoji: effectItem?.emoticon ?? '',
+                    isOut: isOut,
+                    palette: p,
+                    animate: !forPreview &&
+                        widget.store.coreSettings.isAnimationEnabled(
+                          PowerSavingBits.chatEffects,
+                        ),
                     onTap: forPreview
                         ? null
-                        : () => widget.store.openDiscussion(msg),
-                    child: Padding(
-                      padding: const EdgeInsets.only(right: 5),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          SolarIcon('reply', size: 10.5, color: metaAccentColor),
-                          const SizedBox(width: 2),
-                          Text('${msg.repliesCount}', style: metaCountStyle),
-                        ],
+                        : () => setState(() => _effectBurstSeq++),
+                  ),
+                  const SizedBox(width: 4),
+                ],
+                if (showMetaReplies) ...<Widget>[
+                  MouseRegion(
+                    cursor: forPreview
+                        ? MouseCursor.defer
+                        : SystemMouseCursors.click,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: forPreview
+                          ? null
+                          : () => widget.store.openDiscussion(msg),
+                      child: Padding(
+                        padding: const EdgeInsets.only(right: 5),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            SolarIcon(
+                              'reply',
+                              size: 10.5,
+                              color: metaAccentColor,
+                            ),
+                            const SizedBox(width: 2),
+                            Text('${msg.repliesCount}', style: metaCountStyle),
+                          ],
+                        ),
                       ),
                     ),
                   ),
-                ),
+                ],
+                if (showMetaStars) ...<Widget>[
+                  SolarIcon('star', size: 10.5, color: metaAccentColor),
+                  const SizedBox(width: 2),
+                  Text('${msg.starsPaid}', style: metaCountStyle),
+                  const SizedBox(width: 5),
+                ],
+                baseInlineMeta,
               ],
-              if (showMetaStars) ...<Widget>[
-                SolarIcon('star', size: 10.5, color: metaAccentColor),
-                const SizedBox(width: 2),
-                Text('${msg.starsPaid}', style: metaCountStyle),
-                const SizedBox(width: 5),
-              ],
-              baseInlineMeta,
-            ],
+            ),
           )
         : baseInlineMeta;
 
@@ -2124,29 +2174,44 @@ class _MessageBubbleState extends State<MessageBubble>
                                 ? 5
                                 : 6,
                           ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        for (var i = 0; i < segments.length; i++) ...<Widget>[
-                          if (i > 0) const SizedBox(height: 5),
-                          _buildSegmentWidget(
-                            msg: msg,
-                            segment: segments[i],
-                            p: p,
-                            config: config,
-                            textColor: textColor,
-                            isOut: isOut,
-                            maxInnerWidth: maxInnerWidth,
-                            inlineMeta: (embedMetaInLastText &&
-                                    i == segments.length - 1 &&
-                                    segments[i] is _TextSegment)
-                                ? inlineMetaWidget
-                                : null,
-                            forPreview: forPreview,
-                          ),
-                        ],
-                      ],
+                    child: Builder(
+                      builder: (_) {
+                        final segmentsColumn = Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            for (var i = 0; i < segments.length; i++) ...<Widget>[
+                              if (i > 0) const SizedBox(height: 5),
+                              _buildSegmentWidget(
+                                msg: msg,
+                                segment: segments[i],
+                                p: p,
+                                config: config,
+                                textColor: textColor,
+                                isOut: isOut,
+                                maxInnerWidth: maxInnerWidth,
+                                inlineMeta: (embedMetaInLastText &&
+                                        i == segments.length - 1 &&
+                                        segments[i] is _TextSegment)
+                                    ? inlineMetaWidget
+                                    : null,
+                                forPreview: forPreview,
+                              ),
+                            ],
+                          ],
+                        );
+                        if (forPreview) {
+                          return segmentsColumn;
+                        }
+                        return SelectionArea(
+                          onSelectionChanged: (content) {
+                            _selectedText = content?.plainText ?? '';
+                          },
+                          contextMenuBuilder: (_, __) =>
+                              const SizedBox.shrink(),
+                          child: segmentsColumn,
+                        );
+                      },
                     ),
                   ),
                 ),
@@ -2215,19 +2280,20 @@ class _MessageBubbleState extends State<MessageBubble>
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
-                      BubbleWebpagePreview(
-                        message: msg,
-                        palette: p,
-                        config: config,
-                        store: widget.store,
-                        textColor: textColor,
-                        isOut: isOut,
-                        forPreview: forPreview,
-                      ),
+                      if (hasWebpageBody)
+                        BubbleWebpagePreview(
+                          message: msg,
+                          palette: p,
+                          config: config,
+                          store: widget.store,
+                          textColor: textColor,
+                          isOut: isOut,
+                          forPreview: forPreview,
+                        ),
                       if (!forPreview &&
                           msg.webPageHasIv &&
-                          msg.webpageUrl.isNotEmpty) ...<Widget>[
-                        const SizedBox(height: 5),
+                          msg.webpageUrl.trim().isNotEmpty) ...<Widget>[
+                        if (hasWebpageBody) const SizedBox(height: 5),
                         SelectionContainer.disabled(
                           child: MouseRegion(
                             cursor: SystemMouseCursors.click,
@@ -2611,17 +2677,7 @@ class _MessageBubbleState extends State<MessageBubble>
                 _measureLastLineIntrinsicWidth(slice, textStyle),
           );
         }
-        if (forPreview) {
-          return textNode;
-        }
-        return SelectionArea(
-          onSelectionChanged: (content) {
-            _selectedText = content?.plainText ?? '';
-          },
-          contextMenuBuilder: (context, selectableRegionState) =>
-              const SizedBox.shrink(),
-          child: textNode,
-        );
+        return textNode;
       case _BlockquoteSegment():
         return BubbleBlockquoteCard(
           quoteText: msg.text.substring(segment.start, segment.end),
@@ -2965,6 +3021,7 @@ class _MessageBubbleState extends State<MessageBubble>
                           child: PeerBadgesRow(
                             store: widget.store,
                             peerId: msg.fromId,
+                            peerTitle: msg.fromName,
                             size: 14,
                             isVerified: cached?.isVerified ?? false,
                             isPremium: cached?.isPremium ?? false,
@@ -3549,36 +3606,48 @@ class _MessageBubbleState extends State<MessageBubble>
       );
     }
 
-    final spanKey = (
-      msg.peerId,
-      msg.msgId,
-      text,
-      msg.editDate,
-      msg.entities.length,
-      forPreview,
-      widget.searchHighlight,
-      config.fontMode,
-      config.messageFontSize,
-      isOut,
-      baseColor.toARGB32(),
-      p.accent.toARGB32(),
-      _hoveredLinkEntityIndex,
-      _spoilerGeneration,
-      widget.store.coreSettings.powerSavingFlags,
-      config.filterZalgo,
-      currencyEnabled,
-      config.inlineDefaultCurrency,
-      currencyEnabled ? CurrencyConverterService.instance.lastUpdatedAt : null,
-    );
-    if (_spanCacheKey != spanKey) {
-      _cachedSliceSpans.clear();
-      _disposeRecognizers();
-      _spanCacheKey = spanKey;
-    }
     final sliceKey = '$safeStart:$safeEnd';
-    final cachedSpan = _cachedSliceSpans[sliceKey];
-    if (cachedSpan != null) {
-      return cachedSpan;
+    if (!forPreview) {
+      final recognizerKey = (
+        msg.peerId,
+        msg.msgId,
+        text,
+        msg.editDate,
+        msg.entities.length,
+        _spoilerGeneration,
+      );
+      if (_recognizerCacheKey != recognizerKey) {
+        _disposeRecognizers();
+        _recognizerCacheKey = recognizerKey;
+      }
+      final spanKey = (
+        msg.peerId,
+        msg.msgId,
+        text,
+        msg.editDate,
+        msg.entities.length,
+        widget.searchHighlight,
+        config.fontMode,
+        config.messageFontSize,
+        isOut,
+        baseColor.toARGB32(),
+        p.accent.toARGB32(),
+        _hoveredLinkEntityIndex,
+        _spoilerGeneration,
+        widget.store.coreSettings.powerSavingFlags,
+        config.filterZalgo,
+        currencyEnabled,
+        config.inlineDefaultCurrency,
+        currencyEnabled ? CurrencyConverterService.instance.lastUpdatedAt : null,
+      );
+      if (_spanCacheKey != spanKey) {
+        _cachedSliceSpans.clear();
+        _spanCacheKey = spanKey;
+      }
+      final cachedSpan = _cachedSliceSpans[sliceKey];
+      if (cachedSpan != null) {
+        return cachedSpan;
+      }
     }
     final defaultFamily = ExteraTypography.fontFamily(config.fontMode);
     final cuts = <int>{safeStart, safeEnd};
@@ -3609,7 +3678,10 @@ class _MessageBubbleState extends State<MessageBubble>
           e.type == 'bot_command' ||
           e.type == 'cashtag' ||
           e.type == 'email' ||
-          e.type == 'phone') {
+          e.type == 'phone' ||
+          e.type == 'bank_card' ||
+          e.type == 'ton_address' ||
+          e.type == 'formatted_date') {
         blockedCurrencyRanges.add((start: start, end: end));
       }
     }
@@ -3693,6 +3765,7 @@ class _MessageBubbleState extends State<MessageBubble>
 
     final sortedCuts = cuts.toList()..sort();
     final spans = <InlineSpan>[];
+    final emittedFormattedDates = <int>{};
 
     for (var i = 0; i < sortedCuts.length - 1; i++) {
       final start = sortedCuts[i];
@@ -3704,18 +3777,24 @@ class _MessageBubbleState extends State<MessageBubble>
       var weight = FontWeight.normal;
       var fontStyle = FontStyle.normal;
       final decorations = <TextDecoration>[];
-      var color = baseColor;
+      var hasExplicitUnderline = false;
       String? fontFamily;
       double? fontSize;
       double? height;
-      Color? bgColor;
+      Color? codeBg;
+      String codeToken = '';
       int? spoilerId;
       var hiddenSpoiler = false;
       int? customEmojiDocId;
       int? linkEntityIndex;
       String linkTarget = '';
+      int? interactiveEntityIndex;
       String interactiveKind = '';
       String interactiveToken = '';
+      int? formattedDateEntityIndex;
+      String? formattedDateDisplay;
+      String? formattedDateCopyText;
+      var hasLinkColor = false;
 
       for (var ei = 0; ei < msg.entities.length; ei++) {
         final e = msg.entities[ei];
@@ -3731,6 +3810,7 @@ class _MessageBubbleState extends State<MessageBubble>
               fontStyle = FontStyle.italic;
               break;
             case 'underline':
+              hasExplicitUnderline = true;
               decorations.add(TextDecoration.underline);
               break;
             case 'strike':
@@ -3739,22 +3819,21 @@ class _MessageBubbleState extends State<MessageBubble>
             case 'code':
               fontFamily = ExteraTypography.monoFamily;
               fontSize = (config.messageFontSize - 0.8).clamp(11.0, 18.0);
-              bgColor = baseColor.withValues(alpha: 0.12);
-              interactiveKind = 'code';
+              codeBg = baseColor.withValues(alpha: 0.12);
               final eStart = e.offset.clamp(0, text.length);
               final eEnd = (e.offset + e.length).clamp(eStart, text.length);
-              interactiveToken = text.substring(eStart, eEnd);
+              codeToken = text.substring(eStart, eEnd);
               break;
             case 'pre':
               fontFamily = ExteraTypography.monoFamily;
               fontSize = (config.messageFontSize - 1.0).clamp(11.0, 18.0);
               height = 1.42;
-              bgColor = baseColor.withValues(alpha: 0.14);
+              codeBg = baseColor.withValues(alpha: 0.14);
               break;
             case 'url':
             case 'custom_url':
             case 'text_url':
-              color = isOut ? const Color(0xFFBFE6FF) : p.accent;
+              hasLinkColor = true;
               linkEntityIndex = ei;
               final eStart = e.offset.clamp(0, text.length);
               final eEnd = (e.offset + e.length).clamp(eStart, text.length);
@@ -3762,8 +3841,8 @@ class _MessageBubbleState extends State<MessageBubble>
                   e.data.isNotEmpty ? e.data : text.substring(eStart, eEnd);
               break;
             case 'mention_name':
-              color = isOut ? const Color(0xFFBFE6FF) : p.accent;
-              linkEntityIndex = ei;
+              hasLinkColor = true;
+              interactiveEntityIndex = ei;
               interactiveKind = 'mention_name';
               interactiveToken = e.data.trim();
               break;
@@ -3773,31 +3852,67 @@ class _MessageBubbleState extends State<MessageBubble>
             case 'cashtag':
             case 'email':
             case 'phone':
-              color = isOut ? const Color(0xFFBFE6FF) : p.accent;
-              linkEntityIndex = ei;
+            case 'bank_card':
+            case 'ton_address':
+              hasLinkColor = true;
+              interactiveEntityIndex = ei;
               interactiveKind = e.type;
+              if (e.type == 'bank_card' || e.type == 'ton_address') {
+                fontFamily = ExteraTypography.monoFamily;
+                fontSize = (config.messageFontSize - 0.8).clamp(11.0, 18.0);
+                codeBg = baseColor.withValues(alpha: 0.12);
+              }
               final eStart = e.offset.clamp(0, text.length);
               final eEnd = (e.offset + e.length).clamp(eStart, text.length);
               interactiveToken = text.substring(eStart, eEnd).trim();
+              break;
+            case 'formatted_date':
+              hasLinkColor = true;
+              interactiveEntityIndex = ei;
+              formattedDateEntityIndex = ei;
+              final formatted = _formatDateEntity(e.data);
+              if (formatted != null) {
+                formattedDateDisplay = formatted.display;
+                formattedDateCopyText = formatted.copy;
+              }
+              interactiveKind = 'formatted_date';
+              final eStart = e.offset.clamp(0, text.length);
+              final eEnd = (e.offset + e.length).clamp(eStart, text.length);
+              interactiveToken =
+                  formattedDateCopyText ?? text.substring(eStart, eEnd).trim();
               break;
             case 'spoiler':
               spoilerId = ei;
               if (!_revealedSpoilers.contains(ei)) {
                 hiddenSpoiler = true;
-                bgColor = baseColor.withValues(alpha: 0.25);
-                color = Colors.transparent;
               }
               break;
           }
         }
       }
 
-      if (!hiddenSpoiler &&
-          linkEntityIndex != null &&
+      final activeEntityIndex = linkEntityIndex ?? interactiveEntityIndex;
+      final color = hiddenSpoiler
+          ? Colors.transparent
+          : (hasLinkColor
+              ? (isOut ? const Color(0xFFBFE6FF) : p.accent)
+              : baseColor);
+      Color? bgColor = hiddenSpoiler ? baseColor.withValues(alpha: 0.25) : codeBg;
+
+      final isHoveredEntity = !hiddenSpoiler &&
+          activeEntityIndex != null &&
           !forPreview &&
-          _hoveredLinkEntityIndex == linkEntityIndex) {
+          _hoveredLinkEntityIndex == activeEntityIndex;
+      if (isHoveredEntity ||
+          (!hiddenSpoiler && formattedDateEntityIndex != null)) {
         decorations.add(TextDecoration.underline);
       }
+      final decorationStyle = (!hiddenSpoiler &&
+              formattedDateEntityIndex != null &&
+              !isHoveredEntity &&
+              !hasExplicitUnderline)
+          ? TextDecorationStyle.dotted
+          : null;
 
       if (!hiddenSpoiler && highlightRanges.isNotEmpty) {
         for (final r in highlightRanges) {
@@ -3809,27 +3924,32 @@ class _MessageBubbleState extends State<MessageBubble>
       }
 
       TapGestureRecognizer? recognizer;
-      if (!forPreview) {
-        if (spoilerId != null && hiddenSpoiler) {
-          final capturedId = spoilerId;
-          recognizer = TapGestureRecognizer()
-            ..onTap = () {
-              setState(() {
-                _revealedSpoilers.add(capturedId);
-                _spoilerGeneration++;
-              });
-            };
-          _textRecognizers.add(recognizer);
+      if (!forPreview && !(spoilerId != null && hiddenSpoiler)) {
+        TapGestureRecognizer cachedTap(Object key, VoidCallback onTap) {
+          return _recognizerCache.putIfAbsent(
+            key,
+            () => TapGestureRecognizer()..onTap = onTap,
+          );
+        }
+
+        if (linkTarget.isNotEmpty) {
+          final capturedUrl = linkTarget;
+          recognizer = cachedTap(
+            ('url', start, end, capturedUrl),
+            () => _handleUrlTap(capturedUrl),
+          );
         } else if (interactiveKind.isNotEmpty) {
           final kind = interactiveKind;
           final token = interactiveToken;
-          recognizer = TapGestureRecognizer()
-            ..onTap = () {
+          recognizer = cachedTap(
+            ('interactive', start, end, kind, token),
+            () {
               if (token.isEmpty) {
                 return;
               }
               if (kind == 'mention_name') {
-                final uid = parseUint64Id(token);
+                final rawUid = token.split('.').first.trim();
+                final uid = parseUint64Id(rawUid);
                 if (uid != 0) {
                   showPeerProfileModal(context, widget.store, peerId: uid);
                 }
@@ -3844,32 +3964,63 @@ class _MessageBubbleState extends State<MessageBubble>
               } else if (kind == 'phone') {
                 Clipboard.setData(ClipboardData(text: token));
                 widget.store.showToast('Phone number copied');
-              } else if (kind == 'code') {
+              } else if (kind == 'ton_address') {
+                if (TelegramDeeplinks.isTelegramUrl(token)) {
+                  unawaited(
+                    TelegramDeeplinks.open(context, widget.store, token),
+                  );
+                } else {
+                  Clipboard.setData(ClipboardData(text: token));
+                  widget.store.showToast('Copied to clipboard');
+                }
+              } else if (kind == 'bank_card' || kind == 'formatted_date') {
                 Clipboard.setData(ClipboardData(text: token));
-                widget.store.showToast('Copied code to clipboard');
+                widget.store.showToast('Copied to clipboard');
               }
-            };
-          _textRecognizers.add(recognizer);
-        } else if (linkEntityIndex != null) {
-          final capturedUrl = linkTarget;
-          recognizer = TapGestureRecognizer()
-            ..onTap = () => _handleUrlTap(capturedUrl);
-          _textRecognizers.add(recognizer);
+            },
+          );
+        } else if (codeToken.isNotEmpty) {
+          final capturedCode = codeToken;
+          recognizer = cachedTap(
+            ('code', start, end, capturedCode),
+            () {
+              if (capturedCode.isEmpty) {
+                return;
+              }
+              Clipboard.setData(ClipboardData(text: capturedCode));
+              widget.store.showToast('Copied code to clipboard');
+            },
+          );
         } else if (spoilerId != null) {
           final capturedId = spoilerId;
-          recognizer = TapGestureRecognizer()
-            ..onTap = () {
+          recognizer = cachedTap(
+            ('spoiler', start, end, capturedId),
+            () {
               setState(() {
                 _revealedSpoilers.remove(capturedId);
                 _spoilerGeneration++;
               });
-            };
-          _textRecognizers.add(recognizer);
+            },
+          );
         }
       }
 
       final activeLinkIdx =
-          (!forPreview && !hiddenSpoiler) ? linkEntityIndex : null;
+          (!forPreview && !hiddenSpoiler) ? activeEntityIndex : null;
+
+      var rawSlice = text.substring(start, end);
+      if (formattedDateEntityIndex != null && formattedDateDisplay != null) {
+        final fdEntity = msg.entities[formattedDateEntityIndex];
+        final fdStart = fdEntity.offset.clamp(0, text.length);
+        final fdEnd =
+            (fdEntity.offset + fdEntity.length).clamp(fdStart, text.length);
+        if (fdStart >= safeStart && fdEnd <= safeEnd) {
+          if (!emittedFormattedDates.add(formattedDateEntityIndex)) {
+            continue;
+          }
+          rawSlice = formattedDateDisplay;
+        }
+      }
 
       if (customEmojiDocId != null && customEmojiDocId != 0 && !hiddenSpoiler) {
         final ceSize = (config.messageFontSize * 1.18).clamp(14.0, 24.0);
@@ -3879,7 +4030,7 @@ class _MessageBubbleState extends State<MessageBubble>
             child: AnimatedCustomEmoji(
               store: widget.store,
               docId: customEmojiDocId,
-              fallbackEmoji: text.substring(start, end),
+              fallbackEmoji: rawSlice,
               size: ceSize,
               animate: !forPreview &&
                   widget.store.coreSettings.isAnimationEnabled(
@@ -3898,14 +4049,42 @@ class _MessageBubbleState extends State<MessageBubble>
         continue;
       }
 
-      if (hiddenSpoiler && spoilerId != null && !forPreview) {
+      if (hiddenSpoiler && spoilerId != null) {
+        if (forPreview) {
+          final maskedText = rawSlice.replaceAll(
+            RegExp(r'[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}]', unicode: true),
+            '•',
+          );
+          spans.add(
+            TextSpan(
+              text: maskedText,
+              style: TextStyle(
+                fontWeight: weight,
+                fontStyle: fontStyle,
+                color: Colors.transparent,
+                fontSize: fontSize,
+                height: height,
+                fontFamily: fontFamily ?? defaultFamily,
+                fontFamilyFallback: ExteraTypography.fallbackChain,
+                backgroundColor: baseColor.withValues(alpha: 0.16),
+                shadows: <Shadow>[
+                  Shadow(
+                    color: baseColor.withValues(alpha: 0.36),
+                    blurRadius: 5.5,
+                  ),
+                ],
+              ),
+            ),
+          );
+          continue;
+        }
         final capturedId = spoilerId;
         spans.add(
           WidgetSpan(
             alignment: PlaceholderAlignment.baseline,
             baseline: TextBaseline.alphabetic,
             child: _AnimatedSpoilerTextSpan(
-              text: text.substring(start, end),
+              text: rawSlice,
               style: TextStyle(
                 fontWeight: weight,
                 fontStyle: fontStyle,
@@ -3947,7 +4126,7 @@ class _MessageBubbleState extends State<MessageBubble>
             alignment: PlaceholderAlignment.baseline,
             baseline: TextBaseline.alphabetic,
             child: _InlineCurrencyHighlightPill(
-              text: text.substring(start, end),
+              text: rawSlice,
               match: capturedMatch,
               palette: p,
               isOut: isOut,
@@ -3974,6 +4153,7 @@ class _MessageBubbleState extends State<MessageBubble>
         fontStyle: fontStyle,
         decoration:
             decorations.isEmpty ? null : TextDecoration.combine(decorations),
+        decorationStyle: decorationStyle,
         color: color,
         fontSize: fontSize,
         height: height,
@@ -3981,9 +4161,7 @@ class _MessageBubbleState extends State<MessageBubble>
         fontFamilyFallback: ExteraTypography.fallbackChain,
         backgroundColor: bgColor,
       );
-      final sliceText = config.filterZalgo
-          ? stripZalgo(text.substring(start, end))
-          : text.substring(start, end);
+      final sliceText = config.filterZalgo ? stripZalgo(rawSlice) : rawSlice;
       spans.addAll(
         buildAppleEmojiSpans(
           sliceText,
@@ -3993,6 +4171,7 @@ class _MessageBubbleState extends State<MessageBubble>
           mouseCursor: activeLinkIdx != null ? SystemMouseCursors.click : null,
           onEnter: activeLinkIdx != null
               ? (_) {
+                  if (!mounted) return;
                   if (_hoveredLinkEntityIndex != activeLinkIdx) {
                     setState(() => _hoveredLinkEntityIndex = activeLinkIdx);
                   }
@@ -4000,6 +4179,7 @@ class _MessageBubbleState extends State<MessageBubble>
               : null,
           onExit: activeLinkIdx != null
               ? (_) {
+                  if (!mounted) return;
                   if (_hoveredLinkEntityIndex == activeLinkIdx) {
                     setState(() => _hoveredLinkEntityIndex = null);
                   }
@@ -4010,8 +4190,46 @@ class _MessageBubbleState extends State<MessageBubble>
     }
 
     final builtSpan = TextSpan(children: spans);
-    _cachedSliceSpans[sliceKey] = builtSpan;
+    if (!forPreview) {
+      _cachedSliceSpans[sliceKey] = builtSpan;
+    }
     return builtSpan;
+  }
+
+  ({String display, String copy})? _formatDateEntity(String data) {
+    final raw = data.trim();
+    if (raw.isEmpty) {
+      return null;
+    }
+    final colonIdx = raw.indexOf(':');
+    final secStr = colonIdx >= 0 ? raw.substring(0, colonIdx).trim() : raw;
+    final unixSec = int.tryParse(secStr);
+    if (unixSec == null || unixSec <= 0) {
+      return null;
+    }
+    final dt = DateTime.fromMillisecondsSinceEpoch(unixSec * 1000).toLocal();
+    const months = <String>[
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
+    final hh = dt.hour.toString().padLeft(2, '0');
+    final mm = dt.minute.toString().padLeft(2, '0');
+    final monthName = months[dt.month - 1];
+    final copy = '$monthName ${dt.day}, ${dt.year} · $hh:$mm';
+    final display = dt.year == DateTime.now().year
+        ? '$monthName ${dt.day} · $hh:$mm'
+        : copy;
+    return (display: display, copy: copy);
   }
 
   void _handleUrlTap(String rawUrl) {
@@ -4019,55 +4237,8 @@ class _MessageBubbleState extends State<MessageBubble>
     if (trimmed.isEmpty) {
       return;
     }
-    final uri = Uri.tryParse(trimmed);
-    if (uri != null) {
-      if (uri.scheme == 'tg' && uri.host == 'resolve') {
-        final domain = uri.queryParameters['domain']?.trim() ?? '';
-        if (domain.isNotEmpty && uri.queryParameters['post'] == null) {
-          widget.store.resolveUsernameInfo('@$domain');
-          return;
-        }
-      }
-      if (uri.scheme == 'tg' && uri.host == 'addlist') {
-        final slug = uri.queryParameters['slug']?.trim() ?? '';
-        if (slug.isNotEmpty) {
-          showAddlistFolderDialog(context, widget.store, slug);
-          return;
-        }
-      }
-      final host = uri.host.toLowerCase();
-      if (host == 't.me' || host == 'telegram.me') {
-        final segs = uri.pathSegments.where((s) => s.isNotEmpty).toList();
-        if (segs.length >= 2 && segs.first.toLowerCase() == 'addlist') {
-          showAddlistFolderDialog(context, widget.store, segs[1]);
-          return;
-        }
-        const reserved = <String>{
-          'joinchat',
-          'addstickers',
-          'addemoji',
-          'addtheme',
-          'addlist',
-          's',
-          'c',
-          'iv',
-          'share',
-          'proxy',
-          'socks',
-          'bg',
-          'login',
-          'contact',
-        };
-        if (segs.length == 1 &&
-            !segs.first.startsWith('+') &&
-            !reserved.contains(segs.first.toLowerCase())) {
-          widget.store.resolveUsernameInfo('@${segs.first}');
-          return;
-        }
-      }
-    }
     unawaited(
-      openExternalUrl(trimmed).then((ok) {
+      TelegramDeeplinks.open(context, widget.store, trimmed).then((ok) {
         if (!ok) {
           Clipboard.setData(ClipboardData(text: trimmed));
           widget.store.showToast('Link copied');
@@ -5135,43 +5306,45 @@ class _AnimatedSpoilerTextSpanState extends State<_AnimatedSpoilerTextSpan>
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: _triggerReveal,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(4),
-          child: Stack(
-            alignment: Alignment.center,
-            children: <Widget>[
-              AnimatedOpacity(
-                opacity: _revealing ? 1.0 : 0.0,
-                duration: fadeDuration,
-                curve: Curves.easeOutCubic,
-                child: Text(widget.text, style: widget.style),
-              ),
-              AnimatedOpacity(
-                opacity: _revealing ? 0.0 : 1.0,
-                duration: fadeDuration,
-                curve: Curves.easeOutCubic,
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: <Widget>[
-                    ImageFiltered(
-                      imageFilter: ui.ImageFilter.blur(sigmaX: 5.5, sigmaY: 5.5),
-                      child: Text(widget.text, style: widget.style),
-                    ),
-                    Positioned.fill(
-                      child: RepaintBoundary(
-                        child: CustomPaint(
-                          painter: _SpoilerNoiseFieldPainter(
-                            progress: _ctrl,
-                            color: widget.particleColor,
-                            seed: widget.text.hashCode,
+        child: SelectionContainer.disabled(
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: Stack(
+              alignment: Alignment.center,
+              children: <Widget>[
+                AnimatedOpacity(
+                  opacity: _revealing ? 1.0 : 0.0,
+                  duration: fadeDuration,
+                  curve: Curves.easeOutCubic,
+                  child: Text(widget.text, style: widget.style),
+                ),
+                AnimatedOpacity(
+                  opacity: _revealing ? 0.0 : 1.0,
+                  duration: fadeDuration,
+                  curve: Curves.easeOutCubic,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: <Widget>[
+                      ImageFiltered(
+                        imageFilter: ui.ImageFilter.blur(sigmaX: 5.5, sigmaY: 5.5),
+                        child: Text(widget.text, style: widget.style),
+                      ),
+                      Positioned.fill(
+                        child: RepaintBoundary(
+                          child: CustomPaint(
+                            painter: _SpoilerNoiseFieldPainter(
+                              progress: _ctrl,
+                              color: widget.particleColor,
+                              seed: widget.text.hashCode,
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

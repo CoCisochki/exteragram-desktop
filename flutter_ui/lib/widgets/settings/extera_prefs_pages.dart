@@ -18,7 +18,7 @@ import '../extera_preview_cells.dart';
 import '../solar_icon.dart';
 import 'settings_routes.dart';
 
-const EdgeInsets _kPagePadding = EdgeInsets.fromLTRB(0, 66, 0, 24);
+const EdgeInsets _kPagePadding = EdgeInsets.fromLTRB(0, 76, 0, 24);
 const String _kSourceCodeUrl = 'https://github.com/exteraSquad/exteraGram';
 const String _kCommunityUrl = 'https://t.me/exteraGram';
 const String _kCrowdinUrl = 'https://crowdin.com/project/exteragram';

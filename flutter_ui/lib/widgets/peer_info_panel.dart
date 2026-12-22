@@ -2024,8 +2024,13 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
                                     );
                                   }
                                 : null,
-                            onTapExteraBadge: () =>
-                                showExteraBadgePerksModal(context, store),
+                            onTapExteraBadge: () => showExteraBadgePerksModal(
+                              context,
+                              store,
+                              peerId: info.peerId,
+                              peerTitle: info.title,
+                              isChannel: info.peerKind == 'channel',
+                            ),
                           ),
                           const SizedBox(height: 6),
                           if (info.savedMusic.isNotEmpty)
@@ -2413,9 +2418,11 @@ class _ProfileHeroHeader extends StatelessWidget {
     final peerTint = resolvePeerBackdropTint(store, info, info.colorIndex, p);
     final gifts = store.starGiftsFor(info.peerId);
     final giftPriority = prioritizeProfileGifts(gifts);
-    final wornGift = wornCollectibleGiftFor(info);
+    final wornGift = info.wornCollectibleFromStatus
+        ? wornCollectibleGiftFor(info)
+        : null;
     final backdropGift = giftPriority.backdropGift;
-    final badgeGift = giftPriority.badgeGift ?? wornGift;
+    final badgeGift = wornGift ?? giftPriority.badgeGift;
     final orbitingGifts = giftPriority.orbitingGifts;
     final isSelf = info.peerId == store.session.selfId || info.isSelf;
     final animateGifts = store.coreSettings
@@ -2631,6 +2638,7 @@ class _ProfileHeroHeader extends StatelessWidget {
                               PeerBadgesRow(
                                 store: store,
                                 peerId: info.peerId,
+                                peerTitle: info.title,
                                 size: 16.0,
                                 isVerified: info.isVerified,
                                 isPremium: info.isPremium,
@@ -2921,7 +2929,7 @@ class _ProfileHeroHeader extends StatelessWidget {
                     ],
                   ),
                 ),
-                SizedBox(height: badgeGift != null ? 20 : 10),
+                SizedBox(height: badgeGift != null ? 28 : 10),
                 KeyedSubtree(
                   key: nameBadgesKey,
                   child: Padding(
@@ -2956,6 +2964,7 @@ class _ProfileHeroHeader extends StatelessWidget {
                         PeerBadgesRow(
                           store: store,
                           peerId: info.peerId,
+                          peerTitle: info.title,
                           size: 16.0,
                           isVerified: info.isVerified,
                           isPremium: info.isPremium,
@@ -3089,18 +3098,17 @@ class _ProfileHeroHeader extends StatelessWidget {
                 builder: (context, constraints) {
                   final w = constraints.maxWidth;
                   final badgeMaxW = math.min(
-                    132.0,
-                    math.max(80.0, w - 20.0),
+                    144.0,
+                    math.max(82.0, w * 0.5 - 14.0),
                   );
-                  final double left = (w * 0.5 + 16.0)
-                      .clamp(10.0, math.max(10.0, w - badgeMaxW - 10.0))
-                      .toDouble();
+                  final double right =
+                      math.max(10.0, (w * 0.5) - 144.0).toDouble();
                   return Stack(
                     clipBehavior: Clip.none,
                     children: <Widget>[
                       Positioned(
-                        top: 106,
-                        left: left,
+                        top: 113,
+                        right: right,
                         child: ProfilePinnedGiftBadge(
                           gift: badgeGift,
                           fontFamily: fontFamily,

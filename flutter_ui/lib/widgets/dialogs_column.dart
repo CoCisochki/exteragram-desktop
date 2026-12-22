@@ -750,7 +750,9 @@ class _DialogsColumnState extends State<DialogsColumn> {
               .map(
                 (d) => GlobalSearchMessageItem(
                   peerId: d.peerId,
-                  peerTitle: d.title,
+                  peerTitle: _isSelfPeer(d.peerId, d.isSelf, store)
+                      ? 'Saved Messages'
+                      : d.title,
                   senderName: d.peerKind == 'channel'
                       ? 'Channel'
                       : 'Mini App / Bot',
@@ -765,6 +767,8 @@ class _DialogsColumnState extends State<DialogsColumn> {
                           ? 'Channel'
                           : 'Mini App / Bot'),
                   mediaType: _searchTab == 'channels' ? 'channel' : 'app',
+                  isForum: d.isForum,
+                  isSelf: d.isSelf,
                 ),
               )
               .toList(growable: false)
@@ -1060,6 +1064,9 @@ class _DialogsColumnState extends State<DialogsColumn> {
                       separatorBuilder: (_, __) => const SizedBox(width: 8),
                       itemBuilder: (context, idx) {
                         final rd = recentPeers[idx];
+                        final rdSaved =
+                            _isSelfPeer(rd.peerId, rd.isSelf, store);
+                        final rdTitle = rdSaved ? 'Saved Messages' : rd.title;
                         return GestureDetector(
                           onTap: () {
                             if (rd.isForum) {
@@ -1076,15 +1083,20 @@ class _DialogsColumnState extends State<DialogsColumn> {
                               child: Column(
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 children: <Widget>[
-                                  PeerAvatar(
-                                    size: 44,
-                                    colorIndex: rd.colorIndex,
-                                    initials: rd.initials,
-                                    store: store,
-                                    peerId: rd.peerId,
-                                    hasAvatar: rd.hasAvatar,
-                                    avatarCorners: config.avatarCorners,
-                                  ),
+                                  rdSaved
+                                      ? _savedMessagesBadge(
+                                          size: 44,
+                                          palette: p,
+                                        )
+                                      : PeerAvatar(
+                                          size: 44,
+                                          colorIndex: rd.colorIndex,
+                                          initials: rd.initials,
+                                          store: store,
+                                          peerId: rd.peerId,
+                                          hasAvatar: rd.hasAvatar,
+                                          avatarCorners: config.avatarCorners,
+                                        ),
                                   const SizedBox(height: 4),
                                   Builder(
                                     builder: (_) {
@@ -1098,7 +1110,7 @@ class _DialogsColumnState extends State<DialogsColumn> {
                                       return Text.rich(
                                         TextSpan(
                                           children: buildAppleEmojiSpans(
-                                            rd.title,
+                                            rdTitle,
                                             style: recentTitleStyle,
                                           ),
                                         ),
@@ -1202,7 +1214,11 @@ class _DialogsColumnState extends State<DialogsColumn> {
                         fontFamily: fontFamily,
                         selected: peer.peerId == store.activePeerId,
                         onTap: () {
-                          store.openChat(peer.peerId);
+                          if (peer.isForum) {
+                            store.openForumPane(peer.peerId);
+                          } else {
+                            store.openChat(peer.peerId);
+                          }
                           _exitSearch();
                         },
                       );
@@ -2004,6 +2020,36 @@ String? _peerKindIcon(String peerKind) {
   }
 }
 
+bool _isSelfPeer(int peerId, bool isSelfFlag, ChatStore store) {
+  return isSelfFlag ||
+      (peerId != 0 &&
+          store.session.selfId != 0 &&
+          peerId == store.session.selfId);
+}
+
+Widget _savedMessagesBadge({
+  required double size,
+  required ExteraPalette palette,
+  bool selectedSolid = false,
+}) {
+  return Container(
+    width: size,
+    height: size,
+    decoration: BoxDecoration(
+      color: selectedSolid
+          ? Colors.white.withValues(alpha: 0.22)
+          : palette.accent,
+      shape: BoxShape.circle,
+    ),
+    alignment: Alignment.center,
+    child: SolarIcon(
+      'saved',
+      size: size * 0.52,
+      color: Colors.white,
+    ),
+  );
+}
+
 String _formatUnreadCount(int count, bool disableRounding) {
   if (!disableRounding && count > 9999) {
     if (count >= 1000000) {
@@ -2182,6 +2228,8 @@ class _DialogRowState extends State<_DialogRow> {
     final ff = widget.fontFamily;
     final idStr = _formatPeerIdForCopy(d.peerId, c.showIdMode);
     final isArchived = d.isArchived;
+    final displayTitle =
+        _isSelfPeer(d.peerId, d.isSelf, store) ? 'Saved Messages' : d.title;
     final leaveLabel = d.peerKind == 'channel'
         ? 'Leave Channel'
         : (d.peerKind == 'group' ? 'Leave Group' : 'Delete Chat');
@@ -2258,7 +2306,7 @@ class _DialogRowState extends State<_DialogRow> {
             context,
             store,
             d.peerId,
-            d.title,
+            displayTitle,
             p,
             c,
             ff,
@@ -2288,7 +2336,7 @@ class _DialogRowState extends State<_DialogRow> {
               config: c,
               fontFamily: ff,
               title: 'Clear History',
-              message: 'Clear all messages in "${d.title}"?',
+              message: 'Clear all messages in "$displayTitle"?',
               confirmLabel: 'Clear',
               destructive: true,
             );
@@ -2309,7 +2357,7 @@ class _DialogRowState extends State<_DialogRow> {
                 config: c,
                 fontFamily: ff,
                 title: 'Delete Own Messages',
-                message: 'Delete all your messages in "${d.title}"?',
+                message: 'Delete all your messages in "$displayTitle"?',
                 confirmLabel: 'Delete',
                 destructive: true,
               );
@@ -2330,8 +2378,8 @@ class _DialogRowState extends State<_DialogRow> {
               fontFamily: ff,
               title: leaveLabel,
               message: d.peerKind == 'user'
-                  ? 'Delete conversation with "${d.title}"?'
-                  : 'Leave "${d.title}"?',
+                  ? 'Delete conversation with "$displayTitle"?'
+                  : 'Leave "$displayTitle"?',
               confirmLabel: d.peerKind == 'user' ? 'Delete' : 'Leave',
               destructive: true,
             );
@@ -2636,6 +2684,10 @@ class _DialogRowState extends State<_DialogRow> {
     final ringColor = Color.alphaBlend(bg, p.windowBg);
     final dotColor = selectedSolid ? Colors.white : p.onlineDot;
 
+    final isSaved = _isSelfPeer(d.peerId, d.isSelf, widget.store);
+    final displayTitle = isSaved
+        ? 'Saved Messages'
+        : (c.filterZalgo ? stripZalgo(d.title) : d.title);
     final rowCard = Container(
       margin: isSolid
           ? EdgeInsets.zero
@@ -2656,20 +2708,27 @@ class _DialogRowState extends State<_DialogRow> {
             child: Stack(
               clipBehavior: Clip.none,
               children: <Widget>[
-                TickerMode(
-                  enabled: widget.store.coreSettings
-                      .isAnimationEnabled(PowerSavingBits.chatUserpics),
-                  child: PeerAvatar(
+                if (isSaved)
+                  _savedMessagesBadge(
                     size: ExteraTokens.dialogAvatarSize,
-                    colorIndex: d.colorIndex,
-                    initials: d.initials,
-                    store: widget.store,
-                    peerId: d.peerId,
-                    hasAvatar: d.hasAvatar,
-                    avatarCorners: c.avatarCorners,
+                    palette: p,
+                    selectedSolid: selectedSolid,
+                  )
+                else
+                  TickerMode(
+                    enabled: widget.store.coreSettings
+                        .isAnimationEnabled(PowerSavingBits.chatUserpics),
+                    child: PeerAvatar(
+                      size: ExteraTokens.dialogAvatarSize,
+                      colorIndex: d.colorIndex,
+                      initials: d.initials,
+                      store: widget.store,
+                      peerId: d.peerId,
+                      hasAvatar: d.hasAvatar,
+                      avatarCorners: c.avatarCorners,
+                    ),
                   ),
-                ),
-                    if (d.peerKind == 'user')
+                    if (d.peerKind == 'user' && !isSaved)
                       ValueListenableBuilder<
                           ({bool isOnline, String onlineText})>(
                         valueListenable: widget.store.onlineNotifier(d.peerId),
@@ -2718,7 +2777,7 @@ class _DialogRowState extends State<_DialogRow> {
                         Expanded(
                           child: Row(
                             children: <Widget>[
-                              if (kindIcon != null) ...<Widget>[
+                              if (kindIcon != null && !isSaved) ...<Widget>[
                                 SolarIcon(
                                   kindIcon,
                                   size: 15,
@@ -2730,9 +2789,7 @@ class _DialogRowState extends State<_DialogRow> {
                                 child: Text.rich(
                                   TextSpan(
                                     children: buildAppleEmojiSpans(
-                                      c.filterZalgo
-                                          ? stripZalgo(d.title)
-                                          : d.title,
+                                      displayTitle,
                                       style: TextStyle(
                                         color: titleColor,
                                         fontSize: 14.5,
@@ -2747,7 +2804,7 @@ class _DialogRowState extends State<_DialogRow> {
                                   overflow: TextOverflow.ellipsis,
                                 ),
                               ),
-                              if (showInlineBotIcon) ...<Widget>[
+                              if (showInlineBotIcon && !isSaved) ...<Widget>[
                                 const SizedBox(width: 4),
                                 SolarIcon(
                                   'bot',
@@ -2755,29 +2812,30 @@ class _DialogRowState extends State<_DialogRow> {
                                   color: kindIconColor,
                                 ),
                               ],
-                              ValueListenableBuilder<int>(
-                                valueListenable: widget.store.badgesTick,
-                                builder: (_, __, ___) {
-                                  final hasAny = d.isVerified ||
-                                      d.isPremium ||
-                                      d.isScam ||
-                                      d.isFake ||
-                                      d.emojiStatusDocId != 0 ||
-                                      widget.store.exteraBadges.badgeForPeer(
-                                            d.peerId,
-                                            isChannel: d.peerKind == 'channel',
-                                          ) !=
-                                          null;
-                                  if (!hasAny) {
-                                    return const SizedBox.shrink();
-                                  }
-                                  return Padding(
-                                    padding: const EdgeInsets.only(left: 4),
-                                    child: PeerBadgesRow(
-                                      store: widget.store,
-                                      peerId: d.peerId,
-                                      size: 14,
-                                      isVerified: d.isVerified,
+                              if (!isSaved)
+                                ValueListenableBuilder<int>(
+                                  valueListenable: widget.store.badgesTick,
+                                  builder: (_, __, ___) {
+                                    final hasAny = d.isVerified ||
+                                        d.isPremium ||
+                                        d.isScam ||
+                                        d.isFake ||
+                                        d.emojiStatusDocId != 0 ||
+                                        widget.store.exteraBadges.badgeForPeer(
+                                              d.peerId,
+                                              isChannel: d.peerKind == 'channel',
+                                            ) !=
+                                            null;
+                                    if (!hasAny) {
+                                      return const SizedBox.shrink();
+                                    }
+                                    return Padding(
+                                      padding: const EdgeInsets.only(left: 4),
+                                      child: PeerBadgesRow(
+                                        store: widget.store,
+                                        peerId: d.peerId,
+                                        size: 14,
+                                        isVerified: d.isVerified,
                                       isPremium: d.isPremium,
                                       isScam: d.isScam,
                                       isFake: d.isFake,
@@ -3325,15 +3383,22 @@ class _GlobalSearchRowState extends State<_GlobalSearchRow> {
           ),
           child: Row(
             children: <Widget>[
-              PeerAvatar(
-                size: ExteraTokens.dialogAvatarSize,
-                colorIndex: peer.colorIndex,
-                initials: peer.initials,
-                store: widget.store,
-                peerId: peer.peerId,
-                hasAvatar: peer.hasAvatar,
-                avatarCorners: c.avatarCorners,
-              ),
+              if (_isSelfPeer(peer.peerId, peer.isSelf, widget.store))
+                _savedMessagesBadge(
+                  size: ExteraTokens.dialogAvatarSize,
+                  palette: p,
+                  selectedSolid: selectedSolid,
+                )
+              else
+                PeerAvatar(
+                  size: ExteraTokens.dialogAvatarSize,
+                  colorIndex: peer.colorIndex,
+                  initials: peer.initials,
+                  store: widget.store,
+                  peerId: peer.peerId,
+                  hasAvatar: peer.hasAvatar,
+                  avatarCorners: c.avatarCorners,
+                ),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -3342,7 +3407,12 @@ class _GlobalSearchRowState extends State<_GlobalSearchRow> {
                   children: <Widget>[
                     Row(
                       children: <Widget>[
-                        if (kindIcon != null) ...<Widget>[
+                        if (kindIcon != null &&
+                            !_isSelfPeer(
+                              peer.peerId,
+                              peer.isSelf,
+                              widget.store,
+                            )) ...<Widget>[
                           SolarIcon(
                             kindIcon,
                             size: 15,
@@ -3354,7 +3424,13 @@ class _GlobalSearchRowState extends State<_GlobalSearchRow> {
                           child: Text.rich(
                             TextSpan(
                               children: buildAppleEmojiSpans(
-                                peer.title,
+                                _isSelfPeer(
+                                  peer.peerId,
+                                  peer.isSelf,
+                                  widget.store,
+                                )
+                                    ? 'Saved Messages'
+                                    : peer.title,
                                 style: TextStyle(
                                   color: titleColor,
                                   fontSize: 14.5,
@@ -3892,19 +3968,21 @@ class _ForumRecentChatsRailState extends State<_ForumRecentChatsRail> {
           itemCount: dialogs.length,
         itemBuilder: (context, index) {
           final d = dialogs[index];
+          final isSaved = _isSelfPeer(d.peerId, d.isSelf, store);
+          final displayTitle = isSaved ? 'Saved Messages' : d.title;
           final active = d.peerId == store.activeForumPeerId ||
               (d.peerId == store.activePeerId && d.isForum);
           final badgeCount =
               d.unreadCount > 0 ? d.unreadCount : d.unreadMentions;
-          final badgeText = badgeCount > 99
-              ? '99+'
-              : (!config.disableNumberRounding && badgeCount >= 10000
-                  ? '${(badgeCount / 1000).toStringAsFixed(0)}K'
-                  : '$badgeCount');
+          final badgeText = _formatUnreadCount(
+            badgeCount,
+            config.disableNumberRounding,
+          );
           final badgeColor = d.isMuted ? palette.mutedBadge : palette.unreadBadge;
 
           return Tooltip(
-            message: badgeCount > 0 ? '${d.title} ($badgeCount)' : d.title,
+            message:
+                badgeCount > 0 ? '$displayTitle ($badgeCount)' : displayTitle,
             child: MouseRegion(
               cursor: SystemMouseCursors.click,
               child: ExteraSpringTap(
@@ -3934,15 +4012,20 @@ class _ForumRecentChatsRailState extends State<_ForumRecentChatsRail> {
                               width: 2.0,
                             ),
                           ),
-                          child: PeerAvatar(
-                            size: 38,
-                            colorIndex: d.colorIndex,
-                            initials: d.initials,
-                            store: store,
-                            peerId: d.peerId,
-                            hasAvatar: d.hasAvatar,
-                            avatarCorners: 19,
-                          ),
+                          child: isSaved
+                              ? _savedMessagesBadge(
+                                  size: 38,
+                                  palette: palette,
+                                )
+                              : PeerAvatar(
+                                  size: 38,
+                                  colorIndex: d.colorIndex,
+                                  initials: d.initials,
+                                  store: store,
+                                  peerId: d.peerId,
+                                  hasAvatar: d.hasAvatar,
+                                  avatarCorners: 19,
+                                ),
                         ),
                         if (badgeCount > 0)
                           Positioned(
@@ -4026,15 +4109,17 @@ class _CompactDialogTileState extends State<_CompactDialogTile> {
     final d = widget.dialog;
     final p = widget.palette;
     final c = widget.config;
+    final isSaved = _isSelfPeer(d.peerId, d.isSelf, widget.store);
+    final displayTitle = isSaved ? 'Saved Messages' : d.title;
     final badgeCount = d.unreadCount > 0 ? d.unreadCount : d.unreadMentions;
-    final badgeText = badgeCount > 99 ? '99+' : '$badgeCount';
+    final badgeText = _formatUnreadCount(badgeCount, c.disableNumberRounding);
     final badgeColor = d.isMuted ? p.mutedBadge : p.unreadBadge;
     final bg = widget.selected
         ? p.selectedRowSoft
         : (_hovered ? p.hoverRow : Colors.transparent);
 
     return Tooltip(
-      message: badgeCount > 0 ? '${d.title} ($badgeCount)' : d.title,
+      message: badgeCount > 0 ? '$displayTitle ($badgeCount)' : displayTitle,
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
         onEnter: (_) => setState(() => _hovered = true),
@@ -4053,15 +4138,17 @@ class _CompactDialogTileState extends State<_CompactDialogTile> {
             child: Stack(
               clipBehavior: Clip.none,
               children: <Widget>[
-                PeerAvatar(
-                  size: 44,
-                  colorIndex: d.colorIndex,
-                  initials: d.initials,
-                  store: widget.store,
-                  peerId: d.peerId,
-                  hasAvatar: d.hasAvatar,
-                  avatarCorners: c.avatarCorners,
-                ),
+                isSaved
+                    ? _savedMessagesBadge(size: 44, palette: p)
+                    : PeerAvatar(
+                        size: 44,
+                        colorIndex: d.colorIndex,
+                        initials: d.initials,
+                        store: widget.store,
+                        peerId: d.peerId,
+                        hasAvatar: d.hasAvatar,
+                        avatarCorners: c.avatarCorners,
+                      ),
                 if (badgeCount > 0)
                   Positioned(
                     right: -4,

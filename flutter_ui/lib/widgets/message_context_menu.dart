@@ -187,6 +187,7 @@ Future<void> showMessageContextMenu({
   final config = store.config;
   final palette = store.palette;
   final hasText = message.text.isNotEmpty;
+  final selected = (selectedText ?? '').trim();
   final isElevated = config.elevatedMessageMenu && bubbleRect != null;
   final isPinned = (scope?.isMessagePinned?.call(message) ?? false) ||
       store
@@ -197,9 +198,8 @@ Future<void> showMessageContextMenu({
           .any((m) => m.msgId == message.msgId);
 
   String resolveQuoteSnippet() {
-    final sel = (selectedText ?? '').trim();
-    if (sel.isNotEmpty) {
-      return sel.length > 220 ? sel.substring(0, 220) : sel;
+    if (selected.isNotEmpty) {
+      return selected.length > 220 ? selected.substring(0, 220) : selected;
     }
     final firstLine = message.text
         .split('\n')
@@ -271,6 +271,7 @@ Future<void> showMessageContextMenu({
         store: store,
         palette: palette,
         hasText: hasText,
+        hasSelection: selected.isNotEmpty,
         isPinned: isPinned,
         isElevated: isElevated,
         menuStyle: config.messageMenuStyle,
@@ -282,8 +283,13 @@ Future<void> showMessageContextMenu({
         onReply: onReply,
         onQuote: effectiveQuote,
         onCopy: () {
-          Clipboard.setData(ClipboardData(text: message.text));
-          store.showToast('Copied to clipboard');
+          if (selected.isNotEmpty) {
+            Clipboard.setData(ClipboardData(text: selected));
+            store.showToast('Copied selection');
+          } else {
+            Clipboard.setData(ClipboardData(text: message.text));
+            store.showToast('Copied to clipboard');
+          }
         },
         onCopyImage: canCopyImage
             ? () => _copyMessageImage(store, message)
@@ -441,10 +447,14 @@ Future<void> _showSeenByDialog(
                 shrinkWrap: true,
                 padding: const EdgeInsets.fromLTRB(14, 4, 14, 16),
                 itemCount: readers.length,
-                separatorBuilder: (_, __) => Divider(
-                  height: 1,
-                  indent: 44,
-                  color: p.divider.withValues(alpha: 0.45),
+                separatorBuilder: (_, __) => Padding(
+                  padding: const EdgeInsets.only(left: 44),
+                  child: SizedBox(
+                    height: 1,
+                    child: ColoredBox(
+                      color: p.divider.withValues(alpha: 0.45),
+                    ),
+                  ),
                 ),
                 itemBuilder: (context, idx) {
                   final r = readers[idx];
@@ -541,6 +551,7 @@ class _MessageContextMenuOverlay extends StatefulWidget {
     required this.store,
     required this.palette,
     required this.hasText,
+    this.hasSelection = false,
     required this.isPinned,
     required this.isElevated,
     required this.menuStyle,
@@ -576,6 +587,7 @@ class _MessageContextMenuOverlay extends StatefulWidget {
   final ChatStore store;
   final ExteraPalette palette;
   final bool hasText;
+  final bool hasSelection;
   final bool isPinned;
   final bool isElevated;
   final MessageMenuStyle menuStyle;
@@ -809,10 +821,10 @@ class _MessageContextMenuOverlayState extends State<_MessageContextMenuOverlay>
           hoverColor: p.hoverRow,
           onTap: () => _closeAndRun(widget.onQuote),
         ),
-      if (!grouped && widget.hasText)
+      if (!grouped && (widget.hasText || widget.hasSelection))
         _MenuActionSpec(
           icon: 'copy',
-          label: 'Copy Text',
+          label: widget.hasSelection ? 'Copy Selected' : 'Copy Text',
           color: p.textPrimary,
           hoverColor: p.hoverRow,
           onTap: () => _closeAndRun(widget.onCopy),
@@ -1457,8 +1469,9 @@ class _MessageContextMenuOverlayState extends State<_MessageContextMenuOverlay>
                       ),
                       _QuickIconButton(
                         icon: 'copy',
-                        tooltip: 'Copy',
-                        enabled: widget.hasText,
+                        tooltip:
+                            widget.hasSelection ? 'Copy Selected' : 'Copy',
+                        enabled: widget.hasText || widget.hasSelection,
                         color: p.textPrimary,
                         hoverColor: p.hoverRow,
                         onTap: () => _closeAndRun(widget.onCopy),
@@ -2950,7 +2963,10 @@ class _MessageReactionsModalState extends State<_MessageReactionsModal> {
                       ],
                     ),
                   ),
-                Divider(height: 1, color: p.divider),
+                SizedBox(
+                  height: 1,
+                  child: ColoredBox(color: p.divider),
+                ),
                 Expanded(
                   child: loading && items.isEmpty
                       ? Center(

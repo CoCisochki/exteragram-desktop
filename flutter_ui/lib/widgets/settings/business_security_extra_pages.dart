@@ -494,7 +494,7 @@ class _WebsitesPageState extends State<WebsitesPage> {
     final sites = widget.store.connectedWebsites;
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(0, 66, 0, 24),
+      padding: const EdgeInsets.fromLTRB(0, 76, 0, 24),
       children: <Widget>[
         ExteraSectionHeader(
           title: 'Logged-In Websites',
@@ -635,7 +635,7 @@ class _PasskeysPageState extends State<PasskeysPage> {
     final st = widget.store.passkeysState;
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(0, 66, 0, 24),
+      padding: const EdgeInsets.fromLTRB(0, 76, 0, 24),
       children: <Widget>[
         if (st.error.isNotEmpty)
           ExteraSectionCaption(
@@ -2711,7 +2711,7 @@ class _SpellcheckDictionariesPageState
     }).toList(growable: false);
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(0, 66, 0, 24),
+      padding: const EdgeInsets.fromLTRB(0, 76, 0, 24),
       children: <Widget>[
         ExteraSectionHeader(
           title: 'Spellchecker',
@@ -2966,7 +2966,7 @@ class _HotkeysSettingsPageState extends State<HotkeysSettingsPage> {
     }).toList(growable: false);
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(0, 66, 0, 24),
+      padding: const EdgeInsets.fromLTRB(0, 76, 0, 24),
       children: <Widget>[
         Padding(
           padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),

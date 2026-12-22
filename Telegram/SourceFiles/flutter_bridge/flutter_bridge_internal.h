@@ -44,6 +44,7 @@ void DispatchSelectFolder(int32_t folderKind, int32_t filterId);
 void DispatchLoadMoreDialogs();
 void DispatchSetDialogSearch(std::string queryUtf8);
 void DispatchOpenChat(int64_t peerIdRaw);
+void DispatchOpenTelegramUrl(std::string urlUtf8);
 void DispatchLoadOlderMessages(int64_t peerIdRaw);
 void DispatchMarkChatRead(int64_t peerIdRaw);
 void DispatchSendText(

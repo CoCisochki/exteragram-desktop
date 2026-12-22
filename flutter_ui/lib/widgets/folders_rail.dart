@@ -610,6 +610,24 @@ class _FolderItemButtonState extends State<_FolderItemButton> {
     if (widget.folder.kind == 1) {
       return 'archive';
     }
+    var emojiRaw = widget.folder.iconEmoji.trim();
+    if (emojiRaw.isEmpty && widget.folder.filterId > 0) {
+      for (final detail in widget.store.foldersDetail) {
+        if (detail.id == widget.folder.filterId &&
+            detail.iconEmoji.trim().isNotEmpty) {
+          emojiRaw = detail.iconEmoji.trim();
+          break;
+        }
+      }
+    }
+    if (emojiRaw.isNotEmpty) {
+      final cleanEmoji = emojiRaw.replaceAll('\uFE0F', '');
+      final emojiAlias =
+          _kFolderIconAliases[emojiRaw] ?? _kFolderIconAliases[cleanEmoji];
+      if (emojiAlias != null) {
+        return emojiAlias;
+      }
+    }
     final raw = widget.folder.icon.trim();
     if (raw == 'filter_setup' || raw == 'settings') {
       return 'settings';

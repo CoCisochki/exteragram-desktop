@@ -325,7 +325,7 @@ class _PrivacyRuleEditorPageState extends State<PrivacyRuleEditorPage> {
     final showMiniappsToggle = rule.alwaysMiniapps;
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(0, 66, 0, 24),
+      padding: const EdgeInsets.fromLTRB(0, 76, 0, 24),
       children: <Widget>[
         ExteraSectionHeader(
           title: _questionTitle(widget.ruleKey),

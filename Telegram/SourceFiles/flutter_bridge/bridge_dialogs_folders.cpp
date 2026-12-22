@@ -7,14 +7,137 @@
 #include "data/data_saved_music.h"
 #include "data/data_saved_sublist.h"
 #include "history/history_unread_things.h"
+#include "info/profile/info_profile_values.h"
 #include "ui/chat/chat_style.h"
 #include "ui/filter_icons.h"
 
 #include <QDateTime>
+#include <QHash>
 #include <QLocale>
+#include <QPair>
+#include <QSet>
 #include <QTimeZone>
 
 namespace FlutterBridge::detail {
+
+namespace {
+
+Main::Session *gTopicMsgCountSession = nullptr;
+QHash<QPair<uint64_t, int64_t>, int> gTopicMsgCountCache;
+QSet<QPair<uint64_t, int64_t>> gTopicMsgCountInflight;
+
+} // namespace
+
+void CacheTopicMessageCount(
+		Main::Session *session,
+		PeerId peerId,
+		MsgId topicRootId,
+		int count) {
+	if (!session || !peerId || topicRootId <= 0 || count < 0) {
+		return;
+	}
+	if (gTopicMsgCountSession != session) {
+		gTopicMsgCountCache.clear();
+		gTopicMsgCountInflight.clear();
+		gTopicMsgCountSession = session;
+	}
+	gTopicMsgCountCache.insert(
+		qMakePair(peerId.value, static_cast<int64_t>(topicRootId.bare)),
+		count);
+}
+
+int LookupTopicMessageCount(
+		Main::Session *session,
+		Data::ForumTopic *topic) {
+	if (!session || !topic) {
+		return -1;
+	}
+	if (gTopicMsgCountSession != session) {
+		gTopicMsgCountCache.clear();
+		gTopicMsgCountInflight.clear();
+		gTopicMsgCountSession = session;
+	}
+	if (const auto replies = topic->replies()) {
+		std::optional<int> known;
+		rpl::lifetime tmp;
+		replies->maybeFullCount() | rpl::take(1) | rpl::on_next([&](
+				std::optional<int> v) {
+			known = v;
+		}, tmp);
+		if (known.has_value()) {
+			const int val = std::max(0, *known);
+			CacheTopicMessageCount(
+				session,
+				topic->peer()->id,
+				topic->rootId(),
+				val);
+			return val;
+		}
+	}
+	const auto key = qMakePair(
+		topic->peer()->id.value,
+		static_cast<int64_t>(topic->rootId().bare));
+	auto it = gTopicMsgCountCache.constFind(key);
+	return (it != gTopicMsgCountCache.constEnd()) ? it.value() : -1;
+}
+
+void EnsureTopicMessageCountRequested(
+		Main::Session *session,
+		PeerData *peer,
+		Data::ForumTopic *topic,
+		const std::shared_ptr<bool> &alive,
+		Fn<void()> onLoaded) {
+	if (!session || !peer || !topic) {
+		return;
+	}
+	if (LookupTopicMessageCount(session, topic) >= 0) {
+		return;
+	}
+	const auto key = qMakePair(
+		peer->id.value,
+		static_cast<int64_t>(topic->rootId().bare));
+	if (gTopicMsgCountInflight.contains(key)) {
+		return;
+	}
+	gTopicMsgCountInflight.insert(key);
+	const auto peerId = peer->id;
+	const auto rootId = topic->rootId();
+	session->api().request(MTPmessages_GetReplies(
+		peer->input(),
+		MTP_int(rootId),
+		MTP_int(0),
+		MTP_int(0),
+		MTP_int(0),
+		MTP_int(1),
+		MTP_int(0),
+		MTP_int(0),
+		MTP_long(0)
+	)).done([session, alive, key, peerId, rootId, onLoaded](
+			const MTPmessages_Messages &result) {
+		gTopicMsgCountInflight.remove(key);
+		if (!*alive) {
+			return;
+		}
+		int count = -1;
+		result.match([&](const MTPDmessages_messagesNotModified &) {
+		}, [&](const MTPDmessages_messages &d) {
+			count = int(d.vmessages().v.size());
+		}, [&](const MTPDmessages_messagesSlice &d) {
+			count = d.vcount().v;
+		}, [&](const MTPDmessages_channelMessages &d) {
+			count = d.vcount().v;
+		});
+		if (count >= 0) {
+			CacheTopicMessageCount(session, peerId, rootId, count);
+			if (onLoaded) {
+				onLoaded();
+			}
+		}
+	}).fail([key](const MTP::Error &) {
+		gTopicMsgCountInflight.remove(key);
+	}).send();
+}
+
 namespace {
 
 QString FormatGroupedCount(int64_t count) {
@@ -494,6 +617,8 @@ void CoreBridgeController::GlobalSearch(const std::string &queryUtf8) {
 			o[u"username"_q] = peer->username();
 			o[u"peerKind"_q] = PeerKindString(peer);
 			o[u"isVerified"_q] = peer->isVerified();
+			o[u"isForum"_q] = peer->isForum();
+			o[u"isSelf"_q] = peer->isSelf();
 			o[u"colorIndex"_q] = static_cast<int>(peer->colorIndex());
 			o[u"initials"_q] = PeerInitials(peer->name());
 			o[u"hasAvatar"_q] = peer->hasUserpic();
@@ -1053,6 +1178,7 @@ void CoreBridgeController::EmitFoldersAndDialogs() {
 				dObj[u"isScam"_q] = peer->isScam();
 				dObj[u"isFake"_q] = peer->isFake();
 				dObj[u"isForum"_q] = peer->isForum();
+				dObj[u"isSelf"_q] = peer->isSelf();
 				if (peer->isForum()) {
 					QJsonArray recentTopicsArr;
 					if (auto *forum = peer->forum()) {
@@ -1350,8 +1476,29 @@ QJsonObject CoreBridgeController::BuildPeerInfoObject(
 			obj[u"topicColorId"_q] = topic->colorId();
 			obj[u"topicIconId"_q] = QString::number(
 				static_cast<qulonglong>(topic->iconId()));
+			if (topic->iconId() != 0) {
+				RequestCustomEmoji(static_cast<int64_t>(topic->iconId()), 40);
+			}
 			obj[u"topicClosed"_q] = topic->closed();
 			obj[u"topicHidden"_q] = topic->hidden();
+			obj[u"topicIsGeneral"_q] = topic->isGeneral();
+			obj[u"topicIsMuted"_q] = _session->data().notifySettings().isMuted(topic);
+			obj[u"topicLink"_q] = Info::Profile::TopicLink(topic, true);
+			obj[u"topicCreationDate"_q] = static_cast<qint64>(
+				topic->creationDate());
+			const auto creatorId = topic->creatorId();
+			obj[u"topicCreatorId"_q] = QString::number(creatorId.value);
+			auto *creator = creatorId
+				? _session->data().peerLoaded(creatorId)
+				: nullptr;
+			obj[u"topicCreatorName"_q] = creator ? creator->name() : QString();
+			obj[u"topicCanEdit"_q] = topic->canEdit();
+			obj[u"topicCanTogglePinned"_q] = topic->canTogglePinned();
+			obj[u"topicCanToggleClosed"_q] = topic->canToggleClosed();
+			obj[u"topicCanDelete"_q] = topic->canDelete();
+			obj[u"topicMessagesCount"_q] = LookupTopicMessageCount(
+				_session,
+				topic);
 			const auto replies = topic->replies();
 			obj[u"topicUnreadCount"_q] = replies
 				? replies->displayedUnreadCount()
@@ -1560,6 +1707,7 @@ QJsonObject CoreBridgeController::BuildPeerInfoObject(
 			col->patternColor.rgba());
 		obj[u"wornCollectibleTextColor"_q] = static_cast<qint64>(
 			col->textColor.rgba());
+		obj[u"wornCollectibleFromStatus"_q] = true;
 	} else if (const auto &cp = peer->colorProfileCollectible()) {
 		if (cp->giftEmojiId) {
 			if (auto *d = _session->data().document(cp->giftEmojiId).get();
@@ -1591,6 +1739,7 @@ QJsonObject CoreBridgeController::BuildPeerInfoObject(
 		obj[u"wornCollectiblePatternColor"_q] = static_cast<qint64>(
 			edgeColor.rgba());
 		obj[u"wornCollectibleTextColor"_q] = 0;
+		obj[u"wornCollectibleFromStatus"_q] = false;
 	} else {
 		obj[u"wornCollectibleId"_q] = u"0"_q;
 		obj[u"wornCollectibleSlug"_q] = QString();
@@ -1601,6 +1750,7 @@ QJsonObject CoreBridgeController::BuildPeerInfoObject(
 		obj[u"wornCollectibleEdgeColor"_q] = 0;
 		obj[u"wornCollectiblePatternColor"_q] = 0;
 		obj[u"wornCollectibleTextColor"_q] = 0;
+		obj[u"wornCollectibleFromStatus"_q] = false;
 	}
 	if (user && user->isBot()) {
 		const bool hasMainApp = user->botInfo && user->botInfo->hasMainApp;
@@ -1704,7 +1854,27 @@ void CoreBridgeController::EmitPeerInfo() {
 		PostJsonEvent("peer_info", ToUtf8Json(obj));
 		return;
 	}
-	PostJsonEvent("peer_info", ToUtf8Json(BuildPeerInfoObject(peer)));
+	const auto activeTopic = (!_isCommentThread && _activeTopicRootId > 0)
+		? _activeTopicRootId
+		: MsgId(0);
+	if (activeTopic > 0) {
+		if (auto *topic = peer->forumTopicFor(activeTopic)) {
+			const auto alive = _aliveToken;
+			auto *capturedSession = _session;
+			EnsureTopicMessageCountRequested(
+				_session,
+				peer,
+				topic,
+				alive,
+				[this, alive, capturedSession] {
+					if (*alive && _session == capturedSession && _session) {
+						SchedulePeerInfoEmit();
+						ScheduleForumTopicsEmit();
+					}
+				});
+		}
+	}
+	PostJsonEvent("peer_info", ToUtf8Json(BuildPeerInfoObject(peer, activeTopic)));
 }
 
 void CoreBridgeController::LoadPeerInfo(uint64_t peerIdRaw) {
@@ -1842,18 +2012,37 @@ void CoreBridgeController::EmitFoldersDetail() {
 		o[u"excludeMuted"_q] = static_cast<bool>(flags & Flag::NoMuted);
 		o[u"excludeRead"_q] = static_cast<bool>(flags & Flag::NoRead);
 		o[u"excludeArchived"_q] = static_cast<bool>(flags & Flag::NoArchived);
+		const auto serializeFolderPeer = [](not_null<History*> history) {
+			auto *peer = history->peer.get();
+			QJsonObject po;
+			po[u"peerId"_q] = QString::number(peer->id.value);
+			po[u"title"_q] = peer->isSelf() ? u"Saved Messages"_q : peer->name();
+			po[u"peerKind"_q] = PeerKindString(peer);
+			po[u"isSelf"_q] = peer->isSelf();
+			po[u"isForum"_q] = peer->isForum();
+			po[u"colorIndex"_q] = static_cast<int>(peer->colorIndex());
+			po[u"initials"_q] = PeerInitials(peer->name());
+			po[u"hasAvatar"_q] = peer->hasUserpic();
+			return po;
+		};
 		QJsonArray includePeerIds;
+		QJsonArray includePeers;
 		for (const auto &history : f.always()) {
 			includePeerIds.append(QString::number(history->peer->id.value));
+			includePeers.append(serializeFolderPeer(history));
 		}
 		QJsonArray excludePeerIds;
+		QJsonArray excludePeers;
 		for (const auto &history : f.never()) {
 			excludePeerIds.append(QString::number(history->peer->id.value));
+			excludePeers.append(serializeFolderPeer(history));
 		}
 		o[u"includeCount"_q] = static_cast<int>(f.always().size());
 		o[u"excludeCount"_q] = static_cast<int>(f.never().size());
 		o[u"includePeerIds"_q] = includePeerIds;
 		o[u"excludePeerIds"_q] = excludePeerIds;
+		o[u"includePeers"_q] = includePeers;
+		o[u"excludePeers"_q] = excludePeers;
 		arr.append(o);
 	}
 	QJsonObject out;
@@ -1954,7 +2143,7 @@ void CoreBridgeController::EmitForumTopics(PeerId peerId) {
 		return;
 	}
 	QJsonArray arr;
-	int customEmojiWarmBudget = 48;
+	int customEmojiWarmBudget = 128;
 	for (const auto &row : forum->topicsList()->indexed()->all()) {
 		Data::ForumTopic *topic = row->topic();
 		if (!topic || topic->dying()) {
@@ -1965,6 +2154,10 @@ void CoreBridgeController::EmitForumTopics(PeerId peerId) {
 		o[u"title"_q] = topic->title();
 		o[u"colorId"_q] = topic->colorId();
 		o[u"iconId"_q] = QString::number(static_cast<qulonglong>(topic->iconId()));
+		o[u"messagesCount"_q] = LookupTopicMessageCount(_session, topic);
+		o[u"link"_q] = Info::Profile::TopicLink(topic, true);
+		o[u"creatorId"_q] = QString::number(topic->creatorId().value);
+		o[u"creationDate"_q] = static_cast<qint64>(topic->creationDate());
 		if (topic->iconId() != 0 && customEmojiWarmBudget > 0) {
 			const auto docId = static_cast<DocumentId>(topic->iconId());
 			if (!_customEmojiEntries.contains(docId)) {

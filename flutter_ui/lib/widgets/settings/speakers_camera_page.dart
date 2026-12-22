@@ -112,7 +112,7 @@ class _SpeakersAndCameraPageState extends State<SpeakersAndCameraPage> {
         : 'Calls use the general speaker and microphone devices selected above.';
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(0, 66, 0, 24),
+      padding: const EdgeInsets.fromLTRB(0, 76, 0, 24),
       children: <Widget>[
         ExteraSectionHeader(
           title: 'Audio Output (Speakers)',

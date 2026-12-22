@@ -711,7 +711,7 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
         : info.loginEmailPattern.trim();
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(0, 66, 0, 24),
+      padding: const EdgeInsets.fromLTRB(0, 76, 0, 24),
       children: <Widget>[
         if (_inlineError != null && _inlineError!.isNotEmpty)
           _InlineBanner(
@@ -1446,7 +1446,7 @@ class _PasscodeLockPageState extends State<PasscodeLockPage> {
     final passcode = widget.store.passcodeState;
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(0, 66, 0, 24),
+      padding: const EdgeInsets.fromLTRB(0, 76, 0, 24),
       children: <Widget>[
         if (_inlineError != null && _inlineError!.isNotEmpty)
           _InlineBanner(

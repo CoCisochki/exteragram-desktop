@@ -378,6 +378,12 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker>
       }
     });
     widget.store.loadStickers();
+    for (final st in widget.store.favedStickers.take(12)) {
+      widget.store.ensureDocThumbById(st.docId);
+    }
+    for (final st in widget.store.recentStickers.take(12)) {
+      widget.store.ensureDocThumbById(st.docId);
+    }
   }
 
   Future<void> _handleClose() async {
@@ -725,8 +731,11 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker>
                               context,
                               const Duration(milliseconds: 140),
                             ),
-                            switchInCurve: Curves.easeOutCubic,
-                            switchOutCurve: Curves.easeOut,
+                            switchInCurve: ExteraMotion.curve(context),
+                            switchOutCurve: ExteraMotion.curve(
+                              context,
+                              smooth: true,
+                            ),
                             child: KeyedSubtree(
                               key: ValueKey<_PickerTab>(_activeTab),
                               child: ClipRect(
@@ -1912,7 +1921,7 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker>
                 ),
                 const SizedBox(height: 6),
                 SizedBox(
-                  height: 36,
+                  height: 38,
                   child: ListView.separated(
                     controller: _packRailController,
                     scrollDirection: Axis.horizontal,
@@ -1993,6 +2002,8 @@ class _EmojiStickerPickerState extends State<EmojiStickerPicker>
                   palette: p,
                   fontFamily: fontFamily,
                   icon: 'sticker',
+                  loading: true,
+                  newLoadingStyle: config.newLoadingStyle,
                   title: 'Loading installed sticker packs…',
                   subtitle:
                       'Your Telegram sticker packs appear here automatically once synced.',
@@ -2727,34 +2738,27 @@ class _StickerTileState extends State<_StickerTile> {
     final p = widget.palette;
     final showBadge =
         widget.onToggleFaved != null && (_hovered || widget.isFaved);
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onLongPressStart: widget.onPreviewImmediate != null
-          ? (_) => widget.onPreviewImmediate!()
+    return ExteraSpringTap(
+      pressScale: 0.94,
+      onTap: widget.onTap,
+      onLongPress: widget.onPreviewImmediate,
+      onSecondaryTapUp: widget.onToggleFaved != null
+          ? (_) => widget.onToggleFaved!()
           : null,
-      onLongPressEnd:
-          widget.onPreviewEnd != null ? (_) => widget.onPreviewEnd!() : null,
-      onLongPressCancel: widget.onPreviewEnd,
-      child: ExteraSpringTap(
-        pressScale: 0.94,
-        onTap: widget.onTap,
-        onSecondaryTapUp: widget.onToggleFaved != null
-            ? (_) => widget.onToggleFaved!()
-            : null,
-        onHoverChanged: (hovered) {
-          setState(() => _hovered = hovered);
-          if (hovered) {
-            widget.onPreviewStart?.call();
-          } else {
-            widget.onPreviewEnd?.call();
-          }
-        },
-        child: Container(
-          padding: const EdgeInsets.all(2),
-          decoration: BoxDecoration(
-            color: _hovered ? p.hoverRow : Colors.transparent,
-            borderRadius: BorderRadius.circular(10),
-          ),
+      onHoverChanged: (hovered) {
+        setState(() => _hovered = hovered);
+        if (hovered) {
+          widget.onPreviewStart?.call();
+        } else {
+          widget.onPreviewEnd?.call();
+        }
+      },
+      child: Container(
+        padding: const EdgeInsets.all(2),
+        decoration: BoxDecoration(
+          color: _hovered ? p.hoverRow : Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
+        ),
         child: Stack(
           fit: StackFit.expand,
           children: <Widget>[
@@ -2810,7 +2814,6 @@ class _StickerTileState extends State<_StickerTile> {
               ),
           ],
         ),
-      ),
       ),
     );
   }
@@ -3227,6 +3230,8 @@ class _EmptyMediaTab extends StatelessWidget {
     required this.icon,
     required this.title,
     required this.subtitle,
+    this.loading = false,
+    this.newLoadingStyle = true,
     this.actionLabel,
     this.onAction,
   });
@@ -3236,6 +3241,8 @@ class _EmptyMediaTab extends StatelessWidget {
   final String icon;
   final String title;
   final String subtitle;
+  final bool loading;
+  final bool newLoadingStyle;
   final String? actionLabel;
   final VoidCallback? onAction;
 
@@ -3256,7 +3263,13 @@ class _EmptyMediaTab extends StatelessWidget {
                 shape: BoxShape.circle,
               ),
               alignment: Alignment.center,
-              child: SolarIcon(icon, size: 22, color: p.accent),
+              child: loading
+                  ? ExteraM3Loader(
+                      color: p.accent,
+                      size: 24,
+                      enabled: newLoadingStyle,
+                    )
+                  : SolarIcon(icon, size: 22, color: p.accent),
             ),
             const SizedBox(height: 12),
             Text(

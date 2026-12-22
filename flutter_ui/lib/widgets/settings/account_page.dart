@@ -320,7 +320,7 @@ class _AccountPageState extends State<AccountPage> {
     final selfAccentColor = _resolveSelfAccentColor(p, selfProfile);
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(0, 64, 0, 26),
+      padding: const EdgeInsets.fromLTRB(0, 76, 0, 26),
       children: <Widget>[
         const SizedBox(height: 8),
         Center(
