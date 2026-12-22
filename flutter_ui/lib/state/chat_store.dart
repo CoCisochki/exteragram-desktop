@@ -174,6 +174,9 @@ class ChatStore extends ChangeNotifier {
   final ValueNotifier<Map<String, dynamic>?> resolvedUsernameNotifier =
       ValueNotifier<Map<String, dynamic>?>(null);
   int _resolvedUsernameSeq = 0;
+  final ValueNotifier<Map<String, dynamic>> emojiStatusActionNotifier =
+      ValueNotifier<Map<String, dynamic>>(const <String, dynamic>{});
+  int _emojiStatusActionSeq = 0;
 
   final ExteraBadgesService exteraBadges = ExteraBadgesService();
   ValueNotifier<int> get badgesTick => exteraBadges.badgesTick;
@@ -489,6 +492,13 @@ class ChatStore extends ChangeNotifier {
 
   static String _u64(int id) => BigInt.from(id).toUnsigned(64).toString();
 
+  static int _parseInt(dynamic raw, [int fallback = 0]) {
+    if (raw is int) return raw;
+    if (raw is num) return raw.toInt();
+    if (raw is String) return int.tryParse(raw.trim()) ?? fallback;
+    return fallback;
+  }
+
   void loadPeerPhotos(int peerId) {
     if (peerId == 0) {
       return;
@@ -561,15 +571,93 @@ class ChatStore extends ChangeNotifier {
     required String documentId,
     int until = 0,
     String? collectibleId,
+    int? peerId,
   }) {
     final trimmedCol = collectibleId?.trim() ?? '';
     final arg1 = (trimmedCol.isNotEmpty && trimmedCol != '0')
         ? 'collectible:$trimmedCol'
         : (documentId.trim().isEmpty ? '0' : documentId.trim());
+    final isSelf = peerId == null ||
+        peerId == 0 ||
+        (_session.selfId != 0 && peerId == _session.selfId);
+    if (isSelf) {
+      _selfEmojiStatusUntil = until;
+    }
     bridge.messageExtraAction(<String, dynamic>{
       'action': 'update_emoji_status',
       'arg1': arg1,
       'arg2': '$until',
+      if (peerId != null && peerId != 0) 'peerId': formatUint64Id(peerId),
+    });
+  }
+
+  void loadEmojiStatuses({bool force = false}) {
+    if (!force && _emojiStatusesLoading) {
+      return;
+    }
+    _emojiStatusesLoading = true;
+    _notifyListenersSafe();
+    bridge.messageExtraAction(<String, dynamic>{
+      'action': 'load_emoji_statuses',
+      if (force) 'force': true,
+    });
+    if (customEmojiSets.isEmpty) {
+      loadStickers();
+    }
+  }
+
+  void searchEmojiStatuses({
+    String query = '',
+    String emoticon = '',
+    List<String> emoticons = const <String>[],
+  }) {
+    final q = query.trim();
+    final emo = emoticon.trim();
+    final emos = emoticons
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList(growable: false);
+    _emojiStatusSearchQuery = q;
+    _emojiStatusSearchEmoticon = emo;
+    _emojiStatusSearchEmoticons = emos;
+    if (q.isEmpty && emo.isEmpty && emos.isEmpty) {
+      _emojiStatusSearchLoading = false;
+      _emojiStatusSearchResults = const <EmojiStatusEntryItem>[];
+      _notifyListenersSafe();
+      return;
+    }
+    _emojiStatusSearchLoading = true;
+    _notifyListenersSafe();
+    bridge.messageExtraAction(<String, dynamic>{
+      'action': 'search_emoji_statuses',
+      'query': q,
+      'emoticon': emo,
+      if (emos.isNotEmpty) 'emoticons': emos,
+    });
+  }
+
+  void toggleCustomEmojiSet(
+    int setId, {
+    required bool install,
+    int accessHash = 0,
+  }) {
+    if (setId == 0) {
+      return;
+    }
+    var resolvedHash = accessHash;
+    if (resolvedHash == 0) {
+      for (final s in _customEmojiSets) {
+        if (s.id == setId && s.accessHash != 0) {
+          resolvedHash = s.accessHash;
+          break;
+        }
+      }
+    }
+    bridge.messageExtraAction(<String, dynamic>{
+      'action': 'toggle_custom_emoji_set',
+      'setId': formatUint64Id(setId),
+      'install': install,
+      if (resolvedHash != 0) 'accessHash': formatUint64Id(resolvedHash),
     });
   }
 
@@ -643,6 +731,37 @@ class ChatStore extends ChangeNotifier {
 
   List<CustomEmojiSetItem> _customEmojiSets = const <CustomEmojiSetItem>[];
   List<CustomEmojiSetItem> get customEmojiSets => _customEmojiSets;
+
+  EmojiStatusesData _emojiStatuses = EmojiStatusesData.empty;
+  EmojiStatusesData get emojiStatuses => _emojiStatuses;
+
+  bool _emojiStatusesLoading = false;
+  bool get emojiStatusesLoading => _emojiStatusesLoading;
+
+  String _emojiStatusSearchQuery = '';
+  String get emojiStatusSearchQuery => _emojiStatusSearchQuery;
+
+  String _emojiStatusSearchEmoticon = '';
+  String get emojiStatusSearchEmoticon => _emojiStatusSearchEmoticon;
+
+  List<String> _emojiStatusSearchEmoticons = const <String>[];
+  List<String> get emojiStatusSearchEmoticons => _emojiStatusSearchEmoticons;
+
+  List<EmojiStatusEntryItem> _emojiStatusSearchResults =
+      const <EmojiStatusEntryItem>[];
+  List<EmojiStatusEntryItem> get emojiStatusSearchResults =>
+      _emojiStatusSearchResults;
+
+  bool _emojiStatusSearchLoading = false;
+  bool get emojiStatusSearchLoading => _emojiStatusSearchLoading;
+
+  int _selfEmojiStatusCollectibleId = 0;
+  int get selfEmojiStatusCollectibleId => _selfEmojiStatusCollectibleId;
+
+  int _selfEmojiStatusUntil = 0;
+  int get selfEmojiStatusUntil => _selfEmojiStatusUntil;
+
+  int _confirmedSelfEmojiStatusUntil = 0;
 
   List<String> _gifTrendingEmojis = const <String>[
     '👍',
@@ -1424,6 +1543,41 @@ class ChatStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _notifyListenersSafe() {
+    if (_disposed) {
+      return;
+    }
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (!_disposed) {
+          notifyListeners();
+        }
+      });
+      return;
+    }
+    notifyListeners();
+  }
+
+  void _syncSelfEmojiStatusFromPeer(
+    PeerInfo info,
+    Map<String, dynamic> payload,
+  ) {
+    if (payload.containsKey('emojiStatusUntil')) {
+      _selfEmojiStatusUntil = info.emojiStatusUntil;
+      _confirmedSelfEmojiStatusUntil = info.emojiStatusUntil;
+    } else if (payload.containsKey('emojiStatusDocId') &&
+        info.emojiStatusDocId == 0) {
+      _selfEmojiStatusUntil = 0;
+      _confirmedSelfEmojiStatusUntil = 0;
+    }
+    if (payload.containsKey('wornCollectibleFromStatus') ||
+        payload.containsKey('wornCollectibleId')) {
+      _selfEmojiStatusCollectibleId =
+          info.wornCollectibleFromStatus ? info.wornCollectibleId : 0;
+    }
+  }
+
   void _rebuildRegexCache() {
     final next = <RegExp>[];
     for (final raw in _config.ayuRegexFilters) {
@@ -1617,6 +1771,17 @@ class ChatStore extends ChangeNotifier {
           _requestedDocIdAt.clear();
           _decodingCustomEmojiFrames.clear();
           _customEmojiSets = const <CustomEmojiSetItem>[];
+          _emojiStatuses = EmojiStatusesData.empty;
+          _emojiStatusesLoading = false;
+          _emojiStatusSearchQuery = '';
+          _emojiStatusSearchEmoticon = '';
+          _emojiStatusSearchEmoticons = const <String>[];
+          _emojiStatusSearchResults = const <EmojiStatusEntryItem>[];
+          _emojiStatusSearchLoading = false;
+          _selfEmojiStatusCollectibleId = 0;
+          _selfEmojiStatusUntil = 0;
+          _confirmedSelfEmojiStatusUntil = 0;
+          emojiStatusActionNotifier.value = const <String, dynamic>{};
           _availableReactionsByPeer.clear();
           _gifSearchQuery = '';
           _gifSearchQueryId = '';
@@ -1730,6 +1895,31 @@ class ChatStore extends ChangeNotifier {
           if (next.selfId != 0) {
             final p = event.payload;
             final existing = _selfProfile ?? _profileCache[next.selfId];
+            if (p.containsKey('selfEmojiStatusUntil')) {
+              _selfEmojiStatusUntil = _parseInt(p['selfEmojiStatusUntil']);
+              _confirmedSelfEmojiStatusUntil = _selfEmojiStatusUntil;
+            }
+            if (p.containsKey('selfEmojiStatusCollectibleId')) {
+              _selfEmojiStatusCollectibleId =
+                  parseUint64Id(p['selfEmojiStatusCollectibleId']);
+            }
+            final nextEmojiStatusDocId = p.containsKey('selfEmojiStatusDocId')
+                ? parseUint64Id(p['selfEmojiStatusDocId'])
+                : (existing?.emojiStatusDocId ?? 0);
+            final nextEmojiStatusUntil = p.containsKey('selfEmojiStatusUntil')
+                ? _selfEmojiStatusUntil
+                : (existing?.emojiStatusUntil ?? 0);
+            final hasColKey = p.containsKey('selfEmojiStatusCollectibleId');
+            final preserveWornCollectible = existing != null &&
+                existing.wornCollectibleId != 0 &&
+                (!hasColKey ||
+                    (_selfEmojiStatusCollectibleId == 0 &&
+                        !existing.wornCollectibleFromStatus) ||
+                    (_selfEmojiStatusCollectibleId != 0 &&
+                        existing.wornCollectibleId ==
+                            _selfEmojiStatusCollectibleId));
+            final PeerInfo? wornSource =
+                preserveWornCollectible ? existing : null;
             final title = next.selfName.isNotEmpty
                 ? next.selfName
                 : (existing?.title ?? '');
@@ -1769,9 +1959,8 @@ class ChatStore extends ChangeNotifier {
               hasMainApp: existing?.hasMainApp ?? false,
               botMenuButtonText: existing?.botMenuButtonText ?? '',
               botMenuButtonUrl: existing?.botMenuButtonUrl ?? '',
-              emojiStatusDocId: p.containsKey('selfEmojiStatusDocId')
-                  ? parseUint64Id(p['selfEmojiStatusDocId'])
-                  : (existing?.emojiStatusDocId ?? 0),
+              emojiStatusDocId: nextEmojiStatusDocId,
+              emojiStatusUntil: nextEmojiStatusUntil,
               canJoin: existing?.canJoin ?? false,
               isArchived: existing?.isArchived ?? false,
               botCommands: existing?.botCommands ?? const <BotCommandItem>[],
@@ -1825,6 +2014,27 @@ class ChatStore extends ChangeNotifier {
                   p.containsKey('selfProfileBackgroundEmojiId')
                       ? parseUint64Id(p['selfProfileBackgroundEmojiId'])
                       : (existing?.profileBackgroundEmojiId ?? 0),
+              wornCollectibleId:
+                  wornSource?.wornCollectibleId ?? _selfEmojiStatusCollectibleId,
+              wornCollectibleSlug: wornSource?.wornCollectibleSlug ?? '',
+              wornCollectibleTitle: wornSource?.wornCollectibleTitle ?? '',
+              wornCollectibleDocId: wornSource?.wornCollectibleDocId ??
+                  (_selfEmojiStatusCollectibleId != 0
+                      ? nextEmojiStatusDocId
+                      : 0),
+              wornCollectiblePatternDocId:
+                  wornSource?.wornCollectiblePatternDocId ?? 0,
+              wornCollectibleCenterColor:
+                  wornSource?.wornCollectibleCenterColor ?? 0,
+              wornCollectibleEdgeColor:
+                  wornSource?.wornCollectibleEdgeColor ?? 0,
+              wornCollectiblePatternColor:
+                  wornSource?.wornCollectiblePatternColor ?? 0,
+              wornCollectibleTextColor:
+                  wornSource?.wornCollectibleTextColor ?? 0,
+              wornCollectibleFromStatus:
+                  wornSource?.wornCollectibleFromStatus ??
+                      (_selfEmojiStatusCollectibleId != 0),
               savedMusic:
                   existing?.savedMusic ?? const <SavedMusicTrack>[],
             );
@@ -2075,6 +2285,11 @@ class ChatStore extends ChangeNotifier {
                   botMenuButtonText: parsed.botMenuButtonText,
                   botMenuButtonUrl: parsed.botMenuButtonUrl,
                   emojiStatusDocId: parsed.emojiStatusDocId,
+                  emojiStatusUntil: event.payload.containsKey('emojiStatusUntil')
+                      ? parsed.emojiStatusUntil
+                      : (parsed.emojiStatusDocId == existing.emojiStatusDocId
+                          ? existing.emojiStatusUntil
+                          : 0),
                   canJoin: parsed.canJoin,
                   isArchived: parsed.isArchived,
                   botCommands: parsed.botCommands.isNotEmpty
@@ -2243,6 +2458,10 @@ class ChatStore extends ChangeNotifier {
                       event.payload.containsKey('wornCollectibleTextColor')
                           ? parsed.wornCollectibleTextColor
                           : existing.wornCollectibleTextColor,
+                  wornCollectibleFromStatus:
+                      event.payload.containsKey('wornCollectibleFromStatus')
+                          ? parsed.wornCollectibleFromStatus
+                          : existing.wornCollectibleFromStatus,
                   isScam: event.payload.containsKey('isScam')
                       ? parsed.isScam
                       : existing.isScam,
@@ -2326,6 +2545,7 @@ class ChatStore extends ChangeNotifier {
           }
           if (_session.selfId != 0 && peerId == _session.selfId) {
             _selfProfile = merged;
+            _syncSelfEmojiStatusFromPeer(merged, event.payload);
           }
         }
         messagesTick.value++;
@@ -2363,6 +2583,7 @@ class ChatStore extends ChangeNotifier {
           }
           if (_session.selfId != 0 && profileInfo.peerId == _session.selfId) {
             _selfProfile = profileInfo;
+            _syncSelfEmojiStatusFromPeer(profileInfo, event.payload);
           }
           _notifyPeerInfo();
         }
@@ -2594,6 +2815,86 @@ class ChatStore extends ChangeNotifier {
             .map(CustomEmojiSetItem.fromJson)
             .toList(growable: false);
         _notifyComposer();
+        break;
+      case 'emoji_statuses':
+        _emojiStatuses = EmojiStatusesData.fromJson(event.payload);
+        _emojiStatusesLoading = false;
+        _selfEmojiStatusUntil = _emojiStatuses.selfStatusUntil;
+        _confirmedSelfEmojiStatusUntil = _emojiStatuses.selfStatusUntil;
+        _notifyPeerInfo();
+        break;
+      case 'emoji_status_search_results':
+        final q = (event.payload['query'] as String? ?? '').trim();
+        final emo = (event.payload['emoticon'] as String? ?? '').trim();
+        final rawEmos = event.payload['emoticons'];
+        final emos = rawEmos is List
+            ? rawEmos
+                .map((e) => e.toString().trim())
+                .where((e) => e.isNotEmpty)
+                .toList(growable: false)
+            : const <String>[];
+        final hasActiveFilter = _emojiStatusSearchQuery.isNotEmpty ||
+            _emojiStatusSearchEmoticon.isNotEmpty ||
+            _emojiStatusSearchEmoticons.isNotEmpty;
+        final emoMatches = emo == _emojiStatusSearchEmoticon ||
+            (_emojiStatusSearchEmoticon.isEmpty &&
+                _emojiStatusSearchEmoticons.isNotEmpty &&
+                (emo == _emojiStatusSearchEmoticons.join(',') ||
+                    emo == _emojiStatusSearchEmoticons.first));
+        final matchesActive = q == _emojiStatusSearchQuery &&
+            emoMatches &&
+            (emos.isEmpty
+                ? (_emojiStatusSearchEmoticons.isEmpty ||
+                    !event.payload.containsKey('emoticons'))
+                : listEquals(emos, _emojiStatusSearchEmoticons));
+        if (!hasActiveFilter) {
+          _emojiStatusSearchLoading = false;
+          _emojiStatusSearchResults = const <EmojiStatusEntryItem>[];
+          notifyListeners();
+        } else if (matchesActive) {
+          _emojiStatusSearchLoading = false;
+          final raw = (event.payload['results'] ??
+                  event.payload['items'] ??
+                  event.payload['statuses']) as List<dynamic>? ??
+              const [];
+          _emojiStatusSearchResults = raw
+              .whereType<Map<String, dynamic>>()
+              .map(EmojiStatusEntryItem.fromJson)
+              .toList(growable: false);
+          notifyListeners();
+        }
+        break;
+      case 'emoji_status_result':
+        final err = (event.payload['error'] as String? ?? '').trim();
+        final ok = (event.payload['ok'] as bool?) ?? err.isEmpty;
+        if (!ok && err.isNotEmpty) {
+          showToast(err);
+        }
+        final resultPeerId = parseUint64Id(event.payload['peerId']);
+        final isSelf = resultPeerId == 0 ||
+            (_session.selfId != 0 && resultPeerId == _session.selfId);
+        if (isSelf) {
+          if (ok) {
+            if (event.payload.containsKey('until')) {
+              _selfEmojiStatusUntil = _parseInt(event.payload['until']);
+            }
+            _confirmedSelfEmojiStatusUntil = _selfEmojiStatusUntil;
+            if (event.payload.containsKey('collectibleId')) {
+              _selfEmojiStatusCollectibleId =
+                  parseUint64Id(event.payload['collectibleId']);
+            }
+          } else {
+            _selfEmojiStatusUntil = _confirmedSelfEmojiStatusUntil;
+          }
+        }
+        emojiStatusActionNotifier.value = Map<String, dynamic>.unmodifiable(
+          <String, dynamic>{
+            ...event.payload,
+            'ok': ok,
+            'seq': ++_emojiStatusActionSeq,
+          },
+        );
+        notifyListeners();
         break;
       case 'gif_trending_emojis':
         final raw = event.payload['emojis'] as List<dynamic>? ?? const [];
@@ -4291,6 +4592,7 @@ class ChatStore extends ChangeNotifier {
       case 'self_profile':
         final parsed = PeerInfo.fromJson(event.payload);
         _selfProfile = parsed;
+        _syncSelfEmojiStatusFromPeer(parsed, event.payload);
         final selfId = parsed.peerId != 0 ? parsed.peerId : _session.selfId;
         if (selfId != 0) {
           _profileCache[selfId] = parsed;
@@ -4565,7 +4867,7 @@ class ChatStore extends ChangeNotifier {
         _customEmojiRetryTimers.remove(docId)?.cancel();
         _customEmojiRetryCounts.remove(docId);
         final prev = _customEmojiFrames.remove(docId);
-        while (_customEmojiFrames.length >= 128) {
+        while (_customEmojiFrames.length >= 384) {
           int? evictCandidate;
           for (final k in _customEmojiFrames.keys) {
             if ((_customEmojiRefCounts[k] ?? 0) <= 0) {
@@ -4904,6 +5206,7 @@ class ChatStore extends ChangeNotifier {
     peerNotifyResultNotifier.dispose();
     groupCallInviteNotifier.dispose();
     resolvedUsernameNotifier.dispose();
+    emojiStatusActionNotifier.dispose();
     micTestLevel.dispose();
     exteraBadges.dispose();
     _config.saveSync();

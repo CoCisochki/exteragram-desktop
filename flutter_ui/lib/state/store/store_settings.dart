@@ -427,12 +427,17 @@ extension ChatStoreSettings on ChatStore {
     });
   }
 
-  void setEmojiStatus(int docId, {int until = 0}) {
-    bridge.accountProfileAction(<String, dynamic>{
-      'action': 'set_emoji_status',
-      'docId': docId != 0 ? formatUint64Id(docId) : '0',
-      'until': until,
-    });
+  void setEmojiStatus(
+    int docId, {
+    int until = 0,
+    int collectibleId = 0,
+  }) {
+    updateEmojiStatus(
+      documentId: docId != 0 ? formatUint64Id(docId) : '0',
+      until: until,
+      collectibleId:
+          collectibleId != 0 ? formatUint64Id(collectibleId) : null,
+    );
   }
 
   void loadPeerColors() {

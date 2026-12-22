@@ -3170,6 +3170,53 @@ void CoreBridgeController::WearStarGift(
 		}
 	};
 
+	const auto applyWornStatus = [this, alive, capturedSession, collectibleId] {
+		if (!*alive || _session != capturedSession || !_session) {
+			return;
+		}
+		const auto self = _session->user();
+		auto &statuses = _session->data().emojiStatuses();
+		if (collectibleId == 0) {
+			self->setEmojiStatus(EmojiStatusId(), 0);
+		} else {
+			std::shared_ptr<Data::EmojiStatusCollectible> colPtr;
+			for (const auto type : {
+					Data::EmojiStatuses::Type::Collectibles,
+					Data::EmojiStatuses::Type::Recent }) {
+				for (const auto &entry : statuses.list(type)) {
+					if (entry.collectible
+							&& entry.collectible->id == collectibleId) {
+						colPtr = entry.collectible;
+						break;
+					}
+				}
+				if (colPtr) {
+					break;
+				}
+			}
+			if (!colPtr) {
+				if (const auto *info = statuses.collectibleInfo(collectibleId)) {
+					colPtr = std::make_shared<Data::EmojiStatusCollectible>(*info);
+				}
+			}
+			if (colPtr) {
+				self->setEmojiStatus(
+					EmojiStatusId{ .collectible = std::move(colPtr) },
+					0);
+			} else {
+				self->updateFull();
+			}
+		}
+		statuses.refreshRecentDelayed();
+		EmitSessionState();
+		ScheduleDialogsEmit();
+		PostJsonEvent("profile_info", ToUtf8Json(BuildPeerInfoObject(self)));
+		if (_activePeerId == self->id) {
+			EmitPeerInfo();
+		}
+		EmitEmojiStatuses();
+	};
+
 	if (modeUtf8 == "emoji_status" || modeUtf8 == "status" || modeUtf8.empty()) {
 		const auto status = collectibleId
 			? MTP_inputEmojiStatusCollectible(
@@ -3179,7 +3226,8 @@ void CoreBridgeController::WearStarGift(
 			: MTP_emojiStatusEmpty();
 		_session->api().request(MTPaccount_UpdateEmojiStatus(
 			status
-		)).done([emitWorn](const MTPBool &) {
+		)).done([applyWornStatus, emitWorn](const MTPBool &) {
+			applyWornStatus();
 			emitWorn(true, QString());
 		}).fail([emitWorn](const MTP::Error &error) {
 			emitWorn(false, error.type());
@@ -3214,12 +3262,17 @@ void CoreBridgeController::WearStarGift(
 		using Flag = MTPaccount_UpdateColor::Flag;
 		_session->api().request(MTPaccount_UpdateEmojiStatus(
 			status
-		)).done([alive, capturedSession, collectibleId, color, emitWorn](const MTPBool &) {
+		)).done([this, alive, capturedSession, collectibleId, color, applyWornStatus, emitWorn](
+				const MTPBool &) {
+			applyWornStatus();
 			if (!*alive || !capturedSession) return;
 			capturedSession->api().request(MTPaccount_UpdateColor(
 				MTP_flags(collectibleId ? Flag::f_color : Flag(0)),
 				color
-			)).done([emitWorn](const MTPBool &) {
+			)).done([this, alive, capturedSession, emitWorn](const MTPBool &) {
+				if (*alive && _session == capturedSession && _session) {
+					_session->user()->updateFull();
+				}
 				emitWorn(true, QString());
 			}).fail([emitWorn](const MTP::Error &error) {
 				emitWorn(false, error.type());

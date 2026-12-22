@@ -160,6 +160,7 @@
 #include <QtCore/QRegularExpression>
 #include <QtCore/QStandardPaths>
 #include <QtCore/QString>
+#include <QtCore/QStringList>
 #include <QtCore/QThread>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QImageReader>
@@ -179,7 +180,7 @@ inline constexpr size_t kMaxAvatarCache = 600;
 inline constexpr size_t kMaxPhotoCache = 80;
 inline constexpr size_t kMaxDocCache = 80;
 inline constexpr size_t kMaxPickerDocCache = 180;
-inline constexpr size_t kMaxCustomEmojiCache = 160;
+inline constexpr size_t kMaxCustomEmojiCache = 400;
 inline constexpr size_t kMaxMediaStreams = 16;
 
 Storage::SharedMediaType ParseSharedMediaKind(const std::string &kind);
@@ -407,6 +408,13 @@ public:
 	void ReleaseCustomEmoji(int64_t docIdRaw);
 	void ResumeCustomEmojis();
 	void EmitCustomEmojiSets();
+	void LoadEmojiStatuses();
+	void EmitEmojiStatuses();
+	void SearchEmojiStatuses(
+			const QString &query,
+			const QString &emoticon,
+			const QStringList &emoticons);
+	void ToggleCustomEmojiSet(uint64_t setId, bool install);
 	void SearchGifs(
 			const std::string &queryUtf8,
 			const std::string &offsetUtf8,
@@ -1023,6 +1031,9 @@ private:
 	QString _pendingGifQuery;
 	QString _pendingGifOffset;
 	PeerId _pendingGifPeerId;
+	mtpRequestId _emojiStatusSearchReqId = 0;
+	QString _emojiStatusSearchQuery;
+	QJsonArray _cachedStatusGroupsJson;
 	rpl::lifetime _scheduledLifetime;
 	rpl::lifetime _storiesLifetime;
 	rpl::lifetime _groupCallLifetime;

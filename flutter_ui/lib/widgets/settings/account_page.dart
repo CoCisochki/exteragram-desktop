@@ -8,6 +8,7 @@ import '../../state/extera_config.dart';
 import '../../theme/extera_motion.dart';
 import '../../theme/extera_theme.dart';
 import '../animated_custom_emoji.dart';
+import '../emoji_status_picker.dart';
 import '../extera_m3_controls.dart';
 import '../peer_avatar.dart';
 import '../solar_icon.dart';
@@ -216,16 +217,20 @@ class _AccountPageState extends State<AccountPage> {
   }
 
   Future<void> _openEmojiStatusPicker() async {
-    final currentDocId = widget.store.selfProfile?.emojiStatusDocId ?? 0;
-    await showExteraDialog<void>(
-      context: context,
-      builder: (_) => _EmojiStatusPickerDialog(
-        store: widget.store,
-        palette: widget.palette,
-        config: widget.config,
-        fontFamily: widget.fontFamily,
-        currentDocId: currentDocId,
-      ),
+    final selfProf = widget.store.selfProfile;
+    final currentDocId = selfProf?.emojiStatusDocId ?? 0;
+    final currentColId = selfProf?.wornCollectibleFromStatus == true
+        ? selfProf!.wornCollectibleId
+        : widget.store.selfEmojiStatusCollectibleId;
+    final screen = MediaQuery.sizeOf(context);
+    await showEmojiStatusPicker(
+      context,
+      widget.store,
+      anchorGlobal: Offset(screen.width * 0.5, screen.height * 0.5),
+      peerId: widget.store.session.selfId,
+      currentDocId: currentDocId,
+      currentCollectibleId: currentColId,
+      centered: true,
     );
   }
 
@@ -1614,213 +1619,6 @@ class _BirthdayStepperRow extends StatelessWidget {
               child: Center(
                 child: SolarIcon('add', size: 15, color: p.accent),
               ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _EmojiStatusPickerDialog extends StatefulWidget {
-  const _EmojiStatusPickerDialog({
-    required this.store,
-    required this.palette,
-    required this.config,
-    required this.fontFamily,
-    required this.currentDocId,
-  });
-
-  final ChatStore store;
-  final ExteraPalette palette;
-  final ExteraConfig config;
-  final String? fontFamily;
-  final int currentDocId;
-
-  @override
-  State<_EmojiStatusPickerDialog> createState() =>
-      _EmojiStatusPickerDialogState();
-}
-
-class _EmojiStatusPickerDialogState extends State<_EmojiStatusPickerDialog> {
-  static const List<({int seconds, String label})> _ttlPresets =
-      <({int seconds, String label})>[
-    (seconds: 0, label: 'Forever'),
-    (seconds: 3600, label: '1h'),
-    (seconds: 7200, label: '2h'),
-    (seconds: 28800, label: '8h'),
-    (seconds: 86400, label: '1d'),
-    (seconds: 172800, label: '2d'),
-  ];
-
-  final TextEditingController _searchCtrl = TextEditingController();
-  int _ttlSeconds = 0;
-  String _query = '';
-
-  @override
-  void dispose() {
-    _searchCtrl.dispose();
-    super.dispose();
-  }
-
-  int _resolveUntil() {
-    if (_ttlSeconds <= 0) {
-      return 0;
-    }
-    return (DateTime.now().millisecondsSinceEpoch ~/ 1000) + _ttlSeconds;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final p = widget.palette;
-    final ff = widget.fontFamily;
-    final q = _query.trim().toLowerCase();
-    final all = _collectCustomEmojis(widget.store).where((item) {
-      if (q.isEmpty) {
-        return true;
-      }
-      return item.emoji.contains(q) ||
-          item.packTitle.toLowerCase().contains(q);
-    }).toList(growable: false);
-
-    return ExteraDialogShell(
-      palette: p,
-      config: widget.config,
-      title: 'Emoji Status',
-      fontFamily: ff,
-      width: 450,
-      maxHeight: 580,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-            child: ExteraSearchBar(
-              controller: _searchCtrl,
-              palette: p,
-              fontFamily: ff,
-              hintText: 'Filter custom emoji packs',
-              onChanged: (v) => setState(() => _query = v),
-              onClear: () {
-                _searchCtrl.clear();
-                setState(() => _query = '');
-              },
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 2, 16, 10),
-            child: Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: <Widget>[
-                for (final preset in _ttlPresets)
-                  ExteraSpringTap(
-                    onTap: () => setState(() => _ttlSeconds = preset.seconds),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 120),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 11,
-                        vertical: 6,
-                      ),
-                      decoration: BoxDecoration(
-                        color: _ttlSeconds == preset.seconds
-                            ? p.accent
-                            : p.accentSoft.withValues(alpha: 0.55),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Text(
-                        preset.label,
-                        style: TextStyle(
-                          color: _ttlSeconds == preset.seconds
-                              ? p.onAccent
-                              : p.textPrimary,
-                          fontSize: 12.2,
-                          fontWeight: FontWeight.w500,
-                          fontFamily: ff,
-                          fontFamilyFallback: ExteraTypography.fallbackChain,
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          Flexible(
-            child: all.isEmpty
-                ? Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Text(
-                      'No custom emoji packs loaded yet. Open the emoji picker once or install a custom emoji pack.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: p.textSecondary,
-                        fontSize: 13.0,
-                        fontFamily: ff,
-                        fontFamilyFallback: ExteraTypography.fallbackChain,
-                      ),
-                    ),
-                  )
-                : GridView.builder(
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-                    gridDelegate:
-                        const SliverGridDelegateWithMaxCrossAxisExtent(
-                      maxCrossAxisExtent: 46,
-                      mainAxisSpacing: 6,
-                      crossAxisSpacing: 6,
-                    ),
-                    itemCount: all.length,
-                    itemBuilder: (ctx, i) {
-                      final entry = all[i];
-                      final selected = entry.docId == widget.currentDocId;
-                      return Tooltip(
-                        message: entry.packTitle,
-                        child: ExteraSpringTap(
-                          onTap: () {
-                            widget.store.setEmojiStatus(
-                              entry.docId,
-                              until: _resolveUntil(),
-                            );
-                            Navigator.of(context).pop();
-                          },
-                          child: Container(
-                            decoration: BoxDecoration(
-                              color: selected
-                                  ? p.accentSoft
-                                  : (p.isDark
-                                      ? Colors.white.withValues(alpha: 0.04)
-                                      : Colors.black.withValues(alpha: 0.035)),
-                              borderRadius: BorderRadius.circular(12),
-                              border: selected
-                                  ? Border.all(color: p.accent, width: 1.5)
-                                  : null,
-                            ),
-                            child: Center(
-                              child: AnimatedCustomEmoji(
-                                store: widget.store,
-                                docId: entry.docId,
-                                fallbackEmoji: entry.emoji,
-                                size: 28,
-                                animate: true,
-                              ),
-                            ),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
-            child: ExteraDangerButton(
-              palette: p,
-              fontFamily: ff,
-              icon: 'close',
-              label: 'Clear Status',
-              onTap: () {
-                widget.store.setEmojiStatus(0, until: 0);
-                Navigator.of(context).pop();
-              },
             ),
           ),
         ],

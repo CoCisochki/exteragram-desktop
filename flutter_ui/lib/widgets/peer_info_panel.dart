@@ -19,6 +19,7 @@ import 'channel_stats_modal.dart';
 import 'chat_admin_modal.dart';
 import 'chat_export_modal.dart';
 import 'csd_window_frame.dart';
+import 'emoji_status_picker.dart';
 import 'extera_m3_controls.dart';
 import 'gift_visual_helpers.dart';
 import 'media_viewer_dialog.dart';
@@ -2009,8 +2010,10 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
                             },
                             onTapEmojiStatus: isSelfPeer
                                 ? () {
-                                    final box = _nameBadgesKey.currentContext
-                                        ?.findRenderObject() as RenderBox?;
+                                    final box = (_statusBadgeKey.currentContext ??
+                                                _nameBadgesKey.currentContext)
+                                            ?.findRenderObject()
+                                        as RenderBox?;
                                     final anchor = box != null
                                         ? box.localToGlobal(
                                             Offset(
@@ -2019,12 +2022,18 @@ class _PeerInfoPanelState extends State<PeerInfoPanel> {
                                             ),
                                           )
                                         : const Offset(280, 220);
-                                    showEmojiStatusPopover(
+                                    showEmojiStatusPicker(
                                       context,
                                       store,
                                       anchorGlobal: anchor,
                                       peerId: info.peerId,
                                       currentDocId: info.emojiStatusDocId,
+                                      currentCollectibleId:
+                                          info.wornCollectibleFromStatus
+                                              ? info.wornCollectibleId
+                                              : store
+                                                  .selfEmojiStatusCollectibleId,
+                                      isChannel: info.peerKind == 'channel',
                                     );
                                   }
                                 : null,

@@ -8,6 +8,7 @@ import '../../state/extera_config.dart';
 import '../../theme/extera_motion.dart';
 import '../../theme/extera_theme.dart';
 import '../apple_emoji_atlas.dart';
+import '../emoji_status_picker.dart';
 import '../extera_m3_controls.dart';
 import '../instant_view_modal.dart';
 import '../peer_avatar.dart';
@@ -312,18 +313,44 @@ class SettingsRootPage extends StatelessWidget {
                   ),
                   if (session.selfId != 0) ...<Widget>[
                     const SizedBox(width: 5),
-                    PeerBadgesRow(
-                      store: store,
-                      peerId: session.selfId,
-                      peerTitle: selfName,
-                      size: 18.0,
-                      isVerified: selfProfile?.isVerified ?? false,
-                      isPremium:
-                          selfProfile?.isPremium ?? session.selfIsPremium,
-                      isScam: selfProfile?.isScam ?? false,
-                      isFake: selfProfile?.isFake ?? false,
-                      emojiStatusDocId: selfProfile?.emojiStatusDocId ?? 0,
-                      color: p.accent,
+                    Builder(
+                      builder: (badgeCtx) => PeerBadgesRow(
+                        store: store,
+                        peerId: session.selfId,
+                        peerTitle: selfName,
+                        size: 18.0,
+                        isVerified: selfProfile?.isVerified ?? false,
+                        isPremium:
+                            selfProfile?.isPremium ?? session.selfIsPremium,
+                        isScam: selfProfile?.isScam ?? false,
+                        isFake: selfProfile?.isFake ?? false,
+                        emojiStatusDocId: selfProfile?.emojiStatusDocId ?? 0,
+                        color: p.accent,
+                        onTapEmojiStatus: () {
+                          final box =
+                              badgeCtx.findRenderObject() as RenderBox?;
+                          final anchor = box != null
+                              ? box.localToGlobal(
+                                  Offset(
+                                    box.size.width * 0.5,
+                                    box.size.height,
+                                  ),
+                                )
+                              : const Offset(360, 180);
+                          showEmojiStatusPicker(
+                            context,
+                            store,
+                            anchorGlobal: anchor,
+                            peerId: session.selfId,
+                            currentDocId:
+                                selfProfile?.emojiStatusDocId ?? 0,
+                            currentCollectibleId:
+                                selfProfile?.wornCollectibleFromStatus == true
+                                    ? selfProfile!.wornCollectibleId
+                                    : store.selfEmojiStatusCollectibleId,
+                          );
+                        },
+                      ),
                     ),
                   ],
                 ],

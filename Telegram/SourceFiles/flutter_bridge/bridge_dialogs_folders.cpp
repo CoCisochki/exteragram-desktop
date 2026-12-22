@@ -1678,6 +1678,8 @@ QJsonObject CoreBridgeController::BuildPeerInfoObject(
 		? emojiStatus.collectible->documentId
 		: emojiStatus.documentId;
 	obj[u"emojiStatusDocId"_q] = QString::number(emojiStatusDocId);
+	obj[u"emojiStatusUntil"_q] = static_cast<qint64>(
+		_session->data().emojiStatuses().automaticClearAt(peer));
 	if (const auto &col = emojiStatus.collectible) {
 		if (col->documentId) {
 			if (auto *d = _session->data().document(col->documentId).get();

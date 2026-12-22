@@ -5600,14 +5600,54 @@ void CoreBridgeController::MessageExtraAction(const std::string &jsonUtf8) {
 		return;
 	}
 
+	if (action == u"load_emoji_statuses"_q) {
+		LoadEmojiStatuses();
+		return;
+	}
+
+	if (action == u"search_emoji_statuses"_q) {
+		const auto query = obj.value(u"query"_q).toString();
+		const auto emoticon = obj.value(u"emoticon"_q).toString();
+		QStringList emoticons;
+		if (const auto arrVal = obj.value(u"emoticons"_q); arrVal.isArray()) {
+			const auto arr = arrVal.toArray();
+			emoticons.reserve(arr.size());
+			for (const auto &v : arr) {
+				const auto s = v.toString();
+				if (!s.isEmpty()) {
+					emoticons.append(s);
+				}
+			}
+		}
+		SearchEmojiStatuses(query, emoticon, emoticons);
+		return;
+	}
+
+	if (action == u"toggle_custom_emoji_set"_q) {
+		auto setId = ParseJsonU64(obj, u"setId"_q);
+		if (setId == 0) {
+			setId = ParseJsonU64(obj, u"arg1"_q);
+		}
+		const bool install = obj.value(u"install"_q).toBool(true);
+		ToggleCustomEmojiSet(setId, install);
+		return;
+	}
+
 	if (action == u"update_emoji_status"_q) {
+		const auto peerIdRaw = ParseJsonU64(obj, u"peerId"_q);
+		PeerData *targetPeer = (peerIdRaw != 0)
+			? ResolvePeerForBridge(_session, peerIdRaw)
+			: _session->user().get();
 		auto arg1 = obj.value(u"arg1"_q).toString().trimmed();
 		if (arg1.isEmpty()) {
 			arg1 = obj.value(u"documentId"_q).toString().trimmed();
 		}
+		if (arg1.isEmpty()) {
+			arg1 = obj.value(u"docId"_q).toString().trimmed();
+		}
 		auto arg2 = obj.value(u"arg2"_q).toString().trimmed();
 		if (arg2.isEmpty() && obj.contains(u"until"_q)) {
-			arg2 = QString::number(obj.value(u"until"_q).toInteger(0));
+			arg2 = QString::number(ParseJsonI64(obj, u"until"_q));
 		}
 		TimeId until = 0;
 		if (!arg2.isEmpty()) {
@@ -5620,8 +5660,8 @@ void CoreBridgeController::MessageExtraAction(const std::string &jsonUtf8) {
 		using EFlag = MTPDemojiStatus::Flag;
 		using CFlag = MTPDinputEmojiStatusCollectible::Flag;
 		DocumentId docId = 0;
-		uint64_t collectibleId = 0;
-		bool isCollectible = false;
+		uint64_t collectibleId = ParseJsonU64(obj, u"collectibleId"_q);
+		bool isCollectible = (collectibleId != 0);
 		if (arg1.startsWith(u"collectible:"_q)) {
 			isCollectible = true;
 			bool okCol = false;
@@ -5630,12 +5670,30 @@ void CoreBridgeController::MessageExtraAction(const std::string &jsonUtf8) {
 			if (!okCol) {
 				collectibleId = 0;
 			}
-		} else if (!arg1.isEmpty() && arg1 != u"0"_q) {
+		} else if (!isCollectible && !arg1.isEmpty() && arg1 != u"0"_q) {
 			bool okDoc = false;
 			docId = static_cast<DocumentId>(arg1.toULongLong(&okDoc));
 			if (!okDoc) {
 				docId = 0;
 			}
+		}
+		const auto emitResult = [docId, collectibleId, until](
+				bool ok,
+				const QString &error,
+				DocumentId resolvedDocId = 0) {
+			QJsonObject out;
+			out[u"ok"_q] = ok;
+			out[u"error"_q] = error;
+			out[u"docId"_q] = QString::number(static_cast<qulonglong>(
+				resolvedDocId ? resolvedDocId : docId));
+			out[u"collectibleId"_q] = QString::number(
+				static_cast<qulonglong>(collectibleId));
+			out[u"until"_q] = static_cast<qint64>(until);
+			PostJsonEvent("emoji_status_result", ToUtf8Json(out));
+		};
+		if (!targetPeer || (!targetPeer->isSelf() && !targetPeer->isChannel())) {
+			emitResult(false, u"UNSUPPORTED_PEER"_q);
+			return;
 		}
 		const auto status = isCollectible
 			? (collectibleId != 0
@@ -5650,32 +5708,97 @@ void CoreBridgeController::MessageExtraAction(const std::string &jsonUtf8) {
 					MTP_long(docId),
 					MTP_int(until))
 				: MTP_emojiStatusEmpty());
-		_session->api().request(MTPaccount_UpdateEmojiStatus(
-			status
-		)).done([this, alive, capturedSession, isCollectible, collectibleId, docId, until](
-				const MTPBool &) {
+		const auto targetPeerId = targetPeer->id;
+		const auto onDone = [
+			this,
+			alive,
+			capturedSession,
+			targetPeerId,
+			isCollectible,
+			collectibleId,
+			docId,
+			until,
+			emitResult
+		]() {
 			if (!*alive || _session != capturedSession || !_session) {
 				return;
 			}
-			const auto self = _session->user();
-			if (!isCollectible) {
-				self->setEmojiStatus(
-					docId ? EmojiStatusId{ .documentId = docId } : EmojiStatusId(),
-					until);
-			} else if (collectibleId == 0) {
-				self->setEmojiStatus(EmojiStatusId(), 0);
-			} else {
-				self->updateFull();
+			auto *peer = _session->data().peerLoaded(targetPeerId);
+			if (!peer) {
+				emitResult(false, u"PEER_NOT_FOUND"_q);
+				return;
 			}
-			PostJsonEvent("profile_info", ToUtf8Json(BuildPeerInfoObject(self)));
-			if (_activePeerId == self->id) {
+			auto &statuses = _session->data().emojiStatuses();
+			EmojiStatusId statusId;
+			if (!isCollectible) {
+				if (docId != 0) {
+					statusId = EmojiStatusId{ .documentId = docId };
+				}
+				peer->setEmojiStatus(statusId, until);
+			} else if (collectibleId == 0) {
+				peer->setEmojiStatus(EmojiStatusId(), 0);
+			} else {
+				std::shared_ptr<Data::EmojiStatusCollectible> colPtr;
+				for (const auto type : {
+						Data::EmojiStatuses::Type::Collectibles,
+						Data::EmojiStatuses::Type::Recent }) {
+					for (const auto &entry : statuses.list(type)) {
+						if (entry.collectible
+								&& entry.collectible->id == collectibleId) {
+							colPtr = entry.collectible;
+							break;
+						}
+					}
+					if (colPtr) {
+						break;
+					}
+				}
+				if (!colPtr) {
+					if (const auto *info = statuses.collectibleInfo(collectibleId)) {
+						colPtr = std::make_shared<Data::EmojiStatusCollectible>(
+							*info);
+					}
+				}
+				if (colPtr) {
+					statusId = EmojiStatusId{ .collectible = std::move(colPtr) };
+					peer->setEmojiStatus(statusId, until);
+				} else {
+					statuses.registerAutomaticClear(peer, until);
+					peer->updateFull();
+				}
+			}
+			statuses.registerAutomaticClear(peer, until);
+			if (peer->isSelf()) {
+				EmitSessionState();
+				statuses.refreshRecentDelayed();
+			}
+			ScheduleDialogsEmit();
+			PostJsonEvent("profile_info", ToUtf8Json(BuildPeerInfoObject(peer)));
+			if (_activePeerId == peer->id) {
 				EmitPeerInfo();
 			}
-		}).fail([alive](const MTP::Error &) {
+			EmitEmojiStatuses();
+			emitResult(
+				true,
+				QString(),
+				statusId.collectible ? statusId.collectible->documentId : docId);
+		};
+		const auto onFail = [alive, emitResult](const MTP::Error &error) {
 			if (!*alive) {
 				return;
 			}
-		}).send();
+			emitResult(false, error.type());
+		};
+		if (targetPeer->isSelf()) {
+			_session->api().request(MTPaccount_UpdateEmojiStatus(
+				status
+			)).done(onDone).fail(onFail).send();
+		} else if (auto *channel = targetPeer->asChannel()) {
+			_session->api().request(MTPchannels_UpdateEmojiStatus(
+				channel->inputChannel(),
+				status
+			)).done(onDone).fail(onFail).send();
+		}
 		return;
 	}
 

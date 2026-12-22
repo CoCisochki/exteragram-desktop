@@ -7,6 +7,7 @@
 #include "data/data_saved_music.h"
 #include "export/export_controller.h"
 #include "main/main_session_settings.h"
+#include "ui/controls/tabbed_search.h"
 #include "ui/widgets/fields/input_field.h"
 #include "window/window_controller.h"
 
@@ -772,6 +773,12 @@ void CoreBridgeController::Shutdown() {
 	_pendingGifQuery.clear();
 	_pendingGifOffset.clear();
 	_pendingGifPeerId = PeerId();
+	if (_session && _emojiStatusSearchReqId) {
+		_session->api().request(base::take(_emojiStatusSearchReqId)).cancel();
+	}
+	_emojiStatusSearchReqId = 0;
+	_emojiStatusSearchQuery.clear();
+	_cachedStatusGroupsJson = QJsonArray();
 	if (_session && _inlineBotReqId) {
 		_session->api().request(base::take(_inlineBotReqId)).cancel();
 	}
@@ -883,6 +890,12 @@ void CoreBridgeController::OnSessionChanged(Main::Session *session) {
 	_pendingGifQuery.clear();
 	_pendingGifOffset.clear();
 	_pendingGifPeerId = PeerId();
+	if (_session && _emojiStatusSearchReqId) {
+		_session->api().request(base::take(_emojiStatusSearchReqId)).cancel();
+	}
+	_emojiStatusSearchReqId = 0;
+	_emojiStatusSearchQuery.clear();
+	_cachedStatusGroupsJson = QJsonArray();
 	_activeTopicRootId = 0;
 	_activeForumPeerId = PeerId();
 	_accountTtlDays = 180;
@@ -1320,6 +1333,67 @@ void CoreBridgeController::OnSessionChanged(Main::Session *session) {
 			}
 		}, _sessionLifetime);
 
+		auto &emojiStatuses = _session->data().emojiStatuses();
+		emojiStatuses.recentUpdates(
+		) | rpl::on_next([this] {
+			EmitEmojiStatuses();
+		}, _sessionLifetime);
+		emojiStatuses.defaultUpdates(
+		) | rpl::on_next([this] {
+			EmitEmojiStatuses();
+		}, _sessionLifetime);
+		emojiStatuses.collectiblesUpdates(
+		) | rpl::on_next([this] {
+			EmitEmojiStatuses();
+		}, _sessionLifetime);
+		emojiStatuses.statusGroupsValue(
+		) | rpl::on_next([this](const Data::EmojiStatuses::Groups &groups) {
+			QJsonArray arr;
+			for (const auto &group : groups) {
+				QJsonObject gObj;
+				gObj[u"iconDocId"_q] = group.iconId;
+				QJsonArray emoticonsArr;
+				for (const auto &em : group.emoticons) {
+					emoticonsArr.append(em);
+				}
+				gObj[u"emoticons"_q] = emoticonsArr;
+				QString typeStr = u"normal"_q;
+				if (group.type == Ui::EmojiGroupType::Greeting) {
+					typeStr = u"greeting"_q;
+				} else if (group.type == Ui::EmojiGroupType::Premium) {
+					typeStr = u"premium"_q;
+				}
+				gObj[u"type"_q] = typeStr;
+				arr.append(gObj);
+			}
+			_cachedStatusGroupsJson = std::move(arr);
+			EmitEmojiStatuses();
+		}, _sessionLifetime);
+
+		_session->changes().peerUpdates(
+			Data::PeerUpdate::Flag::EmojiStatus
+		) | rpl::on_next([this](const Data::PeerUpdate &update) {
+			if (!_session || !update.peer) {
+				return;
+			}
+			if (update.peer == _session->user()) {
+				EmitSessionState();
+				ScheduleDialogsEmit();
+				PostJsonEvent(
+					"profile_info",
+					ToUtf8Json(BuildPeerInfoObject(update.peer)));
+				if (_activePeerId == update.peer->id) {
+					EmitPeerInfo();
+				}
+				EmitEmojiStatuses();
+			} else if (update.peer->id == _activePeerId) {
+				EmitPeerInfo();
+				ScheduleDialogsEmit();
+			} else {
+				ScheduleDialogsEmit();
+			}
+		}, _sessionLifetime);
+
 		_session->giftBoxStickersPacks().updated(
 		) | rpl::on_next([this] {
 			if (_activeHistory) {
@@ -1445,6 +1519,12 @@ void CoreBridgeController::EmitSessionState() {
 			: selfEmojiStatus.documentId;
 		obj[u"selfEmojiStatusDocId"_q] = QString::number(
 			static_cast<qulonglong>(selfEmojiStatusDocId));
+		obj[u"selfEmojiStatusUntil"_q] = static_cast<qint64>(
+			_session->data().emojiStatuses().automaticClearAt(self));
+		obj[u"selfEmojiStatusCollectibleId"_q] = selfEmojiStatus.collectible
+			? QString::number(static_cast<qulonglong>(
+				selfEmojiStatus.collectible->id))
+			: u"0"_q;
 		const auto dcState = _session->account().mtp().dcstate(0);
 		if (dcState != MTP::ConnectedState) {
 			if (!_connectionTimer.isActive()) {

@@ -11,6 +11,7 @@ import '../theme/extera_theme.dart';
 import 'apple_emoji_atlas.dart';
 import 'call_history_modal.dart';
 import 'csd_window_frame.dart';
+import 'emoji_status_picker.dart';
 import 'extera_m3_controls.dart';
 import 'extera_settings_modal.dart';
 import 'peer_avatar.dart';
@@ -35,6 +36,7 @@ class MainMenuDrawer extends StatefulWidget {
 class _MainMenuDrawerState extends State<MainMenuDrawer> {
   static const double _drawerWidth = 276.0;
 
+  final GlobalKey _drawerStatusKey = GlobalKey();
   bool _accountsExpanded = false;
   bool _wasOpen = false;
 
@@ -520,6 +522,39 @@ class _MainMenuDrawerState extends State<MainMenuDrawer> {
                                                 emojiStatusDocId: selfProfile
                                                         ?.emojiStatusDocId ??
                                                     0,
+                                                emojiStatusKey:
+                                                    _drawerStatusKey,
+                                                onTapEmojiStatus: () {
+                                                  final box = _drawerStatusKey
+                                                      .currentContext
+                                                      ?.findRenderObject()
+                                                      as RenderBox?;
+                                                  final anchor = box != null
+                                                      ? box.localToGlobal(
+                                                          Offset(
+                                                            box.size.width *
+                                                                0.5,
+                                                            box.size.height,
+                                                          ),
+                                                        )
+                                                      : const Offset(190, 120);
+                                                  showEmojiStatusPicker(
+                                                    context,
+                                                    store,
+                                                    anchorGlobal: anchor,
+                                                    peerId: self.selfId,
+                                                    currentDocId: selfProfile
+                                                            ?.emojiStatusDocId ??
+                                                        0,
+                                                    currentCollectibleId:
+                                                        selfProfile?.wornCollectibleFromStatus ==
+                                                                true
+                                                            ? selfProfile!
+                                                                .wornCollectibleId
+                                                            : store
+                                                                .selfEmojiStatusCollectibleId,
+                                                  );
+                                                },
                                                 color: useBlurredHeader
                                                     ? Colors.white
                                                     : p.accent,

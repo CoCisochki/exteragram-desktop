@@ -53,8 +53,14 @@ class PeerBadgesRow extends StatelessWidget {
           peerId,
           isChannel: isChannel,
         );
-        final showPremium =
-            emojiStatusDocId == 0 && badge == null && isPremium;
+        final showPremium = emojiStatusDocId == 0 &&
+            isPremium &&
+            (badge == null || onTapEmojiStatus != null);
+        final showCollectibleTrigger = emojiStatusDocId == 0 &&
+            !showPremium &&
+            onTapEmojiStatus != null &&
+            (store.emojiStatuses.collectibles.isNotEmpty ||
+                (store.selfProfile?.giftsCount ?? 0) > 0);
 
         final items = <Widget>[];
         if (isVerified) {
@@ -134,10 +140,31 @@ class PeerBadgesRow extends StatelessWidget {
           }
           items.add(glyph);
         }
-        if (showPremium) {
-          items.add(
-            SolarIcon('premium', size: size, color: effectiveColor),
+        if (showPremium || showCollectibleTrigger) {
+          Widget starGlyph = SolarIcon(
+            showPremium ? 'premium' : 'star',
+            size: size,
+            color: showPremium
+                ? effectiveColor
+                : effectiveColor.withValues(alpha: 0.72),
           );
+          if (onTapEmojiStatus != null) {
+            starGlyph = MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: onTapEmojiStatus,
+                child: starGlyph,
+              ),
+            );
+          }
+          if (emojiStatusKey != null && emojiStatusDocId == 0) {
+            starGlyph = KeyedSubtree(
+              key: emojiStatusKey,
+              child: starGlyph,
+            );
+          }
+          items.add(starGlyph);
         }
         if (isScam) {
           items.add(_FlagPill(label: 'SCAM', size: size));

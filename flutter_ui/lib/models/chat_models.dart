@@ -1231,6 +1231,7 @@ class PeerInfo {
     this.botMenuButtonText = '',
     this.botMenuButtonUrl = '',
     this.emojiStatusDocId = 0,
+    this.emojiStatusUntil = 0,
     this.canJoin = false,
     this.canWrite = true,
     this.linkedChatId = 0,
@@ -1360,6 +1361,7 @@ class PeerInfo {
       botMenuButtonText: _parseString(json['botMenuButtonText']),
       botMenuButtonUrl: _parseString(json['botMenuButtonUrl']),
       emojiStatusDocId: parseUint64Id(json['emojiStatusDocId']),
+      emojiStatusUntil: _parseInt(json['emojiStatusUntil']),
       canJoin: _parseBool(json['canJoin']),
       canWrite:
           json.containsKey('canWrite') ? _parseBool(json['canWrite']) : true,
@@ -1493,6 +1495,7 @@ class PeerInfo {
   final String botMenuButtonText;
   final String botMenuButtonUrl;
   final int emojiStatusDocId;
+  final int emojiStatusUntil;
   final bool canJoin;
   final bool canWrite;
   final int linkedChatId;
@@ -2025,22 +2028,26 @@ class CustomEmojiEntryItem {
   const CustomEmojiEntryItem({
     required this.docId,
     required this.emoji,
+    this.isColored = false,
   });
 
   factory CustomEmojiEntryItem.fromJson(Map<String, dynamic> json) {
     return CustomEmojiEntryItem(
       docId: parseUint64Id(json['docId']),
       emoji: json['emoji'] as String? ?? '',
+      isColored: _parseBool(json['isColored'], false),
     );
   }
 
   final int docId;
   final String emoji;
+  final bool isColored;
 }
 
 class CustomEmojiSetItem {
   const CustomEmojiSetItem({
     required this.id,
+    this.accessHash = 0,
     required this.title,
     required this.shortName,
     required this.thumbDocId,
@@ -2053,6 +2060,7 @@ class CustomEmojiSetItem {
     final raw = json['items'] as List<dynamic>? ?? const [];
     return CustomEmojiSetItem(
       id: parseUint64Id(json['id']),
+      accessHash: parseUint64Id(json['accessHash']),
       title: json['title'] as String? ?? '',
       shortName: json['shortName'] as String? ?? '',
       thumbDocId: parseUint64Id(json['thumbDocId']),
@@ -2066,12 +2074,126 @@ class CustomEmojiSetItem {
   }
 
   final int id;
+  final int accessHash;
   final String title;
   final String shortName;
   final int thumbDocId;
   final List<CustomEmojiEntryItem> items;
   final bool isInstalled;
   final bool isFeatured;
+}
+
+class EmojiStatusEntryItem {
+  const EmojiStatusEntryItem({
+    this.docId = 0,
+    this.emoji = '',
+    this.isColored = false,
+    this.collectibleId = 0,
+    this.title = '',
+    this.slug = '',
+    this.patternDocId = 0,
+    this.centerColor = 0,
+    this.edgeColor = 0,
+    this.patternColor = 0,
+    this.textColor = 0,
+  });
+
+  factory EmojiStatusEntryItem.fromJson(Map<String, dynamic> json) {
+    return EmojiStatusEntryItem(
+      docId: parseUint64Id(json['docId']),
+      emoji: _parseString(json['emoji']),
+      isColored: _parseBool(json['isColored'], false),
+      collectibleId: parseUint64Id(json['collectibleId']),
+      title: _parseString(json['title']),
+      slug: _parseString(json['slug']),
+      patternDocId: parseUint64Id(json['patternDocId']),
+      centerColor: _parseInt(json['centerColor']),
+      edgeColor: _parseInt(json['edgeColor']),
+      patternColor: _parseInt(json['patternColor']),
+      textColor: _parseInt(json['textColor']),
+    );
+  }
+
+  final int docId;
+  final String emoji;
+  final bool isColored;
+  final int collectibleId;
+  final String title;
+  final String slug;
+  final int patternDocId;
+  final int centerColor;
+  final int edgeColor;
+  final int patternColor;
+  final int textColor;
+
+  bool get isCollectible => collectibleId != 0;
+}
+
+class EmojiStatusGroupItem {
+  const EmojiStatusGroupItem({
+    this.iconDocId = 0,
+    this.emoticons = const <String>[],
+    this.type = 'normal',
+  });
+
+  factory EmojiStatusGroupItem.fromJson(Map<String, dynamic> json) {
+    final rawType = _parseString(json['type'], 'normal').trim();
+    final type = (rawType == 'greeting' || rawType == 'premium')
+        ? rawType
+        : 'normal';
+    return EmojiStatusGroupItem(
+      iconDocId: parseUint64Id(json['iconDocId']),
+      emoticons: _parseStringList(json['emoticons']),
+      type: type,
+    );
+  }
+
+  final int iconDocId;
+  final List<String> emoticons;
+  final String type;
+}
+
+class EmojiStatusesData {
+  const EmojiStatusesData({
+    this.colored = const <EmojiStatusEntryItem>[],
+    this.recent = const <EmojiStatusEntryItem>[],
+    this.defaultList = const <EmojiStatusEntryItem>[],
+    this.collectibles = const <EmojiStatusEntryItem>[],
+    this.groups = const <EmojiStatusGroupItem>[],
+    this.selfStatusUntil = 0,
+  });
+
+  static const EmojiStatusesData empty = EmojiStatusesData();
+
+  static List<EmojiStatusEntryItem> _parseEntries(dynamic raw) {
+    return _parseList(raw)
+        .map(_parseMap)
+        .whereType<Map<String, dynamic>>()
+        .map(EmojiStatusEntryItem.fromJson)
+        .toList(growable: false);
+  }
+
+  factory EmojiStatusesData.fromJson(Map<String, dynamic> json) {
+    return EmojiStatusesData(
+      colored: _parseEntries(json['colored']),
+      recent: _parseEntries(json['recent']),
+      defaultList: _parseEntries(json['defaultList'] ?? json['default']),
+      collectibles: _parseEntries(json['collectibles']),
+      groups: _parseList(json['groups'])
+          .map(_parseMap)
+          .whereType<Map<String, dynamic>>()
+          .map(EmojiStatusGroupItem.fromJson)
+          .toList(growable: false),
+      selfStatusUntil: _parseInt(json['selfStatusUntil']),
+    );
+  }
+
+  final List<EmojiStatusEntryItem> colored;
+  final List<EmojiStatusEntryItem> recent;
+  final List<EmojiStatusEntryItem> defaultList;
+  final List<EmojiStatusEntryItem> collectibles;
+  final List<EmojiStatusGroupItem> groups;
+  final int selfStatusUntil;
 }
 
 class InlineGifResultItem {
