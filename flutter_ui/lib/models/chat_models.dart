@@ -1,0 +1,14 @@
+part 'parts/dialog_core_models.dart';
+part 'parts/message_models.dart';
+part 'parts/peer_settings_models.dart';
+part 'parts/sticker_emoji_models.dart';
+part 'parts/folder_account_models.dart';
+part 'parts/topic_privacy_auth_models.dart';
+part 'parts/admin_story_call_models.dart';
+part 'parts/premium_stars_gift_models.dart';
+part 'parts/wallet_media_inline_models.dart';
+part 'parts/history_story_stats_models.dart';
+part 'parts/gift_auction_payment_models.dart';
+part 'parts/ayu_iv_storage_privacy_models.dart';
+part 'parts/business_reactions_models.dart';
+part 'parts/colors_misc_models.dart';
