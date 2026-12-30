@@ -510,6 +510,28 @@ bool StartHost(std::function<void()> onWindowClosed) {
 	GtkWidget *windowWidget = gtk_window_new(GTK_WINDOW_TOPLEVEL);
 	GtkWindow *window = GTK_WINDOW(windowWidget);
 	gtk_window_set_title(window, "exteraGram");
+	gtk_window_set_default_icon_name("com.exteragram.desktop");
+	if (gchar *exePath = g_file_read_link("/proc/self/exe", nullptr)) {
+		gchar *exeDir = g_path_get_dirname(exePath);
+		gchar *iconPath = g_build_filename(exeDir, "icon.png", nullptr);
+		GdkPixbuf *pixbuf = gdk_pixbuf_new_from_file(iconPath, nullptr);
+		if (!pixbuf) {
+			gchar *altIconPath = g_build_filename(
+				exeDir,
+				"com.exteragram.desktop.png",
+				nullptr);
+			pixbuf = gdk_pixbuf_new_from_file(altIconPath, nullptr);
+			g_free(altIconPath);
+		}
+		if (pixbuf) {
+			gtk_window_set_icon(window, pixbuf);
+			gtk_window_set_default_icon(pixbuf);
+			g_object_unref(pixbuf);
+		}
+		g_free(iconPath);
+		g_free(exeDir);
+		g_free(exePath);
+	}
 	gtk_window_set_default_size(window, 1280, 800);
 	gtk_window_set_decorated(window, FALSE);
 

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -218,12 +219,20 @@ class _AttachmentPreviewDialogState extends State<AttachmentPreviewDialog> {
         _AttachmentSendMode.file => 0,
       };
 
-  Future<String> _renderEditedPngIfNeeded(String path) async {
+  Future<String?> _renderEditedPngIfNeeded(String path) async {
     final edit = _editFor(path);
     if (edit.isIdentity) {
       return path;
     }
     return renderEditedPhotoToPng(path, edit, maxDim: _bakeMaxDim());
+  }
+
+  static void _deleteTempFiles(Iterable<String> paths) {
+    for (final path in paths) {
+      unawaited(
+        File(path).delete().then<void>((_) {}, onError: (Object _) {}),
+      );
+    }
   }
 
   Future<void> _pickSchedule() async {
@@ -272,20 +281,46 @@ class _AttachmentPreviewDialogState extends State<AttachmentPreviewDialog> {
     final sendAsFile = _sendMode == _AttachmentSendMode.file;
 
     final resolvedPaths = <String>[];
+    final tempFiles = <String>[];
     for (final p in pathsSnapshot) {
       if (_isImageFile(p)) {
         final rendered = await _renderEditedPngIfNeeded(p);
-        if (!mounted || _canceled) return;
+        if (!mounted || _canceled) {
+          if (rendered != null && rendered != p) {
+            tempFiles.add(rendered);
+          }
+          _deleteTempFiles(tempFiles);
+          return;
+        }
+        if (rendered == null) {
+          _deleteTempFiles(tempFiles);
+          setState(() => _submitting = false);
+          store.showToast('Failed to render edited photo');
+          return;
+        }
+        if (rendered != p) {
+          tempFiles.add(rendered);
+        }
         resolvedPaths.add(rendered);
       } else if (_isVideoFile(p)) {
         final trim = _videoTrims[p];
         if (trim != null && !trim.isIdentity) {
           final rendered = await renderTrimmedVideo(p, trim);
-          if (!mounted || _canceled) return;
+          if (!mounted || _canceled) {
+            if (rendered != null && rendered != p) {
+              tempFiles.add(rendered);
+            }
+            _deleteTempFiles(tempFiles);
+            return;
+          }
           if (rendered == null) {
+            _deleteTempFiles(tempFiles);
             setState(() => _submitting = false);
             store.showToast('Failed to process video (check ffmpeg)');
             return;
+          }
+          if (rendered != p) {
+            tempFiles.add(rendered);
           }
           resolvedPaths.add(rendered);
         } else {
@@ -295,7 +330,10 @@ class _AttachmentPreviewDialogState extends State<AttachmentPreviewDialog> {
         resolvedPaths.add(p);
       }
     }
-    if (!mounted || _canceled) return;
+    if (!mounted || _canceled) {
+      _deleteTempFiles(tempFiles);
+      return;
+    }
 
     final photoPaths = <String>[];
     final docPaths = <String>[];
@@ -318,16 +356,9 @@ class _AttachmentPreviewDialogState extends State<AttachmentPreviewDialog> {
     String encodePaths(List<String> list) =>
         list.any((p) => p.contains(',')) ? jsonEncode(list) : list.join(',');
 
-    final inlineCaption = _captionAbove ? '' : caption;
-    if (_captionAbove && caption.trim().isNotEmpty) {
-      store.sendMessageEx(
-        peerId,
-        caption,
-        silent: _silent,
-        scheduleDate: _scheduleDate,
-        invertMedia: true,
-      );
-    }
+    final tempFileSet = Set<String>.of(tempFiles);
+    final cppOwnedTemps = <String>{};
+    final sendInverted = _captionAbove && caption.trim().isNotEmpty;
 
     void dispatchBatch(
       List<String> batch, {
@@ -336,17 +367,46 @@ class _AttachmentPreviewDialogState extends State<AttachmentPreviewDialog> {
       required String batchCaption,
     }) {
       if (batch.isEmpty) return;
-      store.sendMediaAdvanced(
-        peerId,
-        encodePaths(batch),
-        caption: batchCaption,
-        asDocument: asDocument,
-        spoiler: _spoiler,
-        ttlSeconds: ttl,
-        hdPhoto: hdPhoto,
-        silent: _silent,
-        scheduleDate: _scheduleDate,
-      );
+      for (var start = 0; start < batch.length; start += 10) {
+        final end = (start + 10) < batch.length ? (start + 10) : batch.length;
+        final chunk = batch.sublist(start, end);
+        final chunkCaption = start == 0 ? batchCaption : '';
+        if (sendInverted && chunkCaption.isNotEmpty) {
+          // Only delegate temp-file deletion when the whole chunk consists of
+          // rendered outputs so user originals are never removed.
+          final allTemps = chunk.every(tempFileSet.contains);
+          store.bridge.messageExtraAction(<String, dynamic>{
+            'action': 'send_media_inverted',
+            'peerId': BigInt.from(peerId).toUnsigned(64).toString(),
+            'topicRootId': store.activeTopicRootId,
+            'replyToMsgId': store.replyingTo?.msgId ?? 0,
+            'photoPaths': asDocument ? const <String>[] : chunk,
+            'docPaths': asDocument ? chunk : const <String>[],
+            'caption': chunkCaption,
+            'silent': _silent,
+            'deleteTempFiles': allTemps,
+            'invertMedia': true,
+          });
+          if (allTemps) {
+            cppOwnedTemps.addAll(chunk);
+          }
+          if (store.replyingTo != null) {
+            store.setReplyingTo(null);
+          }
+        } else {
+          store.sendMediaAdvanced(
+            peerId,
+            encodePaths(chunk),
+            caption: chunkCaption,
+            asDocument: asDocument,
+            spoiler: _spoiler,
+            ttlSeconds: ttl,
+            hdPhoto: hdPhoto,
+            silent: _silent,
+            scheduleDate: _scheduleDate,
+          );
+        }
+      }
     }
 
     if (firstIsPhoto) {
@@ -354,7 +414,7 @@ class _AttachmentPreviewDialogState extends State<AttachmentPreviewDialog> {
         photoPaths,
         asDocument: false,
         hdPhoto: isHd,
-        batchCaption: inlineCaption,
+        batchCaption: caption,
       );
       dispatchBatch(
         docPaths,
@@ -367,7 +427,7 @@ class _AttachmentPreviewDialogState extends State<AttachmentPreviewDialog> {
         docPaths,
         asDocument: true,
         hdPhoto: false,
-        batchCaption: inlineCaption,
+        batchCaption: caption,
       );
       dispatchBatch(
         photoPaths,
@@ -375,6 +435,13 @@ class _AttachmentPreviewDialogState extends State<AttachmentPreviewDialog> {
         hdPhoto: isHd,
         batchCaption: '',
       );
+    }
+
+    final deferredTemps = tempFiles
+        .where((path) => !cppOwnedTemps.contains(path))
+        .toList(growable: false);
+    if (deferredTemps.isNotEmpty) {
+      Timer(const Duration(minutes: 5), () => _deleteTempFiles(deferredTemps));
     }
 
     store.clearPendingAttachments(deleteTempFiles: false);

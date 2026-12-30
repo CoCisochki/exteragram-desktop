@@ -8,6 +8,7 @@ class BubbleVideoNoteCircle extends StatelessWidget {
     required this.config,
     required this.store,
     required this.forPreview,
+    this.maxDiameter = 300.0,
   });
 
   final ChatMessage message;
@@ -15,6 +16,7 @@ class BubbleVideoNoteCircle extends StatelessWidget {
   final ExteraConfig config;
   final ChatStore store;
   final bool forPreview;
+  final double maxDiameter;
 
   @override
   Widget build(BuildContext context) {
@@ -25,10 +27,9 @@ class BubbleVideoNoteCircle extends StatelessWidget {
     final animateRound = !forPreview &&
         msg.localFilePath.isNotEmpty &&
         store.coreSettings.isAnimationEnabled(PowerSavingBits.animations);
-    final cachePx = math.max(
-      64,
-      (200.0 * MediaQuery.devicePixelRatioOf(context)).round(),
-    );
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final maxDiam = maxDiameter.isFinite ? math.max(0.0, maxDiameter) : 300.0;
+    final collapsedSize = math.min(200.0, maxDiam);
 
     return ValueListenableBuilder<AudioPlayerState>(
       valueListenable: store.audioPlayerStateNotifier,
@@ -38,6 +39,8 @@ class BubbleVideoNoteCircle extends StatelessWidget {
             ap.peerId == msg.peerId &&
             ap.msgId == msg.msgId;
         final isPlaying = isMatched && ap.playing && !ap.paused;
+        final targetDiameter = (isMatched && !forPreview) ? maxDiam : collapsedSize;
+        final cachePx = math.max(64, (targetDiameter * dpr).round());
         final totalMs =
             (isMatched && ap.durationMs > 0) ? ap.durationMs : msg.durationMs;
         final posMs = isMatched && totalMs > 0
@@ -61,89 +64,90 @@ class BubbleVideoNoteCircle extends StatelessWidget {
                       store.toggleVoicePlayPause(msg);
                     }
                   },
-            child: SizedBox(
-              width: 200,
-              height: 200,
-              child: Stack(
-                children: <Widget>[
-                  ClipOval(
-                    child: SizedBox(
-                      width: 200,
-                      height: 200,
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: <Widget>[
-                          ValueListenableBuilder<int>(
-                            valueListenable:
-                                store.docThumbNotifier(msg.peerId, msg.msgId),
-                            builder: (context, _, __) {
-                              final thumbBytes =
-                                  store.docThumbFor(msg.peerId, msg.msgId);
-                              Widget buildIdle() {
-                                if (animateRound) {
-                                  return AnimatedMediaFrame(
-                                    store: store,
-                                    streamKey: 'msg:${msg.peerId}:${msg.msgId}',
-                                    peerId: msg.peerId,
-                                    msgId: msg.msgId,
-                                    targetSize: 200,
-                                    loop: true,
-                                    enabled: true,
-                                    fallbackBytes: thumbBytes,
-                                    width: 200,
-                                    height: 200,
-                                    fit: BoxFit.cover,
-                                  );
-                                }
-                                if (thumbBytes != null) {
-                                  return Image.memory(
-                                    thumbBytes,
-                                    width: 200,
-                                    height: 200,
-                                    cacheWidth: cachePx,
-                                    cacheHeight: cachePx,
-                                    fit: BoxFit.cover,
-                                    gaplessPlayback: true,
-                                    errorBuilder: (_, __, ___) => ColoredBox(
-                                      color: (isOut ? p.outBubble : p.elevatedBg)
-                                          .withValues(alpha: 0.72),
-                                      child: Center(
-                                        child: SolarIcon(
-                                          'video',
-                                          size: 38,
-                                          color: p.iconSecondary
-                                              .withValues(alpha: 0.78),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: maxDiam,
+                maxHeight: maxDiam,
+              ),
+              child: AnimatedContainer(
+                duration: ExteraMotion.duration(
+                  context,
+                  ExteraSprings.snappyDuration,
+                ),
+                curve: ExteraMotion.curve(context),
+                width: targetDiameter,
+                height: targetDiameter,
+                child: Stack(
+                  children: <Widget>[
+                    Positioned.fill(
+                      child: ClipOval(
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: <Widget>[
+                            ValueListenableBuilder<int>(
+                              valueListenable:
+                                  store.docThumbNotifier(msg.peerId, msg.msgId),
+                              builder: (context, _, __) {
+                                final thumbBytes =
+                                    store.docThumbFor(msg.peerId, msg.msgId);
+                                Widget buildIdle() {
+                                  if (animateRound) {
+                                    return AnimatedMediaFrame(
+                                      store: store,
+                                      streamKey: 'msg:${msg.peerId}:${msg.msgId}',
+                                      peerId: msg.peerId,
+                                      msgId: msg.msgId,
+                                      targetSize: targetDiameter.round(),
+                                      loop: true,
+                                      enabled: true,
+                                      fallbackBytes: thumbBytes,
+                                      fit: BoxFit.cover,
+                                    );
+                                  }
+                                  if (thumbBytes != null) {
+                                    return Image.memory(
+                                      thumbBytes,
+                                      cacheWidth: cachePx,
+                                      cacheHeight: cachePx,
+                                      fit: BoxFit.cover,
+                                      gaplessPlayback: true,
+                                      errorBuilder: (_, __, ___) => ColoredBox(
+                                        color: (isOut ? p.outBubble : p.elevatedBg)
+                                            .withValues(alpha: 0.72),
+                                        child: Center(
+                                          child: SolarIcon(
+                                            'video',
+                                            size: 38,
+                                            color: p.iconSecondary
+                                                .withValues(alpha: 0.78),
+                                          ),
                                         ),
+                                      ),
+                                    );
+                                  }
+                                  return ColoredBox(
+                                    color: (isOut ? p.outBubble : p.elevatedBg)
+                                        .withValues(alpha: 0.72),
+                                    child: Center(
+                                      child: SolarIcon(
+                                        'video',
+                                        size: 38,
+                                        color: p.iconSecondary
+                                            .withValues(alpha: 0.78),
                                       ),
                                     ),
                                   );
                                 }
-                                return ColoredBox(
-                                  color: (isOut ? p.outBubble : p.elevatedBg)
-                                      .withValues(alpha: 0.72),
-                                  child: Center(
-                                    child: SolarIcon(
-                                      'video',
-                                      size: 38,
-                                      color: p.iconSecondary
-                                          .withValues(alpha: 0.78),
-                                    ),
-                                  ),
-                                );
-                              }
 
-                              if (isPlaying) {
-                                final vnoteKey =
-                                    'vnote:${msg.peerId}:${msg.msgId}';
-                                return ValueListenableBuilder<TextureSlot?>(
-                                  valueListenable: TextureRegistry.instance
-                                      .slotFor('frame:$vnoteKey'),
-                                  builder: (context, slot, _) {
-                                    if (slot != null && slot.textureId > 0) {
-                                      return SizedBox(
-                                        width: 200,
-                                        height: 200,
-                                        child: FittedBox(
+                                if (isPlaying) {
+                                  final vnoteKey =
+                                      'vnote:${msg.peerId}:${msg.msgId}';
+                                  return ValueListenableBuilder<TextureSlot?>(
+                                    valueListenable: TextureRegistry.instance
+                                        .slotFor('frame:$vnoteKey'),
+                                    builder: (context, slot, _) {
+                                      if (slot != null && slot.textureId > 0) {
+                                        return FittedBox(
                                           fit: BoxFit.cover,
                                           clipBehavior: Clip.hardEdge,
                                           child: SizedBox(
@@ -158,122 +162,120 @@ class BubbleVideoNoteCircle extends StatelessWidget {
                                                       : FilterQuality.medium,
                                             ),
                                           ),
-                                        ),
+                                        );
+                                      }
+                                      return ValueListenableBuilder<int>(
+                                        valueListenable:
+                                            store.streamFrameNotifier(vnoteKey),
+                                        builder: (context, _, __) {
+                                          final frame =
+                                              store.streamFrameFor(vnoteKey);
+                                          if (frame != null) {
+                                            return RawImage(
+                                              image: frame,
+                                              fit: BoxFit.cover,
+                                              filterQuality: FilterQuality.medium,
+                                            );
+                                          }
+                                          return buildIdle();
+                                        },
                                       );
-                                    }
-                                    return ValueListenableBuilder<int>(
-                                      valueListenable:
-                                          store.streamFrameNotifier(vnoteKey),
-                                      builder: (context, _, __) {
-                                        final frame =
-                                            store.streamFrameFor(vnoteKey);
-                                        if (frame != null) {
-                                          return RawImage(
-                                            image: frame,
-                                            width: 200,
-                                            height: 200,
-                                            fit: BoxFit.cover,
-                                            filterQuality: FilterQuality.medium,
-                                          );
-                                        }
-                                        return buildIdle();
-                                      },
-                                    );
-                                  },
-                                );
-                              }
-                              return buildIdle();
-                            },
-                          ),
-                          if (msg.isDownloading)
-                            Center(
-                              child: BubbleFrostedCircleOverlay(
-                                size: 46,
-                                child: _buildDownloadIndicator(
-                                  progress: msg.downloadProgress,
-                                  config: config,
-                                ),
-                              ),
-                            )
-                          else if (!isPlaying)
-                            const Center(
-                              child: BubbleFrostedCircleOverlay(
-                                size: 46,
-                                child: SolarIcon(
-                                  'play',
-                                  size: 22,
-                                  color: Colors.white,
-                                ),
-                              ),
+                                    },
+                                  );
+                                }
+                                return buildIdle();
+                              },
                             ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  if (isMatched)
-                    Positioned.fill(
-                      child: IgnorePointer(
-                        child: CustomPaint(
-                          painter: _CircularProgressRingPainter(
-                            progress01: progress01,
-                            color: isOut ? Colors.white : p.accent,
-                            trackColor: Colors.white.withValues(alpha: 0.22),
-                          ),
+                            if (msg.isDownloading)
+                              Center(
+                                child: BubbleFrostedCircleOverlay(
+                                  size: 46,
+                                  child: _buildDownloadIndicator(
+                                    progress: msg.downloadProgress,
+                                    config: config,
+                                  ),
+                                ),
+                              )
+                            else if (!isPlaying)
+                              const Center(
+                                child: BubbleFrostedCircleOverlay(
+                                  size: 46,
+                                  child: SolarIcon(
+                                    'play',
+                                    size: 22,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ),
+                          ],
                         ),
                       ),
                     ),
-                  Positioned(
-                    left: 2,
-                    bottom: 2,
-                    child: BubbleFrostedBadge(
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          SolarIcon(
-                            isPlaying ? 'unmute' : 'mute',
-                            size: 11,
-                            color: Colors.white,
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            durationLabel,
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                              fontFeatures: const <FontFeature>[
-                                FontFeature.tabularFigures(),
-                              ],
-                              fontFamily: fontFamily,
-                              fontFamilyFallback: ExteraTypography.fallbackChain,
+                    if (isMatched)
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: CustomPaint(
+                            painter: _CircularProgressRingPainter(
+                              progress01: progress01,
+                              color: isOut ? Colors.white : p.accent,
+                              trackColor: Colors.white.withValues(alpha: 0.22),
                             ),
                           ),
-                        ],
+                        ),
                       ),
-                    ),
-                  ),
-                  if (!forPreview && msg.localFilePath.isNotEmpty)
                     Positioned(
-                      right: 4,
-                      top: 4,
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () => showMediaViewerDialog(
-                          context,
-                          store,
-                          initialMessage: msg,
-                        ),
-                        child: const BubbleFrostedCircleOverlay(
-                          size: 28,
-                          child: SolarIcon(
-                            'maximize',
-                            size: 13,
-                            color: Colors.white,
-                          ),
+                      left: 2,
+                      bottom: 2,
+                      child: BubbleFrostedBadge(
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            SolarIcon(
+                              isPlaying ? 'unmute' : 'mute',
+                              size: 11,
+                              color: Colors.white,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              durationLabel,
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                fontFeatures: const <FontFeature>[
+                                  FontFeature.tabularFigures(),
+                                ],
+                                fontFamily: fontFamily,
+                                fontFamilyFallback: ExteraTypography.fallbackChain,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
-                ],
+                    if (!forPreview)
+                      Positioned(
+                        right: 4,
+                        top: 4,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => showMediaViewerDialog(
+                            context,
+                            store,
+                            initialMessage: msg,
+                          ),
+                          child: const BubbleFrostedCircleOverlay(
+                            size: 28,
+                            child: SolarIcon(
+                              'maximize',
+                              size: 13,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -404,19 +406,30 @@ class _BubbleVoiceMessageState extends State<BubbleVoiceMessage> {
                         onTap: forPreview
                             ? null
                             : () => store.toggleVoicePlayPause(msg),
-                        child: Container(
-                          width: 40,
-                          height: 40,
-                          decoration: BoxDecoration(
-                            color: buttonBg,
-                            shape: BoxShape.circle,
-                          ),
+                        child: Stack(
                           alignment: Alignment.center,
-                          child: SolarIcon(
-                            isPlaying ? 'pause' : 'play',
-                            size: 19,
-                            color: Colors.white,
-                          ),
+                          children: <Widget>[
+                            Container(
+                              width: 40,
+                              height: 40,
+                              decoration: BoxDecoration(
+                                color: buttonBg,
+                                shape: BoxShape.circle,
+                              ),
+                              alignment: Alignment.center,
+                              child: SolarIcon(
+                                isPlaying ? 'pause' : 'play',
+                                size: 19,
+                                color: Colors.white,
+                              ),
+                            ),
+                            if (msg.isDownloading)
+                              _buildDownloadIndicator(
+                                progress: msg.downloadProgress,
+                                config: config,
+                                size: 38,
+                              ),
+                          ],
                         ),
                       ),
                     ),

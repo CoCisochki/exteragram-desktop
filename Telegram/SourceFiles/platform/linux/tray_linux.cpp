@@ -184,7 +184,8 @@ QIcon IconGraphic::trayIcon() {
 						std::less<>(),
 						&QSize::width);
 
-					if (biggestSize->width() > firstAttemptSize.width()) {
+					if (biggestSize != availableSizes.end()
+							&& biggestSize->width() > firstAttemptSize.width()) {
 						currentImageBack = _new.systemIcon
 							.pixmap(*biggestSize)
 							.toImage();

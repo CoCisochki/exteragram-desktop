@@ -82,6 +82,7 @@ extension _ChatViewViewportBuild on _ChatViewState {
           }
         }
       }
+      Map<String, int>? entryKeyToBuilderIndex;
       viewportContent = RepaintBoundary(
         child: NotificationListener<UserScrollNotification>(
           onNotification: (notification) {
@@ -108,9 +109,24 @@ extension _ChatViewViewportBuild on _ChatViewState {
               streamBottomPadding,
             ),
             itemCount: entries.length + (showTopLoader ? 1 : 0),
+            findChildIndexCallback: (Key key) {
+              if (key is! ValueKey<String>) {
+                return null;
+              }
+              if (showTopLoader && key.value == '__top_loader__') {
+                return entries.length;
+              }
+              entryKeyToBuilderIndex ??= <String, int>{
+                for (var i = 0; i < entries.length; i++)
+                  '${entries[i].first.peerId}_${entries[i].first.msgId}':
+                      entries.length - 1 - i,
+              };
+              return entryKeyToBuilderIndex![key.value];
+            },
             itemBuilder: (context, index) {
             if (showTopLoader && index == entries.length) {
               return Padding(
+                key: const ValueKey<String>('__top_loader__'),
                 padding: const EdgeInsets.symmetric(vertical: 14),
                 child: Center(
                   child: ExteraM3Loader(

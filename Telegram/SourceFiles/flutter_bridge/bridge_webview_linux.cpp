@@ -786,6 +786,31 @@ void HostOpenWebAppWindow(
 	gtk_window_set_default_size(GTK_WINDOW(win), 460, 720);
 	gtk_window_set_decorated(GTK_WINDOW(win), FALSE);
 	gtk_window_set_role(GTK_WINDOW(win), "exteragram-miniapp");
+	gtk_window_set_icon_name(GTK_WINDOW(win), "com.exteragram.desktop");
+	if (GList *toplevels = gtk_window_list_toplevels()) {
+		for (GList *it = toplevels; it != nullptr; it = it->next) {
+			if (!it->data || !GTK_IS_WINDOW(it->data)) {
+				continue;
+			}
+			auto *candidate = GTK_WINDOW(it->data);
+			if (GTK_WIDGET(candidate) == win
+					|| g_strcmp0(
+						gtk_window_get_role(candidate),
+						"exteragram-miniapp") == 0) {
+				continue;
+			}
+			const char *title = gtk_window_get_title(candidate);
+			if (g_strcmp0(title, "exteraGram") == 0
+					|| g_strcmp0(title, "Telegram") == 0) {
+				gtk_window_set_transient_for(GTK_WINDOW(win), candidate);
+				if (GdkPixbuf *hostIcon = gtk_window_get_icon(candidate)) {
+					gtk_window_set_icon(GTK_WINDOW(win), hostIcon);
+				}
+				break;
+			}
+		}
+		g_list_free(toplevels);
+	}
 	gtk_style_context_add_class(gtk_widget_get_style_context(win), "extera-webapp-win");
 	st->bgCss = gtk_css_provider_new();
 	gtk_style_context_add_provider(gtk_widget_get_style_context(win), GTK_STYLE_PROVIDER(st->bgCss), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);

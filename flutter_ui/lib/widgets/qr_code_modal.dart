@@ -460,6 +460,8 @@ class _ProfileQrDialogState extends State<_ProfileQrDialog> {
                                   repeat: ImageRepeat.repeat,
                                   scale: 1.55,
                                   filterQuality: FilterQuality.medium,
+                                  errorBuilder: (_, __, ___) =>
+                                      const SizedBox.shrink(),
                                 ),
                               ),
                             ),

@@ -63,7 +63,8 @@ class AyuHistoryController extends ChangeNotifier {
 
   static const int pageSize = 50;
   static int _reqSeq = 1;
-  static int _saveReqSeq = 940000;
+  static int _saveReqSeq =
+      0x20000000 | (DateTime.now().microsecondsSinceEpoch & 0x0FFFFFFF);
 
   final ChatStore store;
   StreamSubscription<BridgeJsonEvent>? _sub;
@@ -117,6 +118,7 @@ class AyuHistoryController extends ChangeNotifier {
     _isLoading = true;
     _isLoadingMore = false;
     _error = null;
+    _statusMessage = null;
     _emit();
     _requestPage(0);
   }

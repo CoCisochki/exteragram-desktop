@@ -154,7 +154,7 @@ class _ComposerTextFieldState extends State<_ComposerTextField> {
   }
 
   // HardwareKeyboard runs before TextField's PasteTextIntent consumes Ctrl+V,
-  // allowing clipboard image/file paste even when text/plain carries a path.
+  // probing rich clipboard first; plain text is pasted only on kind == 'none'.
   bool _handleHardwareKey(KeyEvent event) {
     if (!mounted ||
         widget.onPasteImage == null ||
@@ -164,56 +164,26 @@ class _ComposerTextFieldState extends State<_ComposerTextField> {
     }
     final hw = HardwareKeyboard.instance;
     final ctrlOrMeta = hw.isControlPressed || hw.isMetaPressed;
-    if (ctrlOrMeta && event.physicalKey == PhysicalKeyboardKey.keyV) {
-      widget.onPasteImage?.call();
+    if (ctrlOrMeta &&
+        !hw.isAltPressed &&
+        event.physicalKey == PhysicalKeyboardKey.keyV) {
+      widget.onPasteImage!.call();
+      return true;
     }
     return false;
   }
 
-  static bool _looksLikeFilePathText(String text) {
-    final trimmed = text.trim();
-    if (trimmed.isEmpty) {
-      return false;
-    }
-    final lines = trimmed
-        .split(RegExp(r'\r?\n'))
-        .map((l) => l.trim())
-        .where((l) => l.isNotEmpty)
-        .toList(growable: false);
-    if (lines.isEmpty) {
-      return false;
-    }
-    for (final line in lines) {
-      if (line.startsWith('file://')) {
-        continue;
-      }
-      if (line.startsWith('/') || RegExp(r'^[a-zA-Z]:[\\/]').hasMatch(line)) {
-        try {
-          if (FileSystemEntity.typeSync(line) !=
-              FileSystemEntityType.notFound) {
-            continue;
-          }
-        } catch (_) {}
-      }
-      return false;
-    }
-    return true;
-  }
-
   Future<void> _handleToolbarPaste(EditableTextState editableTextState) async {
-    final data = await Clipboard.getData(Clipboard.kTextPlain);
-    final plain = data?.text ?? '';
-    final pathLike = _looksLikeFilePathText(plain);
-    if (plain.isEmpty || pathLike) {
-      if (widget.onPasteImage != null) {
-        widget.onPasteImage!.call();
-        return;
+    if (widget.onPasteImage != null) {
+      if (!widget.focusNode.hasFocus) {
+        widget.focusNode.requestFocus();
       }
+      widget.onPasteImage!.call();
+      return;
     }
     if (editableTextState.mounted) {
-      editableTextState.pasteText(SelectionChangedCause.toolbar);
+      await editableTextState.pasteText(SelectionChangedCause.toolbar);
     }
-    widget.onPasteImage?.call();
   }
 
   Widget _buildContextMenu(

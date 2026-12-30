@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -40,6 +41,116 @@ class _AudioPlayerBarState extends State<AudioPlayerBar> {
   double _volume = 1.0;
   double _lastNonZeroVolume = 1.0;
   bool _muted = false;
+  bool _volumeTouched = false;
+  StreamSubscription<dynamic>? _playerStateSub;
+  Timer? _volumeThrottleTimer;
+  int _lastVolumeSendMs = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    final initialVol = widget.store.latestSongVolume;
+    if (initialVol != null) {
+      _volume = initialVol;
+      _muted = initialVol <= 0.01;
+      if (!_muted) {
+        _lastNonZeroVolume = initialVol;
+      }
+    }
+    _bindPlayerStateStream();
+  }
+
+  @override
+  void didUpdateWidget(covariant AudioPlayerBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.store != widget.store) {
+      if (!_volumeTouched) {
+        final initialVol = widget.store.latestSongVolume;
+        if (initialVol != null) {
+          _applySyncedVolume(initialVol);
+        }
+      }
+      _bindPlayerStateStream();
+    }
+  }
+
+  void _applySyncedVolume(double rawVol) {
+    final vol = rawVol.clamp(0.0, 1.0);
+    final muted = vol <= 0.01;
+    if ((_volume - vol).abs() > 0.001 || _muted != muted) {
+      _volume = vol;
+      _muted = muted;
+      if (!muted) {
+        _lastNonZeroVolume = vol;
+      }
+    }
+  }
+
+  void _bindPlayerStateStream() {
+    _playerStateSub?.cancel();
+    _playerStateSub = null;
+    if (_volumeTouched) {
+      return;
+    }
+    _playerStateSub = widget.store.bridge.jsonStream.listen((event) {
+      if (!mounted || _volumeTouched || event.kind != 'player_state') {
+        return;
+      }
+      final rawVol = event.payload['songVolume'];
+      if (rawVol is! num || !rawVol.isFinite) {
+        return;
+      }
+      final vol = rawVol.toDouble().clamp(0.0, 1.0);
+      final muted = vol <= 0.01;
+      if ((_volume - vol).abs() > 0.001 || _muted != muted) {
+        setState(() => _applySyncedVolume(vol));
+      }
+    });
+  }
+
+  void _markVolumeTouched() {
+    if (!_volumeTouched) {
+      _volumeTouched = true;
+      _playerStateSub?.cancel();
+      _playerStateSub = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _playerStateSub?.cancel();
+    _volumeThrottleTimer?.cancel();
+    super.dispose();
+  }
+
+  void _sendAudioVolume({bool immediate = false}) {
+    final vol = _volume.clamp(0.0, 1.0);
+    final muted = _muted || vol <= 0.01;
+    void dispatch() {
+      _lastVolumeSendMs = DateTime.now().millisecondsSinceEpoch;
+      widget.store.bridge.messageExtraAction(<String, dynamic>{
+        'action': 'audio_player_volume',
+        'volume': vol,
+        'muted': muted,
+      });
+    }
+
+    _volumeThrottleTimer?.cancel();
+    if (immediate) {
+      dispatch();
+      return;
+    }
+    final elapsed = DateTime.now().millisecondsSinceEpoch - _lastVolumeSendMs;
+    if (elapsed >= 40) {
+      dispatch();
+    } else {
+      _volumeThrottleTimer = Timer(Duration(milliseconds: 40 - elapsed), () {
+        if (mounted) {
+          dispatch();
+        }
+      });
+    }
+  }
 
   String _trackKey(AudioPlayerState st) =>
       '${st.peerId}:${st.msgId}:${st.docId}';
@@ -527,17 +638,21 @@ class _AudioPlayerBarState extends State<AudioPlayerBar> {
                             enabled: true,
                             size: 26,
                             iconSize: 14,
-                            onTap: () => setState(() {
-                              if (_muted || _volume <= 0.01) {
-                                _muted = false;
-                                _volume = _lastNonZeroVolume > 0.05
-                                    ? _lastNonZeroVolume
-                                    : 0.7;
-                              } else {
-                                _lastNonZeroVolume = _volume;
-                                _muted = true;
-                              }
-                            }),
+                            onTap: () {
+                              _markVolumeTouched();
+                              setState(() {
+                                if (_muted || _volume <= 0.01) {
+                                  _muted = false;
+                                  _volume = _lastNonZeroVolume > 0.05
+                                      ? _lastNonZeroVolume
+                                      : 0.7;
+                                } else {
+                                  _lastNonZeroVolume = _volume;
+                                  _muted = true;
+                                }
+                              });
+                              _sendAudioVolume(immediate: true);
+                            },
                           ),
                           SizedBox(
                             width: 56,
@@ -546,15 +661,19 @@ class _AudioPlayerBarState extends State<AudioPlayerBar> {
                               value: _muted ? 0.0 : _volume,
                               min: 0.0,
                               max: 1.0,
-                              onChanged: (v) => setState(() {
-                                _volume = v.clamp(0.0, 1.0);
-                                if (_volume > 0.01) {
-                                  _muted = false;
-                                  _lastNonZeroVolume = _volume;
-                                } else {
-                                  _muted = true;
-                                }
-                              }),
+                              onChanged: (v) {
+                                _markVolumeTouched();
+                                setState(() {
+                                  _volume = v.clamp(0.0, 1.0);
+                                  if (_volume > 0.01) {
+                                    _muted = false;
+                                    _lastNonZeroVolume = _volume;
+                                  } else {
+                                    _muted = true;
+                                  }
+                                });
+                                _sendAudioVolume();
+                              },
                             ),
                           ),
                           const SizedBox(width: 4),

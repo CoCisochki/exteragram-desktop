@@ -472,10 +472,9 @@ class _AlbumPhotoTileState extends State<_AlbumPhotoTile> {
     final isPhoto = message.mediaType == 'photo';
     final isVideo = message.mediaType == 'video';
     final showSpoiler = message.hasSpoiler && !_spoilerRevealed;
-    final cacheW = math.max(
-      128,
-      (280.0 * MediaQuery.devicePixelRatioOf(context)).round(),
-    );
+    final cacheW = (344.0 * MediaQuery.devicePixelRatioOf(context))
+        .round()
+        .clamp(128, 960);
     return SelectionContainer.disabled(
       child: MouseRegion(
         cursor: SystemMouseCursors.click,

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -51,6 +52,7 @@ class _PhotoEditorModalState extends State<_PhotoEditorModal> {
   _EditorTool _tool = _EditorTool.crop;
   ui.Image? _srcImage, _mosaicImage;
   int _mosaicKey = 0;
+  Timer? _mosaicDebounce;
   bool _loadFailed = false, _textDraftActive = false, _textBoxed = false;
   _CropHandle _cropHandle = _CropHandle.none;
   EditorBrushKind _brush = EditorBrushKind.pen;
@@ -67,6 +69,7 @@ class _PhotoEditorModalState extends State<_PhotoEditorModal> {
 
   @override
   void dispose() {
+    _mosaicDebounce?.cancel();
     _srcImage?.dispose(); _mosaicImage?.dispose(); _textCtrl.dispose(); _textFocus.dispose();
     super.dispose();
   }
@@ -153,9 +156,30 @@ class _PhotoEditorModalState extends State<_PhotoEditorModal> {
     setState(() { _doc = _doc.copyWith(texts: next); _textDraftActive = false; });
   }
 
+  void _commitActiveTextIfDirty() {
+    final val = _textCtrl.text.trim();
+    if (val.isEmpty) return;
+    final sel = _selectedTextIdx;
+    if (sel != null && sel < _doc.texts.length) {
+      if (_doc.texts[sel].text == val) return;
+    } else if (!_textDraftActive && !_textFocus.hasFocus) {
+      return;
+    }
+    _commitText();
+  }
+
   void _selectText(int idx) {
+    final sameSelection = idx == _selectedTextIdx;
+    _commitActiveTextIfDirty();
+    if (idx >= _doc.texts.length) return;
     final t = _doc.texts[idx];
-    setState(() { _selectedTextIdx = idx; _textColor = t.color; _textSize = t.fontSize; _textBoxed = t.boxed; _textCtrl.text = t.text; });
+    setState(() {
+      _selectedTextIdx = idx;
+      _textColor = t.color;
+      _textSize = t.fontSize;
+      _textBoxed = t.boxed;
+      if (!sameSelection) _textCtrl.text = t.text;
+    });
   }
 
   void _updateSelectedText({Color? color, double? fontSize, bool? boxed}) {
@@ -218,6 +242,7 @@ class _PhotoEditorModalState extends State<_PhotoEditorModal> {
   }
 
   void _resetAll() {
+    _mosaicDebounce?.cancel();
     _mosaicKey++;
     final prevMosaic = _mosaicImage;
     setState(() {
@@ -230,27 +255,55 @@ class _PhotoEditorModalState extends State<_PhotoEditorModal> {
     }
   }
 
+  void _scheduleMosaicRefresh() {
+    if (!_doc.strokes.any((s) => s.kind == EditorBrushKind.blur)) return;
+    _mosaicDebounce?.cancel();
+    _mosaicDebounce = Timer(const Duration(milliseconds: 120), () {
+      if (mounted && _doc.strokes.any((s) => s.kind == EditorBrushKind.blur)) {
+        _refreshMosaic();
+      }
+    });
+  }
+
+  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.escape) {
+      if (event is! KeyDownEvent) return KeyEventResult.ignored;
+      if (_textDraftActive) {
+        setState(() => _textDraftActive = false);
+      } else {
+        Navigator.of(context).pop();
+      }
+      return KeyEventResult.handled;
+    }
+    if (_textFocus.hasFocus) return KeyEventResult.ignored;
+    final kb = HardwareKeyboard.instance;
+    final ctrl = kb.isControlPressed && !kb.isAltPressed && !kb.isMetaPressed;
+    if (ctrl && key == LogicalKeyboardKey.keyZ) {
+      if (kb.isShiftPressed) {
+        _redoStroke();
+      } else {
+        _undoStroke();
+      }
+      return KeyEventResult.handled;
+    }
+    if (ctrl && !kb.isShiftPressed && key == LogicalKeyboardKey.keyY) {
+      _redoStroke();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
-    return CallbackShortcuts(
-      bindings: <ShortcutActivator, VoidCallback>{
-        const SingleActivator(LogicalKeyboardKey.escape): () {
-          if (_textDraftActive) { setState(() => _textDraftActive = false); } else { Navigator.of(context).pop(); }
-        },
-        const SingleActivator(LogicalKeyboardKey.keyZ, control: true): () {
-          if (!_textFocus.hasFocus) _undoStroke();
-        },
-        const SingleActivator(LogicalKeyboardKey.keyZ, control: true, shift: true): () {
-          if (!_textFocus.hasFocus) _redoStroke();
-        },
-        const SingleActivator(LogicalKeyboardKey.keyY, control: true): () {
-          if (!_textFocus.hasFocus) _redoStroke();
-        },
-      },
-      child: Focus(
-        autofocus: true,
-        child: Dialog(
+    return Focus(
+      autofocus: true,
+      onKeyEvent: _handleKeyEvent,
+      child: Dialog(
           backgroundColor: Colors.transparent, insetPadding: const EdgeInsets.all(20),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 900, maxHeight: 760),
@@ -268,7 +321,6 @@ class _PhotoEditorModalState extends State<_PhotoEditorModal> {
               ]),
             ),
           ),
-        ),
       ),
     );
   }
@@ -281,7 +333,10 @@ class _PhotoEditorModalState extends State<_PhotoEditorModal> {
       const Expanded(child: Text('Edit Photo', textAlign: TextAlign.center, style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600))),
       _BarAction(icon: 'close', label: 'Cancel', color: Colors.white70, onTap: () => Navigator.of(context).pop()),
       const SizedBox(width: 8),
-      _BarAction(icon: 'check', label: 'Done', color: p.onAccent, bg: p.accent, onTap: () => Navigator.of(context).pop(_doc)),
+      _BarAction(icon: 'check', label: 'Done', color: p.onAccent, bg: p.accent, onTap: () {
+        _commitActiveTextIfDirty();
+        Navigator.of(context).pop(_doc);
+      }),
     ]),
   );
 
@@ -419,8 +474,14 @@ class _PhotoEditorModalState extends State<_PhotoEditorModal> {
       for (final preset in const <String>['Free', '1:1', '4:3', '16:9'])
         _ToolChip(icon: 'maximize', label: preset, active: _doc.cropPreset == preset, accent: p.accent, onTap: () => _setPreset(preset)),
       _ToolChip(icon: 'forward', label: 'Rotate 90°', active: _doc.quarterTurns % 4 != 0, accent: p.accent, onTap: _rotate90),
-      _ToolChip(icon: 'back', label: 'Flip H', active: _doc.flipH, accent: p.accent, onTap: () => setState(() => _doc = _doc.copyWith(flipH: !_doc.flipH))),
-      _ToolChip(icon: 'back', label: 'Flip V', rotateIcon: true, active: _doc.flipV, accent: p.accent, onTap: () => setState(() => _doc = _doc.copyWith(flipV: !_doc.flipV))),
+      _ToolChip(icon: 'back', label: 'Flip H', active: _doc.flipH, accent: p.accent, onTap: () {
+        setState(() => _doc = _doc.copyWith(flipH: !_doc.flipH));
+        if (_doc.strokes.any((s) => s.kind == EditorBrushKind.blur)) _refreshMosaic();
+      }),
+      _ToolChip(icon: 'back', label: 'Flip V', rotateIcon: true, active: _doc.flipV, accent: p.accent, onTap: () {
+        setState(() => _doc = _doc.copyWith(flipV: !_doc.flipV));
+        if (_doc.strokes.any((s) => s.kind == EditorBrushKind.blur)) _refreshMosaic();
+      }),
     ])),
     _EditorTool.draw => _buildDrawPanel(p),
     _EditorTool.text => _buildTextPanel(p),
@@ -496,7 +557,10 @@ class _PhotoEditorModalState extends State<_PhotoEditorModal> {
 
   Widget _buildAdjustPanel(ExteraPalette p) {
     final a = _doc.adjustments;
-    void setAdj(PhotoAdjustments next) => setState(() => _doc = _doc.copyWith(adjustments: next));
+    void setAdj(PhotoAdjustments next) {
+      setState(() => _doc = _doc.copyWith(adjustments: next));
+      _scheduleMosaicRefresh();
+    }
     return Column(mainAxisAlignment: MainAxisAlignment.center, children: <Widget>[
       Row(children: <Widget>[
         Expanded(child: _AdjSlider(label: 'Brightness', value: a.brightness, min: -1, max: 1, accent: p.accent, onChanged: (v) => setAdj(a.copyWith(brightness: v)))), const SizedBox(width: 10),

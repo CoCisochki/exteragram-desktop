@@ -289,10 +289,15 @@ extension ChatStoreMedia on ChatStore {
   Uint8List? photoFor(int peerId, int msgId, {bool fullSize = false}) {
     final key = '$peerId:$msgId';
     final existing = _photoBytes[key];
+    final fullKeys = _fullResPhotoKeys;
+    if (existing == null) {
+      fullKeys.remove(key);
+    }
     if (fullSize) {
       if (_requestedFullPhotos.add(key)) {
         bridge.requestPhoto(peerId, msgId, fullSize: true);
       }
+      return (existing != null && fullKeys.contains(key)) ? existing : null;
     } else if (existing == null && _requestedThumbPhotos.add(key)) {
       bridge.requestPhoto(peerId, msgId, fullSize: false);
     }

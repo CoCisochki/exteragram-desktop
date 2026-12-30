@@ -145,13 +145,21 @@ class DesktopShortcutController {
       return KeyEventResult.handled;
     }
 
+    final modalOpen = navKey.currentState?.canPop() == true;
+
     // Alt + Up/Down: switch adjacent dialog
     if (hw.isAltPressed && !hw.isControlPressed && !hw.isMetaPressed) {
       if (pk == PhysicalKeyboardKey.arrowUp) {
+        if (modalOpen) {
+          return KeyEventResult.ignored;
+        }
         store.switchRelativeDialog(-1);
         return KeyEventResult.handled;
       }
       if (pk == PhysicalKeyboardKey.arrowDown) {
+        if (modalOpen) {
+          return KeyEventResult.ignored;
+        }
         store.switchRelativeDialog(1);
         return KeyEventResult.handled;
       }
@@ -159,6 +167,9 @@ class DesktopShortcutController {
 
     // Ctrl + Tab / Ctrl + Shift + Tab: MRU chat switcher
     if (_isPrimaryCtrl(hw) && pk == PhysicalKeyboardKey.tab) {
+      if (modalOpen) {
+        return KeyEventResult.ignored;
+      }
       _stepMru(hw.isShiftPressed);
       return KeyEventResult.handled;
     }
@@ -189,6 +200,9 @@ class DesktopShortcutController {
         return KeyEventResult.handled;
       }
       if (pk == PhysicalKeyboardKey.keyL && !hw.isShiftPressed) {
+        if (modalOpen) {
+          return KeyEventResult.ignored;
+        }
         if (store.passcodeState.hasPasscode) {
           store.lockPasscode();
         } else {
@@ -197,6 +211,9 @@ class DesktopShortcutController {
         return KeyEventResult.handled;
       }
       if (pk == PhysicalKeyboardKey.keyF && !hw.isShiftPressed) {
+        if (modalOpen) {
+          return KeyEventResult.ignored;
+        }
         if (store.activePeerId != 0) {
           store.openInChatSearch();
         } else {
@@ -212,11 +229,17 @@ class DesktopShortcutController {
         return KeyEventResult.handled;
       }
       if (pk == PhysicalKeyboardKey.digit0 && !hw.isShiftPressed) {
+        if (modalOpen) {
+          return KeyEventResult.ignored;
+        }
         store.openSavedMessages();
         return KeyEventResult.handled;
       }
       for (var i = 0; i < _digitSlots.length; i++) {
         if (pk == _digitSlots[i] && !hw.isShiftPressed) {
+          if (modalOpen) {
+            return KeyEventResult.ignored;
+          }
           store.switchFolderBySlot(i);
           return KeyEventResult.handled;
         }

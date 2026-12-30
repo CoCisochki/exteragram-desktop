@@ -180,10 +180,28 @@ Future<void> _showReportMessageDialog(
   ChatMessage msg,
   String? messageLink,
 ) {
-  final p = store.palette;
-  final cfg = store.config;
-  final ff = ExteraTypography.fontFamily(cfg.fontMode);
-  const reasons = <String>[
+  return showExteraDialog<void>(
+    context: context,
+    barrierColor: Colors.black54,
+    builder: (_) => _ReportMessageDialog(store: store, msg: msg),
+  );
+}
+
+class _ReportMessageDialog extends StatefulWidget {
+  const _ReportMessageDialog({
+    required this.store,
+    required this.msg,
+  });
+
+  final ChatStore store;
+  final ChatMessage msg;
+
+  @override
+  State<_ReportMessageDialog> createState() => _ReportMessageDialogState();
+}
+
+class _ReportMessageDialogState extends State<_ReportMessageDialog> {
+  static const List<String> _reasons = <String>[
     'Spam',
     'Violence',
     'Pornography',
@@ -192,92 +210,262 @@ Future<void> _showReportMessageDialog(
     'Fake',
     'Other',
   ];
-  var selectedReason = reasons.first;
-  final noteCtrl = TextEditingController();
 
-  return showExteraDialog<void>(
-    context: context,
-    barrierColor: Colors.black54,
-    builder: (dialogCtx) {
-      return StatefulBuilder(
-        builder: (ctx, setModalState) {
-          return ExteraDialogShell(
-            palette: p,
-            config: cfg,
-            fontFamily: ff,
-            title: 'Report Message',
-            width: 390,
-            maxHeight: 540,
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  ExteraSectionCard(
-                    palette: p,
-                    radius: cfg.sectionRadius,
-                    dividerIndent: 16.0,
-                    children: <Widget>[
-                      for (final reason in reasons)
-                        ExteraSettingsRow(
-                          palette: p,
-                          fontFamily: ff,
-                          title: reason,
-                          trailing: selectedReason == reason
-                              ? SolarIcon(
-                                  'check_circle',
-                                  size: 18,
-                                  color: p.accent,
-                                )
-                              : null,
-                          onTap: () =>
-                              setModalState(() => selectedReason = reason),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  ExteraTextField(
-                    controller: noteCtrl,
+  final TextEditingController _noteCtrl = TextEditingController();
+  StreamSubscription<dynamic>? _sub;
+  Timer? _timeoutTimer;
+  String _selectedReason = _reasons.first;
+  List<Map<String, String>> _serverOptions = const <Map<String, String>>[];
+  String _selectedOptionHex = '';
+  String? _stepTitle;
+  bool _commentStep = false;
+  bool _commentRequired = false;
+  bool _submitting = false;
+  String? _errorText;
+
+  @override
+  void initState() {
+    super.initState();
+    _sub = widget.store.bridge.jsonStream.listen((event) {
+      if (!mounted || event.kind != 'report_result') {
+        return;
+      }
+      final payload = event.payload;
+      final kind = payload['kind']?.toString() ?? '';
+      if (kind != 'message' ||
+          parseUint64Id(payload['peerId']) != widget.msg.peerId ||
+          parseUint64Id(payload['msgId']) != widget.msg.msgId) {
+        return;
+      }
+      _timeoutTimer?.cancel();
+      if (payload['ok'] != true) {
+        final err = payload['error']?.toString().trim() ?? '';
+        setState(() {
+          _submitting = false;
+          _errorText = err.isNotEmpty ? err : 'Failed to submit report';
+        });
+        return;
+      }
+      if (payload['done'] == true) {
+        Navigator.of(context).pop();
+        widget.store.showToast('Report submitted');
+        return;
+      }
+      final rawOptions = payload['options'];
+      if (rawOptions is List && rawOptions.isNotEmpty) {
+        final parsed = <Map<String, String>>[];
+        for (final entry in rawOptions) {
+          if (entry is Map) {
+            final text = entry['text']?.toString() ?? '';
+            final hex = entry['optionHex']?.toString() ?? '';
+            if (text.isNotEmpty && hex.isNotEmpty) {
+              parsed.add(<String, String>{'text': text, 'optionHex': hex});
+            }
+          }
+        }
+        if (parsed.isNotEmpty) {
+          final title = payload['title']?.toString().trim() ?? '';
+          setState(() {
+            _submitting = false;
+            _serverOptions = parsed;
+            _selectedOptionHex = parsed.first['optionHex']!;
+            _stepTitle = title.isNotEmpty ? title : null;
+            _commentStep = false;
+            _commentRequired = false;
+            _errorText = null;
+          });
+          return;
+        }
+      }
+      if (payload['commentRequired'] == true ||
+          payload['commentOptional'] == true) {
+        final title = payload['title']?.toString().trim() ?? '';
+        final optionHex = payload['optionHex']?.toString().trim() ?? '';
+        setState(() {
+          _submitting = false;
+          if (optionHex.isNotEmpty) {
+            _selectedOptionHex = optionHex;
+          }
+          _commentStep = true;
+          _commentRequired = payload['commentRequired'] == true;
+          _stepTitle = title.isNotEmpty ? title : null;
+          _errorText = null;
+        });
+        return;
+      }
+      setState(() {
+        _submitting = false;
+        _errorText = 'Report was not accepted';
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _timeoutTimer?.cancel();
+    _sub?.cancel();
+    _noteCtrl.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    if (_submitting) {
+      return;
+    }
+    final note = _noteCtrl.text.trim();
+    if (_commentStep && _commentRequired && note.isEmpty) {
+      setState(() => _errorText = 'Please enter details to submit this report');
+      return;
+    }
+    final isServerStep = _serverOptions.isNotEmpty || _commentStep;
+    final optionHex = isServerStep ? _selectedOptionHex : '';
+    final comment = isServerStep
+        ? note
+        : (note.isEmpty ? _selectedReason : '$_selectedReason: $note');
+    setState(() {
+      _submitting = true;
+      _errorText = null;
+    });
+    _timeoutTimer?.cancel();
+    _timeoutTimer = Timer(const Duration(seconds: 15), () {
+      if (mounted && _submitting) {
+        setState(() {
+          _submitting = false;
+          _errorText = 'Report request timed out';
+        });
+      }
+    });
+    widget.store.bridge.messageExtraAction(<String, dynamic>{
+      'action': 'report_content',
+      'kind': 'message',
+      'peerId': '${widget.msg.peerId}',
+      'msgId': widget.msg.msgId,
+      'storyId': 0,
+      'option': optionHex,
+      'comment': comment,
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = widget.store;
+    final p = store.palette;
+    final cfg = store.config;
+    final ff = ExteraTypography.fontFamily(cfg.fontMode);
+    final showServerOptions = _serverOptions.isNotEmpty && !_commentStep;
+
+    return ExteraDialogShell(
+      palette: p,
+      config: cfg,
+      fontFamily: ff,
+      title: _stepTitle ?? 'Report Message',
+      width: 390,
+      maxHeight: 540,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            if (!_commentStep)
+              ExteraSectionCard(
+                palette: p,
+                radius: cfg.sectionRadius,
+                dividerIndent: 16.0,
+                children: showServerOptions
+                    ? <Widget>[
+                        for (final opt in _serverOptions)
+                          ExteraSettingsRow(
+                            palette: p,
+                            fontFamily: ff,
+                            title: opt['text']!,
+                            trailing: _selectedOptionHex == opt['optionHex']
+                                ? SolarIcon(
+                                    'check_circle',
+                                    size: 18,
+                                    color: p.accent,
+                                  )
+                                : null,
+                            onTap: _submitting
+                                ? null
+                                : () => setState(
+                                      () => _selectedOptionHex =
+                                          opt['optionHex']!,
+                                    ),
+                          ),
+                      ]
+                    : <Widget>[
+                        for (final reason in _reasons)
+                          ExteraSettingsRow(
+                            palette: p,
+                            fontFamily: ff,
+                            title: reason,
+                            trailing: _selectedReason == reason
+                                ? SolarIcon(
+                                    'check_circle',
+                                    size: 18,
+                                    color: p.accent,
+                                  )
+                                : null,
+                            onTap: _submitting
+                                ? null
+                                : () =>
+                                    setState(() => _selectedReason = reason),
+                          ),
+                      ],
+              ),
+            if (!_commentStep) const SizedBox(height: 10),
+            ExteraTextField(
+              controller: _noteCtrl,
+              palette: p,
+              fontFamily: ff,
+              labelText: _commentStep && _commentRequired
+                  ? 'Additional details (required)'
+                  : 'Additional details (optional)',
+              hintText: 'Describe the issue...',
+            ),
+            if (_errorText != null) ...<Widget>[
+              const SizedBox(height: 8),
+              Text(
+                _errorText!,
+                style: TextStyle(
+                  color: p.danger,
+                  fontSize: 12.5,
+                  fontFamily: ff,
+                  fontFamilyFallback: ExteraTypography.fallbackChain,
+                ),
+              ),
+            ],
+            const SizedBox(height: 12),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: ExteraTonalButton(
                     palette: p,
                     fontFamily: ff,
-                    labelText: 'Additional details (optional)',
-                    hintText: 'Describe the issue...',
+                    label: 'Cancel',
+                    onTap: () => Navigator.of(context).pop(),
                   ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: ExteraTonalButton(
-                          palette: p,
-                          fontFamily: ff,
-                          label: 'Cancel',
-                          onTap: () => Navigator.of(dialogCtx).pop(),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: ExteraTonalButton(
-                          palette: p,
-                          fontFamily: ff,
-                          label: 'Report',
-                          danger: true,
-                          onTap: () {
-                            Navigator.of(dialogCtx).pop();
-                            store.showToast('Reporting is not supported yet');
-                          },
-                        ),
-                      ),
-                    ],
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: ExteraTonalButton(
+                    palette: p,
+                    fontFamily: ff,
+                    label: _submitting
+                        ? 'Sending...'
+                        : (showServerOptions ? 'Next' : 'Report'),
+                    danger: true,
+                    onTap: _submitting ? null : _submit,
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
-          );
-        },
-      );
-    },
-  ).whenComplete(noteCtrl.dispose);
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 Future<void> showDeleteMessageConfirmDialog(

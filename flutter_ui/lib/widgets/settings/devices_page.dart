@@ -174,6 +174,11 @@ class _DevicesPageState extends State<DevicesPage> {
                 color: Colors.white,
                 colorBlendMode: BlendMode.srcIn,
                 filterQuality: FilterQuality.medium,
+                errorBuilder: (_, __, ___) => SolarIcon(
+                  'settings_devices',
+                  size: size * 0.58,
+                  color: Colors.white,
+                ),
               ),
       ),
     );
@@ -195,7 +200,6 @@ class _DevicesPageState extends State<DevicesPage> {
       return;
     }
     widget.store.terminateSession('0');
-    widget.store.showToast('Terminated all other sessions');
   }
 
   Future<void> _showSessionDetails(SessionEntryItem session) async {
@@ -354,7 +358,6 @@ class _DevicesPageState extends State<DevicesPage> {
                         onTap: () {
                           widget.store.terminateSession(live.hash);
                           Navigator.of(dialogCtx).pop();
-                          widget.store.showToast('Session terminated');
                         },
                       ),
                     ],
@@ -541,6 +544,11 @@ class _SessionRowState extends State<_SessionRow> {
                           color: Colors.white,
                           colorBlendMode: BlendMode.srcIn,
                           filterQuality: FilterQuality.medium,
+                          errorBuilder: (_, __, ___) => const SolarIcon(
+                            'settings_devices',
+                            size: 22,
+                            color: Colors.white,
+                          ),
                         ),
                 ),
               ),

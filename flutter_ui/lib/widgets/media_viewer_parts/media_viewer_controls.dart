@@ -24,7 +24,9 @@ class _SaveAllPillButtonState extends State<_SaveAllPillButton> {
   Widget build(BuildContext context) {
     final p = widget.palette;
     return Tooltip(
-      message: 'Save all ${widget.count} items to folder',
+      message: widget.count == 1
+          ? 'Save 1 item to folder'
+          : 'Save all ${widget.count} items to folder',
       child: ExteraSpringTap(
         pressScale: 0.94,
         onTap: widget.onTap,

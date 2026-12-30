@@ -520,7 +520,8 @@ extension _StarGiftDetailUpgradeTransfer on _StarGiftDetailDialogState {
                   fontFamily: fontFamily,
                   icon: 'folder',
                   title: col.title,
-                  subtitle: '${col.giftsCount} gifts',
+                  subtitle:
+                      '${col.giftsCount} ${col.giftsCount == 1 ? 'gift' : 'gifts'}',
                   trailing: SolarIcon(
                     member ? 'check_circle' : 'add',
                     size: 18,

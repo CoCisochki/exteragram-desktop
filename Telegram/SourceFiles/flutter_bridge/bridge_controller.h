@@ -1055,6 +1055,8 @@ private:
 	rpl::lifetime _inviteLinksLifetime;
 	crl::time _captureStartMs = 0;
 	crl::time _captureLastEmitMs = 0;
+	// Lifetime of the controller itself (not rotated on account/session switch).
+	std::shared_ptr<bool> _controllerAliveToken = std::make_shared<bool>(true);
 	std::shared_ptr<bool> _aliveToken = std::make_shared<bool>(true);
 	base::binary_guard _languageGuard;
 	rpl::lifetime _premiumLifetime;

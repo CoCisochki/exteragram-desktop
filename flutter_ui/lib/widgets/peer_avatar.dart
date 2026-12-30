@@ -45,6 +45,33 @@ class PeerAvatar extends StatelessWidget {
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final cachePx = math.max(16, (size * dpr).round());
 
+    final fallback = DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: <Color>[
+            Color.lerp(peerBg, Colors.white, 0.14)!,
+            Color.lerp(peerBg, Colors.black, 0.12)!,
+          ],
+        ),
+      ),
+      child: Center(
+        child: Text(
+          displayInitials,
+          maxLines: 1,
+          style: TextStyle(
+            color: Colors.white,
+            fontSize: fontSize,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 0.2,
+            height: 1.0,
+            fontFamilyFallback: ExteraTypography.fallbackChain,
+          ),
+        ),
+      ),
+    );
+
     return ClipRRect(
       borderRadius: BorderRadius.circular(radius),
       child: SizedBox(
@@ -60,33 +87,9 @@ class PeerAvatar extends StatelessWidget {
                 fit: BoxFit.cover,
                 filterQuality: FilterQuality.medium,
                 gaplessPlayback: true,
+                errorBuilder: (_, __, ___) => fallback,
               )
-            : DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: <Color>[
-                      Color.lerp(peerBg, Colors.white, 0.14)!,
-                      Color.lerp(peerBg, Colors.black, 0.12)!,
-                    ],
-                  ),
-                ),
-                child: Center(
-                  child: Text(
-                    displayInitials,
-                    maxLines: 1,
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: fontSize,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 0.2,
-                      height: 1.0,
-                      fontFamilyFallback: ExteraTypography.fallbackChain,
-                    ),
-                  ),
-                ),
-              ),
+            : fallback,
       ),
     );
   }

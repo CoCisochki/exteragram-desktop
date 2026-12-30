@@ -166,7 +166,26 @@ class TelegramDeeplinks {
         final peerId = parseUint64Id(payload['peerId']);
         final startParam = payload['startParam'] as String? ?? '';
         if (peerId != 0 && startParam.isNotEmpty) {
-          store.bridge.sendText(peerId, '/start $startParam');
+          final isBotPayload =
+              payload['peerKind'] == 'bot' || payload['isBot'] == true;
+          String? knownKind;
+          if (store.peerInfo?.peerId == peerId) {
+            knownKind = store.peerInfo!.peerKind;
+          } else {
+            for (final d in store.dialogs) {
+              if (d.peerId == peerId) {
+                knownKind = d.peerKind;
+                break;
+              }
+            }
+          }
+          if (isBotPayload || knownKind == 'bot') {
+            store.bridge.sendText(peerId, '/start $startParam');
+          } else if (knownKind != null) {
+            store.showToast('Refused /start: peer is not a bot');
+          } else {
+            _showBotStartConfirmDialog(context, store, peerId, startParam);
+          }
         }
         break;
       case 'iv':
@@ -188,15 +207,19 @@ class TelegramDeeplinks {
         break;
       case 'invoice':
         final slug = payload['slug'] as String? ?? '';
-        if (slug.isNotEmpty) {
-          store.showToast('Opening invoice $slug');
-          unawaited(launchOsExternalUrl('https://t.me/invoice/$slug'));
-        }
+        store.showToast(
+          slug.isNotEmpty
+              ? 'In-app invoices are not supported yet ($slug)'
+              : 'In-app invoices are not supported yet',
+        );
         break;
       case 'auction':
         final slug = payload['slug'] as String? ?? '';
-        store.showToast('Opening gift auction $slug');
-        unawaited(launchOsExternalUrl('https://t.me/auction/$slug'));
+        store.showToast(
+          slug.isNotEmpty
+              ? 'Gift auctions are not supported yet ($slug)'
+              : 'Gift auctions are not supported yet',
+        );
         break;
       case 'stars':
         showExteraSettingsModal(context, store, initialPage: 'stars');
@@ -477,6 +500,73 @@ class TelegramDeeplinks {
     );
   }
 
+  static Future<void> _showBotStartConfirmDialog(
+    BuildContext context,
+    ChatStore store,
+    int peerId,
+    String startParam,
+  ) {
+    final p = store.palette;
+    final c = store.config;
+    final ff = ExteraTypography.fontFamily(c.fontMode);
+    return showExteraDialog<void>(
+      context: context,
+      barrierColor: Colors.black54,
+      builder: (dlgCtx) => ExteraDialogShell(
+        palette: p,
+        config: c,
+        title: 'Start Bot',
+        fontFamily: ff,
+        width: 360,
+        maxHeight: 240,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Text(
+                'Send "/start $startParam" to peer $peerId?',
+                style: TextStyle(
+                  fontFamily: ff,
+                  fontSize: 13.5,
+                  color: p.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: ExteraTonalButton(
+                      palette: p,
+                      fontFamily: ff,
+                      label: 'Cancel',
+                      height: 38,
+                      onTap: () => Navigator.of(dlgCtx).pop(),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: ExteraPrimaryButton(
+                      palette: p,
+                      fontFamily: ff,
+                      label: 'Send',
+                      height: 38,
+                      onTap: () {
+                        Navigator.of(dlgCtx).pop();
+                        store.bridge.sendText(peerId, '/start $startParam');
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   static Future<void> _showProxyConfirmDialog(
     BuildContext context,
     ChatStore store,
@@ -612,7 +702,7 @@ class TelegramDeeplinks {
                     )
                   else ...<Widget>[
                     Text(
-                      '${info.months} months of Telegram Premium',
+                      '${info.months} ${info.months == 1 ? 'month' : 'months'} of Telegram Premium',
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         fontFamily: ff,

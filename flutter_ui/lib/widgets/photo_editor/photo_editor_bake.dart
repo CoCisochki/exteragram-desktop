@@ -174,7 +174,7 @@ Future<ui.Image> buildMosaicImage(ui.Image baseImg) async {
   final pic = rec.endRecording(); final out = await pic.toImage(mW, mH); pic.dispose(); return out;
 }
 
-Future<String> renderEditedPhotoToPng(String sourcePath, PhotoEditorDocument doc, {int maxDim = 2560}) async {
+Future<String?> renderEditedPhotoToPng(String sourcePath, PhotoEditorDocument doc, {int maxDim = 2560}) async {
   if (doc.isIdentity) return sourcePath;
   ui.Codec? codec;
   ui.Image? srcImg, baseImg, mosaicImg, outImg;
@@ -233,10 +233,10 @@ Future<String> renderEditedPhotoToPng(String sourcePath, PhotoEditorDocument doc
       }
     }
     final outPic = outRec.endRecording(); outImg = await outPic.toImage(outW, outH); outPic.dispose();
-    final png = await outImg.toByteData(format: ui.ImageByteFormat.png); if (png == null) return sourcePath;
+    final png = await outImg.toByteData(format: ui.ImageByteFormat.png); if (png == null) return null;
     final tmp = File('${Directory.systemTemp.path}${Platform.pathSeparator}extera_photo_edit_${DateTime.now().microsecondsSinceEpoch}.png');
     await tmp.writeAsBytes(Uint8List.view(png.buffer), flush: true); return tmp.path;
-  } on Object { return sourcePath; } finally {
+  } on Object { return null; } finally {
     srcImg?.dispose(); baseImg?.dispose(); mosaicImg?.dispose(); outImg?.dispose(); codec?.dispose();
     for (final s in ownedSheets) { s.dispose(); }
   }

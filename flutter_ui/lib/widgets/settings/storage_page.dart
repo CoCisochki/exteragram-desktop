@@ -404,7 +404,7 @@ class _StoragePageState extends State<StoragePage> {
               ),
               title: 'Total Cache',
               subtitle: itemCount > 0
-                  ? '$itemCount cached items · DB ${_formatBytes(st.dbBytes)}'
+                  ? '$itemCount cached ${itemCount == 1 ? 'item' : 'items'} · DB ${_formatBytes(st.dbBytes)}'
                   : 'Combined local storage',
               trailingText: _formatBytes(totalBytes),
             ),
@@ -473,7 +473,7 @@ class _StoragePageState extends State<StoragePage> {
                       : cat.tag;
                   final isBig = cat.tag == 'big_files';
                   final sub = count > 0
-                      ? '$count items · ${_formatBytes(bytes)}'
+                      ? '$count ${count == 1 ? 'item' : 'items'} · ${_formatBytes(bytes)}'
                       : _formatBytes(bytes);
                   return ExteraSettingsRow(
                     palette: p,

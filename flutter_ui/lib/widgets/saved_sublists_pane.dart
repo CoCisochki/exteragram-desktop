@@ -457,7 +457,7 @@ class _SavedSublistsPaneState extends State<SavedSublistsPane>
                                       store.openChat(item.peerId);
                                     } else if (choice == 'pin' &&
                                         item.peerId != 0) {
-                                      store.pinDialog(
+                                      store.pinSavedSublist(
                                         item.peerId,
                                         !item.isPinned,
                                       );

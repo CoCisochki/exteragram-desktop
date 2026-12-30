@@ -191,10 +191,8 @@ extension _ComposerBarLayouts on _ComposerBarState {
                                     keyPrefix: 'classic',
                                     child: _ComposerIconButton(
                                       key: const ValueKey<String>('classic_mic'),
-                                      icon: _videoNoteMode ? 'video' : 'mic',
-                                      tooltip: _videoNoteMode
-                                          ? 'Hold to record video note (tap for voice)'
-                                          : 'Hold to record voice message (tap for video note)',
+                                      icon: 'mic',
+                                      tooltip: 'Hold to record voice message',
                                       palette: p,
                                       height: ExteraTokens.classicComposerHeight,
                                     ),
@@ -456,10 +454,8 @@ extension _ComposerBarLayouts on _ComposerBarState {
                                       palette: p,
                                       bgColor: pillBg,
                                       border: pillBorder,
-                                      icon: _videoNoteMode ? 'video' : 'mic',
-                                      tooltip: _videoNoteMode
-                                          ? 'Hold to record video note (tap for voice)'
-                                          : 'Hold to record voice message (tap for video note)',
+                                      icon: 'mic',
+                                      tooltip: 'Hold to record voice message',
                                     ),
                                   ),
                                 ),
@@ -737,10 +733,9 @@ extension _ComposerBarLayouts on _ComposerBarState {
                                           key: const ValueKey<String>('glass_mic'),
                                           palette: p,
                                           config: config,
-                                          icon: _videoNoteMode ? 'video' : 'mic',
-                                          tooltip: _videoNoteMode
-                                              ? 'Hold to record video note (tap for voice)'
-                                              : 'Hold to record voice message (tap for video note)',
+                                          icon: 'mic',
+                                          tooltip:
+                                              'Hold to record voice message',
                                           accentTinted: false,
                                           surfaceStyleOverride: pillSurfaceStyle,
                                           outlineStyleOverride: pillOutlineStyle,

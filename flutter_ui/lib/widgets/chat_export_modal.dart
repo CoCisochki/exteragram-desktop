@@ -109,7 +109,8 @@ class _ChatExportDialogState extends State<_ChatExportDialog> {
   final TextEditingController _fromDateController = TextEditingController();
   final TextEditingController _toDateController = TextEditingController();
   final TextEditingController _outputDirController = TextEditingController();
-  static int _dirPickSeq = 920000;
+  static int _dirPickSeq =
+      0x30000000 | (DateTime.now().microsecondsSinceEpoch & 0x0FFFFFFF);
   StreamSubscription<BridgeJsonEvent>? _dirPickSub;
 
   @override
@@ -561,7 +562,7 @@ class _ChatExportDialogState extends State<_ChatExportDialog> {
           ? progress.outputPath
           : _outputDirController.text.trim();
       final countLabel = progress.done > 0
-          ? '${progress.done} items exported'
+          ? '${progress.done} ${progress.done == 1 ? 'item' : 'items'} exported'
           : 'Export finished';
       return Column(
         mainAxisSize: MainAxisSize.min,

@@ -223,7 +223,7 @@ extension _ComposerBarControlsAndVoice on _ComposerBarState {
         );
       },
       child: KeyedSubtree(
-        key: ValueKey<String>('${keyPrefix}_${_videoNoteMode ? 'vnote' : 'mic'}'),
+        key: ValueKey<String>('${keyPrefix}_mic'),
         child: child,
       ),
     );
@@ -231,13 +231,7 @@ extension _ComposerBarControlsAndVoice on _ComposerBarState {
 
   void _handleMicHoldStart() {
     if (_videoNoteMode) {
-      _micHoldTimer?.cancel();
-      _micPointerId = null;
-      _micHoldStarted = false;
-      _voiceLocked = false;
-      widget.onToast
-          ?.call('Video note recording is not yet supported on desktop');
-      return;
+      _videoNoteMode = false;
     }
     _setState(() {
       _micHoldStarted = true;
@@ -346,9 +340,6 @@ extension _ComposerBarControlsAndVoice on _ComposerBarState {
     if (!_micHoldStarted && (dx < -14.0 || dy < -14.0)) {
       _micHoldTimer?.cancel();
       _handleMicHoldStart();
-      if (_videoNoteMode) {
-        return;
-      }
     }
     if (_micHoldStarted && !_voiceLocked) {
       if (-dy > 44.0) {
@@ -394,7 +385,7 @@ extension _ComposerBarControlsAndVoice on _ComposerBarState {
       widget.onStopVoiceRecord?.call(true);
     } else if (!_micHoldStarted && !widget.voiceRecord.recording) {
       _setState(() {
-        _videoNoteMode = !_videoNoteMode;
+        _videoNoteMode = false;
         _voiceDragOffset = Offset.zero;
       });
     }

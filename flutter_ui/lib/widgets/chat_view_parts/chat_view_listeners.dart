@@ -72,7 +72,35 @@ extension _ChatViewListeners on _ChatViewState {
       }
       widget.store.addPendingAttachments(paths);
       _setState(() => _attachmentPreviewOpen = true);
+    } else if (kind == 'none' && _composerFocus.hasFocus) {
+      unawaited(_pastePlainTextFallback());
     }
+  }
+
+  Future<void> _pastePlainTextFallback() async {
+    final targetPeerId = widget.store.activePeerId;
+    final targetTopicId = widget.store.activeTopicRootId;
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final text = data?.text;
+    if (!mounted ||
+        text == null ||
+        text.isEmpty ||
+        widget.store.activePeerId != targetPeerId ||
+        widget.store.activeTopicRootId != targetTopicId) {
+      return;
+    }
+    final value = _composerController.value;
+    final sel = value.selection;
+    final start = sel.isValid
+        ? math.min(sel.start, sel.end).clamp(0, value.text.length).toInt()
+        : value.text.length;
+    final end = sel.isValid
+        ? math.max(sel.start, sel.end).clamp(0, value.text.length).toInt()
+        : value.text.length;
+    _composerController.value = TextEditingValue(
+      text: value.text.replaceRange(start, end, text),
+      selection: TextSelection.collapsed(offset: start + text.length),
+    );
   }
 
   void _onJumpReady() {
@@ -300,18 +328,30 @@ extension _ChatViewListeners on _ChatViewState {
       if (store.draftPendingForActiveThread) {
         return;
       }
+      if (!peerOrTopicChanged &&
+          _draftSaveTimer != null &&
+          _pendingDraftPeerId == store.activePeerId &&
+          _pendingDraftTopicId == store.activeTopicRootId) {
+        _lastDraftSyncSeq = store.draftSyncSeq;
+        return;
+      }
       _lastDraftSyncedPeerId = store.activePeerId;
       _lastDraftSyncedTopicId = store.activeTopicRootId;
       _lastDraftSyncSeq = store.draftSyncSeq;
       if (peerOrTopicChanged || _composerController.text.isEmpty) {
         _draftSaveTimer?.cancel();
+        _draftSaveTimer = null;
         _pendingDraftPeerId = 0;
         _suppressDraftSave = true;
+        _suppressEntitySync = true;
         final draft = store.activeDraftText;
+        _customEmojiSpans.clear();
         _composerController.value = TextEditingValue(
           text: draft,
           selection: TextSelection.collapsed(offset: draft.length),
         );
+        _lastTrackedComposerText = draft;
+        _suppressEntitySync = false;
         _suppressDraftSave = false;
         final draftReplyId = store.activeDraftReplyId;
         if (draftReplyId > 0 && store.replyingTo == null) {
@@ -421,7 +461,10 @@ extension _ChatViewListeners on _ChatViewState {
         widget.store.loadNewerMessages();
       }
     }
-    if (pos.pixels <= 48 &&
+    final suppressRead = widget.store.config.ayuGhostEnabled &&
+        widget.store.config.ayuDontReadMessages;
+    if (!suppressRead &&
+        pos.pixels <= 48 &&
         !widget.store.hasMoreNewer &&
         !_didMarkReadOnCurrentChat &&
         widget.store.activePeerId != 0) {

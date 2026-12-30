@@ -1,6 +1,11 @@
 part of '../chat_store.dart';
 
+final Expando<double> _latestSongVolumeByStore =
+    Expando<double>('latestSongVolume');
+
 extension ChatStoreEventsMedia on ChatStore {
+  double? get latestSongVolume => _latestSongVolumeByStore[this];
+
   bool _handleMediaEvent(BridgeJsonEvent event) {
     switch (event.kind) {
       case 'voice_playback':
@@ -253,6 +258,20 @@ extension ChatStoreEventsMedia on ChatStore {
           _notifyComposer();
         }
         break;
+      case 'media_stream_error':
+        final streamKey = event.payload['streamKey'] as String? ?? '';
+        if (streamKey.isNotEmpty) {
+          _pendingRgbaDecodes.remove('st:$streamKey');
+          _decodingStreamFrames.remove(streamKey);
+          final stale = _streamFrames.remove(streamKey);
+          if (stale != null) {
+            _deferImageDispose(stale);
+          }
+          // Reset ref count so a subsequent acquireMediaStream() retries cleanly.
+          _streamRefCounts.remove(streamKey);
+          _streamImageNotifiers[streamKey]?.value++;
+        }
+        break;
       case 'video_viewer_state':
         _videoViewerState = VideoViewerState.fromJson(event.payload);
         if (!_videoViewerState.active || _videoViewerState.stopped) {
@@ -263,6 +282,12 @@ extension ChatStoreEventsMedia on ChatStore {
         break;
       case 'player_state':
       case 'voice_state':
+        if (event.kind == 'player_state') {
+          final rawSongVol = event.payload['songVolume'];
+          if (rawSongVol is num && rawSongVol.isFinite) {
+            _latestSongVolumeByStore[this] = rawSongVol.toDouble().clamp(0.0, 1.0);
+          }
+        }
         final payload = event.kind == 'voice_state' &&
                 !event.payload.containsKey('isVoice')
             ? <String, dynamic>{...event.payload, 'isVoice': true}
@@ -497,12 +522,19 @@ extension ChatStoreEventsMedia on ChatStore {
         if (res.error.isNotEmpty) {
           showToast(res.error);
         } else if (res.ok) {
-          showToast('Saved ${res.savedCount} items');
+          showToast(
+            'Saved ${res.savedCount} ${res.savedCount == 1 ? 'item' : 'items'}',
+          );
         } else {
           showToast(
-              'Saved ${res.savedCount} of ${res.totalCount} items');
+            'Saved ${res.savedCount} of ${res.totalCount} '
+            '${res.totalCount == 1 ? 'item' : 'items'}',
+          );
         }
         _emitListeners();
+        break;
+      case 'download_progress':
+        _handleDownloadProgress(event.payload);
         break;
       default:
         return false;
@@ -830,5 +862,194 @@ extension ChatStoreEventsMedia on ChatStore {
       'kind': kind,
       'offsetId': offsetId,
     });
+  }
+
+  void _handleDownloadProgress(Map<String, dynamic> payload) {
+    final rawDocId = payload['docId'];
+    final rawStr = rawDocId is String
+        ? rawDocId.trim()
+        : (rawDocId is num ? '${rawDocId.toInt()}' : '');
+    final parsed = BigInt.tryParse(rawStr);
+    if (parsed == null || parsed == BigInt.zero) {
+      return;
+    }
+    final targetDocId = parsed.toUnsigned(64).toString();
+    final rawProgress = (payload['progress'] as num?)?.toDouble() ?? 0.0;
+    final progress =
+        rawProgress.isFinite ? rawProgress.clamp(0.0, 1.0) : 0.0;
+    final loading = payload['loading'] as bool? ?? false;
+
+    List<ChatMessage>? updated;
+    for (var i = 0; i < _messages.length; i++) {
+      final m = _messages[i];
+      if (m.docId == 0 || formatUint64Id(m.docId) != targetDocId) {
+        continue;
+      }
+      final unchanged = m.isDownloading == loading &&
+          (m.downloadProgress == progress ||
+              (progress > 0.0 &&
+                  progress < 1.0 &&
+                  (m.downloadProgress - progress).abs() < 0.005));
+      if (unchanged) {
+        continue;
+      }
+      updated ??= List<ChatMessage>.from(_messages);
+      updated[i] = _withDownloadState(m, progress, loading);
+    }
+    if (updated != null) {
+      _messages = updated;
+      _notifyMessages();
+    }
+  }
+
+  static ChatMessage _withDownloadState(
+    ChatMessage m,
+    double downloadProgress,
+    bool isDownloading,
+  ) {
+    return ChatMessage(
+      msgId: m.msgId,
+      peerId: m.peerId,
+      groupedId: m.groupedId,
+      fromId: m.fromId,
+      viaBotId: m.viaBotId,
+      fromName: m.fromName,
+      fromColorIndex: m.fromColorIndex,
+      fromHasAvatar: m.fromHasAvatar,
+      date: m.date,
+      editDate: m.editDate,
+      isOut: m.isOut,
+      isRead: m.isRead,
+      isService: m.isService,
+      text: m.text,
+      entities: m.entities,
+      replyToMsgId: m.replyToMsgId,
+      replyToAuthor: m.replyToAuthor,
+      replyToPreview: m.replyToPreview,
+      replyHasPhoto: m.replyHasPhoto,
+      reactions: m.reactions,
+      mediaType: m.mediaType,
+      mediaWidth: m.mediaWidth,
+      mediaHeight: m.mediaHeight,
+      mediaLabel: m.mediaLabel,
+      fileName: m.fileName,
+      fileSize: m.fileSize,
+      mimeType: m.mimeType,
+      durationMs: m.durationMs,
+      waveform: m.waveform,
+      downloadProgress: downloadProgress,
+      isDownloading: isDownloading,
+      localFilePath: m.localFilePath,
+      webpageUrl: m.webpageUrl,
+      webpageTitle: m.webpageTitle,
+      webpageSite: m.webpageSite,
+      webpageDescription: m.webpageDescription,
+      isDeletedLocally: m.isDeletedLocally,
+      deletedAt: m.deletedAt,
+      editHistoryCount: m.editHistoryCount,
+      topicRootId: m.topicRootId,
+      topicTitle: m.topicTitle,
+      topicColorId: m.topicColorId,
+      poll: m.poll,
+      inlineButtons: m.inlineButtons,
+      fwdFromName: m.fwdFromName,
+      fwdFromPeerId: m.fwdFromPeerId,
+      fwdFromDate: m.fwdFromDate,
+      viewsCount: m.viewsCount,
+      forwardsCount: m.forwardsCount,
+      postAuthor: m.postAuthor,
+      repliesCount: m.repliesCount,
+      hasComments: m.hasComments,
+      contactName: m.contactName,
+      contactPhone: m.contactPhone,
+      venueTitle: m.venueTitle,
+      venueAddress: m.venueAddress,
+      callDuration: m.callDuration,
+      callIsVideo: m.callIsVideo,
+      callReason: m.callReason,
+      diceEmoji: m.diceEmoji,
+      diceValue: m.diceValue,
+      diceDocId: m.diceDocId,
+      diceDocIds: m.diceDocIds,
+      gift: m.gift,
+      audioTitle: m.audioTitle,
+      audioPerformer: m.audioPerformer,
+      mediaSpoiler: m.mediaSpoiler,
+      replyQuote: m.replyQuote,
+      webPageThumbDocId: m.webPageThumbDocId,
+      todoList: m.todoList,
+      factcheckText: m.factcheckText,
+      factcheckCountry: m.factcheckCountry,
+      paidMedia: m.paidMedia,
+      transcribedText: m.transcribedText,
+      transcribePending: m.transcribePending,
+      invoiceTitle: m.invoiceTitle,
+      invoiceDescription: m.invoiceDescription,
+      invoiceCurrency: m.invoiceCurrency,
+      invoiceTotalAmount: m.invoiceTotalAmount,
+      invoiceIsTest: m.invoiceIsTest,
+      invoiceReceiptMsgId: m.invoiceReceiptMsgId,
+      invoiceStartParam: m.invoiceStartParam,
+      invoiceIsStars: m.invoiceIsStars,
+      isGiveaway: m.isGiveaway,
+      giveawayQuantity: m.giveawayQuantity,
+      giveawayMonths: m.giveawayMonths,
+      giveawayStars: m.giveawayStars,
+      giveawayUntilDate: m.giveawayUntilDate,
+      giveawayWinnersCount: m.giveawayWinnersCount,
+      giveawayUnclaimedCount: m.giveawayUnclaimedCount,
+      giveawayIsResults: m.giveawayIsResults,
+      giveawayPrizeDescription: m.giveawayPrizeDescription,
+      giveawayChannelIds: m.giveawayChannelIds,
+      giveawayCountries: m.giveawayCountries,
+      isGiftOffer: m.isGiftOffer,
+      giftOfferStars: m.giftOfferStars,
+      giftOfferNanoTon: m.giftOfferNanoTon,
+      giftOfferDuration: m.giftOfferDuration,
+      giftOfferExpiresAt: m.giftOfferExpiresAt,
+      giftOfferAccepted: m.giftOfferAccepted,
+      giftOfferDeclined: m.giftOfferDeclined,
+      giftOfferCanceled: m.giftOfferCanceled,
+      giftOfferSlug: m.giftOfferSlug,
+      giftOfferTitle: m.giftOfferTitle,
+      giftOfferPrice: m.giftOfferPrice,
+      giftOfferIsTon: m.giftOfferIsTon,
+      paidReactionsCount: m.paidReactionsCount,
+      myPaidReactions: m.myPaidReactions,
+      paidReactionsAnonymous: m.paidReactionsAnonymous,
+      topPaidReactors: m.topPaidReactors,
+      webPageHasIv: m.webPageHasIv,
+      effectId: m.effectId,
+      dcId: m.dcId,
+      contactUserId: m.contactUserId,
+      locationLat: m.locationLat,
+      locationLon: m.locationLon,
+      stickerSetId: m.stickerSetId,
+      stickerSetAccessHash: m.stickerSetAccessHash,
+      stickerSetShortName: m.stickerSetShortName,
+      docId: m.docId,
+      ayuFiltered: m.ayuFiltered,
+      senderAccentColorIndex: m.senderAccentColorIndex,
+      senderBackgroundEmojiId: m.senderBackgroundEmojiId,
+      senderAdminTitle: m.senderAdminTitle,
+      senderEmojiStatusDocId: m.senderEmojiStatusDocId,
+      replyToAccentColorIndex: m.replyToAccentColorIndex,
+      replyToBackgroundEmojiId: m.replyToBackgroundEmojiId,
+      starsPaid: m.starsPaid,
+      replyToEntities: m.replyToEntities,
+      giftPatternDocId: m.giftPatternDocId,
+      giftUniqueId: m.giftUniqueId,
+      giftModelRarityLabel: m.giftModelRarityLabel,
+      giftPatternRarityLabel: m.giftPatternRarityLabel,
+      giftBackdropRarityLabel: m.giftBackdropRarityLabel,
+      giftOwnerPeerId: m.giftOwnerPeerId,
+      giftOwnerAddress: m.giftOwnerAddress,
+      giftSavedId: m.giftSavedId,
+      giftCanSave: m.giftCanSave,
+      giftCanConvert: m.giftCanConvert,
+      giftCanUpgrade: m.giftCanUpgrade,
+      canViewReactions: m.canViewReactions,
+      canEdit: m.canEdit,
+    );
   }
 }

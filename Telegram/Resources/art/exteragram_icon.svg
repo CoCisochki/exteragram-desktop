@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="1024" height="1024">
+  <defs>
+    <linearGradient id="planeGrad" x1="69" y1="39" x2="36" y2="72" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#fcdcdc"/>
+    </linearGradient>
+    <radialGradient id="bgGrad" cx="38%" cy="28%" r="72%">
+      <stop offset="0%" stop-color="#ef3b3b"/>
+      <stop offset="100%" stop-color="#de2828"/>
+    </radialGradient>
+  </defs>
+  <circle cx="54" cy="54" r="52" fill="url(#bgGrad)"/>
+  <g transform="translate(54 54) scale(1.42) translate(-53 -55)">
+    <path fill="url(#planeGrad)" d="M46.74 61.22c2.56 2.55 4.95 6.86 6.77 10.71 1.22 2.59 5.23 2.49 6.14-0.22L69 43.63c0.96-2.87-1.77-5.6-4.64-4.64l-28.04 9.36c-2.71 0.91-2.8 4.93-0.22 6.15 3.82 1.8 8.09 4.17 10.63 6.72Z"/>
+  </g>
+</svg>

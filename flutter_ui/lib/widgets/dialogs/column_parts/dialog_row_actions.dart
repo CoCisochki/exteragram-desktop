@@ -98,11 +98,19 @@ extension _DialogRowActions on _DialogRowState {
           icon: 'eye_off',
           label: 'Hide Locally',
           onTap: () {
+            String? existingCustomTitle;
+            for (final ov in store.ayuPeerOverrides) {
+              if (ov.peerId == d.peerId && ov.customTitle.isNotEmpty) {
+                existingCustomTitle = ov.customTitle;
+                break;
+              }
+            }
             store.ayuDbAction(<String, dynamic>{
               'action': 'set_peer_override',
               'peerId': '${d.peerId}',
               'hidden': true,
-              'customTitle': '',
+              if (existingCustomTitle != null)
+                'customTitle': existingCustomTitle,
             });
             store.showToast('Hidden locally');
           },
@@ -122,7 +130,7 @@ extension _DialogRowActions on _DialogRowState {
               confirmLabel: 'Clear',
               destructive: true,
             );
-            if (ok && mounted) {
+            if (ok) {
               store.clearChatHistory(d.peerId);
             }
           },
@@ -143,7 +151,7 @@ extension _DialogRowActions on _DialogRowState {
                 confirmLabel: 'Delete',
                 destructive: true,
               );
-              if (ok && mounted) {
+              if (ok) {
                 store.deleteOwnMessages(d.peerId);
               }
             },
@@ -166,7 +174,7 @@ extension _DialogRowActions on _DialogRowState {
                 confirmLabel: d.peerKind == 'user' ? 'Delete' : 'Leave',
                 destructive: true,
               );
-              if (ok && mounted) {
+              if (ok) {
                 store.deleteOrLeaveChat(d.peerId);
               }
             },

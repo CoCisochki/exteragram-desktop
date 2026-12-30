@@ -1142,9 +1142,6 @@ class _FolderEditorDialogState extends State<_FolderEditorDialog> {
           _excludedPeerIds.map((id) => '$id').toList(growable: false),
     };
     widget.store.bridge.saveFolder(payload);
-    widget.store.showToast(
-      widget.existing != null ? 'Folder saved' : 'Folder created',
-    );
     Navigator.of(context).pop();
   }
 

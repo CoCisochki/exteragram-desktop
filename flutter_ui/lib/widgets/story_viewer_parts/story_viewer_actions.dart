@@ -1,5 +1,8 @@
 part of '../story_viewer_dialog.dart';
 
+final Expando<VoidCallback> _activeStorySaveCleanup =
+    Expando<VoidCallback>('activeStorySaveCleanup');
+
 extension _StoryViewerActions on _StoryViewerDialogState {
   void _onReplyFocusChanged() {
     if (!mounted) {
@@ -391,17 +394,83 @@ extension _StoryViewerActions on _StoryViewerDialogState {
         bytes[5] == 0x61) {
       return 'gif';
     }
+    if (bytes.length >= 8 &&
+        bytes[4] == 0x66 &&
+        bytes[5] == 0x74 &&
+        bytes[6] == 0x79 &&
+        bytes[7] == 0x70) {
+      return 'mp4';
+    }
     return 'jpg';
   }
 
   Future<void> _saveCurrentStory(StoryItem story) async {
-    final bytes = widget.store.storyMediaFor(_currentPeerId, story.id);
+    final peerId = _currentPeerId;
+    final storyId = story.id;
+    if (story.isVideo) {
+      _activeStorySaveCleanup[this]?.call();
+      StreamSubscription<dynamic>? sub;
+      Timer? timeoutTimer;
+      var cleaned = false;
+      void cleanup() {
+        if (cleaned) {
+          return;
+        }
+        cleaned = true;
+        timeoutTimer?.cancel();
+        timeoutTimer = null;
+        sub?.cancel();
+        sub = null;
+        if (identical(_activeStorySaveCleanup[this], cleanup)) {
+          _activeStorySaveCleanup[this] = null;
+        }
+      }
+
+      _activeStorySaveCleanup[this] = cleanup;
+      sub = widget.store.bridge.jsonStream.listen((event) {
+        if (!mounted) {
+          cleanup();
+          return;
+        }
+        if (event.kind != 'story_save_result') {
+          return;
+        }
+        final payload = event.payload;
+        if (parseUint64Id(payload['peerId']) != peerId ||
+            parseUint64Id(payload['storyId']) != storyId) {
+          return;
+        }
+        cleanup();
+        if (payload['ok'] == true) {
+          final path = payload['path']?.toString().trim() ?? '';
+          widget.store.showToast(
+            path.isNotEmpty ? 'Saved to $path' : 'Story video saved',
+          );
+        } else {
+          final err = payload['error']?.toString().trim() ?? '';
+          widget.store.showToast(
+            err.isNotEmpty ? err : 'Failed to save story video',
+          );
+        }
+      });
+      timeoutTimer = Timer(const Duration(seconds: 30), () {
+        cleanup();
+        if (mounted) {
+          widget.store.showToast('Story video save timed out');
+        }
+      });
+      widget.store.showToast('Saving story video...');
+      widget.store.bridge.messageExtraAction(<String, dynamic>{
+        'action': 'save_story_video',
+        'peerId': '$peerId',
+        'storyId': storyId,
+      });
+      return;
+    }
+
+    final bytes = widget.store.storyMediaFor(peerId, storyId);
     if (bytes == null || bytes.isEmpty) {
-      widget.store.showToast(
-        story.isVideo
-            ? 'Video download is not cached locally'
-            : 'Story media is still loading',
-      );
+      widget.store.showToast('Story media is still loading');
       return;
     }
     try {
@@ -413,7 +482,7 @@ extension _StoryViewerActions on _StoryViewerDialogState {
         await dir.create(recursive: true);
       }
       final ext = _detectMediaExtension(bytes);
-      final fileName = 'exteragram_story_${_currentPeerId}_${story.id}.$ext';
+      final fileName = 'exteragram_story_${peerId}_$storyId.$ext';
       final file = File('${dir.path}${Platform.pathSeparator}$fileName');
       await file.writeAsBytes(bytes, flush: true);
       if (mounted) {

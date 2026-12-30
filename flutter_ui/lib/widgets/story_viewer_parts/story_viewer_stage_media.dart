@@ -191,6 +191,8 @@ extension _StoryStageCardMedia on _StoryStageCard {
                             fit: BoxFit.contain,
                             filterQuality: FilterQuality.high,
                             gaplessPlayback: true,
+                            errorBuilder: (_, __, ___) =>
+                                const SizedBox.shrink(),
                           ),
                         ),
                       Center(
@@ -230,6 +232,10 @@ extension _StoryStageCardMedia on _StoryStageCard {
             fit: BoxFit.contain,
             filterQuality: FilterQuality.high,
             gaplessPlayback: true,
+            errorBuilder: (_, __, ___) => const ColoredBox(
+              color: Color(0xFF10151E),
+              child: SizedBox(width: 240, height: 240),
+            ),
           ),
         );
       },
@@ -307,6 +313,8 @@ class _SiblingStoryPreviewCardState extends State<_SiblingStoryPreviewCard> {
                               cacheWidth: 1280,
                               fit: BoxFit.cover,
                               gaplessPlayback: true,
+                              errorBuilder: (_, __, ___) =>
+                                  const SizedBox.shrink(),
                             );
                           }
                           return const SizedBox.shrink();

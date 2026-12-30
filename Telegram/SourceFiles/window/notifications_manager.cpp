@@ -30,6 +30,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_document.h"
 #include "data/data_document_media.h"
 #include "data/data_forum_topic.h"
+#include "data/data_histories.h"
 #include "data/data_poll.h"
 #include "data/data_saved_sublist.h"
 #include "data/data_session.h"
@@ -1802,7 +1803,37 @@ void Manager::notificationActionActivated(
 	if (Core::App().passcodeLocked()) {
 		return;
 	} else if (actionId == u"markAsRead"_q) {
-		notificationReplied(id, {});
+		if (!id.contextId.sessionId || !id.contextId.peerId) {
+			return;
+		}
+		const auto session = system()->findSession(id.contextId.sessionId);
+		if (!session) {
+			return;
+		}
+		const auto history = session->data().history(id.contextId.peerId);
+		const auto item = history->owner().message(history->peer, id.msgId);
+		MsgId tillId = (item && item->isRegular() && IsServerMsgId(item->id))
+			? item->id
+			: (IsServerMsgId(id.msgId) ? id.msgId : MsgId(0));
+		if (!tillId) {
+			if (const auto last = history->lastServerMessage()) {
+				tillId = last->id;
+			} else if (const auto maxId = history->maxMsgId();
+					IsServerMsgId(maxId)) {
+				tillId = maxId;
+			}
+		}
+		if (IsServerMsgId(tillId)) {
+#ifdef TDESKTOP_WITH_FLUTTER
+			if (FlutterBridge::AyuShouldSuppressRead()) {
+				FlutterBridge::AyuGrantOneShotRead(
+					history->peer->id.value,
+					session->userId().bare);
+			}
+#endif // TDESKTOP_WITH_FLUTTER
+			session->data().histories().readInboxTill(history, tillId);
+			session->data().histories().sendPendingReadInbox(history);
+		}
 		return;
 	}
 	if (!actionId.startsWith(u"callbackButton:"_q)) {

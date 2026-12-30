@@ -212,12 +212,14 @@ void CoreBridgeController::AyuDbAction(const std::string &jsonUtf8) {
 			return;
 		}
 		const bool hidden = o.value(u"hidden"_q).toBool(false);
-		const auto customTitle = o.value(u"customTitle"_q).toString().trimmed();
+		const auto customTitle = o.contains(u"customTitle"_q)
+			? o.value(u"customTitle"_q).toString().trimmed().toStdString()
+			: FlutterBridge::AyuGetPeerCustomTitle(acctId, peerId);
 		FlutterBridge::AyuSetPeerOverride(
 			acctId,
 			peerId,
 			hidden,
-			customTitle.toStdString());
+			customTitle);
 		ScheduleDialogsEmit();
 		emitPeerOverrides();
 		QJsonObject res;

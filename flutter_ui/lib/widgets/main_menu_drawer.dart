@@ -377,6 +377,8 @@ class _MainMenuDrawerState extends State<MainMenuDrawer> {
                                       fit: BoxFit.cover,
                                       filterQuality: FilterQuality.medium,
                                       gaplessPlayback: true,
+                                      errorBuilder: (_, __, ___) =>
+                                          ColoredBox(color: p.headerBg),
                                     ),
                                   ),
                                 ),

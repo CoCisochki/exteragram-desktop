@@ -433,9 +433,11 @@ class _MessageBubbleState extends State<MessageBubble>
           ? (isCompactInline
               ? math.min(
                   baseMaxW,
-                  (msg.isSticker || isVideoNote || msg.mediaType == 'dice')
-                      ? 260.0
-                      : 430.0,
+                  isVideoNote
+                      ? 336.0
+                      : ((msg.isSticker || msg.mediaType == 'dice')
+                          ? 260.0
+                          : 430.0),
                 )
               : baseMaxW)
           : baseMaxW;
@@ -471,7 +473,7 @@ class _MessageBubbleState extends State<MessageBubble>
       final Widget bubbleWithButtons;
       if (hasInlineButtons) {
         final intrinsicUnsafe =
-            msg.mediaType == 'voice' || msg.mediaType == 'audio';
+            msg.mediaType == 'voice' || msg.mediaType == 'audio' || isVideoNote;
         final strip = Padding(
           padding: EdgeInsets.only(
             top: 4,

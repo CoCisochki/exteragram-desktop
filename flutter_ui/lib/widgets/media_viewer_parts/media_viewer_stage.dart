@@ -38,7 +38,7 @@ extension _MediaViewerStage on _MediaViewerDialogState {
             final viewerCacheWidth =
                 (maxW * MediaQuery.devicePixelRatioOf(context))
                     .round()
-                    .clamp(1, 1920);
+                    .clamp(1, 4096);
             final isCurrentPage = pageIdx == _index;
             final itemIsVideo = _MediaViewerDialogState._isStreamingVideo(item);
             final itemMediaKey = item.mediaType != 'photo'
@@ -75,44 +75,42 @@ extension _MediaViewerStage on _MediaViewerDialogState {
                       item.mediaType == 'video_note' ||
                           item.mediaType == 'round';
                   if (!isCurrentPage) {
-                    return ClipRRect(
+                    final previewMedia = displayBytes != null
+                        ? Image.memory(
+                            displayBytes,
+                            cacheWidth: 1280,
+                            fit: isRound ? BoxFit.cover : BoxFit.contain,
+                            gaplessPlayback: true,
+                          )
+                        : SizedBox(
+                            width: 320,
+                            height: isRound ? 320 : 220,
+                            child: ColoredBox(
+                              color: Colors.black
+                                  .withValues(alpha: 0.4),
+                            ),
+                          );
+                    final clippedPreview = ClipRRect(
                       borderRadius: BorderRadius.circular(
                         isRound ? 999 : 14,
                       ),
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(
-                          maxWidth: 960,
-                          maxHeight: 680,
-                        ),
-                        child: displayBytes != null
-                            ? Image.memory(
-                                displayBytes,
-                                cacheWidth: 1280,
-                                fit: BoxFit.contain,
-                                gaplessPlayback: true,
-                              )
-                            : SizedBox(
-                                width: 320,
-                                height: 220,
-                                child: ColoredBox(
-                                  color: Colors.black
-                                      .withValues(alpha: 0.4),
-                                ),
-                              ),
-                      ),
+                      child: previewMedia,
                     );
-                  }
-                  return ClipRRect(
-                    borderRadius: BorderRadius.circular(
-                      isRound ? 999 : 14,
-                    ),
-                    child: ConstrainedBox(
+                    return ConstrainedBox(
                       constraints: const BoxConstraints(
                         maxWidth: 960,
                         maxHeight: 680,
                       ),
-                      child:
-                          ValueListenableBuilder<TextureSlot?>(
+                      child: isRound
+                          ? AspectRatio(
+                              aspectRatio: 1,
+                              child: clippedPreview,
+                            )
+                          : clippedPreview,
+                    );
+                  }
+                  final viewerContent =
+                      ValueListenableBuilder<TextureSlot?>(
                         valueListenable: TextureRegistry
                             .instance
                             .slotFor('frame:vview'),
@@ -128,7 +126,9 @@ extension _MediaViewerStage on _MediaViewerDialogState {
                                 Widget mediaBody;
                                 if (hasTex) {
                                   mediaBody = FittedBox(
-                                    fit: BoxFit.contain,
+                                    fit: isRound
+                                        ? BoxFit.cover
+                                        : BoxFit.contain,
                                     clipBehavior: Clip.hardEdge,
                                     child: SizedBox(
                                       width:
@@ -153,7 +153,9 @@ extension _MediaViewerStage on _MediaViewerDialogState {
                                 } else if (frame != null) {
                                   mediaBody = RawImage(
                                     image: frame,
-                                    fit: BoxFit.contain,
+                                    fit: isRound
+                                        ? BoxFit.cover
+                                        : BoxFit.contain,
                                     filterQuality:
                                         FilterQuality.medium,
                                   );
@@ -162,13 +164,23 @@ extension _MediaViewerStage on _MediaViewerDialogState {
                                   mediaBody = Image.memory(
                                     displayBytes,
                                     cacheWidth: viewerCacheWidth,
-                                    fit: BoxFit.contain,
+                                    fit: isRound
+                                        ? BoxFit.cover
+                                        : BoxFit.contain,
                                     gaplessPlayback: true,
+                                    errorBuilder: (_, __, ___) => SizedBox(
+                                      width: 320,
+                                      height: isRound ? 320 : 220,
+                                      child: ColoredBox(
+                                        color: Colors.black
+                                            .withValues(alpha: 0.4),
+                                      ),
+                                    ),
                                   );
                                 } else {
                                   mediaBody = SizedBox(
                                     width: 320,
-                                    height: 220,
+                                    height: isRound ? 320 : 220,
                                     child: ColoredBox(
                                       color: Colors.black
                                           .withValues(
@@ -180,7 +192,10 @@ extension _MediaViewerStage on _MediaViewerDialogState {
                                 return Stack(
                                   alignment: Alignment.center,
                                   children: <Widget>[
-                                    mediaBody,
+                                    if (isRound)
+                                      SizedBox.expand(child: mediaBody)
+                                    else
+                                      mediaBody,
                                     if ((!hasTex &&
                                             frame == null) ||
                                         vs.buffering)
@@ -334,8 +349,24 @@ extension _MediaViewerStage on _MediaViewerDialogState {
                             ),
                           );
                         },
-                      ),
+                      );
+                  final clippedViewer = ClipRRect(
+                    borderRadius: BorderRadius.circular(
+                      isRound ? 999 : 14,
                     ),
+                    child: viewerContent,
+                  );
+                  return ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      maxWidth: 960,
+                      maxHeight: 680,
+                    ),
+                    child: isRound
+                        ? AspectRatio(
+                            aspectRatio: 1,
+                            child: clippedViewer,
+                          )
+                        : clippedViewer,
                   );
                 }
 
@@ -372,7 +403,11 @@ extension _MediaViewerStage on _MediaViewerDialogState {
                         borderRadius: BorderRadius.circular(14),
                         child: Image.memory(
                           displayBytes,
-                          cacheWidth: viewerCacheWidth,
+                          cacheWidth: (isCurrentPage &&
+                                  _isZoomed &&
+                                  !isFullPhotoLoading)
+                              ? null
+                              : viewerCacheWidth,
                           fit: BoxFit.contain,
                           filterQuality: FilterQuality.high,
                           gaplessPlayback: true,

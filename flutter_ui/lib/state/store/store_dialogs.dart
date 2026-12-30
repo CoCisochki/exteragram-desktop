@@ -285,14 +285,18 @@ extension ChatStoreDialogs on ChatStore {
     _notify();
   }
 
-  void markTopicRead(int peerId, int topicRootId) {
+  void markTopicRead(int peerId, int topicRootId, {bool force = false}) {
     if (peerId == 0 || topicRootId <= 0) {
+      return;
+    }
+    if (!force && _config.ayuGhostEnabled && _config.ayuDontReadMessages) {
       return;
     }
     bridge.messageExtraAction(<String, dynamic>{
       'action': 'mark_topic_read',
       'peerId': ChatStore._u64(peerId),
       'arg1': '$topicRootId',
+      'force': force,
     });
     _clearLocalTopicUnread(peerId, topicRootId);
   }
@@ -503,6 +507,16 @@ extension ChatStoreDialogs on ChatStore {
   void pinDialog(int peerId, bool pinned) {
     if (peerId == 0) return;
     bridge.pinDialog(peerId, pinned);
+    showToast(pinned ? 'Chat pinned' : 'Chat unpinned');
+  }
+
+  void pinSavedSublist(int peerId, bool pinned) {
+    if (peerId == 0) return;
+    bridge.messageExtraAction(<String, dynamic>{
+      'action': 'pin_saved_sublist',
+      'peerId': ChatStore._u64(peerId),
+      'pinned': pinned,
+    });
     showToast(pinned ? 'Chat pinned' : 'Chat unpinned');
   }
 

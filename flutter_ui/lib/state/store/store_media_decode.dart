@@ -20,7 +20,13 @@ class _PendingRgbaDecode {
   final int height;
 }
 
+final Expando<Set<String>> _fullResPhotoKeysByStore =
+    Expando<Set<String>>('fullResPhotoKeys');
+
 extension ChatStoreMediaDecode on ChatStore {
+  Set<String> get _fullResPhotoKeys =>
+      _fullResPhotoKeysByStore[this] ??= <String>{};
+
   ValueListenable<int> avatarNotifier(int peerId) =>
       _avatarNotifiers.putIfAbsent(peerId, () => ValueNotifier<int>(0));
 
@@ -187,11 +193,15 @@ extension ChatStoreMediaDecode on ChatStore {
     while (_photoBytes.length > 8) {
       final evicted = _photoBytes.keys.first;
       _photoBytes.remove(evicted);
+      _requestedThumbPhotos.remove(evicted);
+      _requestedFullPhotos.remove(evicted);
+      _fullResPhotoKeys.remove(evicted);
       _pruneNotifierIfUnused(_photoNotifiers, evicted);
     }
     while (_docThumbBytes.length > 8) {
       final evicted = _docThumbBytes.keys.first;
       _docThumbBytes.remove(evicted);
+      _requestedDocThumbs.remove(evicted);
       _pruneNotifierIfUnused(_docThumbNotifiers, evicted);
     }
     while (_peerPhotoBytes.length > 6) {
@@ -426,17 +436,36 @@ extension ChatStoreMediaDecode on ChatStore {
       }
       _avatarBytes[peerId] = event.bytes;
       _avatarNotifiers[peerId]?.value++;
-    } else if (event.key.startsWith('photo:')) {
-      final key = event.key.substring(6);
-      _photoBytes.remove(key);
+    } else if (event.key.startsWith('photo:') ||
+        event.key.startsWith('photo_full:')) {
+      final isFullPayload = event.key.startsWith('photo_full:');
+      final key = event.key.substring(isFullPayload ? 11 : 6);
+      final prev = _photoBytes.remove(key);
+      final fullKeys = _fullResPhotoKeys;
+      if (!isFullPayload && prev != null && fullKeys.contains(key)) {
+        _photoBytes[key] = prev;
+        return;
+      }
+      // Keep sharper cached bytes for non-full fallbacks; photo_full always wins.
+      final nextBytes = (!isFullPayload &&
+              prev != null &&
+              event.bytes.length < prev.length)
+          ? prev
+          : event.bytes;
       while (_photoBytes.length >= ChatStore._maxPhotoCache) {
         final evicted = _photoBytes.keys.first;
         _photoBytes.remove(evicted);
         _requestedThumbPhotos.remove(evicted);
         _requestedFullPhotos.remove(evicted);
+        fullKeys.remove(evicted);
         _pruneNotifierIfUnused(_photoNotifiers, evicted);
       }
-      _photoBytes[key] = event.bytes;
+      _photoBytes[key] = nextBytes;
+      if (isFullPayload) {
+        fullKeys.add(key);
+      } else {
+        fullKeys.remove(key);
+      }
       _photoNotifiers[key]?.value++;
     } else if (event.key.startsWith('doc:')) {
       final key = event.key.substring(4);

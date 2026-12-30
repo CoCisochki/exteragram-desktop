@@ -318,6 +318,29 @@ extension _MessageBubbleSpecialBlocks on _MessageBubbleState {
         showSenderName || showTopicPill || hasForward || hasReply;
     final hasReactions = msg.reactions.isNotEmpty;
 
+    Widget buildCircleStack(double maxDiam) => Stack(
+          children: <Widget>[
+            BubbleVideoNoteCircle(
+              message: msg,
+              palette: p,
+              config: config,
+              store: widget.store,
+              forPreview: forPreview,
+              maxDiameter: maxDiam,
+            ),
+            Positioned(
+              right: 2,
+              bottom: 2,
+              child: BubbleMediaTimePill(
+                message: msg,
+                config: config,
+                store: widget.store,
+                forPreview: forPreview,
+              ),
+            ),
+          ],
+        );
+
     return SelectionContainer.disabled(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -329,39 +352,25 @@ extension _MessageBubbleSpecialBlocks on _MessageBubbleState {
               msg: msg,
               p: p,
               config: config,
-              maxWidth: 248,
+              maxWidth: 336,
               forPreview: forPreview,
             ),
-          SizedBox(
-            width: 200,
-            height: 200,
-            child: Stack(
-              children: <Widget>[
-                BubbleVideoNoteCircle(
-                  message: msg,
-                  palette: p,
-                  config: config,
-                  store: widget.store,
-                  forPreview: forPreview,
-                ),
-                Positioned(
-                  right: 2,
-                  bottom: 2,
-                  child: BubbleMediaTimePill(
-                    message: msg,
-                    config: config,
-                    store: widget.store,
-                    forPreview: forPreview,
-                  ),
-                ),
-              ],
+          if (forPreview)
+            buildCircleStack(200.0)
+          else
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final maxDiam = constraints.maxWidth.isFinite
+                    ? constraints.maxWidth.clamp(0.0, 300.0).toDouble()
+                    : 300.0;
+                return buildCircleStack(maxDiam);
+              },
             ),
-          ),
           if (hasReactions)
             Padding(
               padding: const EdgeInsets.only(top: 4),
               child: Container(
-                constraints: const BoxConstraints(maxWidth: 248),
+                constraints: const BoxConstraints(maxWidth: 336),
                 decoration: BoxDecoration(
                   color: isOut ? p.outBubble : p.inBubble,
                   borderRadius: BorderRadius.circular(14),

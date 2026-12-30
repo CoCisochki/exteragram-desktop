@@ -297,7 +297,16 @@ class _StoryComposerModalState extends State<StoryComposerModal> {
     final trim = _videoTrim;
     var effectivePath = path;
     if (!_isVideo && edit != null && !edit.isIdentity) {
-      effectivePath = await renderEditedPhotoToPng(path, edit, maxDim: 2560);
+      final rendered = await renderEditedPhotoToPng(path, edit, maxDim: 2560);
+      if (!mounted) return;
+      if (rendered == null || rendered.isEmpty) {
+        setState(() {
+          _submitting = false;
+          _errorText = 'Failed to render edited photo.';
+        });
+        return;
+      }
+      effectivePath = rendered;
     } else if (_isVideo && trim != null && !trim.isIdentity) {
       final rendered = await renderTrimmedVideo(path, trim);
       if (!mounted) return;

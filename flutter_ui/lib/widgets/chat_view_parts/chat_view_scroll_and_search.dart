@@ -8,7 +8,11 @@ extension _ChatViewScrollAndSearch on _ChatViewState {
       return;
     }
     _pendingScrollToBottom = false;
-    if (!_didMarkReadOnCurrentChat && widget.store.activePeerId != 0) {
+    final suppressRead = widget.store.config.ayuGhostEnabled &&
+        widget.store.config.ayuDontReadMessages;
+    if (!suppressRead &&
+        !_didMarkReadOnCurrentChat &&
+        widget.store.activePeerId != 0) {
       _didMarkReadOnCurrentChat = true;
       if (widget.store.activeTopicRootId != 0) {
         widget.store.markTopicRead(
@@ -386,9 +390,19 @@ extension _ChatViewScrollAndSearch on _ChatViewState {
       }
     });
     if (nextMatches.isNotEmpty && nextMatches.first.localIndex != null) {
+      final targetPeerId = store.activePeerId;
+      final targetTopicId = store.activeTopicRootId;
+      final targetMsgId = nextMatches.first.message.msgId;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          _jumpToMessageIndex(messages, nextMatches.first.localIndex!);
+        if (!mounted ||
+            widget.store.activePeerId != targetPeerId ||
+            widget.store.activeTopicRootId != targetTopicId) {
+          return;
+        }
+        final latestMessages = widget.store.visibleMessages;
+        final idx = latestMessages.indexWhere((m) => m.msgId == targetMsgId);
+        if (idx >= 0) {
+          _jumpToMessageIndex(latestMessages, idx);
         }
       });
     }
@@ -436,36 +450,58 @@ extension _ChatViewScrollAndSearch on _ChatViewState {
       if (seen.length >= 40) break;
     }
     final senders = seen.values.toList(growable: false);
+    final targetPeerId = store.activePeerId;
+    final targetTopicId = store.activeTopicRootId;
     final chosen = await _showSearchSenderPickerDialog(
       context,
       store,
       senders,
       _searchFromPeerId,
     );
-    if (!mounted || chosen == null) return;
+    if (!mounted ||
+        chosen == null ||
+        widget.store.activePeerId != targetPeerId ||
+        widget.store.activeTopicRootId != targetTopicId) {
+      return;
+    }
     _setState(() {
       _searchFromPeerId = chosen.id;
       _searchFromPeerName = chosen.name;
     });
-    _runInChatSearch(_searchController.text, store, messages);
+    _runInChatSearch(
+      _searchController.text,
+      widget.store,
+      widget.store.visibleMessages,
+    );
   }
 
   Future<void> _openSearchDatePicker(
     ChatStore store,
     List<ChatMessage> messages,
   ) async {
+    final targetPeerId = store.activePeerId;
+    final targetTopicId = store.activeTopicRootId;
     final chosen = await _showSearchDatePickerDialog(
       context,
       store.palette,
       store.config,
       initialMinDate: _searchMinDate,
     );
-    if (!mounted || chosen == null) return;
+    if (!mounted ||
+        chosen == null ||
+        widget.store.activePeerId != targetPeerId ||
+        widget.store.activeTopicRootId != targetTopicId) {
+      return;
+    }
     _setState(() {
       _searchMinDate = chosen.minDate;
       _searchMaxDate = chosen.maxDate;
       _searchDateLabel = chosen.label;
     });
-    _runInChatSearch(_searchController.text, store, messages);
+    _runInChatSearch(
+      _searchController.text,
+      widget.store,
+      widget.store.visibleMessages,
+    );
   }
 }

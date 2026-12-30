@@ -101,9 +101,12 @@ String? _resolveMessageLink(ChatStore store, ChatMessage message) {
     }
     return null;
   }
+  final isChannelOrSupergroup = ((message.peerId >> 48) & 0xFF) == 2;
   for (final d in store.dialogs) {
-    if (d.peerId == message.peerId && d.peerKind == 'channel') {
-      final bare = message.peerId & 0xFFFFFFFF;
+    if (d.peerId == message.peerId &&
+        (d.peerKind == 'channel' ||
+            (d.peerKind == 'group' && isChannelOrSupergroup))) {
+      final bare = message.peerId & 0xFFFFFFFFFFFF;
       if (bare != 0) {
         return 'https://t.me/c/$bare/${message.msgId}';
       }

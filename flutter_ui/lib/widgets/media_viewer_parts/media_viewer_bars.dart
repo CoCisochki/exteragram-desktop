@@ -162,13 +162,15 @@ extension _MediaViewerBars on _MediaViewerDialogState {
                             }
                           },
                         ),
-                        const SizedBox(width: 4),
-                        _ViewerIconButton(
-                          palette: p,
-                          icon: 'copy',
-                          tooltip: 'Copy image (Ctrl+C)',
-                          onTap: _copyCurrentImage,
-                        ),
+                        if (msg.mediaType == 'photo') ...<Widget>[
+                          const SizedBox(width: 4),
+                          _ViewerIconButton(
+                            palette: p,
+                            icon: 'copy',
+                            tooltip: 'Copy image (Ctrl+C)',
+                            onTap: _copyCurrentImage,
+                          ),
+                        ],
                         const SizedBox(width: 4),
                         _ViewerIconButton(
                           palette: p,
@@ -188,8 +190,11 @@ extension _MediaViewerBars on _MediaViewerDialogState {
                               ? 'Save / Download original'
                               : 'Save / Download',
                           onTap: () {
-                            store.downloadMedia(msg);
-                            store.saveMediaToDownloads(msg);
+                            if (msg.localFilePath.isNotEmpty) {
+                              store.saveMediaToDownloads(msg);
+                            } else {
+                              store.downloadMedia(msg);
+                            }
                           },
                         ),
                         if (_items.length > 1) ...<Widget>[

@@ -62,7 +62,9 @@ if (TDESKTOP_ENABLE_FLUTTER AND LINUX)
 
     # 3. Pure C-ABI / Dart_PostCObject_DL layer (zero Qt, zero GTK3 headers).
     add_library(tdesktop_flutter_bridge OBJECT
-        "${src_loc}/flutter_bridge/flutter_bridge_api.cpp"
+        "${src_loc}/flutter_bridge/api/api_core_messaging.cpp"
+        "${src_loc}/flutter_bridge/api/api_comm_features.cpp"
+        "${src_loc}/flutter_bridge/api/api_ecosystem_actions.cpp"
     )
     target_include_directories(tdesktop_flutter_bridge PRIVATE
         "${src_loc}"
@@ -79,7 +81,11 @@ if (TDESKTOP_ENABLE_FLUTTER AND LINUX)
     # 4. Standalone SQLite3 AyuGram store (no Qt headers, no PCH).
     find_library(SQLITE3_LIBRARY sqlite3 REQUIRED)
     add_library(tdesktop_ayu_store OBJECT
-        "${src_loc}/flutter_bridge/ayu_store.cpp"
+        "${src_loc}/flutter_bridge/ayu/ayu_store_internal.h"
+        "${src_loc}/flutter_bridge/ayu/ayu_store_core.cpp"
+        "${src_loc}/flutter_bridge/ayu/ayu_store_history.cpp"
+        "${src_loc}/flutter_bridge/ayu/ayu_store_export.cpp"
+        "${src_loc}/flutter_bridge/ayu/ayu_store_extras.cpp"
     )
     target_include_directories(tdesktop_ayu_store PRIVATE
         "${src_loc}"
@@ -92,7 +98,7 @@ if (TDESKTOP_ENABLE_FLUTTER AND LINUX)
         DISABLE_PRECOMPILE_HEADERS ON
     )
 
-    # Attach OBJECT libs directly and compile flutter_bridge_core.cpp with Telegram PCH.
+    # Attach OBJECT libs directly and compile domain bridge units with Telegram PCH.
     target_sources(Telegram PRIVATE
         $<TARGET_OBJECTS:tdesktop_flutter_dart_dl>
         $<TARGET_OBJECTS:tdesktop_flutter_host_gtk>
@@ -101,17 +107,56 @@ if (TDESKTOP_ENABLE_FLUTTER AND LINUX)
     )
     nice_target_sources(Telegram ${src_loc}
     PRIVATE
+        flutter_bridge/bridge_common.h
         flutter_bridge/bridge_controller.h
-        flutter_bridge/bridge_core_lifecycle.cpp
-        flutter_bridge/bridge_dialogs_folders.cpp
-        flutter_bridge/bridge_messages_actions.cpp
-        flutter_bridge/bridge_media_voice.cpp
-        flutter_bridge/bridge_settings_privacy.cpp
-        flutter_bridge/bridge_auth_privacy.cpp
-        flutter_bridge/bridge_wave4_comm.cpp
-        flutter_bridge/bridge_wave5_ecosystem.cpp
-        flutter_bridge/bridge_calls_stories_webview.cpp
         flutter_bridge/bridge_ayu_hooks.cpp
+        flutter_bridge/auth/auth_passcode_websites.cpp
+        flutter_bridge/auth/privacy_cloud_stickers.cpp
+        flutter_bridge/calls/calls_bridge.cpp
+        flutter_bridge/comm/comm_internal.h
+        flutter_bridge/comm/channel_admin_log_stats.cpp
+        flutter_bridge/comm/chat_admin_update.cpp
+        flutter_bridge/comm/forum_topics_admin_load.cpp
+        flutter_bridge/comm/group_calls_devices.cpp
+        flutter_bridge/comm/polls_scheduled_drafts.cpp
+        flutter_bridge/core/core_internal.h
+        flutter_bridge/core/core_helpers_dispatch.cpp
+        flutter_bridge/core/core_lifecycle.cpp
+        flutter_bridge/core/core_session_bind.cpp
+        flutter_bridge/dialogs/dialogs_internal.h
+        flutter_bridge/dialogs/dialogs_folders_emit.cpp
+        flutter_bridge/dialogs/dialogs_folders_manage.cpp
+        flutter_bridge/dialogs/dialogs_links_actions.cpp
+        flutter_bridge/dialogs/dialogs_peer_info.cpp
+        flutter_bridge/ecosystem/boosts_search_export.cpp
+        flutter_bridge/ecosystem/instant_view_export_io.cpp
+        flutter_bridge/ecosystem/stars_credits.cpp
+        flutter_bridge/ecosystem/webapps_dispatch.cpp
+        flutter_bridge/gifts/gifts_internal.h
+        flutter_bridge/gifts/gifts_catalog.cpp
+        flutter_bridge/gifts/gifts_common.cpp
+        flutter_bridge/gifts/gifts_market.cpp
+        flutter_bridge/media/media_internal.h
+        flutter_bridge/media/media_cache_sticker_sets.cpp
+        flutter_bridge/media/media_files_transfer.cpp
+        flutter_bridge/media/media_inline_gifs.cpp
+        flutter_bridge/media/media_playback_video.cpp
+        flutter_bridge/media/media_shared_avatar_voice.cpp
+        flutter_bridge/media/media_stickers_emoji.cpp
+        flutter_bridge/media/media_streams_emoji.cpp
+        flutter_bridge/messages/messages_internal.h
+        flutter_bridge/messages/messages_actions.cpp
+        flutter_bridge/messages/messages_dispatch.cpp
+        flutter_bridge/messages/messages_economy_gifts.cpp
+        flutter_bridge/messages/messages_economy_payments.cpp
+        flutter_bridge/messages/messages_extra_chat.cpp
+        flutter_bridge/messages/messages_extra_misc.cpp
+        flutter_bridge/messages/messages_extra_profile_status.cpp
+        flutter_bridge/messages/messages_history_emit.cpp
+        flutter_bridge/messages/messages_search_reactions.cpp
+        flutter_bridge/messages/messages_serialize.cpp
+        flutter_bridge/messages/messages_serialize_media.cpp
+        flutter_bridge/messages/messages_url_router.cpp
         flutter_bridge/secret_chats/secret_crypto.h
         flutter_bridge/secret_chats/secret_crypto.cpp
         flutter_bridge/secret_chats/secret_tl.h
@@ -121,6 +166,19 @@ if (TDESKTOP_ENABLE_FLUTTER AND LINUX)
         flutter_bridge/secret_chats/secret_chats_bridge.h
         flutter_bridge/secret_chats/secret_chats_bridge.cpp
         flutter_bridge/secret_chats/secret_chats_media.cpp
+        flutter_bridge/settings/settings_internal.h
+        flutter_bridge/settings/settings_account_notify.cpp
+        flutter_bridge/settings/settings_business.cpp
+        flutter_bridge/settings/settings_desktop_tools.cpp
+        flutter_bridge/settings/settings_network_storage_locale.cpp
+        flutter_bridge/settings/settings_profile_privacy.cpp
+        flutter_bridge/stories/stories_publish_actions.cpp
+        flutter_bridge/stories/stories_viewer.cpp
+        flutter_bridge/wallet/wallet_internal.h
+        flutter_bridge/wallet/wallet_actions_defi.cpp
+        flutter_bridge/wallet/wallet_actions_vault.cpp
+        flutter_bridge/wallet/wallet_load_send.cpp
+        flutter_bridge/wallet/wallet_state.cpp
     )
     target_link_libraries(Telegram PRIVATE
         "${FLUTTER_EPHEMERAL_DIR}/libflutter_linux_gtk.so"

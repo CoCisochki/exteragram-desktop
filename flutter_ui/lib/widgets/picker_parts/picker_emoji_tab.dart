@@ -17,9 +17,11 @@ extension _EmojiStickerPickerEmojiTab on _EmojiStickerPickerState {
     return Positioned.fill(
       child: Stack(
         children: <Widget>[
-          GestureDetector(
-            behavior: HitTestBehavior.translucent,
-            onTap: () => _setState(() => _toneMenuBaseEmoji = null),
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTap: () => _setState(() => _toneMenuBaseEmoji = null),
+            ),
           ),
           Positioned(
             left: left,

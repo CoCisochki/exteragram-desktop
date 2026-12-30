@@ -250,6 +250,7 @@ class _ChatWallpaperState extends State<ChatWallpaper> {
               _customFile!,
               fit: BoxFit.cover,
               filterQuality: FilterQuality.medium,
+              errorBuilder: (_, __, ___) => ColoredBox(color: palette.chatCanvas),
             ),
             if (palette.isDark)
               ColoredBox(color: Colors.black.withValues(alpha: 0.28)),

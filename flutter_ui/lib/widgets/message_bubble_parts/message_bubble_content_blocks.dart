@@ -133,12 +133,18 @@ extension _MessageBubbleContentBlocks on _MessageBubbleState {
           10,
           hasFooterBelow ? 6 : 8,
         ),
-        child: BubbleVideoNoteCircle(
-          message: msg,
-          palette: p,
-          config: config,
-          store: widget.store,
-          forPreview: forPreview,
+        // FittedBox keeps intrinsic sizing safe inside message_bubble_core's IntrinsicWidth
+        // while scaling the circle down cleanly when the bubble is narrower than 200-300px.
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: isOut ? Alignment.centerRight : Alignment.centerLeft,
+          child: BubbleVideoNoteCircle(
+            message: msg,
+            palette: p,
+            config: config,
+            store: widget.store,
+            forPreview: forPreview,
+          ),
         ),
       );
     }

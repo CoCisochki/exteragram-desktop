@@ -151,6 +151,7 @@ class _CreateTodoDialogState extends State<_CreateTodoDialog> {
                     ),
                   ),
                   IconButton(
+                    tooltip: 'Close',
                     icon: SolarIcon('close', size: 16, color: p.textSecondary),
                     onPressed: () => Navigator.of(context).pop(),
                     padding: EdgeInsets.zero,
@@ -188,6 +189,7 @@ class _CreateTodoDialogState extends State<_CreateTodoDialog> {
                               ),
                               if (_itemCtrls.length > 1)
                                 IconButton(
+                                  tooltip: 'Remove item',
                                   icon: SolarIcon(
                                     'close',
                                     size: 14,
@@ -390,6 +392,7 @@ class _ShareContactDialogState extends State<_ShareContactDialog> {
                     ),
                   ),
                   IconButton(
+                    tooltip: 'Close',
                     icon: SolarIcon('close', size: 16, color: p.textSecondary),
                     onPressed: () => Navigator.of(context).pop(),
                     padding: EdgeInsets.zero,
