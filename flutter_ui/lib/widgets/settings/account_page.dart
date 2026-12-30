@@ -1015,9 +1015,7 @@ class _ChangePhoneDialogState extends State<_ChangePhoneDialog> {
       return;
     }
     final state = widget.store.changePhoneState;
-    if (_confirmSubmitted &&
-        state.error.isEmpty &&
-        (state.step == 'done' || state.step == 'idle')) {
+    if (_confirmSubmitted && state.error.isEmpty && state.step == 'done') {
       widget.store.showToast('Phone number updated');
       Navigator.of(context).pop();
       return;
@@ -1029,6 +1027,10 @@ class _ChangePhoneDialogState extends State<_ChangePhoneDialog> {
   }
 
   void _sendCode() {
+    final step = widget.store.changePhoneState.step;
+    if (step == 'sending' || step == 'confirming') {
+      return;
+    }
     final phone = _phoneCtrl.text.trim();
     if (phone.isEmpty) {
       setState(() => _localError = 'Enter a valid phone number with country code.');
@@ -1043,6 +1045,10 @@ class _ChangePhoneDialogState extends State<_ChangePhoneDialog> {
   }
 
   void _confirmCode() {
+    final step = widget.store.changePhoneState.step;
+    if (step == 'sending' || step == 'confirming') {
+      return;
+    }
     final code = _codeCtrl.text.trim();
     if (code.isEmpty) {
       setState(() => _localError = 'Enter the verification code.');

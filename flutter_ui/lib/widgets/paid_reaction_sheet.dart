@@ -61,6 +61,7 @@ class _PaidReactionDialogState extends State<_PaidReactionDialog> {
 
   int _amount = 10;
   late bool _anonymous;
+  bool? _pendingPrevAnonymous;
   bool _submitting = false;
   bool _togglingPrivacy = false;
   String _errorText = '';
@@ -110,9 +111,15 @@ class _PaidReactionDialogState extends State<_PaidReactionDialog> {
     if (action == 'toggle_paid_reaction_privacy') {
       setState(() {
         _togglingPrivacy = false;
-        if (!ok && err.isNotEmpty) {
-          _errorText = err;
+        if (!ok) {
+          if (_pendingPrevAnonymous != null) {
+            _anonymous = _pendingPrevAnonymous!;
+          }
+          if (err.isNotEmpty) {
+            _errorText = err;
+          }
         }
+        _pendingPrevAnonymous = null;
       });
       return;
     }
@@ -135,12 +142,16 @@ class _PaidReactionDialogState extends State<_PaidReactionDialog> {
     if (_anonymous == anonymous) {
       return;
     }
+    final prev = _anonymous;
     setState(() {
       _anonymous = anonymous;
       _errorText = '';
     });
     if (msg.myPaidReactions > 0 && msg.peerId != 0 && msg.msgId != 0) {
-      setState(() => _togglingPrivacy = true);
+      setState(() {
+        _pendingPrevAnonymous = prev;
+        _togglingPrivacy = true;
+      });
       widget.store.paidReactionAction(<String, dynamic>{
         'action': 'toggle_privacy',
         'peerId': msg.peerId,

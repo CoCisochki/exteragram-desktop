@@ -38,6 +38,7 @@
 #include <QStandardPaths>
 #include <QTextStream>
 
+#include <cmath>
 #include <exception>
 
 namespace FlutterBridge::detail {
@@ -68,6 +69,23 @@ bool IsSessionActive(Main::Session *session) {
 	}
 	auto &domain = Core::App().domain();
 	return domain.started() && domain.active().maybeSession() == session;
+}
+
+std::optional<int64_t> ParseExactInt64(const QJsonValue &v) {
+	if (v.isString()) {
+		bool ok = false;
+		const auto n = v.toString().trimmed().toLongLong(&ok);
+		return ok ? std::optional<int64_t>(static_cast<int64_t>(n)) : std::nullopt;
+	}
+	if (v.isDouble()) {
+		const double d = v.toDouble();
+		constexpr double kMaxExact = 9007199254740991.0; // 2^53 - 1
+		if (!std::isfinite(d) || std::floor(d) != d || d < -kMaxExact || d > kMaxExact) {
+			return std::nullopt;
+		}
+		return static_cast<int64_t>(d);
+	}
+	return std::nullopt;
 }
 
 MTPMessagesFilter SearchFilterFromTab(const std::string &tab) {
@@ -410,6 +428,7 @@ struct PendingTonConnectEntry {
 	TimeId expires = 0;
 	int64_t amountNano = 0;
 	int64_t feeNano = 0;
+	QString feeError;
 	QJsonArray emulationActions;
 	Wallet::TonConnectAppRequest request;
 	std::shared_ptr<const Wallet::PreparedSend> prepared;
@@ -417,6 +436,7 @@ struct PendingTonConnectEntry {
 
 struct WalletBridgeState {
 	Wallet::Session *subscribedWallet = nullptr;
+	bool walletEventsSubscribed = false;
 	rpl::lifetime walletLifetime;
 	rpl::lifetime previewLifetime;
 	rpl::lifetime stakingLifetime;
@@ -427,7 +447,9 @@ struct WalletBridgeState {
 	int64_t lastAmountNano = 0;
 	QString lastComment;
 	std::vector<PendingTonConnectEntry> pendingTonConnect;
+	base::flat_set<QString> tonConnectInFlight;
 	bool pendingRefreshInFlight = false;
+	bool pendingRefreshQueued = false;
 	uint64 pendingRefreshGen = 0;
 };
 
@@ -453,8 +475,11 @@ void ResetWalletBridgeFor(Wallet::Session *wallet) {
 	ws.lastAmountNano = 0;
 	ws.lastComment.clear();
 	ws.pendingTonConnect.clear();
+	ws.tonConnectInFlight.clear();
 	ws.pendingRefreshInFlight = false;
+	ws.pendingRefreshQueued = false;
 	ws.pendingRefreshGen++;
+	ws.walletEventsSubscribed = false;
 	ws.subscribedWallet = nullptr;
 	ws.guard.reset();
 }
@@ -528,7 +553,7 @@ QJsonArray SerializeEmulationActions(const Wallet::TonConnectEmulation &emu) {
 		o[u"kind"_q] = TonConnectActionKindString(a.kind);
 		o[u"side"_q] = TonConnectActionSideString(a.side);
 		if (a.amountNano) {
-			o[u"amountNano"_q] = static_cast<qint64>(*a.amountNano);
+			o[u"amountNano"_q] = QString::number(static_cast<qint64>(*a.amountNano));
 		}
 		if (!a.counterparty.isEmpty()) {
 			o[u"counterparty"_q] = a.counterparty;
@@ -545,6 +570,7 @@ void RefreshPendingTonConnectRequests(
 	auto &ws = WalletState();
 	auto &wallet = session->wallet();
 	if (ws.pendingRefreshInFlight) {
+		ws.pendingRefreshQueued = true;
 		return;
 	}
 	std::vector<Wallet::TonConnectSessionInfo> activeSessions;
@@ -565,13 +591,17 @@ void RefreshPendingTonConnectRequests(
 	const auto remaining = std::make_shared<int>(int(activeSessions.size()));
 	const auto collected = std::make_shared<std::vector<PendingTonConnectEntry>>();
 	const auto finishOne = [alive, session, gen, remaining, collected, onUpdated]() {
-		if (!*alive) return;
+		if (!*alive || !IsSessionActive(session.get())) return;
 		auto &st = WalletState();
 		if (st.pendingRefreshGen != gen) return;
 		if (--(*remaining) > 0) return;
 		st.pendingRefreshInFlight = false;
 		st.pendingTonConnect = std::move(*collected);
+		const bool rerun = std::exchange(st.pendingRefreshQueued, false);
 		if (onUpdated) onUpdated();
+		if (rerun) {
+			RefreshPendingTonConnectRequests(session, alive, onUpdated);
+		}
 	};
 	const auto now = base::unixtime::now();
 	for (const auto &sInfo : activeSessions) {
@@ -582,7 +612,7 @@ void RefreshPendingTonConnectRequests(
 			MTP_long(sInfo.id)
 		)).done([alive, session, gen, sInfo, now, collected, finishOne](
 				const MTPwallet_TonConnectPending &result) {
-			if (!*alive || WalletState().pendingRefreshGen != gen) return;
+			if (!*alive || !IsSessionActive(session.get()) || WalletState().pendingRefreshGen != gen) return;
 			const auto &data = result.data();
 			const auto &reqs = data.vrequests().v;
 			struct PendingReqRaw {
@@ -618,7 +648,7 @@ void RefreshPendingTonConnectRequests(
 			};
 			const auto processWithKey = [alive, session, gen, sInfo, validReqs, collected, subDone](
 					const Wallet::TonConnectKey &key) {
-				if (!*alive || WalletState().pendingRefreshGen != gen) return;
+				if (!*alive || !IsSessionActive(session.get()) || WalletState().pendingRefreshGen != gen) return;
 				if (!key) {
 					for (const auto &f : validReqs) {
 						PendingTonConnectEntry entry;
@@ -647,7 +677,7 @@ void RefreshPendingTonConnectRequests(
 						f.body,
 						[alive, session, gen, sInfo, msgId, traceId, expires, owner, collected, subDone](
 								Wallet::TonConnectAppRequest req) {
-							if (!*alive || WalletState().pendingRefreshGen != gen) return;
+							if (!*alive || !IsSessionActive(session.get()) || WalletState().pendingRefreshGen != gen) return;
 							PendingTonConnectEntry entry;
 							entry.sessionId = sInfo.id;
 							entry.msgId = msgId;
@@ -665,11 +695,13 @@ void RefreshPendingTonConnectRequests(
 								session->wallet().estimateTonConnect(
 									owner,
 									req.transfer,
-									[alive, gen, entryPtr, collected, subDone](Wallet::FeeResult feeRes) {
-										if (!*alive || WalletState().pendingRefreshGen != gen) return;
+									[alive, session, gen, entryPtr, collected, subDone](Wallet::FeeResult feeRes) {
+										if (!*alive || !IsSessionActive(session.get()) || WalletState().pendingRefreshGen != gen) return;
 										if (feeRes.error == Wallet::SendError::None) {
 											entryPtr->feeNano = feeRes.feeNano;
 											entryPtr->prepared = std::move(feeRes.prepared);
+										} else {
+											entryPtr->feeError = WalletSendErrorString(feeRes.error);
 										}
 										if (feeRes.emulation) {
 											entryPtr->emulationActions = SerializeEmulationActions(*feeRes.emulation);
@@ -760,9 +792,9 @@ void ResolveCloudPassword(
 		compute(*cur);
 		return;
 	}
-	session->api().cloudPassword().reload([alive, compute, fail](
+	session->api().cloudPassword().reload([alive, session, compute, fail](
 			std::optional<Core::CloudPasswordState> st) {
-		if (!*alive) return;
+		if (!*alive || !IsSessionActive(session.get())) return;
 		if (!st) {
 			fail(u"PASSWORD_STATE_UNAVAILABLE"_q);
 			return;
@@ -777,7 +809,7 @@ Wallet::CustodyInstaller MakeHeadlessCustodyInstaller(
 		const QString &passcode,
 		Wallet::VaultAuthorization existingGrant = nullptr) {
 	return [session, alive, passcode, existingGrant](Wallet::CustodyInstallRequest request) {
-		if (!*alive) {
+		if (!*alive || !IsSessionActive(session.get())) {
 			request.ready({});
 			return;
 		}
@@ -814,7 +846,7 @@ Wallet::CustodyInstaller MakeHeadlessCustodyInstaller(
 			}
 			request.resetUnusableVault(std::nullopt, [alive, session, passcode, ready = request.ready](
 					Wallet::CustodyResetResult res) mutable {
-				if (!*alive || res != Wallet::CustodyResetResult::Done) {
+				if (!*alive || !IsSessionActive(session.get()) || res != Wallet::CustodyResetResult::Done) {
 					ready({});
 					return;
 				}
@@ -857,7 +889,7 @@ Wallet::CustodyInstaller MakeHeadlessCustodyInstaller(
 				.passcode = Wallet::SecureBytes(passcode.toUtf8()),
 			},
 			[alive, session, epoch, ready = request.ready](BridgeVaultUnlockJob &&job) mutable {
-				if (!*alive) {
+				if (!*alive || !IsSessionActive(session.get())) {
 					ready({});
 					return;
 				}
@@ -919,7 +951,7 @@ void AcquireHeadlessKeyAuth(
 			},
 			[alive, session, epoch, mayInstall, passcode, done, fail](
 					BridgeVaultUnlockJob &&job) {
-				if (!*alive) return;
+				if (!*alive || !IsSessionActive(session.get())) return;
 				auto &v = session->wallet().vault();
 				if (!job.key || !v.current(session->uniqueId(), epoch)
 					|| !v.unlockWith(std::move(*job.key), epoch)) {
@@ -1046,7 +1078,7 @@ void SerializeStarGiftFields(
 		o[u"ownerAddress"_q] = unique->ownerAddress;
 		o[u"giftAddress"_q] = unique->giftAddress;
 		o[u"resaleStars"_q] = static_cast<qint64>(unique->starsForResale);
-		o[u"resaleNanoTon"_q] = static_cast<qint64>(unique->nanoTonForResale);
+		o[u"resaleNanoTon"_q] = QString::number(static_cast<qint64>(unique->nanoTonForResale));
 		o[u"transferStars"_q] = static_cast<qint64>(unique->starsForTransfer);
 		o[u"canExportAt"_q] = static_cast<qint64>(unique->exportAt);
 		o[u"canTransferAt"_q] = static_cast<qint64>(unique->canTransferAt);
@@ -1056,7 +1088,7 @@ void SerializeStarGiftFields(
 		o[u"crafted"_q] = unique->crafted;
 		o[u"burned"_q] = unique->burned;
 		o[u"starsMinOffer"_q] = static_cast<qint64>(unique->starsMinOffer);
-		o[u"nanoTonMinOffer"_q] = static_cast<qint64>(unique->nanoTonMinOffer);
+		o[u"nanoTonMinOffer"_q] = QString::number(static_cast<qint64>(unique->nanoTonMinOffer));
 		o[u"valueCurrency"_q] = unique->value ? unique->value->currency : QString();
 		o[u"valueAmount"_q] = static_cast<qint64>(
 			unique->value ? unique->value->valuePrice : 0);
@@ -1123,7 +1155,7 @@ void SerializeStarGiftFields(
 		o[u"ownerAddress"_q] = QString();
 		o[u"giftAddress"_q] = QString();
 		o[u"resaleStars"_q] = -1;
-		o[u"resaleNanoTon"_q] = -1;
+		o[u"resaleNanoTon"_q] = u"-1"_q;
 		o[u"transferStars"_q] = -1;
 		o[u"canExportAt"_q] = 0;
 		o[u"canTransferAt"_q] = 0;
@@ -1133,7 +1165,7 @@ void SerializeStarGiftFields(
 		o[u"crafted"_q] = false;
 		o[u"burned"_q] = false;
 		o[u"starsMinOffer"_q] = -1;
-		o[u"nanoTonMinOffer"_q] = 0;
+		o[u"nanoTonMinOffer"_q] = u"0"_q;
 		o[u"valueCurrency"_q] = QString();
 		o[u"valueAmount"_q] = 0;
 		o[u"valueFloorAmount"_q] = 0;
@@ -1300,7 +1332,7 @@ void EmitUnavailableWalletState() {
 	out[u"vaultUnlocked"_q] = false;
 	out[u"addressRaw"_q] = QString();
 	out[u"addressFriendly"_q] = QString();
-	out[u"balanceNano"_q] = 0;
+	out[u"balanceNano"_q] = u"0"_q;
 	out[u"fiatCurrency"_q] = QString();
 	out[u"fiatRate"_q] = 0.0;
 	out[u"backupEnabled"_q] = false;
@@ -1347,8 +1379,8 @@ void OpenUniqueGiftBySlugFromBridge(
 			out[u"error"_q] = QString();
 			PostJsonEvent("deeplink_unique_gift", ToUtf8Json(out));
 		}
-	}).fail([alive, slug](const MTP::Error &error) {
-		if (!*alive) {
+	}).fail([session, alive, slug](const MTP::Error &error) {
+		if (!*alive || !IsSessionActive(session.get())) {
 			return;
 		}
 		QJsonObject out;
@@ -1451,7 +1483,7 @@ QJsonObject CoreBridgeController::SerializeCreditsHistoryEntry(
 	t[u"description"_q] = e.description.text;
 	t[u"date"_q] = static_cast<qint64>(e.date.toSecsSinceEpoch());
 	t[u"amount"_q] = static_cast<qint64>(e.credits.whole());
-	t[u"amountNano"_q] = static_cast<qint64>(e.credits.nano());
+	t[u"amountNano"_q] = QString::number(static_cast<qint64>(e.credits.nano()));
 	t[u"isTon"_q] = e.credits.ton();
 	t[u"in"_q] = static_cast<bool>(e.in);
 	t[u"refunded"_q] = static_cast<bool>(e.refunded);
@@ -1577,7 +1609,7 @@ void CoreBridgeController::LoadPremiumStars() {
 	}).send();
 
 	premium.statusTextValue() | rpl::on_next([=](const TextWithEntities &text) {
-		if (!*alive || _session != capturedSession) return;
+		if (!*alive || _session != capturedSession || !_session) return;
 		*latestStatus = text.text;
 		emitState(*latestStatus, *hasHistory ? latestHistory.get() : nullptr,
 			*hasBalance, *balWhole, *balNano);
@@ -1585,7 +1617,7 @@ void CoreBridgeController::LoadPremiumStars() {
 
 	_creditsStatus = std::make_unique<Api::CreditsStatus>(self);
 	_creditsStatus->request({}, [=](Data::CreditsStatusSlice slice) {
-		if (!*alive || _session != capturedSession) return;
+		if (!*alive || _session != capturedSession || !_session) return;
 		*hasBalance = true;
 		*balWhole = slice.balance.whole();
 		*balNano = slice.balance.nano();
@@ -1599,7 +1631,7 @@ void CoreBridgeController::LoadPremiumStars() {
 
 	_creditsHistory = std::make_unique<Api::CreditsHistory>(self, true, true, false);
 	_creditsHistory->request({}, [=](Data::CreditsStatusSlice slice) {
-		if (!*alive || _session != capturedSession) return;
+		if (!*alive || _session != capturedSession || !_session) return;
 		*latestHistory = std::move(slice);
 		*hasHistory = true;
 		emitState(*latestStatus, latestHistory.get(),
@@ -1670,14 +1702,30 @@ void CoreBridgeController::LoadAffiliatePrograms(
 
 	if (isConnected) {
 		using Flag = MTPpayments_GetConnectedStarRefBots::Flag;
-		const auto flags = offset.isEmpty()
-			? Flag(0)
-			: Flag::f_offset_link;
+		int32_t offsetDate = 0;
+		QString offsetLink;
+		if (!offset.isEmpty()) {
+			const auto sep = offset.indexOf(QLatin1Char(':'));
+			bool okDate = false;
+			if (sep > 0) {
+				const auto parsedDate = offset.left(sep).toInt(&okDate);
+				if (okDate && parsedDate > 0) {
+					offsetDate = parsedDate;
+					offsetLink = offset.mid(sep + 1);
+				} else {
+					offsetLink = offset;
+				}
+			} else {
+				offsetLink = offset;
+			}
+		}
+		const auto flags = (offsetDate > 0 ? Flag::f_offset_date : Flag(0))
+			| (!offsetLink.isEmpty() ? Flag::f_offset_link : Flag(0));
 		_session->api().request(MTPpayments_GetConnectedStarRefBots(
 			MTP_flags(flags),
 			selfInput,
-			MTP_int(0),
-			MTP_string(offset),
+			MTP_int(offsetDate),
+			MTP_string(offsetLink),
 			MTP_int(30)
 		)).done([this, alive, capturedSession, mode](
 				const MTPpayments_ConnectedStarRefBots &result) {
@@ -1687,10 +1735,14 @@ void CoreBridgeController::LoadAffiliatePrograms(
 			const auto &data = result.data();
 			capturedSession->data().processUsers(data.vusers());
 			QJsonArray arr;
+			int32_t lastDate = 0;
+			QString lastUrl;
 			for (const auto &bot : data.vconnected_bots().v) {
 				const auto &b = bot.data();
 				const auto botPeerId = peerFromUser(UserId(b.vbot_id().v));
 				auto *botPeer = capturedSession->data().peerLoaded(botPeerId);
+				lastDate = b.vdate().v;
+				lastUrl = qs(b.vurl());
 				QJsonObject o;
 				o[u"botId"_q] = QString::number(
 					static_cast<qulonglong>(botPeerId.value));
@@ -1699,19 +1751,25 @@ void CoreBridgeController::LoadAffiliatePrograms(
 				o[u"commissionPermille"_q] = b.vcommission_permille().v;
 				o[u"durationMonths"_q] = b.vduration_months().value_or_empty();
 				o[u"dailyRevenuePerUser"_q] = 0.0;
-				o[u"url"_q] = qs(b.vurl());
+				o[u"url"_q] = lastUrl;
 				o[u"participants"_q] = static_cast<qint64>(b.vparticipants().v);
 				o[u"revenue"_q] = static_cast<qint64>(b.vrevenue().v);
 				arr.append(o);
 			}
+			QString nextOffset;
+			if (data.vconnected_bots().v.size() >= 30 && !lastUrl.isEmpty()) {
+				nextOffset = (lastDate > 0)
+					? QStringLiteral("%1:%2").arg(lastDate).arg(lastUrl)
+					: lastUrl;
+			}
 			QJsonObject out;
 			out[u"mode"_q] = mode;
 			out[u"count"_q] = data.vcount().v;
-			out[u"nextOffset"_q] = QString();
+			out[u"nextOffset"_q] = nextOffset;
 			out[u"programs"_q] = arr;
 			PostJsonEvent("stars_affiliate_programs", ToUtf8Json(out));
-		}).fail([alive, mode](const MTP::Error &error) {
-			if (!*alive) return;
+		}).fail([this, alive, capturedSession, mode](const MTP::Error &error) {
+			if (!*alive || _session != capturedSession || !_session) return;
 			QJsonObject out;
 			out[u"mode"_q] = mode;
 			out[u"count"_q] = 0;
@@ -1760,8 +1818,8 @@ void CoreBridgeController::LoadAffiliatePrograms(
 		out[u"nextOffset"_q] = qs(data.vnext_offset().value_or_empty());
 		out[u"programs"_q] = arr;
 		PostJsonEvent("stars_affiliate_programs", ToUtf8Json(out));
-	}).fail([alive, mode](const MTP::Error &error) {
-		if (!*alive) return;
+	}).fail([this, alive, capturedSession, mode](const MTP::Error &error) {
+		if (!*alive || _session != capturedSession || !_session) return;
 		QJsonObject out;
 		out[u"mode"_q] = mode;
 		out[u"count"_q] = 0;
@@ -1857,8 +1915,8 @@ void CoreBridgeController::LoadStarGiftsPaged(
 		out[u"append"_q] = isAppend;
 		out[u"gifts"_q] = arr;
 		PostJsonEvent("star_gifts", ToUtf8Json(out));
-	}).fail([this, alive, peerId, isAppend](const MTP::Error &error) {
-		if (!*alive) return;
+	}).fail([this, alive, capturedSession, peerId, isAppend](const MTP::Error &error) {
+		if (!*alive || _session != capturedSession || !_session) return;
 		QJsonObject out;
 		out[u"peerId"_q] = QString::number(peerId.value);
 		out[u"count"_q] = 0;
@@ -1904,8 +1962,8 @@ void CoreBridgeController::LoadStarGiftCatalog() {
 				SerializeStarGiftFields(*this, capturedSession, *parsed, nullptr, o);
 				o[u"resaleStarsMin"_q] = resaleStarsMin;
 				o[u"resaleStarsMax"_q] = resaleStarsMax;
-				o[u"resaleNanoTonMin"_q] = resaleNanoTonMin;
-				o[u"resaleNanoTonMax"_q] = resaleNanoTonMax;
+				o[u"resaleNanoTonMin"_q] = QString::number(resaleNanoTonMin);
+				o[u"resaleNanoTonMax"_q] = QString::number(resaleNanoTonMax);
 				o[u"resaleStarsThousandths"_q] = resaleStarsThousandths;
 				o[u"resaleNanoTonThousandths"_q] = resaleNanoTonThousandths;
 				o[u"convertPeriodMax"_q] = convertPeriodMax;
@@ -1917,15 +1975,15 @@ void CoreBridgeController::LoadStarGiftCatalog() {
 		out[u"starsRatingThisLevelStars"_q] = thisLevelStars;
 		out[u"resaleStarsMin"_q] = resaleStarsMin;
 		out[u"resaleStarsMax"_q] = resaleStarsMax;
-		out[u"resaleNanoTonMin"_q] = resaleNanoTonMin;
-		out[u"resaleNanoTonMax"_q] = resaleNanoTonMax;
+		out[u"resaleNanoTonMin"_q] = QString::number(resaleNanoTonMin);
+		out[u"resaleNanoTonMax"_q] = QString::number(resaleNanoTonMax);
 		out[u"resaleStarsThousandths"_q] = resaleStarsThousandths;
 		out[u"resaleNanoTonThousandths"_q] = resaleNanoTonThousandths;
 		out[u"convertPeriodMax"_q] = convertPeriodMax;
 		out[u"gifts"_q] = arr;
 		PostJsonEvent("star_gift_catalog", ToUtf8Json(out));
-	}).fail([this, alive](const MTP::Error &error) {
-		if (!*alive) return;
+	}).fail([this, alive, capturedSession](const MTP::Error &error) {
+		if (!*alive || _session != capturedSession || !_session) return;
 		QJsonObject out;
 		out[u"gifts"_q] = QJsonArray();
 		out[u"error"_q] = error.type();
@@ -2024,12 +2082,12 @@ void CoreBridgeController::SendStarGift(
 			}, [&](const MTPDpayments_paymentVerificationNeeded &) {
 				emitDone(false, u"VERIFICATION_NEEDED"_q);
 			});
-		}).fail([alive, emitDone](const MTP::Error &error) {
-			if (!*alive) return;
+		}).fail([this, alive, capturedSession, emitDone](const MTP::Error &error) {
+			if (!*alive || _session != capturedSession || !_session) return;
 			emitDone(false, error.type());
 		}).send();
-	}).fail([alive, resolvedPeerId, giftId](const MTP::Error &error) {
-		if (!*alive) return;
+	}).fail([this, alive, capturedSession, resolvedPeerId, giftId](const MTP::Error &error) {
+		if (!*alive || _session != capturedSession || !_session) return;
 		QJsonObject out;
 		out[u"ok"_q] = false;
 		out[u"peerId"_q] = QString::number(static_cast<qulonglong>(resolvedPeerId));
@@ -2058,7 +2116,7 @@ void CoreBridgeController::ManageStarGift(
 	const auto emitManaged = [this, alive, capturedSession, targetPeerIdRaw, savedIdQ, actionQ](
 			bool ok,
 			const QString &err = QString()) {
-		if (!*alive) return;
+		if (!*alive || _session != capturedSession || !_session) return;
 		QJsonObject out;
 		out[u"ok"_q] = ok;
 		if (!err.isEmpty()) {
@@ -2113,10 +2171,9 @@ void CoreBridgeController::ManageStarGift(
 		}
 		_session->api().request(MTPpayments_ConvertStarGift(
 			*inputGift
-		)).done([alive, capturedSession, emitManaged](const MTPBool &) {
-			if (*alive && capturedSession) {
-				capturedSession->credits().load(true);
-			}
+		)).done([this, alive, capturedSession, emitManaged](const MTPBool &) {
+			if (!*alive || _session != capturedSession || !_session) return;
+			capturedSession->credits().load(true);
 			emitManaged(true);
 		}).fail([emitManaged](const MTP::Error &error) {
 			emitManaged(false, error.type());
@@ -2128,51 +2185,76 @@ void CoreBridgeController::ManageStarGift(
 		}
 		const bool pin = (action == "pin");
 		const auto peerId = peer->id;
-		_session->api().request(MTPpayments_GetSavedStarGifts(
-			MTP_flags(MTPpayments_GetSavedStarGifts::Flags(0)),
-			peer->input(),
-			MTP_int(0),
-			MTP_string(QString()),
-			MTP_int(40)
-		)).done([this, alive, capturedSession, peerId, savedIdQ, inputGift = *inputGift, pin, emitManaged](
-				const MTPpayments_SavedStarGifts &result) {
+		constexpr int kMaxPinPages = 20;
+		auto collected = std::make_shared<QVector<MTPInputSavedStarGift>>();
+		auto fetchPage = std::make_shared<std::function<void(QString, int)>>();
+		*fetchPage = [this, alive, capturedSession, peerId, savedIdQ,
+				inputGift = *inputGift, pin, emitManaged, collected,
+				weakFetch = std::weak_ptr<std::function<void(QString, int)>>(fetchPage)](
+				QString offset,
+				int page) {
 			if (!*alive || _session != capturedSession || !_session) return;
+			auto selfFetch = weakFetch.lock();
+			if (!selfFetch) return;
 			auto *loadedPeer = capturedSession->data().peerLoaded(peerId);
 			if (!PeerInputValid(loadedPeer)) {
 				emitManaged(false, u"INVALID_PEER_INPUT"_q);
 				return;
 			}
-			const auto &data = result.data();
-			capturedSession->data().processUsers(data.vusers());
-			capturedSession->data().processChats(data.vchats());
-
-			QVector<MTPInputSavedStarGift> inputs;
-			for (const auto &tlGift : data.vgifts().v) {
-				const auto parsed = Api::FromTL(loadedPeer, tlGift);
-				if (!parsed || !parsed->pinned) continue;
-				if (SerializeSavedStarGiftId(*parsed) == savedIdQ) continue;
-				inputs.push_back(Api::InputSavedStarGiftId(
-					parsed->manageId,
-					parsed->info.unique));
-			}
-			if (pin) {
-				const int limit = capturedSession->appConfig().pinnedGiftsLimit();
-				if (limit > 0 && inputs.size() >= limit) {
-					inputs.resize(limit - 1);
-				}
-				inputs.push_back(inputGift);
-			}
-			capturedSession->api().request(MTPpayments_ToggleStarGiftsPinnedToTop(
+			capturedSession->api().request(MTPpayments_GetSavedStarGifts(
+				MTP_flags(MTPpayments_GetSavedStarGifts::Flags(0)),
 				loadedPeer->input(),
-				MTP_vector<MTPInputSavedStarGift>(std::move(inputs))
-			)).done([emitManaged](const MTPBool &) {
-				emitManaged(true);
+				MTP_int(0),
+				MTP_string(offset),
+				MTP_int(40)
+			)).done([this, alive, capturedSession, peerId, savedIdQ, inputGift,
+					pin, emitManaged, collected, selfFetch, page](
+					const MTPpayments_SavedStarGifts &result) {
+				if (!*alive || _session != capturedSession || !_session) return;
+				auto *p = capturedSession->data().peerLoaded(peerId);
+				if (!PeerInputValid(p)) {
+					emitManaged(false, u"INVALID_PEER_INPUT"_q);
+					return;
+				}
+				const auto &data = result.data();
+				capturedSession->data().processUsers(data.vusers());
+				capturedSession->data().processChats(data.vchats());
+				for (const auto &tlGift : data.vgifts().v) {
+					const auto parsed = Api::FromTL(p, tlGift);
+					if (!parsed || !parsed->pinned) continue;
+					if (SerializeSavedStarGiftId(*parsed) == savedIdQ) continue;
+					collected->push_back(Api::InputSavedStarGiftId(
+						parsed->manageId,
+						parsed->info.unique));
+				}
+				const auto nextOffset = qs(data.vnext_offset().value_or_empty());
+				if (!nextOffset.isEmpty()
+						&& !data.vgifts().v.isEmpty()
+						&& page + 1 < kMaxPinPages) {
+					(*selfFetch)(nextOffset, page + 1);
+					return;
+				}
+				auto inputs = std::move(*collected);
+				if (pin) {
+					const int limit = capturedSession->appConfig().pinnedGiftsLimit();
+					if (limit > 0 && inputs.size() >= limit) {
+						inputs.resize(limit - 1);
+					}
+					inputs.push_back(inputGift);
+				}
+				capturedSession->api().request(MTPpayments_ToggleStarGiftsPinnedToTop(
+					p->input(),
+					MTP_vector<MTPInputSavedStarGift>(std::move(inputs))
+				)).done([emitManaged](const MTPBool &) {
+					emitManaged(true);
+				}).fail([emitManaged](const MTP::Error &error) {
+					emitManaged(false, error.type());
+				}).send();
 			}).fail([emitManaged](const MTP::Error &error) {
 				emitManaged(false, error.type());
 			}).send();
-		}).fail([emitManaged](const MTP::Error &error) {
-			emitManaged(false, error.type());
-		}).send();
+		};
+		(*fetchPage)(QString(), 0);
 	} else {
 		emitManaged(false, u"UNKNOWN_ACTION"_q);
 	}
@@ -2231,8 +2313,8 @@ void CoreBridgeController::LoadResaleStarGifts(
 		out[u"nextOffset"_q] = qs(data.vnext_offset().value_or_empty());
 		out[u"gifts"_q] = arr;
 		PostJsonEvent("resale_star_gifts", ToUtf8Json(out));
-	}).fail([alive, giftId](const MTP::Error &error) {
-		if (!*alive) return;
+	}).fail([this, alive, capturedSession, giftId](const MTP::Error &error) {
+		if (!*alive || _session != capturedSession || !_session) return;
 		QJsonObject out;
 		out[u"giftId"_q] = QString::number(static_cast<qulonglong>(giftId));
 		out[u"count"_q] = 0;
@@ -2291,9 +2373,9 @@ void CoreBridgeController::BuyResaleStarGift(
 		alive,
 		invoice,
 		[this, alive, capturedSession, resolvedPeerId, emitDone](bool ok, const QString &err) {
-			if (!*alive) return;
+			if (!*alive || _session != capturedSession || !_session) return;
 			emitDone(ok, err);
-			if (ok && _session == capturedSession && _session) {
+			if (ok) {
 				LoadStarGifts(static_cast<int64_t>(resolvedPeerId));
 			}
 		});
@@ -2312,7 +2394,7 @@ void CoreBridgeController::UpdateStarGiftPrice(
 	const auto emitDone = [this, alive, capturedSession, savedIdQ, amount, isTon](
 			bool ok,
 			const QString &err) {
-		if (!*alive) return;
+		if (!*alive || _session != capturedSession || !_session) return;
 		QJsonObject out;
 		out[u"action"_q] = u"update_price"_q;
 		out[u"ok"_q] = ok;
@@ -2345,11 +2427,9 @@ void CoreBridgeController::UpdateStarGiftPrice(
 	_session->api().request(MTPpayments_UpdateStarGiftPrice(
 		*inputGift,
 		price
-	)).done([alive, capturedSession, emitDone](const MTPUpdates &result) {
-		if (!*alive) return;
-		if (capturedSession) {
-			capturedSession->api().applyUpdates(result);
-		}
+	)).done([this, alive, capturedSession, emitDone](const MTPUpdates &result) {
+		if (!*alive || _session != capturedSession || !_session) return;
+		capturedSession->api().applyUpdates(result);
 		emitDone(true, QString());
 	}).fail([emitDone](const MTP::Error &error) {
 		emitDone(false, error.type());
@@ -2425,8 +2505,8 @@ void CoreBridgeController::LoadStarGiftUpgradePreview(uint64_t giftId) {
 		out[u"prices"_q] = mapPrices(data.vprices());
 		out[u"nextPrices"_q] = mapPrices(data.vnext_prices());
 		PostJsonEvent("star_gift_upgrade_preview", ToUtf8Json(out));
-	}).fail([alive, giftId](const MTP::Error &error) {
-		if (!*alive) return;
+	}).fail([this, alive, capturedSession, giftId](const MTP::Error &error) {
+		if (!*alive || _session != capturedSession || !_session) return;
 		QJsonObject out;
 		out[u"giftId"_q] = QString::number(static_cast<qulonglong>(giftId));
 		out[u"error"_q] = error.type();
@@ -2447,7 +2527,7 @@ void CoreBridgeController::UpgradeStarGift(
 	const auto emitDone = [this, alive, capturedSession, savedIdQ](
 			bool ok,
 			const QString &err) {
-		if (!*alive) return;
+		if (!*alive || _session != capturedSession || !_session) return;
 		QJsonObject out;
 		out[u"action"_q] = u"upgrade"_q;
 		out[u"ok"_q] = ok;
@@ -2474,11 +2554,9 @@ void CoreBridgeController::UpgradeStarGift(
 		_session->api().request(MTPpayments_UpgradeStarGift(
 			MTP_flags(keepOriginalDetails ? Flag::f_keep_original_details : Flag(0)),
 			*inputGift
-		)).done([alive, capturedSession, emitDone](const MTPUpdates &result) {
-			if (!*alive) return;
-			if (capturedSession) {
-				capturedSession->api().applyUpdates(result);
-			}
+		)).done([this, alive, capturedSession, emitDone](const MTPUpdates &result) {
+			if (!*alive || _session != capturedSession || !_session) return;
+			capturedSession->api().applyUpdates(result);
 			emitDone(true, QString());
 		}).fail([emitDone](const MTP::Error &error) {
 			emitDone(false, error.type());
@@ -2509,7 +2587,7 @@ void CoreBridgeController::TransferStarGift(
 	const auto emitDone = [this, alive, capturedSession, savedIdQ, resolvedPeerId](
 			bool ok,
 			const QString &err) {
-		if (!*alive) return;
+		if (!*alive || _session != capturedSession || !_session) return;
 		QJsonObject out;
 		out[u"action"_q] = u"transfer"_q;
 		out[u"ok"_q] = ok;
@@ -2540,11 +2618,9 @@ void CoreBridgeController::TransferStarGift(
 		_session->api().request(MTPpayments_TransferStarGift(
 			*inputGift,
 			peer->input()
-		)).done([alive, capturedSession, emitDone](const MTPUpdates &result) {
-			if (!*alive) return;
-			if (capturedSession) {
-				capturedSession->api().applyUpdates(result);
-			}
+		)).done([this, alive, capturedSession, emitDone](const MTPUpdates &result) {
+			if (!*alive || _session != capturedSession || !_session) return;
+			capturedSession->api().applyUpdates(result);
 			emitDone(true, QString());
 		}).fail([emitDone](const MTP::Error &error) {
 			emitDone(false, error.type());
@@ -2748,8 +2824,8 @@ void CoreBridgeController::StarGiftAuction(const std::string &jsonUtf8) {
 			QJsonObject out;
 			out[u"auctions"_q] = arr;
 			PostJsonEvent("star_gift_auctions", ToUtf8Json(out));
-		}).fail([alive](const MTP::Error &error) {
-			if (!*alive) return;
+		}).fail([this, alive, capturedSession](const MTP::Error &error) {
+			if (!*alive || _session != capturedSession || !_session) return;
 			QJsonObject out;
 			out[u"auctions"_q] = QJsonArray();
 			out[u"error"_q] = error.type();
@@ -2763,9 +2839,9 @@ void CoreBridgeController::StarGiftAuction(const std::string &jsonUtf8) {
 			_giftAuctionLifetime.destroy();
 			_session->giftAuctions().state(
 				resolvedId
-			) | rpl::on_next([alive, resolvedId, serializeState](
+			) | rpl::on_next([this, alive, capturedSession, resolvedId, serializeState](
 					const Data::GiftAuctionState &st) {
-				if (!*alive) return;
+				if (!*alive || _session != capturedSession || !_session) return;
 				PostJsonEvent(
 					"star_gift_auction_state",
 					ToUtf8Json(serializeState(st, resolvedId)));
@@ -2782,16 +2858,8 @@ void CoreBridgeController::StarGiftAuction(const std::string &jsonUtf8) {
 		}
 	} else if (action == u"bid"_q) {
 		const auto giftId = o.value(u"giftId"_q).toString().toULongLong();
-		const int64_t amount = static_cast<int64_t>(o.value(u"amount"_q).toDouble());
-		const int64_t peerIdRaw = o.value(u"peerId"_q).isString()
-			? o.value(u"peerId"_q).toString().toLongLong()
-			: static_cast<int64_t>(o.value(u"peerId"_q).toDouble());
-		const auto msg = o.value(u"message"_q).toString();
-		const bool hideName = o.value(u"hideName"_q).toBool(false);
-		const bool updateBid = o.value(u"updateBid"_q).toBool(false);
-		auto *peer = (peerIdRaw == 0)
-			? static_cast<PeerData*>(_session->user())
-			: _session->data().peerLoaded(PeerId(static_cast<uint64>(peerIdRaw)));
+		const auto parsedAmount = ParseExactInt64(o.value(u"amount"_q));
+		const int64_t amount = parsedAmount.value_or(0);
 		const auto emitBid = [giftId, amount](bool ok, const QString &err) {
 			QJsonObject out;
 			out[u"action"_q] = u"auction_bid"_q;
@@ -2801,6 +2869,24 @@ void CoreBridgeController::StarGiftAuction(const std::string &jsonUtf8) {
 			if (!err.isEmpty()) out[u"error"_q] = err;
 			PostJsonEvent("star_gift_action_result", ToUtf8Json(out));
 		};
+		int64_t peerIdRaw = 0;
+		if (o.contains(u"peerId"_q)) {
+			const auto peerVal = o.value(u"peerId"_q);
+			if (!peerVal.isNull() && !peerVal.isUndefined()) {
+				const auto parsedPeer = ParseExactInt64(peerVal);
+				if (!parsedPeer || *parsedPeer < 0) {
+					emitBid(false, u"INVALID_PEER_ID"_q);
+					return;
+				}
+				peerIdRaw = *parsedPeer;
+			}
+		}
+		const auto msg = o.value(u"message"_q).toString();
+		const bool hideName = o.value(u"hideName"_q).toBool(false);
+		const bool updateBid = o.value(u"updateBid"_q).toBool(false);
+		auto *peer = (peerIdRaw == 0)
+			? static_cast<PeerData*>(_session->user())
+			: _session->data().peerLoaded(PeerId(static_cast<uint64>(peerIdRaw)));
 		if (!giftId || amount <= 0 || !peer) {
 			emitBid(false, u"INVALID_BID_PARAMS"_q);
 			return;
@@ -2825,8 +2911,8 @@ void CoreBridgeController::StarGiftAuction(const std::string &jsonUtf8) {
 		const auto giftId = o.value(u"giftId"_q).toString().toULongLong();
 		_session->giftAuctions().requestAcquired(
 			giftId,
-			[alive, giftId](std::vector<Data::GiftAcquired> list) {
-				if (!*alive) return;
+			[this, alive, capturedSession, giftId](std::vector<Data::GiftAcquired> list) {
+				if (!*alive || _session != capturedSession || !_session) return;
 				QJsonArray arr;
 				for (const auto &g : list) {
 					QJsonObject go;
@@ -2860,11 +2946,11 @@ void CoreBridgeController::StarGiftOffer(const std::string &jsonUtf8) {
 	auto *capturedSession = _session;
 
 	const auto offerSlug = o.value(u"slug"_q).toString();
-	const int64_t offerPeerIdRaw = o.value(u"peerId"_q).isString()
-		? o.value(u"peerId"_q).toString().toLongLong()
-		: static_cast<int64_t>(o.value(u"peerId"_q).toDouble());
-	const auto emitOffer = [alive, action, offerSlug, offerPeerIdRaw](bool ok, const QString &err) {
-		if (!*alive) return;
+	const int64_t offerPeerIdRaw = o.contains(u"peerId"_q)
+		? ParseExactInt64(o.value(u"peerId"_q)).value_or(0)
+		: 0;
+	const auto emitOffer = [this, alive, capturedSession, action, offerSlug, offerPeerIdRaw](bool ok, const QString &err) {
+		if (!*alive || _session != capturedSession || !_session) return;
 		QJsonObject out;
 		out[u"ok"_q] = ok;
 		out[u"action"_q] = u"offer_"_q + action;
@@ -2877,17 +2963,22 @@ void CoreBridgeController::StarGiftOffer(const std::string &jsonUtf8) {
 	};
 
 	if (action == u"send"_q) {
-		const int64_t peerIdRaw = o.value(u"peerId"_q).isString()
-			? o.value(u"peerId"_q).toString().toLongLong()
-			: static_cast<int64_t>(o.value(u"peerId"_q).toDouble());
+		const int64_t peerIdRaw = o.contains(u"peerId"_q)
+			? ParseExactInt64(o.value(u"peerId"_q)).value_or(0)
+			: 0;
 		const auto slug = o.value(u"slug"_q).toString();
-		const int64_t amount = static_cast<int64_t>(o.value(u"amount"_q).toDouble());
+		const auto parsedAmount = ParseExactInt64(o.value(u"amount"_q));
+		const int64_t amount = parsedAmount.value_or(0);
 		const bool isTon = o.value(u"isTon"_q).toBool(false);
 		const int32_t duration = o.value(u"duration"_q).toInt(86400);
-		const int64_t allowPaidStars = static_cast<int64_t>(o.value(u"allowPaidStars"_q).toDouble());
+		const auto parsedAllow = o.contains(u"allowPaidStars"_q)
+			? ParseExactInt64(o.value(u"allowPaidStars"_q))
+			: std::optional<int64_t>(0);
+		const int64_t allowPaidStars = parsedAllow.value_or(-1);
 		auto *peer = _session->data().peerLoaded(
 			PeerId(static_cast<uint64>(peerIdRaw)));
-		if (!peer || !PeerInputValid(peer) || slug.isEmpty() || amount <= 0) {
+		if (!peer || !PeerInputValid(peer) || slug.isEmpty() || !parsedAmount || amount <= 0
+				|| duration <= 0 || !parsedAllow || allowPaidStars < 0) {
 			emitOffer(false, u"INVALID_OFFER_PARAMS"_q);
 			return;
 		}
@@ -2902,9 +2993,9 @@ void CoreBridgeController::StarGiftOffer(const std::string &jsonUtf8) {
 			MTP_int(duration),
 			MTP_long(base::RandomValue<uint64>()),
 			MTP_long(allowPaidStars)
-		)).done([alive, capturedSession, emitOffer](const MTPUpdates &result) {
-			if (!*alive) return;
-			if (capturedSession) capturedSession->api().applyUpdates(result);
+		)).done([this, alive, capturedSession, emitOffer](const MTPUpdates &result) {
+			if (!*alive || _session != capturedSession || !_session) return;
+			capturedSession->api().applyUpdates(result);
 			emitOffer(true, QString());
 		}).fail([emitOffer](const MTP::Error &error) {
 			emitOffer(false, error.type());
@@ -2921,9 +3012,9 @@ void CoreBridgeController::StarGiftOffer(const std::string &jsonUtf8) {
 		_session->api().request(MTPpayments_ResolveStarGiftOffer(
 			MTP_flags(accept ? Flag(0) : Flag::f_decline),
 			MTP_int(offerMsgId)
-		)).done([alive, capturedSession, emitOffer](const MTPUpdates &result) {
-			if (!*alive) return;
-			if (capturedSession) capturedSession->api().applyUpdates(result);
+		)).done([this, alive, capturedSession, emitOffer](const MTPUpdates &result) {
+			if (!*alive || _session != capturedSession || !_session) return;
+			capturedSession->api().applyUpdates(result);
 			emitOffer(true, QString());
 		}).fail([emitOffer](const MTP::Error &error) {
 			emitOffer(false, error.type());
@@ -2970,8 +3061,8 @@ void CoreBridgeController::StarGiftCraft(const std::string &jsonUtf8) {
 			out[u"nextOffset"_q] = qs(data.vnext_offset().value_or_empty());
 			out[u"gifts"_q] = arr;
 			PostJsonEvent("star_gift_craft_eligible", ToUtf8Json(out));
-		}).fail([alive, giftId](const MTP::Error &error) {
-			if (!*alive) return;
+		}).fail([this, alive, capturedSession, giftId](const MTP::Error &error) {
+			if (!*alive || _session != capturedSession || !_session) return;
 			QJsonObject out;
 			out[u"giftId"_q] = QString::number(static_cast<qulonglong>(giftId));
 			out[u"gifts"_q] = QJsonArray();
@@ -2981,13 +3072,22 @@ void CoreBridgeController::StarGiftCraft(const std::string &jsonUtf8) {
 	} else if (action == u"craft"_q) {
 		const auto ids = o.value(u"savedIds"_q).toArray();
 		QVector<MTPInputSavedStarGift> inputs;
+		bool invalidId = false;
 		for (const auto &v : ids) {
-			if (const auto parsed = ParseInputSavedStarGift(_session, v.toString())) {
+			const auto str = v.toString();
+			if (!v.isString() || str.isEmpty()) {
+				invalidId = true;
+				break;
+			}
+			if (const auto parsed = ParseInputSavedStarGift(_session, str)) {
 				inputs.push_back(*parsed);
+			} else {
+				invalidId = true;
+				break;
 			}
 		}
 		const auto emitCraft = [this, alive, capturedSession](bool ok, const QString &err) {
-			if (!*alive) return;
+			if (!*alive || _session != capturedSession || !_session) return;
 			QJsonObject out;
 			out[u"action"_q] = u"craft"_q;
 			out[u"ok"_q] = ok;
@@ -3001,17 +3101,15 @@ void CoreBridgeController::StarGiftCraft(const std::string &jsonUtf8) {
 				LoadStarGifts(0);
 			}
 		};
-		if (inputs.isEmpty()) {
+		if (invalidId || inputs.isEmpty()) {
 			emitCraft(false, u"INVALID_SAVED_IDS"_q);
 			return;
 		}
 		_session->api().request(MTPpayments_CraftStarGift(
 			MTP_vector<MTPInputSavedStarGift>(std::move(inputs))
-		)).done([alive, capturedSession, emitCraft](const MTPUpdates &result) {
-			if (!*alive) return;
-			if (capturedSession) {
-				capturedSession->api().applyUpdates(result);
-			}
+		)).done([this, alive, capturedSession, emitCraft](const MTPUpdates &result) {
+			if (!*alive || _session != capturedSession || !_session) return;
+			capturedSession->api().applyUpdates(result);
 			emitCraft(true, QString());
 		}).fail([emitCraft](const MTP::Error &error) {
 			emitCraft(false, error.type());
@@ -3026,12 +3124,24 @@ void CoreBridgeController::StarGiftCollections(const std::string &jsonUtf8) {
 	const auto doc = QJsonDocument::fromJson(QByteArray::fromStdString(jsonUtf8));
 	const auto o = doc.isObject() ? doc.object() : QJsonObject();
 	const auto action = o.value(u"action"_q).toString();
-	const int64_t peerIdRaw = o.value(u"peerId"_q).isString()
-		? o.value(u"peerId"_q).toString().toLongLong()
-		: static_cast<int64_t>(o.value(u"peerId"_q).toDouble());
-	auto *peer = (peerIdRaw == 0)
+	int64_t peerIdRaw = 0;
+	bool invalidPeerId = false;
+	if (o.contains(u"peerId"_q)) {
+		const auto peerVal = o.value(u"peerId"_q);
+		if (!peerVal.isNull() && !peerVal.isUndefined()) {
+			const auto parsedPeer = ParseExactInt64(peerVal);
+			if (!parsedPeer || *parsedPeer < 0) {
+				invalidPeerId = true;
+			} else {
+				peerIdRaw = *parsedPeer;
+			}
+		}
+	}
+	auto *peer = (!invalidPeerId && peerIdRaw == 0)
 		? static_cast<PeerData*>(_session->user())
-		: _session->data().peerLoaded(PeerId(static_cast<uint64>(peerIdRaw)));
+		: (!invalidPeerId
+			? _session->data().peerLoaded(PeerId(static_cast<uint64>(peerIdRaw)))
+			: nullptr);
 	const auto resolvedPeerId = peer ? peer->id.value : static_cast<uint64>(peerIdRaw);
 	const auto alive = _aliveToken;
 	auto *capturedSession = _session;
@@ -3056,11 +3166,11 @@ void CoreBridgeController::StarGiftCollections(const std::string &jsonUtf8) {
 		return co;
 	};
 	const int32_t colIdArg = o.value(u"collectionId"_q).toInt();
-	const auto emitResult = [alive, action, resolvedPeerId, colIdArg](
+	const auto emitResult = [this, alive, capturedSession, action, resolvedPeerId, colIdArg](
 			bool ok,
 			const QString &err,
 			const QJsonObject &col = QJsonObject()) {
-		if (!*alive) return;
+		if (!*alive || _session != capturedSession || !_session) return;
 		QJsonObject out;
 		out[u"ok"_q] = ok;
 		out[u"action"_q] = u"collection_"_q + action;
@@ -3074,15 +3184,26 @@ void CoreBridgeController::StarGiftCollections(const std::string &jsonUtf8) {
 		if (!err.isEmpty()) out[u"error"_q] = err;
 		PostJsonEvent("star_gift_action_result", ToUtf8Json(out));
 	};
+	if (invalidPeerId) {
+		emitResult(false, u"INVALID_PEER_ID"_q);
+		return;
+	}
 	if (!peer || !PeerInputValid(peer)) {
 		emitResult(false, peer ? u"INVALID_PEER_INPUT"_q : u"PEER_NOT_FOUND"_q);
 		return;
 	}
-	const auto parseIds = [this](const QJsonArray &arr) {
+	const auto parseIds = [this](const QJsonArray &arr)
+			-> std::optional<QVector<MTPInputSavedStarGift>> {
 		QVector<MTPInputSavedStarGift> out;
 		for (const auto &v : arr) {
-			if (const auto g = ParseInputSavedStarGift(_session, v.toString())) {
+			const auto str = v.toString();
+			if (!v.isString() || str.isEmpty()) {
+				return std::nullopt;
+			}
+			if (const auto g = ParseInputSavedStarGift(_session, str)) {
 				out.push_back(*g);
+			} else {
+				return std::nullopt;
 			}
 		}
 		return out;
@@ -3092,9 +3213,9 @@ void CoreBridgeController::StarGiftCollections(const std::string &jsonUtf8) {
 		_session->api().request(MTPpayments_GetStarGiftCollections(
 			peer->input(),
 			MTP_long(0)
-		)).done([alive, resolvedPeerId, serializeCollection](
+		)).done([this, alive, capturedSession, resolvedPeerId, serializeCollection](
 				const MTPpayments_StarGiftCollections &result) {
-			if (!*alive) return;
+			if (!*alive || _session != capturedSession || !_session) return;
 			QJsonArray arr;
 			result.match([&](const MTPDpayments_starGiftCollections &d) {
 				for (const auto &c : d.vcollections().v) {
@@ -3105,8 +3226,8 @@ void CoreBridgeController::StarGiftCollections(const std::string &jsonUtf8) {
 			out[u"peerId"_q] = QString::number(static_cast<qulonglong>(resolvedPeerId));
 			out[u"collections"_q] = arr;
 			PostJsonEvent("star_gift_collections", ToUtf8Json(out));
-		}).fail([alive, resolvedPeerId](const MTP::Error &error) {
-			if (!*alive) return;
+		}).fail([this, alive, capturedSession, resolvedPeerId](const MTP::Error &error) {
+			if (!*alive || _session != capturedSession || !_session) return;
 			QJsonObject out;
 			out[u"peerId"_q] = QString::number(static_cast<qulonglong>(resolvedPeerId));
 			out[u"collections"_q] = QJsonArray();
@@ -3116,11 +3237,16 @@ void CoreBridgeController::StarGiftCollections(const std::string &jsonUtf8) {
 	} else if (action == u"create"_q) {
 		const auto title = o.value(u"title"_q).toString();
 		auto ids = parseIds(o.value(u"savedIds"_q).toArray());
+		if (!ids) {
+			emitResult(false, u"INVALID_SAVED_IDS"_q);
+			return;
+		}
 		_session->api().request(MTPpayments_CreateStarGiftCollection(
 			peer->input(),
 			MTP_string(title),
-			MTP_vector<MTPInputSavedStarGift>(std::move(ids))
-		)).done([emitResult, serializeCollection](const MTPStarGiftCollection &res) {
+			MTP_vector<MTPInputSavedStarGift>(std::move(*ids))
+		)).done([this, alive, capturedSession, emitResult, serializeCollection](const MTPStarGiftCollection &res) {
+			if (!*alive || _session != capturedSession || !_session) return;
 			emitResult(true, QString(), serializeCollection(res));
 		}).fail([emitResult](const MTP::Error &error) {
 			emitResult(false, error.type());
@@ -3134,20 +3260,29 @@ void CoreBridgeController::StarGiftCollections(const std::string &jsonUtf8) {
 		const auto title = o.value(u"title"_q).toString();
 		if (hasTitle) flags |= Flag::f_title;
 		auto delIds = parseIds(o.value(u"deleteSavedIds"_q).toArray());
-		if (!delIds.isEmpty()) flags |= Flag::f_delete_stargift;
 		auto addIds = parseIds(o.value(u"addSavedIds"_q).toArray());
-		if (!addIds.isEmpty()) flags |= Flag::f_add_stargift;
 		auto orderIds = parseIds(o.value(u"orderSavedIds"_q).toArray());
-		if (!orderIds.isEmpty()) flags |= Flag::f_order;
+		if (!delIds || !addIds || !orderIds) {
+			emitResult(false, u"INVALID_SAVED_IDS"_q);
+			return;
+		}
+		if (!delIds->isEmpty()) flags |= Flag::f_delete_stargift;
+		if (!addIds->isEmpty()) flags |= Flag::f_add_stargift;
+		if (!orderIds->isEmpty()) flags |= Flag::f_order;
+		if (flags == Flags(0)) {
+			emitResult(false, u"NO_FIELDS_TO_UPDATE"_q);
+			return;
+		}
 		_session->api().request(MTPpayments_UpdateStarGiftCollection(
 			MTP_flags(flags),
 			peer->input(),
 			MTP_int(colId),
 			MTP_string(title),
-			MTP_vector<MTPInputSavedStarGift>(std::move(delIds)),
-			MTP_vector<MTPInputSavedStarGift>(std::move(addIds)),
-			MTP_vector<MTPInputSavedStarGift>(std::move(orderIds))
-		)).done([emitResult, serializeCollection](const MTPStarGiftCollection &res) {
+			MTP_vector<MTPInputSavedStarGift>(std::move(*delIds)),
+			MTP_vector<MTPInputSavedStarGift>(std::move(*addIds)),
+			MTP_vector<MTPInputSavedStarGift>(std::move(*orderIds))
+		)).done([this, alive, capturedSession, emitResult, serializeCollection](const MTPStarGiftCollection &res) {
+			if (!*alive || _session != capturedSession || !_session) return;
 			emitResult(true, QString(), serializeCollection(res));
 		}).fail([emitResult](const MTP::Error &error) {
 			emitResult(false, error.type());
@@ -3192,7 +3327,7 @@ void CoreBridgeController::WearStarGift(
 	const auto emitWorn = [this, alive, capturedSession, collectibleId, modeQ](
 			bool ok,
 			const QString &err) {
-		if (!*alive) return;
+		if (!*alive || _session != capturedSession || !_session) return;
 		QJsonObject out;
 		out[u"action"_q] = u"wear"_q;
 		out[u"ok"_q] = ok;
@@ -3265,7 +3400,9 @@ void CoreBridgeController::WearStarGift(
 			: MTP_emojiStatusEmpty();
 		_session->api().request(MTPaccount_UpdateEmojiStatus(
 			status
-		)).done([applyWornStatus, emitWorn](const MTPBool &) {
+		)).done([this, alive, capturedSession, applyWornStatus, emitWorn](const MTPBool &) {
+			if (!*alive || _session != capturedSession || !_session) return;
+			_session->user()->updateFull();
 			applyWornStatus();
 			emitWorn(true, QString());
 		}).fail([emitWorn](const MTP::Error &error) {
@@ -3283,7 +3420,9 @@ void CoreBridgeController::WearStarGift(
 		_session->api().request(MTPaccount_UpdateColor(
 			MTP_flags(flags),
 			color
-		)).done([emitWorn](const MTPBool &) {
+		)).done([this, alive, capturedSession, emitWorn](const MTPBool &) {
+			if (!*alive || _session != capturedSession || !_session) return;
+			_session->user()->updateFull();
 			emitWorn(true, QString());
 		}).fail([emitWorn](const MTP::Error &error) {
 			emitWorn(false, error.type());
@@ -3304,7 +3443,7 @@ void CoreBridgeController::WearStarGift(
 		)).done([this, alive, capturedSession, collectibleId, color, applyWornStatus, emitWorn](
 				const MTPBool &) {
 			applyWornStatus();
-			if (!*alive || !capturedSession) return;
+			if (!*alive || _session != capturedSession || !_session) return;
 			capturedSession->api().request(MTPaccount_UpdateColor(
 				MTP_flags(collectibleId ? Flag::f_color : Flag(0)),
 				color
@@ -3459,8 +3598,8 @@ void CoreBridgeController::LoadBoosts(int64_t peerIdRaw) {
 		}).fail([fetchBoostersAndEmit](const MTP::Error &) {
 			fetchBoostersAndEmit(QJsonArray());
 		}).send();
-	}).fail([this, alive, peerIdRaw](const MTP::Error &error) {
-		if (!*alive) return;
+	}).fail([this, alive, capturedSession, peerIdRaw](const MTP::Error &error) {
+		if (!*alive || _session != capturedSession || !_session) return;
 		QJsonObject out;
 		out[u"peerId"_q] = QString::number(static_cast<qulonglong>(peerIdRaw));
 		out[u"error"_q] = error.type();
@@ -3511,8 +3650,8 @@ void CoreBridgeController::ApplyBoost(
 		res[u"action"_q] = u"apply_boost"_q;
 		PostJsonEvent("wave5_action_result", ToUtf8Json(res));
 		LoadBoosts(peerIdRaw);
-	}).fail([this, alive](const MTP::Error &error) {
-		if (!*alive) return;
+	}).fail([this, alive, capturedSession](const MTP::Error &error) {
+		if (!*alive || _session != capturedSession || !_session) return;
 		QJsonObject res;
 		res[u"ok"_q] = false;
 		res[u"action"_q] = u"apply_boost"_q;
@@ -3666,8 +3805,8 @@ void CoreBridgeController::GlobalSearchTabbed(
 			out[u"nextOffsetId"_q] = u"0"_q;
 			out[u"items"_q] = items;
 			PostJsonEvent("global_search_tabbed_results", ToUtf8Json(out));
-		}).fail([alive, tab, query](const MTP::Error &error) {
-			if (!*alive) return;
+		}).fail([this, alive, capturedSession, tab, query](const MTP::Error &error) {
+			if (!*alive || _session != capturedSession || !_session) return;
 			QJsonObject out;
 			out[u"tab"_q] = QString::fromStdString(tab);
 			out[u"query"_q] = query;
@@ -3760,9 +3899,9 @@ void CoreBridgeController::GlobalSearchTabbed(
 		out[u"items"_q] = items;
 		PostJsonEvent("global_search_tabbed_results", ToUtf8Json(out));
 	};
-	const auto onMessagesFail = [alive, tab, query, isAppend](
+	const auto onMessagesFail = [this, alive, capturedSession, tab, query, isAppend](
 			const MTP::Error &error) {
-		if (!*alive) return;
+		if (!*alive || _session != capturedSession || !_session) return;
 		QJsonObject out;
 		out[u"tab"_q] = QString::fromStdString(tab);
 		out[u"query"_q] = query;
@@ -3932,7 +4071,6 @@ void CoreBridgeController::ExportChat(
 				job->totalEstimate = std::min(job->limit, d.vcount().v);
 			}, [](const MTPDmessages_messagesNotModified &) {});
 
-			int added = 0;
 			int32_t minId = job->offsetId;
 			if (msgs) {
 				for (const auto &tlMsg : *msgs) {
@@ -3957,7 +4095,6 @@ void CoreBridgeController::ExportChat(
 							e.mediaType = ExportMediaLabel(*media);
 						}
 						job->entries.push_back(std::move(e));
-						++added;
 					}, [&](const MTPDmessageService &ms) {
 						const int32_t id = ms.vid().v;
 						if (minId == 0 || id < minId) {
@@ -3975,7 +4112,7 @@ void CoreBridgeController::ExportChat(
 			prog[u"path"_q] = QString();
 			PostJsonEvent("chat_export_progress", ToUtf8Json(prog));
 
-			if (added == 0 || minId == job->offsetId
+			if (!msgs || msgs->isEmpty() || minId == job->offsetId
 					|| static_cast<int>(job->entries.size()) >= job->limit) {
 				QString outPath, err;
 				const bool ok = WriteExportFile(*job, outPath, err);
@@ -4037,7 +4174,7 @@ void CoreBridgeController::OpenWebApp(
 	auto *chatPeer = chatPeerIdRaw != 0
 		? _session->data().peerLoaded(PeerId(static_cast<uint64>(chatPeerIdRaw)))
 		: botPeer;
-	if (chatPeer && !PeerInputValid(chatPeer)) {
+	if (!chatPeer || !PeerInputValid(chatPeer)) {
 		QJsonObject res;
 		res[u"ok"_q] = false;
 		res[u"action"_q] = u"open_webapp"_q;
@@ -4075,8 +4212,8 @@ void CoreBridgeController::OpenWebApp(
 			if (!*alive || _session != capturedSession || !_session) return;
 			const auto webUrl = qs(result.data().vurl()).toStdString();
 			HostOpenWebAppWindow(title, webUrl, headerHex, bgHex);
-		}).fail([this, alive](const MTP::Error &error) {
-			if (!*alive) return;
+		}).fail([this, alive, capturedSession](const MTP::Error &error) {
+			if (!*alive || _session != capturedSession || !_session) return;
 			QJsonObject res;
 			res[u"ok"_q] = false;
 			res[u"action"_q] = u"open_webapp"_q;
@@ -4100,8 +4237,8 @@ void CoreBridgeController::OpenWebApp(
 			if (!*alive || _session != capturedSession || !_session) return;
 			const auto webUrl = qs(result.data().vurl()).toStdString();
 			HostOpenWebAppWindow(title, webUrl, headerHex, bgHex);
-		}).fail([this, alive](const MTP::Error &error) {
-			if (!*alive) return;
+		}).fail([this, alive, capturedSession](const MTP::Error &error) {
+			if (!*alive || _session != capturedSession || !_session) return;
 			QJsonObject res;
 			res[u"ok"_q] = false;
 			res[u"action"_q] = u"open_webapp"_q;
@@ -4168,8 +4305,8 @@ void CoreBridgeController::OpenMainWebApp(
 		if (!*alive || _session != capturedSession || !_session) return;
 		const auto webUrl = qs(result.data().vurl()).toStdString();
 		HostOpenWebAppWindow(title, webUrl, headerHex, bgHex);
-	}).fail([this, alive](const MTP::Error &error) {
-		if (!*alive) return;
+	}).fail([this, alive, capturedSession](const MTP::Error &error) {
+		if (!*alive || _session != capturedSession || !_session) return;
 		QJsonObject res;
 		res[u"ok"_q] = false;
 		res[u"action"_q] = u"open_main_webapp"_q;
@@ -4239,7 +4376,7 @@ void CoreBridgeController::LoadWalletState() {
 		out[u"address"_q] = addressFriendly;
 		out[u"addressRaw"_q] = addressRaw;
 		out[u"addressFriendly"_q] = addressFriendly;
-		out[u"balanceNano"_q] = static_cast<qint64>(wallet.balanceNano());
+		out[u"balanceNano"_q] = QString::number(static_cast<qint64>(wallet.balanceNano()));
 		out[u"fiatCurrency"_q] = rate.currency;
 		out[u"fiatRate"_q] = rate.perGram;
 		out[u"backupEnabled"_q] = caps.backupEnabled;
@@ -4271,7 +4408,7 @@ void CoreBridgeController::LoadWalletState() {
 		}
 		QJsonObject ownCard;
 		ownCard[u"address"_q] = addressFriendly;
-		ownCard[u"balanceNano"_q] = static_cast<qint64>(wallet.balanceNano());
+		ownCard[u"balanceNano"_q] = QString::number(static_cast<qint64>(wallet.balanceNano()));
 		ownCard[u"background"_q] = cardState.background;
 		ownCard[u"backgroundAddress"_q] = cardState.background;
 		ownCard[u"stickers"_q] = cardStickers;
@@ -4288,8 +4425,8 @@ void CoreBridgeController::LoadWalletState() {
 			ho[u"hash"_q] = QString::fromLatin1(item.externalHashNorm.toHex());
 			ho[u"date"_q] = dateVal;
 			ho[u"timestamp"_q] = dateVal;
-			ho[u"amountNano"_q] = static_cast<qint64>(item.amountNano);
-			ho[u"feeNano"_q] = static_cast<qint64>(item.feeNano.value_or(0));
+			ho[u"amountNano"_q] = QString::number(static_cast<qint64>(item.amountNano));
+			ho[u"feeNano"_q] = QString::number(static_cast<qint64>(item.feeNano.value_or(0)));
 			ho[u"counterparty"_q] = item.counterparty;
 			ho[u"counterpartyName"_q] = item.counterpartyName;
 			ho[u"peerAddress"_q] = item.counterparty;
@@ -4374,8 +4511,11 @@ void CoreBridgeController::LoadWalletState() {
 			po[u"appUrl"_q] = p.appUrl;
 			po[u"kind"_q] = p.kindString;
 			po[u"domain"_q] = p.domain;
-			po[u"amountNano"_q] = static_cast<qint64>(p.amountNano);
-			po[u"feeNano"_q] = static_cast<qint64>(p.feeNano);
+			po[u"amountNano"_q] = QString::number(static_cast<qint64>(p.amountNano));
+			po[u"feeNano"_q] = QString::number(static_cast<qint64>(p.feeNano));
+			if (!p.feeError.isEmpty()) {
+				po[u"feeError"_q] = p.feeError;
+			}
 			po[u"emulationActions"_q] = p.emulationActions;
 			pendingArr.append(po);
 		}
@@ -4399,6 +4539,9 @@ void CoreBridgeController::LoadWalletState() {
 		capturedSession->lifetime().add([wPtr = &w] {
 			ResetWalletBridgeFor(wPtr);
 		});
+	}
+	if (!ws.walletEventsSubscribed) {
+		ws.walletEventsSubscribed = true;
 		w.balanceNanoValue() | rpl::skip(1) | rpl::on_next([emitState](int64) {
 			emitState();
 		}, ws.walletLifetime);
@@ -4429,7 +4572,8 @@ void CoreBridgeController::LoadWalletState() {
 		w.collectiblesUpdates() | rpl::on_next([emitState] {
 			emitState();
 		}, ws.walletLifetime);
-		w.tonConnect().updates() | rpl::on_next([alive, capturedSession, emitState](Wallet::TonConnectSessionId) {
+		w.tonConnect().updates() | rpl::on_next([this, alive, capturedSession, emitState](Wallet::TonConnectSessionId) {
+			if (!*alive || _session != capturedSession || !_session) return;
 			emitState();
 			RefreshPendingTonConnectRequests(capturedSession, alive, emitState);
 		}, ws.walletLifetime);
@@ -4437,7 +4581,8 @@ void CoreBridgeController::LoadWalletState() {
 			emitState();
 		}, ws.walletLifetime);
 		capturedSession->data().newItemAdded(
-		) | rpl::on_next([alive, capturedSession, emitState](not_null<HistoryItem*> item) {
+		) | rpl::on_next([this, alive, capturedSession, emitState](not_null<HistoryItem*> item) {
+			if (!*alive || _session != capturedSession || !_session) return;
 			if (item->history()->peer->id == PeerData::kServiceNotificationsId
 					&& item->Get<HistoryServiceTonConnectRequest>()) {
 				RefreshPendingTonConnectRequests(capturedSession, alive, emitState);
@@ -4467,11 +4612,11 @@ void CoreBridgeController::WalletAction(const std::string &jsonUtf8) {
 	const auto alive = _aliveToken;
 	auto *capturedSession = _session;
 
-	const auto emitResult = [alive, action](
+	const auto emitResult = [this, alive, capturedSession, action](
 			bool ok,
 			const QString &error = QString(),
 			QJsonObject extra = QJsonObject()) {
-		if (!*alive) return;
+		if (!*alive || _session != capturedSession || !_session) return;
 		extra[u"ok"_q] = ok;
 		extra[u"action"_q] = action;
 		if (!error.isEmpty()) {
@@ -4557,30 +4702,47 @@ void CoreBridgeController::WalletAction(const std::string &jsonUtf8) {
 					wallet.replaceWithNew(
 						std::move(pwd),
 						[this, alive, capturedSession, emitResult](Wallet::CustodyOutcome outcome) {
-							if (!*alive) return;
+							if (!*alive || _session != capturedSession || !_session) return;
+							const bool writeFailed = (outcome == Wallet::CustodyOutcome::WriteFailed);
 							QJsonObject ex;
-							ex[u"writeFailed"_q] = (outcome == Wallet::CustodyOutcome::WriteFailed);
-							emitResult(outcome != Wallet::CustodyOutcome::Cancelled, QString(), ex);
-							if (_session == capturedSession && _session) LoadWalletState();
+							ex[u"writeFailed"_q] = writeFailed;
+							emitResult(
+								outcome == Wallet::CustodyOutcome::Installed,
+								writeFailed
+									? u"WRITE_FAILED"_q
+									: (outcome == Wallet::CustodyOutcome::Cancelled ? u"CANCELLED"_q : QString()),
+								ex);
+							LoadWalletState();
 						},
 						[emitResult](const QString &err) { emitResult(false, err); });
-				} else {
+				} else if (wallet.presence() == Wallet::Presence::Missing) {
+					if (wallet.custodyBusy()) {
+						emitResult(false, u"REPLACE_BUSY"_q);
+						return;
+					}
 					using Flag = MTPwallet_replaceWallet::Flag;
 					const auto checked = pwd && *pwd;
-					_session->api().request(MTPwallet_ReplaceWallet(
+					capturedSession->api().request(MTPwallet_ReplaceWallet(
 						MTP_flags(checked ? Flag::f_password : Flag(0)),
 						MTP_inputWalletNew(),
 						checked ? pwd->result : MTP_inputCheckPasswordEmpty()
-					)).done([this, alive, capturedSession, emitResult](const MTPWalletState &) {
-						if (!*alive) return;
-						if (_session == capturedSession && _session) {
-							_session->wallet().refreshState();
-							LoadWalletState();
-						}
-						emitResult(true);
-					}).fail([emitResult](const MTP::Error &err) {
-						emitResult(false, err.type());
+					)).handleFloodErrors().done([this, alive, capturedSession, emitResult](
+							const MTPWalletState &state) {
+						if (!*alive || _session != capturedSession || !_session) return;
+						const auto update = MTP_updateWalletState(state);
+						capturedSession->wallet().applyUpdate(update.c_updateWalletState());
+						QJsonObject ex;
+						ex[u"created"_q] = true;
+						ex[u"writeFailed"_q] = false;
+						emitResult(true, QString(), ex);
+						LoadWalletState();
+					}).fail([this, alive, capturedSession, emitResult](
+							const MTP::Error &error) {
+						if (!*alive || _session != capturedSession || !_session) return;
+						emitResult(false, error.type());
 					}).send();
+				} else {
+					emitResult(false, u"WALLET_NOT_READY"_q);
 				}
 			},
 			[emitResult](QString err) { emitResult(false, err); });
@@ -4605,15 +4767,19 @@ void CoreBridgeController::WalletAction(const std::string &jsonUtf8) {
 					std::move(words),
 					std::move(pwd),
 					[this, alive, capturedSession, emitResult](Wallet::CustodyOutcome outcome) {
-						if (!*alive) return;
+						if (!*alive || _session != capturedSession || !_session) return;
 						if (outcome == Wallet::CustodyOutcome::Cancelled) {
 							emitResult(false, u"CANCELLED"_q);
 							return;
 						}
+						const bool writeFailed = (outcome == Wallet::CustodyOutcome::WriteFailed);
 						QJsonObject ex;
-						ex[u"writeFailed"_q] = (outcome == Wallet::CustodyOutcome::WriteFailed);
-						emitResult(true, QString(), ex);
-						if (_session == capturedSession && _session) LoadWalletState();
+						ex[u"writeFailed"_q] = writeFailed;
+						emitResult(
+							outcome == Wallet::CustodyOutcome::Installed,
+							writeFailed ? u"WRITE_FAILED"_q : QString(),
+							ex);
+						LoadWalletState();
 					},
 					[emitResult](const QString &err) { emitResult(false, err); });
 			},
@@ -4636,9 +4802,9 @@ void CoreBridgeController::WalletAction(const std::string &jsonUtf8) {
 					std::move(auth),
 					std::move(words),
 					[this, alive, capturedSession, emitResult]() {
-						if (!*alive) return;
+						if (!*alive || _session != capturedSession || !_session) return;
 						emitResult(true);
-						if (_session == capturedSession && _session) LoadWalletState();
+						LoadWalletState();
 					},
 					[emitResult](const QString &err) { emitResult(false, err); });
 			},
@@ -4663,9 +4829,9 @@ void CoreBridgeController::WalletAction(const std::string &jsonUtf8) {
 							std::move(auth),
 							std::move(pwd),
 							[this, alive, capturedSession, emitResult]() {
-								if (!*alive) return;
+								if (!*alive || _session != capturedSession || !_session) return;
 								emitResult(true);
-								if (_session == capturedSession && _session) LoadWalletState();
+								LoadWalletState();
 							},
 							[emitResult](const QString &err) { emitResult(false, err); });
 					},
@@ -4691,10 +4857,10 @@ void CoreBridgeController::WalletAction(const std::string &jsonUtf8) {
 						_session->wallet().revealPhrase(
 							std::move(auth),
 							std::move(pwd),
-							[alive, emitResult](
+							[this, alive, capturedSession, emitResult](
 									std::vector<QString> words,
 									Wallet::CustodyOutcome) {
-								if (!*alive) return;
+								if (!*alive || _session != capturedSession || !_session) return;
 								QJsonArray arr;
 								for (const auto &word : words) arr.append(word);
 								QJsonObject ex;
@@ -4718,9 +4884,9 @@ void CoreBridgeController::WalletAction(const std::string &jsonUtf8) {
 				_session->wallet().enableBackup(
 					std::move(auth),
 					[this, alive, capturedSession, emitResult]() {
-						if (!*alive) return;
+						if (!*alive || _session != capturedSession || !_session) return;
 						emitResult(true);
-						if (_session == capturedSession && _session) LoadWalletState();
+						LoadWalletState();
 					},
 					[emitResult](const QString &err) { emitResult(false, err); });
 			},
@@ -4736,9 +4902,9 @@ void CoreBridgeController::WalletAction(const std::string &jsonUtf8) {
 				_session->wallet().disableBackup(
 					std::move(pwd),
 					[this, alive, capturedSession, emitResult]() {
-						if (!*alive) return;
+						if (!*alive || _session != capturedSession || !_session) return;
 						emitResult(true);
-						if (_session == capturedSession && _session) LoadWalletState();
+						LoadWalletState();
 					},
 					[emitResult](const QString &err) { emitResult(false, err); });
 			},
@@ -4802,10 +4968,10 @@ void CoreBridgeController::WalletAction(const std::string &jsonUtf8) {
 				Wallet::SecureBytes(oldPass.toUtf8()),
 				newPass.toUtf8(),
 				[this, alive, capturedSession, emitResult](Wallet::LocalPasscodeChangeResult res) {
-					if (!*alive) return;
+					if (!*alive || _session != capturedSession || !_session) return;
 					const bool ok = (res == Wallet::LocalPasscodeChangeResult::Done);
 					emitResult(ok, ok ? QString() : u"PASSCODE_CHANGE_FAILED"_q);
-					if (ok && _session == capturedSession && _session) LoadWalletState();
+					if (ok) LoadWalletState();
 				});
 			return;
 		}
@@ -4885,7 +5051,7 @@ void CoreBridgeController::WalletAction(const std::string &jsonUtf8) {
 	} else if (action == u"reset_custody"_q) {
 		w.resetCustodyAfterForgottenPasscode(
 			[this, alive, capturedSession, emitResult](Wallet::CustodyResetResult res) {
-				if (!*alive) return;
+				if (!*alive || _session != capturedSession || !_session) return;
 				const bool ok = (res == Wallet::CustodyResetResult::Done);
 				emitResult(
 					ok,
@@ -4893,7 +5059,7 @@ void CoreBridgeController::WalletAction(const std::string &jsonUtf8) {
 						: (res == Wallet::CustodyResetResult::Refused
 							? u"REFUSED"_q
 							: u"FAILED"_q));
-				if (ok && _session == capturedSession && _session) LoadWalletState();
+				if (ok) LoadWalletState();
 			});
 	} else if (action == u"send_nft"_q) {
 		const auto nftAddr = o.contains(u"address"_q)
@@ -4941,8 +5107,8 @@ void CoreBridgeController::WalletAction(const std::string &jsonUtf8) {
 								_session->wallet().send(
 									std::move(auth),
 									std::move(res.prepared),
-									[alive, emitResult](Wallet::SendError err) {
-										if (!*alive) return;
+									[this, alive, capturedSession, emitResult](Wallet::SendError err) {
+										if (!*alive || _session != capturedSession || !_session) return;
 										const bool pending = (err == Wallet::SendError::SubmissionUnknown);
 										const bool ok = (err == Wallet::SendError::None) || pending;
 										QJsonObject ex;
@@ -5009,8 +5175,8 @@ void CoreBridgeController::WalletAction(const std::string &jsonUtf8) {
 								_session->wallet().send(
 									std::move(auth),
 									std::move(res.prepared),
-									[alive, emitResult](Wallet::SendError err) {
-										if (!*alive) return;
+									[this, alive, capturedSession, emitResult](Wallet::SendError err) {
+										if (!*alive || _session != capturedSession || !_session) return;
 										const bool pending = (err == Wallet::SendError::SubmissionUnknown);
 										const bool ok = (err == Wallet::SendError::None) || pending;
 										QJsonObject ex;
@@ -5022,15 +5188,15 @@ void CoreBridgeController::WalletAction(const std::string &jsonUtf8) {
 					[emitResult](QString err) { emitResult(false, err); });
 			});
 	} else if (action == u"load_staking"_q) {
-		w.requestStakingInfo([alive, emitResult](std::optional<Wallet::StakingInfo> info) {
-			if (!*alive) return;
+		w.requestStakingInfo([this, alive, capturedSession, emitResult](std::optional<Wallet::StakingInfo> info) {
+			if (!*alive || _session != capturedSession || !_session) return;
 			QJsonObject ex;
 			ex[u"available"_q] = info.has_value();
 			if (info) {
-				ex[u"stakedNano"_q] = static_cast<qint64>(info->stakedNano);
-				ex[u"availableNano"_q] = static_cast<qint64>(info->availableNano);
-				ex[u"pendingNano"_q] = static_cast<qint64>(info->pendingNano);
-				ex[u"yearlyNano"_q] = static_cast<qint64>(info->yearlyNano);
+				ex[u"stakedNano"_q] = QString::number(static_cast<qint64>(info->stakedNano));
+				ex[u"availableNano"_q] = QString::number(static_cast<qint64>(info->availableNano));
+				ex[u"pendingNano"_q] = QString::number(static_cast<qint64>(info->pendingNano));
+				ex[u"yearlyNano"_q] = QString::number(static_cast<qint64>(info->yearlyNano));
 				ex[u"apr"_q] = info->apr;
 				ex[u"roundClosesAt"_q] = static_cast<qint64>(info->roundClosesAt);
 				ex[u"halted"_q] = info->halted;
@@ -5043,8 +5209,15 @@ void CoreBridgeController::WalletAction(const std::string &jsonUtf8) {
 		const auto kind = (action == u"stake"_q)
 			? Wallet::StakingKind::Stake
 			: Wallet::StakingKind::Unstake;
-		const int64_t amountNano = static_cast<int64_t>(o.value(u"amountNano"_q).toDouble());
 		const bool all = o.value(u"all"_q).toBool(false);
+		const auto parsedAmount = o.contains(u"amountNano"_q)
+			? ParseExactInt64(o.value(u"amountNano"_q))
+			: std::optional<int64_t>(0);
+		if (!all && (!parsedAmount || *parsedAmount <= 0)) {
+			emitResult(false, u"INVALID_AMOUNT"_q);
+			return;
+		}
+		const int64_t amountNano = all ? 0 : *parsedAmount;
 		auto &ws = WalletState();
 		ws.stakingLifetime = w.requestStakingTransfer(
 			kind,
@@ -5074,8 +5247,8 @@ void CoreBridgeController::WalletAction(const std::string &jsonUtf8) {
 								_session->wallet().sendServed(
 									std::move(auth),
 									std::move(prepared),
-									[alive, emitResult](Wallet::ServedResult sr) {
-										if (!*alive) return;
+									[this, alive, capturedSession, emitResult](Wallet::ServedResult sr) {
+										if (!*alive || _session != capturedSession || !_session) return;
 										const bool ok = (sr.outcome == Wallet::ServedOutcome::Accepted
 											|| sr.outcome == Wallet::ServedOutcome::Uncertain);
 										QJsonObject ex;
@@ -5100,8 +5273,8 @@ void CoreBridgeController::WalletAction(const std::string &jsonUtf8) {
 			? o.value(u"currency"_q).toString()
 			: o.value(u"baseCurrency"_q).toString();
 		if (cur.isEmpty()) cur = w.rates().current().currency;
-		w.onramp().requestSessionUrl(addr, cur, [alive, emitResult](QString url) {
-			if (!*alive) return;
+		w.onramp().requestSessionUrl(addr, cur, [this, alive, capturedSession, emitResult](QString url) {
+			if (!*alive || _session != capturedSession || !_session) return;
 			QJsonObject ex;
 			ex[u"url"_q] = url;
 			PostJsonEvent("wallet_onramp_url", ToUtf8Json(ex));
@@ -5245,11 +5418,9 @@ void CoreBridgeController::WalletAction(const std::string &jsonUtf8) {
 											MTP_bytes(reply.body),
 											MTP_string(link.traceId)
 										)).done([this, alive, capturedSession, emitResult](const MTPBool &ok) {
-											if (!*alive) return;
-											if (_session == capturedSession && _session) {
-												_session->wallet().tonConnect().refreshSessions();
-												LoadWalletState();
-											}
+											if (!*alive || _session != capturedSession || !_session) return;
+											_session->wallet().tonConnect().refreshSessions();
+											LoadWalletState();
 											emitResult(mtpIsTrue(ok), mtpIsTrue(ok) ? QString() : u"CONNECT_FAILED"_q);
 										}).fail([emitResult](const MTP::Error &err) {
 											emitResult(false, err.type());
@@ -5271,9 +5442,16 @@ void CoreBridgeController::WalletAction(const std::string &jsonUtf8) {
 		const auto idVal = o.contains(u"sessionId"_q)
 			? o.value(u"sessionId"_q)
 			: o.value(u"id"_q);
-		const Wallet::TonConnectSessionId sid = idVal.isString()
-			? idVal.toString().toULongLong()
-			: static_cast<Wallet::TonConnectSessionId>(idVal.toDouble());
+		Wallet::TonConnectSessionId sid = 0;
+		if (idVal.isString()) {
+			bool ok = false;
+			const auto parsed = idVal.toString().trimmed().toULongLong(&ok);
+			if (ok) {
+				sid = static_cast<Wallet::TonConnectSessionId>(parsed);
+			}
+		} else if (const auto parsed = ParseExactInt64(idVal); parsed && *parsed > 0) {
+			sid = static_cast<Wallet::TonConnectSessionId>(*parsed);
+		}
 		if (!sid) {
 			emitResult(false, u"INVALID_SESSION_ID"_q);
 			return;
@@ -5285,7 +5463,8 @@ void CoreBridgeController::WalletAction(const std::string &jsonUtf8) {
 		const auto reqIdStr = o.contains(u"id"_q)
 			? o.value(u"id"_q).toString()
 			: o.value(u"requestId"_q).toString();
-		auto &pending = WalletState().pendingTonConnect;
+		auto &ws = WalletState();
+		auto &pending = ws.pendingTonConnect;
 		auto it = ranges::find_if(pending, [&](const PendingTonConnectEntry &e) {
 			return e.idString == reqIdStr;
 		});
@@ -5294,43 +5473,62 @@ void CoreBridgeController::WalletAction(const std::string &jsonUtf8) {
 			return;
 		}
 		const auto entry = *it;
+		if (entry.expires <= base::unixtime::now()) {
+			pending.erase(it);
+			LoadWalletState();
+			emitResult(false, u"REQUEST_EXPIRED"_q);
+			return;
+		}
+		if (ws.tonConnectInFlight.contains(entry.idString)) {
+			emitResult(false, u"REQUEST_IN_FLIGHT"_q);
+			return;
+		}
+		ws.tonConnectInFlight.insert(entry.idString);
+		const auto finishResult = [this, alive, capturedSession, idStr = entry.idString, emitResult](
+				bool ok,
+				const QString &error = QString(),
+				QJsonObject extra = QJsonObject()) {
+			if (!*alive || _session != capturedSession || !_session) return;
+			WalletState().tonConnectInFlight.remove(idStr);
+			emitResult(ok, error, std::move(extra));
+		};
 		const bool approve = (action == u"tonconnect_approve"_q);
 		AcquireHeadlessKeyAuth(
 			_session,
 			alive,
 			passcode,
 			false,
-			[this, alive, capturedSession, entry, approve, emitResult](
+			[this, alive, capturedSession, entry, approve, finishResult](
 					Wallet::KeyAuthorization auth) {
 				if (!*alive || _session != capturedSession || !_session) return;
 				_session->wallet().tonConnect().acquireKeyWith(
 					entry.sessionId,
 					auth,
-					[this, alive, capturedSession, entry, approve, auth, emitResult](
+					[this, alive, capturedSession, entry, approve, auth, finishResult](
 							Wallet::TonConnectKeyResult kr) {
 						if (!*alive || _session != capturedSession || !_session) return;
 						if (!kr.key || kr.error != Wallet::TonConnectKeyError::None) {
-							emitResult(false, u"TONCONNECT_KEY_FAILED"_q);
+							finishResult(false, u"TONCONNECT_KEY_FAILED"_q);
 							return;
 						}
 						const auto key = kr.key;
 						auto &wallet = capturedSession->wallet();
 
-						const auto claimAndSubmit = [this, alive, capturedSession, entry, key, emitResult](
+						const auto claimAndSubmit = [this, alive, capturedSession, entry, key, finishResult](
 								bool declined,
 								QByteArray finalBody,
-								Fn<void(Fn<void(QByteArray)>)> asyncProduceBody = nullptr) {
+								Fn<void(Fn<void(const QByteArray &, bool, const QString &)>)> asyncProduceBody = nullptr) {
 							if (!*alive || _session != capturedSession || !_session) return;
 							capturedSession->api().request(MTPwallet_TonConnectRegisterKey(
 								MTP_long(entry.sessionId),
 								MTP_string(key.clientId)
-							)).done([this, alive, capturedSession, entry, key, declined, finalBody, asyncProduceBody, emitResult](
+							)).done([this, alive, capturedSession, entry, key, declined, finalBody, asyncProduceBody, finishResult](
 									const MTPwallet_TonConnectChallenge &ch) {
 								if (!*alive || _session != capturedSession || !_session) return;
 								capturedSession->wallet().answerTonConnectChallenge(
 									key,
 									ch.data().vchallenge().v,
-									[this, alive, capturedSession, entry, declined, finalBody, asyncProduceBody, emitResult](
+									[this, alive, capturedSession, entry, declined, finalBody, asyncProduceBody, finishResult](
 											QByteArray answer) {
 										if (!*alive || _session != capturedSession || !_session) return;
 										using CFlag = MTPwallet_TonConnectClaimRequest::Flag;
@@ -5341,15 +5539,17 @@ void CoreBridgeController::WalletAction(const std::string &jsonUtf8) {
 											MTP_int(entry.msgId.bare),
 											MTP_string(entry.request.id),
 											MTP_bytes(answer)
-										)).done([this, alive, capturedSession, entry, finalBody, asyncProduceBody, emitResult](
+										)).done([this, alive, capturedSession, entry, finalBody, asyncProduceBody, finishResult](
 												const MTPBool &claimed) {
 											if (!*alive || _session != capturedSession || !_session) return;
 											if (!mtpIsTrue(claimed)) {
-												emitResult(false, u"TONCONNECT_CLAIM_REFUSED"_q);
+												finishResult(false, u"TONCONNECT_CLAIM_REFUSED"_q);
 												return;
 											}
-											const auto submitBody = [this, alive, capturedSession, entry, emitResult](
-													const QByteArray &bodyToSend) {
+											const auto submitBody = [this, alive, capturedSession, entry, finishResult](
+													const QByteArray &bodyToSend,
+													bool txOk,
+													const QString &txError) {
 												if (!*alive || _session != capturedSession || !_session) return;
 												using SFlag = MTPwallet_TonConnectSubmitResponse::Flag;
 												capturedSession->api().request(MTPwallet_TonConnectSubmitResponse(
@@ -5358,26 +5558,46 @@ void CoreBridgeController::WalletAction(const std::string &jsonUtf8) {
 													MTP_int(entry.msgId.bare),
 													MTP_bytes(bodyToSend),
 													MTP_string(entry.traceId)
-												)).done([this, alive, capturedSession, emitResult](const MTPBool &ok) {
+												)).done([this, alive, capturedSession, entry, txOk, txError, finishResult](const MTPBool &ok) {
 													if (!*alive || _session != capturedSession || !_session) return;
+													const bool sent = mtpIsTrue(ok);
+													if (sent) {
+														auto &pending = WalletState().pendingTonConnect;
+														pending.erase(
+															std::remove_if(
+																pending.begin(),
+																pending.end(),
+																[&](const PendingTonConnectEntry &e) {
+																	return e.idString == entry.idString;
+																}),
+															pending.end());
+													}
 													LoadWalletState();
-													emitResult(mtpIsTrue(ok), mtpIsTrue(ok) ? QString() : u"SUBMIT_FAILED"_q);
-												}).fail([emitResult](const MTP::Error &err) {
-													emitResult(false, err.type());
+													if (!txOk) {
+														finishResult(false, txError.isEmpty() ? u"SEND_FAILED"_q : txError);
+													} else if (!txError.isEmpty()) {
+														QJsonObject ex;
+														ex[u"pending"_q] = true;
+														finishResult(sent, txError, ex);
+													} else {
+														finishResult(sent, sent ? QString() : u"SUBMIT_FAILED"_q);
+													}
+												}).fail([finishResult](const MTP::Error &err) {
+													finishResult(false, err.type());
 												}).send();
 											};
 											if (asyncProduceBody) {
 												asyncProduceBody(submitBody);
 											} else {
-												submitBody(finalBody);
+												submitBody(finalBody, true, QString());
 											}
-										}).fail([emitResult](const MTP::Error &err) {
-											emitResult(false, err.type());
+										}).fail([finishResult](const MTP::Error &err) {
+											finishResult(false, err.type());
 										}).send();
 									},
-									[emitResult]() { emitResult(false, u"CHALLENGE_FAILED"_q); });
-							}).fail([emitResult](const MTP::Error &err) {
-								emitResult(false, err.type());
+									[finishResult]() { finishResult(false, u"CHALLENGE_FAILED"_q); });
+							}).fail([finishResult](const MTP::Error &err) {
+								finishResult(false, err.type());
 							}).send();
 						};
 
@@ -5389,7 +5609,7 @@ void CoreBridgeController::WalletAction(const std::string &jsonUtf8) {
 								[claimAndSubmit](QByteArray body) {
 									claimAndSubmit(true, std::move(body));
 								},
-								[emitResult]() { emitResult(false, u"ENCRYPT_FAILED"_q); });
+								[finishResult]() { finishResult(false, u"ENCRYPT_FAILED"_q); });
 						} else if (entry.request.kind == Wallet::TonConnectRequestKind::SignData
 								&& entry.request.signData) {
 							wallet.signTonConnectData(
@@ -5401,21 +5621,31 @@ void CoreBridgeController::WalletAction(const std::string &jsonUtf8) {
 								[claimAndSubmit](Wallet::TonConnectSignature sig) {
 									claimAndSubmit(false, std::move(sig.body));
 								},
-								[emitResult](Wallet::TonConnectKeyError) {
-									emitResult(false, u"SIGN_DATA_FAILED"_q);
+								[finishResult](Wallet::TonConnectKeyError) {
+									finishResult(false, u"SIGN_DATA_FAILED"_q);
 								});
 						} else if (entry.request.kind == Wallet::TonConnectRequestKind::SendTransaction
 								&& entry.prepared) {
+							const auto preRefusal = wallet.sendRefusal(entry.prepared, auth);
+							if (preRefusal != Wallet::SendError::None) {
+								finishResult(false, WalletSendErrorString(preRefusal));
+								return;
+							}
 							wallet.encryptTonConnectResponse(
 								key,
 								entry.request.id,
 								{ .error = Wallet::TonConnectError::Unknown },
-								[this, alive, capturedSession, entry, key, auth, claimAndSubmit, emitResult](
+								[this, alive, capturedSession, entry, key, auth, claimAndSubmit, finishResult](
 										QByteArray notSentBody) {
 									if (!*alive || _session != capturedSession || !_session) return;
-									claimAndSubmit(false, QByteArray(), [this, alive, capturedSession, entry, key, auth, notSentBody, emitResult](
-											Fn<void(QByteArray)> submitBody) {
+									claimAndSubmit(false, QByteArray(), [this, alive, capturedSession, entry, key, auth, notSentBody, finishResult](
+											Fn<void(const QByteArray &, bool, const QString &)> submitBody) {
 										if (!*alive || _session != capturedSession || !_session) return;
+										const auto refusal = capturedSession->wallet().sendRefusal(entry.prepared, auth);
+										if (refusal != Wallet::SendError::None) {
+											submitBody(notSentBody, false, WalletSendErrorString(refusal));
+											return;
+										}
 										Wallet::TonConnectSendLink link{
 											.operationId = QStringLiteral("tc_%1_%2")
 												.arg(entry.sessionId)
@@ -5427,29 +5657,57 @@ void CoreBridgeController::WalletAction(const std::string &jsonUtf8) {
 											auth,
 											entry.prepared,
 											std::move(link),
-											[this, alive, capturedSession, entry, key, notSentBody, submitBody](
+											[this, alive, capturedSession, entry, key, notSentBody, submitBody, finishResult](
 													Wallet::TonConnectSendResult res) {
 												if (!*alive || _session != capturedSession || !_session) return;
-												if (res.signedBoc.isEmpty()) {
-													submitBody(notSentBody);
+												const bool submissionUnknownWithBoc =
+													(res.error == Wallet::SendError::SubmissionUnknown)
+													&& !res.signedBoc.isEmpty();
+												if (res.signedBoc.isEmpty()
+														|| (res.error != Wallet::SendError::None
+															&& !submissionUnknownWithBoc)) {
+													submitBody(
+														notSentBody,
+														false,
+														res.error != Wallet::SendError::None
+															? WalletSendErrorString(res.error)
+															: u"EMPTY_SIGNED_BOC"_q);
 													return;
 												}
 												capturedSession->wallet().encryptTonConnectResponse(
 													key,
 													entry.request.id,
 													{ .signedBoc = res.signedBoc },
-													submitBody,
-													[submitBody, notSentBody]() { submitBody(notSentBody); });
+													[submitBody, submissionUnknownWithBoc](QByteArray body) {
+														submitBody(
+															body,
+															true,
+															submissionUnknownWithBoc
+																? WalletSendErrorString(Wallet::SendError::SubmissionUnknown)
+																: QString());
+													},
+													[submitBody, notSentBody, submissionUnknownWithBoc, finishResult]() {
+														if (submissionUnknownWithBoc) {
+															QJsonObject ex;
+															ex[u"pending"_q] = true;
+															finishResult(
+																false,
+																WalletSendErrorString(Wallet::SendError::SubmissionUnknown),
+																ex);
+															return;
+														}
+														submitBody(notSentBody, false, u"ENCRYPT_FAILED"_q);
+													});
 											});
 									});
 								},
-								[emitResult]() { emitResult(false, u"ENCRYPT_FAILED"_q); });
+								[finishResult]() { finishResult(false, u"ENCRYPT_FAILED"_q); });
 						} else {
-							emitResult(false, u"UNSUPPORTED_OR_UNPREPARED_REQUEST"_q);
+							finishResult(false, u"UNSUPPORTED_OR_UNPREPARED_REQUEST"_q);
 						}
 					});
 			},
-			[emitResult](QString err) { emitResult(false, err); });
+			[finishResult](QString err) { finishResult(false, err); });
 	} else {
 		emitResult(false, u"UNKNOWN_ACTION"_q);
 	}
@@ -5480,19 +5738,23 @@ void CoreBridgeController::WalletEstimateFee(
 			const QString &err) {
 		QJsonObject out;
 		out[u"ok"_q] = ok;
-		out[u"feeNano"_q] = static_cast<qint64>(feeNano);
+		out[u"feeNano"_q] = QString::number(static_cast<qint64>(feeNano));
 		out[u"needsUnlock"_q] = needsUnlock;
 		if (!err.isEmpty()) {
 			out[u"error"_q] = err;
 		}
 		out[u"destination"_q] = destQ;
-		out[u"amountNano"_q] = static_cast<qint64>(amountNano);
+		out[u"amountNano"_q] = QString::number(static_cast<qint64>(amountNano));
 		PostJsonEvent("wallet_fee_estimate", ToUtf8Json(out));
 	};
 
 	try {
 	if (!Wallet::Available(_session)) {
 		emitFee(false, 0, false, u"WalletUnavailable"_q);
+		return;
+	}
+	if (amountNano <= 0) {
+		emitFee(false, 0, false, u"AmountTooSmall"_q);
 		return;
 	}
 
@@ -5545,8 +5807,8 @@ void CoreBridgeController::WalletEstimateFee(
 					emitFee(true, res.feeNano, false, QString());
 				});
 		},
-		[alive, emitFee](QString err) {
-			if (!*alive) return;
+		[this, alive, capturedSession, emitFee](QString err) {
+			if (!*alive || _session != capturedSession || !_session) return;
 			emitFee(false, 0, false, err);
 		});
 	} catch (const std::exception &e) {
@@ -5581,13 +5843,17 @@ void CoreBridgeController::WalletSend(
 			out[u"error"_q] = err;
 		}
 		out[u"destination"_q] = destQ;
-		out[u"amountNano"_q] = static_cast<qint64>(amountNano);
+		out[u"amountNano"_q] = QString::number(static_cast<qint64>(amountNano));
 		PostJsonEvent("wallet_send_result", ToUtf8Json(out));
 	};
 
 	try {
 	if (!Wallet::Available(_session)) {
 		emitSend(false, false, false, u"WalletUnavailable"_q);
+		return;
+	}
+	if (amountNano <= 0) {
+		emitSend(false, false, false, u"AmountTooSmall"_q);
 		return;
 	}
 	if (!Wallet::VaultUnlockSilent(_session)) {
@@ -5673,8 +5939,8 @@ void CoreBridgeController::WalletSend(
 					executeSend(std::move(auth), std::move(res.prepared));
 				});
 		},
-		[alive, emitSend](QString err) {
-			if (!*alive) return;
+		[this, alive, capturedSession, emitSend](QString err) {
+			if (!*alive || _session != capturedSession || !_session) return;
 			emitSend(false, false, false, err);
 		});
 	} catch (const std::exception &e) {
@@ -6098,7 +6364,7 @@ void CoreBridgeController::LoadInstantView(
 	_ivReqId = _session->api().request(MTPmessages_GetWebPage(
 		MTP_string(qUrl),
 		MTP_int(static_cast<int32>(hash))
-	)).done([this, alive, capturedSession, qUrl](
+	)).done([this, alive, capturedSession, qUrl, hash](
 			const MTPmessages_WebPage &result) {
 		if (!*alive || _session != capturedSession || !_session) {
 			return;
@@ -6109,8 +6375,16 @@ void CoreBridgeController::LoadInstantView(
 		_session->data().processChats(data.vchats());
 		const auto &mtp = data.vwebpage();
 		if (mtp.type() == mtpc_webPageNotModified) {
-			// Re-fetch with hash=0 if the client has no local RichPage cache.
-			LoadInstantView(qUrl.toStdString(), 0);
+			if (hash != 0) {
+				// Re-fetch with hash=0 if the client has no local RichPage cache.
+				LoadInstantView(qUrl.toStdString(), 0);
+			} else {
+				QJsonObject err;
+				err[u"ok"_q] = false;
+				err[u"url"_q] = qUrl;
+				err[u"error"_q] = u"no_instant_view"_q;
+				PostJsonEvent("instant_view", ToUtf8Json(err));
+			}
 			return;
 		}
 		const auto page = _session->data().processWebpage(mtp);
@@ -6146,8 +6420,8 @@ void CoreBridgeController::LoadInstantView(
 			title,
 			pageHash,
 			*rich);
-	}).fail([this, alive, qUrl](const MTP::Error &error) {
-		if (!*alive) {
+	}).fail([this, alive, capturedSession, qUrl](const MTP::Error &error) {
+		if (!*alive || _session != capturedSession || !_session) {
 			return;
 		}
 		_ivReqId = 0;
@@ -6215,10 +6489,18 @@ void CoreBridgeController::ExportAction(const std::string &jsonUtf8) {
 	const bool fullAccount = o.value(u"fullAccount"_q).toBool(false);
 	const auto peerIdRaw = o.value(u"peerId"_q).toString().toULongLong();
 	auto inputPeer = MTP_inputPeerEmpty();
-	if (!fullAccount && peerIdRaw != 0) {
-		if (auto *peer = _session->data().peerLoaded(PeerId(peerIdRaw));
-				PeerInputValid(peer)) {
-			inputPeer = peer->input();
+	if (!fullAccount) {
+		if (peerIdRaw != 0) {
+			if (auto *peer = _session->data().peerLoaded(PeerId(peerIdRaw));
+					PeerInputValid(peer)) {
+				inputPeer = peer->input();
+			} else {
+				QJsonObject err;
+				err[u"state"_q] = u"api_error"_q;
+				err[u"error"_q] = u"PEER_NOT_FOUND"_q;
+				PostJsonEvent("export_progress", ToUtf8Json(err));
+				return;
+			}
 		} else {
 			QJsonObject err;
 			err[u"state"_q] = u"api_error"_q;

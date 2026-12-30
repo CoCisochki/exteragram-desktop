@@ -12,6 +12,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/unixtime.h"
 #include "core/application.h"
 #include "data/data_peer.h"
+#ifdef TDESKTOP_WITH_FLUTTER
+#include "flutter_bridge/ayu_store.h"
+#endif // TDESKTOP_WITH_FLUTTER
 
 namespace Api {
 namespace {
@@ -91,6 +94,13 @@ bool ReadMetrics::isQuitPrevent() {
 }
 
 void ReadMetrics::send() {
+#ifdef TDESKTOP_WITH_FLUTTER
+	if (FlutterBridge::AyuShouldSuppressViews()
+		|| FlutterBridge::AyuShouldSuppressRead()) {
+		_pending.clear();
+		return;
+	}
+#endif // TDESKTOP_WITH_FLUTTER
 	prune();
 	if (const auto wait = _floodUntil - crl::now(); wait > 0) {
 		_timer.callOnce(std::min(wait, kMaxWait)); // Sent after the wait.

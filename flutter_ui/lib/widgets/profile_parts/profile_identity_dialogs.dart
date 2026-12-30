@@ -410,18 +410,31 @@ void showAnchoredRegDateTooltip(
       : const Offset(280, 280);
   final ff = ExteraTypography.fontFamily(store.config.fontMode);
 
+  final route = ModalRoute.of(context);
+  final routeAnim = route?.animation;
   late final OverlayEntry entry;
   Timer? autoDismissTimer;
   var removed = false;
+  late final VoidCallback removeEntry;
 
-  void removeEntry() {
+  void onRouteStatus(AnimationStatus status) {
+    if (status == AnimationStatus.reverse ||
+        status == AnimationStatus.dismissed) {
+      removeEntry();
+    }
+  }
+
+  removeEntry = () {
     if (removed) {
       return;
     }
     removed = true;
     autoDismissTimer?.cancel();
-    entry.remove();
-  }
+    routeAnim?.removeStatusListener(onRouteStatus);
+    if (entry.mounted) {
+      entry.remove();
+    }
+  };
 
   entry = OverlayEntry(
     builder: (ctx) {
@@ -540,6 +553,8 @@ void showAnchoredRegDateTooltip(
   );
 
   overlay.insert(entry);
+  routeAnim?.addStatusListener(onRouteStatus);
+  route?.popped.whenComplete(removeEntry);
   autoDismissTimer = Timer(const Duration(seconds: 4), removeEntry);
 }
 

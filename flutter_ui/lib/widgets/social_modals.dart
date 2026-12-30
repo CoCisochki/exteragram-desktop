@@ -238,7 +238,10 @@ class _PhotoPickerAvatar extends StatelessWidget {
                       File(photoPath!),
                       width: size,
                       height: size,
+                      cacheWidth: (size * 2).round(),
                       fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) =>
+                          SolarIcon('camera', size: size * 0.42, color: p.accent),
                     )
                   : SolarIcon('camera', size: size * 0.42, color: p.accent),
             ),

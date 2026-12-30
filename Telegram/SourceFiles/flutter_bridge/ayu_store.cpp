@@ -35,13 +35,18 @@ std::string PathToUtf8(const fs::path &p) {
 }
 
 constexpr int64_t kMaxAutoCacheFileBytes = 15LL * 1024LL * 1024LL;
+constexpr int64_t kOnlineHistoryRetentionSeconds = 90LL * 24LL * 60LL * 60LL;
+constexpr int64_t kOnlineHistoryMaxRowsPerAccount = 50000;
+constexpr uint32_t kOnlineHistoryPruneInterval = 128;
 
 std::mutex gStoreMutex;
 sqlite3 *gDb = nullptr;
 std::string gMediaDir;
 std::string gDownloadCacheDir;
+std::string gDbPath;
 AyuSettings gSettings{};
-std::unordered_set<uint64_t> gOneShotReadPeers;
+std::unordered_map<uint64_t, std::unordered_set<uint64_t>> gOneShotReadPeers;
+std::unordered_map<uint64_t, uint32_t> gOnlineHistoryInsertCount;
 std::atomic<uint64_t> gCurrentAccountUserId{0};
 std::atomic<int> gDownloadBoostLevel{0};
 std::atomic<bool> gSpyEnabled{false};
@@ -91,27 +96,49 @@ struct StmtGuard {
 	}
 };
 
-void EnforceMediaQuotaLocked(int64_t maxBytes) {
+void RemovePathsUnlocked(const std::vector<std::string> &paths) {
+	for (const auto &localPath : paths) {
+		if (!localPath.empty()) {
+			std::error_code ec;
+			fs::remove(PathFromUtf8(localPath), ec);
+		}
+	}
+}
+
+std::vector<std::string> EnforceMediaQuotaLocked(
+		int64_t maxBytes,
+		const std::string &excludeHash = {}) {
+	std::vector<std::string> removedPaths;
 	if (!gDb || maxBytes <= 0) {
-		return;
+		return removedPaths;
 	}
 	StmtGuard sumStmt;
 	int64_t totalBytes = 0;
 	if (sqlite3_prepare_v2(
 			gDb,
-			"SELECT COALESCE(SUM(size_bytes), 0) FROM media_blobs;",
+			excludeHash.empty()
+				? "SELECT COALESCE(SUM(size_bytes), 0) FROM media_blobs;"
+				: "SELECT COALESCE(SUM(size_bytes), 0) FROM media_blobs WHERE hash != ?1;",
 			-1,
 			&sumStmt.stmt,
 			nullptr) == SQLITE_OK) {
+		if (!excludeHash.empty()) {
+			sqlite3_bind_text(
+				sumStmt.stmt,
+				1,
+				excludeHash.c_str(),
+				static_cast<int>(excludeHash.size()),
+				SQLITE_TRANSIENT);
+		}
 		if (sqlite3_step(sumStmt.stmt) == SQLITE_ROW) {
 			totalBytes = sqlite3_column_int64(sumStmt.stmt, 0);
 		}
 	}
 	if (totalBytes <= maxBytes) {
-		return;
+		return removedPaths;
 	}
 
-	std::vector<std::string> toDeleteHashes;
+	std::vector<std::pair<std::string, std::string>> toDelete;
 	{
 		StmtGuard selStmt;
 		if (sqlite3_prepare_v2(
@@ -121,48 +148,92 @@ void EnforceMediaQuotaLocked(int64_t maxBytes) {
 				-1,
 				&selStmt.stmt,
 				nullptr) != SQLITE_OK) {
-			return;
+			return removedPaths;
 		}
 		while (totalBytes > maxBytes && sqlite3_step(selStmt.stmt) == SQLITE_ROW) {
 			const unsigned char *h = sqlite3_column_text(selStmt.stmt, 0);
 			const unsigned char *p = sqlite3_column_text(selStmt.stmt, 1);
 			const int64_t sz = sqlite3_column_int64(selStmt.stmt, 2);
-			if (p) {
-				std::error_code ec;
-				fs::remove(PathFromUtf8(reinterpret_cast<const char*>(p)), ec);
+			std::string hashStr = h ? reinterpret_cast<const char*>(h) : "";
+			if (!excludeHash.empty() && hashStr == excludeHash) {
+				continue;
 			}
-			if (h) {
-				toDeleteHashes.emplace_back(reinterpret_cast<const char*>(h));
-			}
+			std::string localPath = p ? reinterpret_cast<const char*>(p) : "";
+			toDelete.emplace_back(std::move(hashStr), std::move(localPath));
 			totalBytes -= sz;
 		}
 	}
-	for (const auto &hash : toDeleteHashes) {
+	if (toDelete.empty()) {
+		return removedPaths;
+	}
+	const bool inTx = ExecSql(gDb, "BEGIN IMMEDIATE;");
+	bool ok = true;
+	for (const auto &[hash, localPath] : toDelete) {
+		if (!localPath.empty()) {
+			StmtGuard clearStmt;
+			if (sqlite3_prepare_v2(
+					gDb,
+					"UPDATE deleted_messages SET media_blob_path = '' "
+					"WHERE media_blob_path = ?1;",
+					-1,
+					&clearStmt.stmt,
+					nullptr) != SQLITE_OK) {
+				ok = false;
+				break;
+			}
+			sqlite3_bind_text(
+				clearStmt.stmt,
+				1,
+				localPath.c_str(),
+				static_cast<int>(localPath.size()),
+				SQLITE_TRANSIENT);
+			if (sqlite3_step(clearStmt.stmt) != SQLITE_DONE) {
+				ok = false;
+				break;
+			}
+		}
 		StmtGuard delStmt;
 		if (sqlite3_prepare_v2(
 				gDb,
 				"DELETE FROM media_blobs WHERE hash = ?1;",
 				-1,
 				&delStmt.stmt,
-				nullptr) == SQLITE_OK) {
-			sqlite3_bind_text(
-				delStmt.stmt,
-				1,
-				hash.c_str(),
-				static_cast<int>(hash.size()),
-				SQLITE_TRANSIENT);
-			sqlite3_step(delStmt.stmt);
+				nullptr) != SQLITE_OK) {
+			ok = false;
+			break;
+		}
+		sqlite3_bind_text(
+			delStmt.stmt,
+			1,
+			hash.c_str(),
+			static_cast<int>(hash.size()),
+			SQLITE_TRANSIENT);
+		if (sqlite3_step(delStmt.stmt) != SQLITE_DONE) {
+			ok = false;
+			break;
 		}
 	}
+	if (inTx) {
+		ExecSql(gDb, ok ? "COMMIT;" : "ROLLBACK;");
+	}
+	if (ok) {
+		removedPaths.reserve(toDelete.size());
+		for (auto &[hash, localPath] : toDelete) {
+			if (!localPath.empty()) {
+				removedPaths.push_back(std::move(localPath));
+			}
+		}
+	}
+	return removedPaths;
 }
 
-void TouchOrInsertBlobLocked(
+std::vector<std::string> TouchOrInsertBlobLocked(
 		const std::string &hash,
 		int64_t docOrPhotoId,
 		const std::string &localPath,
 		int64_t sizeBytes) {
 	if (!gDb || hash.empty() || localPath.empty()) {
-		return;
+		return {};
 	}
 	const int64_t now = NowUnixSeconds();
 	StmtGuard stmt;
@@ -184,7 +255,7 @@ void TouchOrInsertBlobLocked(
 	const int64_t quotaBytes =
 		static_cast<int64_t>(std::max<int32_t>(256, gSettings.mediaQuotaMb))
 		* 1024LL * 1024LL;
-	EnforceMediaQuotaLocked(quotaBytes);
+	return EnforceMediaQuotaLocked(quotaBytes, hash);
 }
 
 std::string LookupExistingBlobPathLocked(const std::string &hash) {
@@ -376,7 +447,7 @@ std::vector<AyuBrowserRow> QueryHistoryLocked(
 			"FROM deleted_messages d "
 			"LEFT JOIN media_blobs b "
 			"ON d.media_blob_path != '' AND b.local_path = d.media_blob_path "
-			"WHERE (?1 = 0 OR d.account_user_id = ?1 OR d.account_user_id = 0) "
+			"WHERE d.account_user_id = ?1 "
 			"AND (?2 = 0 OR d.peer_id = ?2) "
 			"AND (?3 = 0 OR d.text LIKE ?4 ESCAPE '\\' "
 			"OR d.media_label LIKE ?4 ESCAPE '\\' OR d.from_name LIKE ?4 ESCAPE '\\')";
@@ -392,7 +463,7 @@ std::vector<AyuBrowserRow> QueryHistoryLocked(
 			"'' AS media_type, e.prev_media_label AS media_label, "
 			"'' AS media_hash, '' AS local_path "
 			"FROM edit_history e "
-			"WHERE (?1 = 0 OR e.account_user_id = ?1 OR e.account_user_id = 0) "
+			"WHERE e.account_user_id = ?1 "
 			"AND (?2 = 0 OR e.peer_id = ?2) "
 			"AND (?3 = 0 OR e.prev_text LIKE ?4 ESCAPE '\\' "
 			"OR e.prev_media_label LIKE ?4 ESCAPE '\\')";
@@ -403,11 +474,14 @@ std::vector<AyuBrowserRow> QueryHistoryLocked(
 	}
 	sql += ";";
 
+	const uint64_t acctId = gCurrentAccountUserId.load(std::memory_order_acquire);
+	if (acctId == 0) {
+		return rows;
+	}
 	StmtGuard stmt;
 	if (sqlite3_prepare_v2(gDb, sql.c_str(), -1, &stmt.stmt, nullptr) != SQLITE_OK) {
 		return rows;
 	}
-	const uint64_t acctId = gCurrentAccountUserId.load(std::memory_order_acquire);
 	const int hasSearch = searchQuery.empty() ? 0 : 1;
 	const std::string likePat = hasSearch ? EscapeLikePattern(searchQuery) : "";
 	sqlite3_bind_int64(stmt.stmt, 1, static_cast<int64_t>(acctId));
@@ -475,7 +549,9 @@ void AyuInit(const std::string &workDirUtf8) {
 	fs::create_directories(dlDir, ec);
 	gDownloadCacheDir = PathToUtf8(dlDir);
 
-	const std::u8string dbPathUtf8 = (base / "ayu_store.db").u8string();
+	const fs::path dbPath = base / "ayu_store.db";
+	gDbPath = PathToUtf8(dbPath);
+	const std::u8string dbPathUtf8 = dbPath.u8string();
 	if (sqlite3_open_v2(
 			reinterpret_cast<const char*>(dbPathUtf8.c_str()),
 			&gDb,
@@ -737,8 +813,10 @@ void AyuUpdateCurrentUserId(uint64_t userId) {
 void AyuShutdown() {
 	std::lock_guard<std::mutex> lock(gStoreMutex);
 	gOneShotReadPeers.clear();
+	gOnlineHistoryInsertCount.clear();
 	gPeerOverrides.clear();
 	gRegexFilters.clear();
+	gDbPath.clear();
 	if (gDb) {
 		sqlite3_close(gDb);
 		gDb = nullptr;
@@ -746,14 +824,18 @@ void AyuShutdown() {
 }
 
 void AyuUpdateSettings(const AyuSettings &settings) {
-	std::lock_guard<std::mutex> lock(gStoreMutex);
-	gSettings = settings;
-	if (gDb) {
-		const int64_t quotaBytes =
-			static_cast<int64_t>(std::max<int32_t>(256, gSettings.mediaQuotaMb))
-			* 1024LL * 1024LL;
-		EnforceMediaQuotaLocked(quotaBytes);
+	std::vector<std::string> pathsToRemove;
+	{
+		std::lock_guard<std::mutex> lock(gStoreMutex);
+		gSettings = settings;
+		if (gDb) {
+			const int64_t quotaBytes =
+				static_cast<int64_t>(std::max<int32_t>(256, gSettings.mediaQuotaMb))
+				* 1024LL * 1024LL;
+			pathsToRemove = EnforceMediaQuotaLocked(quotaBytes);
+		}
 	}
+	RemovePathsUnlocked(pathsToRemove);
 }
 
 AyuSettings AyuGetSettings() {
@@ -846,22 +928,49 @@ void AyuSetDownloadBoostLevel(int level) {
 	AyuSetKvSetting("download_boost_level", std::to_string(clamped));
 }
 
-void AyuGrantOneShotRead(uint64_t peerIdRaw) {
+void AyuGrantOneShotRead(uint64_t peerIdRaw, uint64_t accountUserId) {
 	if (peerIdRaw == 0) {
 		return;
 	}
+	const uint64_t acctId = accountUserId
+		? accountUserId
+		: gCurrentAccountUserId.load(std::memory_order_acquire);
+	if (acctId == 0) {
+		return;
+	}
 	std::lock_guard<std::mutex> lock(gStoreMutex);
-	gOneShotReadPeers.insert(peerIdRaw);
+	gOneShotReadPeers[acctId].insert(peerIdRaw);
 }
 
-bool AyuHasOneShotRead(uint64_t peerIdRaw) {
+bool AyuHasOneShotRead(uint64_t peerIdRaw, uint64_t accountUserId) {
+	const uint64_t acctId = accountUserId
+		? accountUserId
+		: gCurrentAccountUserId.load(std::memory_order_acquire);
+	if (acctId == 0) {
+		return false;
+	}
 	std::lock_guard<std::mutex> lock(gStoreMutex);
-	return gOneShotReadPeers.contains(peerIdRaw);
+	const auto it = gOneShotReadPeers.find(acctId);
+	return it != gOneShotReadPeers.end() && it->second.contains(peerIdRaw);
 }
 
-bool AyuConsumeOneShotRead(uint64_t peerIdRaw) {
+bool AyuConsumeOneShotRead(uint64_t peerIdRaw, uint64_t accountUserId) {
+	const uint64_t acctId = accountUserId
+		? accountUserId
+		: gCurrentAccountUserId.load(std::memory_order_acquire);
+	if (acctId == 0) {
+		return false;
+	}
 	std::lock_guard<std::mutex> lock(gStoreMutex);
-	return gOneShotReadPeers.erase(peerIdRaw) > 0;
+	const auto it = gOneShotReadPeers.find(acctId);
+	if (it == gOneShotReadPeers.end()) {
+		return false;
+	}
+	const bool erased = it->second.erase(peerIdRaw) > 0;
+	if (it->second.empty()) {
+		gOneShotReadPeers.erase(it);
+	}
+	return erased;
 }
 
 std::string AyuArchiveMediaFile(
@@ -871,9 +980,13 @@ std::string AyuArchiveMediaFile(
 	if (sourcePathUtf8.empty()) {
 		return "";
 	}
-	std::lock_guard<std::mutex> lock(gStoreMutex);
-	if (!gDb || gMediaDir.empty() || !gSettings.saveDeletedMedia) {
-		return "";
+	std::string mediaDir;
+	{
+		std::lock_guard<std::mutex> lock(gStoreMutex);
+		if (!gDb || gMediaDir.empty() || !gSettings.saveDeletedMedia) {
+			return "";
+		}
+		mediaDir = gMediaDir;
 	}
 	std::error_code ec;
 	const fs::path src = PathFromUtf8(sourcePathUtf8);
@@ -894,19 +1007,62 @@ std::string AyuArchiveMediaFile(
 		return "";
 	}
 	const std::string hash = HexId(docOrPhotoId, Fnv1a64(buf.data(), buf.size()));
-	const std::string existing = LookupExistingBlobPathLocked(hash);
-	if (!existing.empty()) {
-		TouchOrInsertBlobLocked(hash, docOrPhotoId, existing, fileSize);
-		return existing;
+	std::vector<std::string> pathsToRemove;
+	std::string existingResult;
+	{
+		std::lock_guard<std::mutex> lock(gStoreMutex);
+		if (!gDb || !gSettings.saveDeletedMedia) {
+			return "";
+		}
+		const std::string existing = LookupExistingBlobPathLocked(hash);
+		if (!existing.empty()) {
+			pathsToRemove = TouchOrInsertBlobLocked(hash, docOrPhotoId, existing, fileSize);
+			existingResult = existing;
+		}
 	}
-	const fs::path dst = PathFromUtf8(gMediaDir) / (hash + SanitizeExtension(extHint));
-	fs::copy_file(src, dst, fs::copy_options::overwrite_existing, ec);
+	if (!existingResult.empty()) {
+		RemovePathsUnlocked(pathsToRemove);
+		return existingResult;
+	}
+	static std::atomic<uint64_t> tmpSeq{0};
+	const fs::path dst = PathFromUtf8(mediaDir) / (hash + SanitizeExtension(extHint));
+	const fs::path tmp = PathFromUtf8(
+		PathToUtf8(dst) + "." + std::to_string(++tmpSeq) + ".tmp");
+	fs::copy_file(src, tmp, fs::copy_options::overwrite_existing, ec);
 	if (ec) {
+		std::error_code rmEc;
+		fs::remove(tmp, rmEc);
 		return "";
 	}
-	const std::string dstPath = PathToUtf8(dst);
-	TouchOrInsertBlobLocked(hash, docOrPhotoId, dstPath, fileSize);
-	return dstPath;
+	std::string resultPath;
+	{
+		std::lock_guard<std::mutex> lock(gStoreMutex);
+		if (!gDb || !gSettings.saveDeletedMedia) {
+			std::error_code rmEc;
+			fs::remove(tmp, rmEc);
+			return "";
+		}
+		const std::string existing = LookupExistingBlobPathLocked(hash);
+		if (!existing.empty()) {
+			std::error_code rmEc;
+			fs::remove(tmp, rmEc);
+			pathsToRemove = TouchOrInsertBlobLocked(hash, docOrPhotoId, existing, fileSize);
+			resultPath = existing;
+		} else {
+			ec.clear();
+			fs::rename(tmp, dst, ec);
+			if (ec) {
+				std::error_code rmEc;
+				fs::remove(tmp, rmEc);
+				return "";
+			}
+			const std::string dstPath = PathToUtf8(dst);
+			pathsToRemove = TouchOrInsertBlobLocked(hash, docOrPhotoId, dstPath, fileSize);
+			resultPath = dstPath;
+		}
+	}
+	RemovePathsUnlocked(pathsToRemove);
+	return resultPath;
 }
 
 std::string AyuArchiveMediaBytes(
@@ -917,29 +1073,36 @@ std::string AyuArchiveMediaBytes(
 	if (!bytes || size == 0 || static_cast<int64_t>(size) > kMaxAutoCacheFileBytes) {
 		return "";
 	}
-	std::lock_guard<std::mutex> lock(gStoreMutex);
-	if (!gDb || gMediaDir.empty() || !gSettings.saveDeletedMedia) {
-		return "";
+	std::vector<std::string> pathsToRemove;
+	std::string resultPath;
+	{
+		std::lock_guard<std::mutex> lock(gStoreMutex);
+		if (!gDb || gMediaDir.empty() || !gSettings.saveDeletedMedia) {
+			return "";
+		}
+		const std::string hash = HexId(docOrPhotoId, Fnv1a64(bytes, size));
+		const std::string existing = LookupExistingBlobPathLocked(hash);
+		if (!existing.empty()) {
+			pathsToRemove = TouchOrInsertBlobLocked(hash, docOrPhotoId, existing, static_cast<int64_t>(size));
+			resultPath = existing;
+		} else {
+			const fs::path dst = PathFromUtf8(gMediaDir) / (hash + SanitizeExtension(extHint));
+			std::ofstream out(dst, std::ios::binary | std::ios::trunc);
+			if (!out) {
+				return "";
+			}
+			out.write(reinterpret_cast<const char*>(bytes), static_cast<std::streamsize>(size));
+			out.close();
+			if (!out) {
+				return "";
+			}
+			const std::string dstPath = PathToUtf8(dst);
+			pathsToRemove = TouchOrInsertBlobLocked(hash, docOrPhotoId, dstPath, static_cast<int64_t>(size));
+			resultPath = dstPath;
+		}
 	}
-	const std::string hash = HexId(docOrPhotoId, Fnv1a64(bytes, size));
-	const std::string existing = LookupExistingBlobPathLocked(hash);
-	if (!existing.empty()) {
-		TouchOrInsertBlobLocked(hash, docOrPhotoId, existing, static_cast<int64_t>(size));
-		return existing;
-	}
-	const fs::path dst = PathFromUtf8(gMediaDir) / (hash + SanitizeExtension(extHint));
-	std::ofstream out(dst, std::ios::binary | std::ios::trunc);
-	if (!out) {
-		return "";
-	}
-	out.write(reinterpret_cast<const char*>(bytes), static_cast<std::streamsize>(size));
-	out.close();
-	if (!out) {
-		return "";
-	}
-	const std::string dstPath = PathToUtf8(dst);
-	TouchOrInsertBlobLocked(hash, docOrPhotoId, dstPath, static_cast<int64_t>(size));
-	return dstPath;
+	RemovePathsUnlocked(pathsToRemove);
+	return resultPath;
 }
 
 void AyuRecordDeletedMessage(const AyuDeletedMessage &msg) {
@@ -954,6 +1117,9 @@ void AyuRecordDeletedMessage(const AyuDeletedMessage &msg) {
 	const uint64_t acctId = (msg.accountUserId != 0)
 		? msg.accountUserId
 		: gCurrentAccountUserId.load(std::memory_order_acquire);
+	if (acctId == 0) {
+		return;
+	}
 	StmtGuard stmt;
 	if (sqlite3_prepare_v2(
 			gDb,
@@ -964,6 +1130,8 @@ void AyuRecordDeletedMessage(const AyuDeletedMessage &msg) {
 			"VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18) "
 			"ON CONFLICT(account_user_id, peer_id, msg_id) DO UPDATE SET "
 			"deleted_at = excluded.deleted_at, "
+			"text = CASE WHEN deleted_messages.text = '' THEN excluded.text ELSE deleted_messages.text END, "
+			"media_label = CASE WHEN deleted_messages.media_label = '' THEN excluded.media_label ELSE deleted_messages.media_label END, "
 			"topic_id = CASE WHEN deleted_messages.topic_id = 0 THEN excluded.topic_id ELSE deleted_messages.topic_id END, "
 			"reply_to_msg_id = CASE WHEN deleted_messages.reply_to_msg_id = 0 THEN excluded.reply_to_msg_id ELSE deleted_messages.reply_to_msg_id END, "
 			"grouped_id = CASE WHEN deleted_messages.grouped_id = 0 THEN excluded.grouped_id ELSE deleted_messages.grouped_id END, "
@@ -1001,7 +1169,8 @@ void AyuRecordPreEdit(
 		int64_t msgId,
 		int64_t editedAt,
 		const std::string &prevText,
-		const std::string &prevMediaLabel) {
+		const std::string &prevMediaLabel,
+		uint64_t accountUserId) {
 	if (peerId == 0 || msgId <= 0) {
 		return;
 	}
@@ -1010,7 +1179,40 @@ void AyuRecordPreEdit(
 		return;
 	}
 	const int64_t ts = editedAt > 0 ? editedAt : NowUnixSeconds();
-	const uint64_t acctId = gCurrentAccountUserId.load(std::memory_order_acquire);
+	const uint64_t acctId = accountUserId
+		? accountUserId
+		: gCurrentAccountUserId.load(std::memory_order_acquire);
+	if (acctId == 0) {
+		return;
+	}
+	{
+		StmtGuard checkStmt;
+		if (sqlite3_prepare_v2(
+				gDb,
+				"SELECT prev_text, prev_media_label FROM edit_history "
+				"WHERE account_user_id = ?1 AND peer_id = ?2 AND msg_id = ?3 "
+				"ORDER BY id DESC LIMIT 1;",
+				-1,
+				&checkStmt.stmt,
+				nullptr) == SQLITE_OK) {
+			sqlite3_bind_int64(checkStmt.stmt, 1, static_cast<int64_t>(acctId));
+			sqlite3_bind_int64(checkStmt.stmt, 2, static_cast<int64_t>(peerId));
+			sqlite3_bind_int64(checkStmt.stmt, 3, msgId);
+			if (sqlite3_step(checkStmt.stmt) == SQLITE_ROW) {
+				const auto *t = sqlite3_column_text(checkStmt.stmt, 0);
+				const auto *m = sqlite3_column_text(checkStmt.stmt, 1);
+				const std::string_view lastText(
+					t ? reinterpret_cast<const char*>(t) : "",
+					t ? static_cast<size_t>(sqlite3_column_bytes(checkStmt.stmt, 0)) : 0);
+				const std::string_view lastMedia(
+					m ? reinterpret_cast<const char*>(m) : "",
+					m ? static_cast<size_t>(sqlite3_column_bytes(checkStmt.stmt, 1)) : 0);
+				if (lastText == prevText && lastMedia == prevMediaLabel) {
+					return;
+				}
+			}
+		}
+	}
 	StmtGuard stmt;
 	if (sqlite3_prepare_v2(
 			gDb,
@@ -1044,6 +1246,9 @@ std::vector<AyuDeletedMessage> AyuLoadDeletedInRange(
 		return result;
 	}
 	const uint64_t acctId = gCurrentAccountUserId.load(std::memory_order_acquire);
+	if (acctId == 0) {
+		return result;
+	}
 	StmtGuard stmt;
 	if (sqlite3_prepare_v2(
 			gDb,
@@ -1052,7 +1257,7 @@ std::vector<AyuDeletedMessage> AyuLoadDeletedInRange(
 			"account_user_id, topic_id, reply_to_msg_id, grouped_id, fwd_from_name "
 			"FROM deleted_messages "
 			"WHERE peer_id = ?1 AND msg_id >= ?2 AND msg_id <= ?3 "
-			"AND (?4 = 0 OR account_user_id = ?4 OR account_user_id = 0) "
+			"AND account_user_id = ?4 "
 			"AND (?5 <= 0 OR topic_id = ?5) "
 			"ORDER BY msg_id ASC LIMIT 100;",
 			-1,
@@ -1113,11 +1318,14 @@ int32_t AyuCountEditHistory(uint64_t peerId, int64_t msgId) {
 		return 0;
 	}
 	const uint64_t acctId = gCurrentAccountUserId.load(std::memory_order_acquire);
+	if (acctId == 0) {
+		return 0;
+	}
 	StmtGuard stmt;
 	if (sqlite3_prepare_v2(
 			gDb,
 			"SELECT COUNT(*) FROM edit_history WHERE peer_id = ?1 AND msg_id = ?2 "
-			"AND (?3 = 0 OR account_user_id = ?3 OR account_user_id = 0);",
+			"AND account_user_id = ?3;",
 			-1,
 			&stmt.stmt,
 			nullptr) != SQLITE_OK) {
@@ -1145,12 +1353,15 @@ std::unordered_map<int64_t, int32_t> AyuCountEditHistoryMap(
 		return counts;
 	}
 	const uint64_t acctId = gCurrentAccountUserId.load(std::memory_order_acquire);
+	if (acctId == 0) {
+		return counts;
+	}
 	StmtGuard stmt;
 	if (sqlite3_prepare_v2(
 			gDb,
 			"SELECT msg_id, COUNT(*) FROM edit_history "
 			"WHERE peer_id = ?1 AND msg_id >= ?2 AND msg_id <= ?3 "
-			"AND (?4 = 0 OR account_user_id = ?4 OR account_user_id = 0) "
+			"AND account_user_id = ?4 "
 			"GROUP BY msg_id;",
 			-1,
 			&stmt.stmt,
@@ -1188,12 +1399,15 @@ std::vector<AyuEditHistoryItem> AyuLoadEditHistory(
 		return result;
 	}
 	const uint64_t acctId = gCurrentAccountUserId.load(std::memory_order_acquire);
+	if (acctId == 0) {
+		return result;
+	}
 	StmtGuard stmt;
 	if (sqlite3_prepare_v2(
 			gDb,
 			"SELECT edited_at, prev_text, prev_media_label FROM edit_history "
 			"WHERE peer_id = ?1 AND msg_id = ?2 "
-			"AND (?3 = 0 OR account_user_id = ?3 OR account_user_id = 0) "
+			"AND account_user_id = ?3 "
 			"ORDER BY id DESC LIMIT 50;",
 			-1,
 			&stmt.stmt,
@@ -1223,26 +1437,56 @@ AyuStats AyuGetStats() {
 	if (!gDb) {
 		return stats;
 	}
+	const uint64_t acctId = gCurrentAccountUserId.load(std::memory_order_acquire);
+	if (acctId == 0) {
+		return stats;
+	}
 	{
 		StmtGuard stmt;
-		if (sqlite3_prepare_v2(gDb, "SELECT COUNT(*) FROM deleted_messages;", -1, &stmt.stmt, nullptr) == SQLITE_OK
-			&& sqlite3_step(stmt.stmt) == SQLITE_ROW) {
-			stats.deletedCount = sqlite3_column_int64(stmt.stmt, 0);
+		if (sqlite3_prepare_v2(
+				gDb,
+				"SELECT COUNT(*) FROM deleted_messages "
+				"WHERE account_user_id = ?1;",
+				-1,
+				&stmt.stmt,
+				nullptr) == SQLITE_OK) {
+			sqlite3_bind_int64(stmt.stmt, 1, static_cast<int64_t>(acctId));
+			if (sqlite3_step(stmt.stmt) == SQLITE_ROW) {
+				stats.deletedCount = sqlite3_column_int64(stmt.stmt, 0);
+			}
 		}
 	}
 	{
 		StmtGuard stmt;
-		if (sqlite3_prepare_v2(gDb, "SELECT COUNT(*) FROM edit_history;", -1, &stmt.stmt, nullptr) == SQLITE_OK
-			&& sqlite3_step(stmt.stmt) == SQLITE_ROW) {
-			stats.editCount = sqlite3_column_int64(stmt.stmt, 0);
+		if (sqlite3_prepare_v2(
+				gDb,
+				"SELECT COUNT(*) FROM edit_history "
+				"WHERE account_user_id = ?1;",
+				-1,
+				&stmt.stmt,
+				nullptr) == SQLITE_OK) {
+			sqlite3_bind_int64(stmt.stmt, 1, static_cast<int64_t>(acctId));
+			if (sqlite3_step(stmt.stmt) == SQLITE_ROW) {
+				stats.editCount = sqlite3_column_int64(stmt.stmt, 0);
+			}
 		}
 	}
 	{
 		StmtGuard stmt;
-		if (sqlite3_prepare_v2(gDb, "SELECT COALESCE(SUM(size_bytes), 0) FROM media_blobs;", -1, &stmt.stmt, nullptr) == SQLITE_OK
-			&& sqlite3_step(stmt.stmt) == SQLITE_ROW) {
-			const int64_t bytes = sqlite3_column_int64(stmt.stmt, 0);
-			stats.mediaCacheMb = static_cast<double>(bytes) / (1024.0 * 1024.0);
+		if (sqlite3_prepare_v2(
+				gDb,
+				"SELECT COALESCE(SUM(size_bytes), 0) FROM media_blobs "
+				"WHERE local_path IN ("
+				"  SELECT media_blob_path FROM deleted_messages "
+				"  WHERE account_user_id = ?1 AND media_blob_path != '');",
+				-1,
+				&stmt.stmt,
+				nullptr) == SQLITE_OK) {
+			sqlite3_bind_int64(stmt.stmt, 1, static_cast<int64_t>(acctId));
+			if (sqlite3_step(stmt.stmt) == SQLITE_ROW) {
+				const int64_t bytes = sqlite3_column_int64(stmt.stmt, 0);
+				stats.mediaCacheMb = static_cast<double>(bytes) / (1024.0 * 1024.0);
+			}
 		}
 	}
 	return stats;
@@ -1250,15 +1494,75 @@ AyuStats AyuGetStats() {
 
 void AyuClearMediaCache() {
 	std::lock_guard<std::mutex> lock(gStoreMutex);
-	if (!gMediaDir.empty()) {
-		std::error_code ec;
-		for (const auto &entry : fs::directory_iterator(PathFromUtf8(gMediaDir), ec)) {
-			fs::remove(entry.path(), ec);
+	const uint64_t acctId = gCurrentAccountUserId.load(std::memory_order_acquire);
+	if (acctId == 0 || !gDb) {
+		return;
+	}
+	{
+		StmtGuard clearStmt;
+		if (sqlite3_prepare_v2(
+				gDb,
+				"UPDATE deleted_messages SET media_blob_path = '' "
+				"WHERE account_user_id = ?1 AND media_blob_path != '';",
+				-1,
+				&clearStmt.stmt,
+				nullptr) == SQLITE_OK) {
+			sqlite3_bind_int64(clearStmt.stmt, 1, static_cast<int64_t>(acctId));
+			sqlite3_step(clearStmt.stmt);
 		}
 	}
-	if (gDb) {
-		ExecSql(gDb, "DELETE FROM media_blobs;");
-		ExecSql(gDb, "UPDATE deleted_messages SET media_blob_path = '';");
+	std::vector<std::pair<std::string, std::string>> orphanBlobs;
+	{
+		StmtGuard selStmt;
+		if (sqlite3_prepare_v2(
+				gDb,
+				"SELECT hash, local_path FROM media_blobs "
+				"WHERE NOT EXISTS ("
+				"  SELECT 1 FROM deleted_messages d "
+				"  WHERE d.media_blob_path != '' "
+				"  AND d.media_blob_path = media_blobs.local_path);",
+				-1,
+				&selStmt.stmt,
+				nullptr) == SQLITE_OK) {
+			while (sqlite3_step(selStmt.stmt) == SQLITE_ROW) {
+				const auto *h = sqlite3_column_text(selStmt.stmt, 0);
+				const auto *p = sqlite3_column_text(selStmt.stmt, 1);
+				orphanBlobs.emplace_back(
+					h ? reinterpret_cast<const char*>(h) : "",
+					p ? reinterpret_cast<const char*>(p) : "");
+			}
+		}
+	}
+	const auto nowFt = fs::file_time_type::clock::now();
+	for (const auto &[hash, localPath] : orphanBlobs) {
+		if (!localPath.empty()) {
+			std::error_code ec;
+			const fs::path p = PathFromUtf8(localPath);
+			const auto mtime = fs::last_write_time(p, ec);
+			// Skip files written within 60s so concurrent AyuArchiveMedia* -> AyuRecordDeletedMessage finishes linking them.
+			if (!ec && (nowFt - mtime) < std::chrono::seconds(60)) {
+				continue;
+			}
+			ec.clear();
+			fs::remove(p, ec);
+		}
+		if (!hash.empty()) {
+			StmtGuard delStmt;
+			if (sqlite3_prepare_v2(
+					gDb,
+					"DELETE FROM media_blobs WHERE hash = ?1;",
+					-1,
+					&delStmt.stmt,
+					nullptr) == SQLITE_OK) {
+				sqlite3_bind_text(
+					delStmt.stmt,
+					1,
+					hash.c_str(),
+					static_cast<int>(hash.size()),
+					SQLITE_TRANSIENT);
+				sqlite3_step(delStmt.stmt);
+			}
+		}
 	}
 }
 
@@ -1277,23 +1581,70 @@ bool AyuExportDb(const std::string &destPathUtf8, std::string *errorOut) {
 		}
 		return false;
 	}
-	std::lock_guard<std::mutex> lock(gStoreMutex);
-	if (!gDb) {
-		if (errorOut) {
-			*errorOut = "Database is not initialized";
+	std::string liveDbPath;
+	{
+		std::lock_guard<std::mutex> lock(gStoreMutex);
+		if (!gDb || gDbPath.empty()) {
+			if (errorOut) {
+				*errorOut = "Database is not initialized";
+			}
+			return false;
 		}
-		return false;
+		liveDbPath = gDbPath;
 	}
 	std::error_code ec;
 	const fs::path dstPath = PathFromUtf8(destPathUtf8);
+	const fs::path livePath = PathFromUtf8(liveDbPath);
+	const fs::path dstCanon = fs::weakly_canonical(dstPath, ec);
+	ec.clear();
+	const fs::path liveCanon = fs::weakly_canonical(livePath, ec);
+	const auto matchesPath = [&](const fs::path &candidate) {
+		std::error_code cmpEc;
+		const fs::path candCanon = fs::weakly_canonical(candidate, cmpEc);
+		if (!cmpEc && !dstCanon.empty() && dstCanon == candCanon) {
+			return true;
+		}
+		cmpEc.clear();
+		return fs::exists(dstPath, cmpEc) && !cmpEc
+			&& fs::exists(candidate, cmpEc) && !cmpEc
+			&& fs::equivalent(dstPath, candidate, cmpEc) && !cmpEc;
+	};
+	if ((!liveCanon.empty() && !dstCanon.empty() && dstCanon == liveCanon)
+		|| matchesPath(livePath)
+		|| matchesPath(PathFromUtf8(liveDbPath + "-wal"))
+		|| matchesPath(PathFromUtf8(liveDbPath + "-shm"))) {
+		if (errorOut) {
+			*errorOut = "Destination path matches live database";
+		}
+		return false;
+	}
+	ec.clear();
 	if (dstPath.has_parent_path()) {
 		fs::create_directories(dstPath.parent_path(), ec);
 	}
-	fs::remove(dstPath, ec);
-	sqlite3 *dstDb = nullptr;
-	const std::u8string dstUtf8 = dstPath.u8string();
+	const fs::path tmpPath = PathFromUtf8(destPathUtf8 + ".tmp");
+	ec.clear();
+	fs::remove(tmpPath, ec);
+	sqlite3 *srcDb = nullptr;
+	const std::u8string liveUtf8 = livePath.u8string();
 	if (sqlite3_open_v2(
-			reinterpret_cast<const char*>(dstUtf8.c_str()),
+			reinterpret_cast<const char*>(liveUtf8.c_str()),
+			&srcDb,
+			SQLITE_OPEN_READONLY,
+			nullptr) != SQLITE_OK) {
+		if (errorOut) {
+			*errorOut = srcDb ? sqlite3_errmsg(srcDb) : "Failed to open source DB";
+		}
+		if (srcDb) {
+			sqlite3_close(srcDb);
+		}
+		return false;
+	}
+	sqlite3_busy_timeout(srcDb, 5000);
+	sqlite3 *dstDb = nullptr;
+	const std::u8string tmpUtf8 = tmpPath.u8string();
+	if (sqlite3_open_v2(
+			reinterpret_cast<const char*>(tmpUtf8.c_str()),
 			&dstDb,
 			SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE,
 			nullptr) != SQLITE_OK) {
@@ -1303,30 +1654,63 @@ bool AyuExportDb(const std::string &destPathUtf8, std::string *errorOut) {
 		if (dstDb) {
 			sqlite3_close(dstDb);
 		}
+		sqlite3_close(srcDb);
+		ec.clear();
+		fs::remove(tmpPath, ec);
 		return false;
 	}
-	sqlite3_backup *backup = sqlite3_backup_init(dstDb, "main", gDb, "main");
+	sqlite3_backup *backup = sqlite3_backup_init(dstDb, "main", srcDb, "main");
 	if (!backup) {
 		if (errorOut) {
 			*errorOut = sqlite3_errmsg(dstDb);
 		}
 		sqlite3_close(dstDb);
+		sqlite3_close(srcDb);
+		ec.clear();
+		fs::remove(tmpPath, ec);
 		return false;
 	}
-	const int rc = sqlite3_backup_step(backup, -1);
+	int rc = SQLITE_OK;
+	int busyRetries = 0;
+	while (true) {
+		rc = sqlite3_backup_step(backup, 64);
+		if (rc == SQLITE_OK) {
+			busyRetries = 0;
+			continue;
+		}
+		if ((rc == SQLITE_BUSY || rc == SQLITE_LOCKED) && ++busyRetries <= 200) {
+			sqlite3_sleep(25);
+			continue;
+		}
+		break;
+	}
 	sqlite3_backup_finish(backup);
 	const int closeRc = sqlite3_close(dstDb);
+	sqlite3_close(srcDb);
 	if (rc != SQLITE_DONE) {
 		if (errorOut) {
 			*errorOut = sqlite3_errstr(rc);
 		}
-		fs::remove(dstPath, ec);
+		ec.clear();
+		fs::remove(tmpPath, ec);
 		return false;
 	}
 	if (closeRc != SQLITE_OK) {
 		if (errorOut) {
 			*errorOut = sqlite3_errstr(closeRc);
 		}
+		ec.clear();
+		fs::remove(tmpPath, ec);
+		return false;
+	}
+	ec.clear();
+	fs::rename(tmpPath, dstPath, ec);
+	if (ec) {
+		if (errorOut) {
+			*errorOut = ec.message();
+		}
+		std::error_code rmEc;
+		fs::remove(tmpPath, rmEc);
 		return false;
 	}
 	return true;
@@ -1618,9 +2002,6 @@ std::vector<AyuPeerOverride> AyuListPeerOverrides(uint64_t accountUserId) {
 		}
 	};
 	collect(acctId);
-	if (acctId != 0) {
-		collect(0);
-	}
 	return out;
 }
 
@@ -1637,13 +2018,6 @@ bool AyuIsPeerHidden(uint64_t accountUserId, uint64_t peerId) {
 			return pit->second.hidden;
 		}
 	}
-	if (acctId != 0) {
-		if (const auto it = gPeerOverrides.find(0); it != gPeerOverrides.end()) {
-			if (const auto pit = it->second.find(peerId); pit != it->second.end()) {
-				return pit->second.hidden;
-			}
-		}
-	}
 	return false;
 }
 
@@ -1658,13 +2032,6 @@ std::string AyuGetPeerCustomTitle(uint64_t accountUserId, uint64_t peerId) {
 	if (const auto it = gPeerOverrides.find(acctId); it != gPeerOverrides.end()) {
 		if (const auto pit = it->second.find(peerId); pit != it->second.end()) {
 			return pit->second.customTitle;
-		}
-	}
-	if (acctId != 0) {
-		if (const auto it = gPeerOverrides.find(0); it != gPeerOverrides.end()) {
-			if (const auto pit = it->second.find(peerId); pit != it->second.end()) {
-				return pit->second.customTitle;
-			}
 		}
 	}
 	return {};
@@ -1758,6 +2125,7 @@ void AyuRecordOnlineHistory(
 	const uint64_t acctId = (accountUserId != 0)
 		? accountUserId
 		: gCurrentAccountUserId.load(std::memory_order_acquire);
+	bool inserted = false;
 	StmtGuard stmt;
 	if (sqlite3_prepare_v2(
 			gDb,
@@ -1776,7 +2144,47 @@ void AyuRecordOnlineHistory(
 			SQLITE_TRANSIENT);
 		sqlite3_bind_int(stmt.stmt, 4, online ? 1 : 0);
 		sqlite3_bind_int64(stmt.stmt, 5, ts > 0 ? ts : NowUnixSeconds());
-		sqlite3_step(stmt.stmt);
+		inserted = (sqlite3_step(stmt.stmt) == SQLITE_DONE);
+	}
+	if (inserted) {
+		uint32_t &insertCount = gOnlineHistoryInsertCount[acctId];
+		if ((insertCount++ % kOnlineHistoryPruneInterval) == 0) {
+			const int64_t cutoffTs = NowUnixSeconds() - kOnlineHistoryRetentionSeconds;
+			{
+				StmtGuard delOld;
+				if (sqlite3_prepare_v2(
+						gDb,
+						"DELETE FROM online_history "
+						"WHERE account_user_id = ?1 AND ts < ?2;",
+						-1,
+						&delOld.stmt,
+						nullptr) == SQLITE_OK) {
+					sqlite3_bind_int64(delOld.stmt, 1, static_cast<int64_t>(acctId));
+					sqlite3_bind_int64(delOld.stmt, 2, cutoffTs);
+					sqlite3_step(delOld.stmt);
+				}
+			}
+			{
+				StmtGuard delExcess;
+				if (sqlite3_prepare_v2(
+						gDb,
+						"DELETE FROM online_history "
+						"WHERE account_user_id = ?1 "
+						"AND id IN ("
+						"  SELECT id FROM online_history "
+						"  WHERE account_user_id = ?1 "
+						"  ORDER BY ts DESC, id DESC "
+						"  LIMIT -1 OFFSET ?2"
+						");",
+						-1,
+						&delExcess.stmt,
+						nullptr) == SQLITE_OK) {
+					sqlite3_bind_int64(delExcess.stmt, 1, static_cast<int64_t>(acctId));
+					sqlite3_bind_int64(delExcess.stmt, 2, kOnlineHistoryMaxRowsPerAccount);
+					sqlite3_step(delExcess.stmt);
+				}
+			}
+		}
 	}
 }
 
@@ -1792,13 +2200,16 @@ std::vector<AyuOnlineHistoryEntry> AyuLoadSpyLog(
 	const uint64_t acctId = (accountUserId != 0)
 		? accountUserId
 		: gCurrentAccountUserId.load(std::memory_order_acquire);
+	if (acctId == 0) {
+		return out;
+	}
 	const int32_t safeLimit = std::clamp<int32_t>(limit, 1, 1000);
 	StmtGuard stmt;
 	if (sqlite3_prepare_v2(
 			gDb,
 			"SELECT id, account_user_id, peer_id, peer_name, online, ts "
 			"FROM online_history "
-			"WHERE (?1 = 0 OR account_user_id = ?1 OR account_user_id = 0) "
+			"WHERE account_user_id = ?1 "
 			"AND (?2 = 0 OR peer_id = ?2) "
 			"ORDER BY ts DESC, id DESC LIMIT ?3;",
 			-1,
@@ -1833,11 +2244,14 @@ void AyuClearSpyLog(uint64_t accountUserId, uint64_t peerId) {
 	const uint64_t acctId = (accountUserId != 0)
 		? accountUserId
 		: gCurrentAccountUserId.load(std::memory_order_acquire);
+	if (acctId == 0) {
+		return;
+	}
 	StmtGuard stmt;
 	if (sqlite3_prepare_v2(
 			gDb,
 			"DELETE FROM online_history "
-			"WHERE (?1 = 0 OR account_user_id = ?1 OR account_user_id = 0) "
+			"WHERE account_user_id = ?1 "
 			"AND (?2 = 0 OR peer_id = ?2);",
 			-1,
 			&stmt.stmt,
@@ -1854,8 +2268,11 @@ std::vector<AyuRegexFilter> AyuListRegexFilters(uint64_t accountUserId) {
 	const uint64_t acctId = (accountUserId != 0)
 		? accountUserId
 		: gCurrentAccountUserId.load(std::memory_order_acquire);
+	if (acctId == 0) {
+		return out;
+	}
 	for (const auto &f : gRegexFilters) {
-		if (acctId == 0 || f.accountUserId == 0 || f.accountUserId == acctId) {
+		if (f.accountUserId == acctId) {
 			out.push_back(f);
 		}
 	}
@@ -1914,16 +2331,21 @@ bool AyuDeleteRegexFilter(int64_t id) {
 	if (!gDb) {
 		return false;
 	}
+	const uint64_t acctId = gCurrentAccountUserId.load(std::memory_order_acquire);
+	if (acctId == 0) {
+		return false;
+	}
 	StmtGuard stmt;
 	if (sqlite3_prepare_v2(
 			gDb,
-			"DELETE FROM regex_filters WHERE id = ?1;",
+			"DELETE FROM regex_filters WHERE id = ?1 AND account_user_id = ?2;",
 			-1,
 			&stmt.stmt,
 			nullptr) != SQLITE_OK) {
 		return false;
 	}
 	sqlite3_bind_int64(stmt.stmt, 1, id);
+	sqlite3_bind_int64(stmt.stmt, 2, static_cast<int64_t>(acctId));
 	if (sqlite3_step(stmt.stmt) != SQLITE_DONE) {
 		return false;
 	}
@@ -1932,7 +2354,9 @@ bool AyuDeleteRegexFilter(int64_t id) {
 		std::remove_if(
 			gRegexFilters.begin(),
 			gRegexFilters.end(),
-			[id](const AyuRegexFilter &f) { return f.id == id; }),
+			[id, acctId](const AyuRegexFilter &f) {
+				return f.id == id && f.accountUserId == acctId;
+			}),
 		gRegexFilters.end());
 	return gRegexFilters.size() != oldSize || sqlite3_changes(gDb) > 0;
 }
@@ -1945,12 +2369,18 @@ bool AyuToggleRegexFilter(int64_t id, std::optional<bool> enabledOpt) {
 	if (!gDb) {
 		return false;
 	}
+	const uint64_t acctId = gCurrentAccountUserId.load(std::memory_order_acquire);
+	if (acctId == 0) {
+		return false;
+	}
 	bool newEnabled = true;
+	size_t matchIdx = 0;
 	bool found = false;
-	for (auto &f : gRegexFilters) {
-		if (f.id == id) {
+	for (size_t i = 0; i < gRegexFilters.size(); ++i) {
+		const auto &f = gRegexFilters[i];
+		if (f.id == id && f.accountUserId == acctId) {
 			newEnabled = enabledOpt.value_or(!f.enabled);
-			f.enabled = newEnabled;
+			matchIdx = i;
 			found = true;
 			break;
 		}
@@ -1961,7 +2391,8 @@ bool AyuToggleRegexFilter(int64_t id, std::optional<bool> enabledOpt) {
 	StmtGuard stmt;
 	if (sqlite3_prepare_v2(
 			gDb,
-			"UPDATE regex_filters SET enabled = ?1 WHERE id = ?2;",
+			"UPDATE regex_filters SET enabled = ?1 WHERE id = ?2 "
+			"AND account_user_id = ?3;",
 			-1,
 			&stmt.stmt,
 			nullptr) != SQLITE_OK) {
@@ -1969,7 +2400,12 @@ bool AyuToggleRegexFilter(int64_t id, std::optional<bool> enabledOpt) {
 	}
 	sqlite3_bind_int(stmt.stmt, 1, newEnabled ? 1 : 0);
 	sqlite3_bind_int64(stmt.stmt, 2, id);
-	return sqlite3_step(stmt.stmt) == SQLITE_DONE;
+	sqlite3_bind_int64(stmt.stmt, 3, static_cast<int64_t>(acctId));
+	if (sqlite3_step(stmt.stmt) != SQLITE_DONE) {
+		return false;
+	}
+	gRegexFilters[matchIdx].enabled = newEnabled;
+	return true;
 }
 
 } // namespace FlutterBridge

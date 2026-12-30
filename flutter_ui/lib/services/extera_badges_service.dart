@@ -58,6 +58,7 @@ class ExteraBadgesService {
       'https://api.exteragram.app/api/v1/profiles/';
   static const Duration _timeout = Duration(seconds: 8);
   static const Duration _profileDetailTtl = Duration(minutes: 10);
+  static const int _maxProfileDetailsCache = 512;
   static const int _bareMask = 0xFFFFFFFFFFFF;
 
   final ValueNotifier<int> badgesTick = ValueNotifier<int>(0);
@@ -69,7 +70,7 @@ class ExteraBadgesService {
   Map<int, ({int documentId, String text})> _customBadges =
       <int, ({int documentId, String text})>{};
   final Map<
-      int,
+      (int, bool),
       ({
         String status,
         String type,
@@ -78,7 +79,7 @@ class ExteraBadgesService {
         String text,
         bool deleted,
         DateTime fetchedAt,
-      })> _profileDetails = <int,
+      })> _profileDetails = <(int, bool),
       ({
         String status,
         String type,
@@ -88,8 +89,8 @@ class ExteraBadgesService {
         bool deleted,
         DateTime fetchedAt,
       })>{};
-  final Map<int, Future<void>> _inflightProfileDetails =
-      <int, Future<void>>{};
+  final Map<(int, bool), Future<void>> _inflightProfileDetails =
+      <(int, bool), Future<void>>{};
   final Set<HttpClient> _detailClients = <HttpClient>{};
 
   bool _initialized = false;
@@ -287,29 +288,49 @@ class ExteraBadgesService {
     return out;
   }
 
-  Future<void> fetchProfileDetail(int bareId) {
+  void _putProfileDetail(
+    (int, bool) key,
+    ({
+      String status,
+      String type,
+      int? number,
+      int documentId,
+      String text,
+      bool deleted,
+      DateTime fetchedAt,
+    }) value,
+  ) {
+    _profileDetails.remove(key);
+    _profileDetails[key] = value;
+    while (_profileDetails.length > _maxProfileDetailsCache) {
+      _profileDetails.remove(_profileDetails.keys.first);
+    }
+  }
+
+  Future<void> fetchProfileDetail(int bareId, {bool isChannel = false}) {
     if (_disposed || bareId <= 0) {
       return Future<void>.value();
     }
-    final cached = _profileDetails[bareId];
+    final key = (bareId, isChannel);
+    final cached = _profileDetails[key];
     if (cached != null &&
         DateTime.now().difference(cached.fetchedAt) < _profileDetailTtl) {
       return Future<void>.value();
     }
-    final existing = _inflightProfileDetails[bareId];
+    final existing = _inflightProfileDetails[key];
     if (existing != null) {
       return existing;
     }
-    final future = _runFetchProfileDetail(bareId);
-    _inflightProfileDetails[bareId] = future;
+    final future = _runFetchProfileDetail(bareId, isChannel);
+    _inflightProfileDetails[key] = future;
     return future.whenComplete(() {
-      if (identical(_inflightProfileDetails[bareId], future)) {
-        _inflightProfileDetails.remove(bareId);
+      if (identical(_inflightProfileDetails[key], future)) {
+        _inflightProfileDetails.remove(key);
       }
     });
   }
 
-  Future<void> _runFetchProfileDetail(int bareId) async {
+  Future<void> _runFetchProfileDetail(int bareId, bool isChannel) async {
     if (_disposed) {
       return;
     }
@@ -324,7 +345,7 @@ class ExteraBadgesService {
       final res = await req.close().timeout(_timeout);
       if (res.statusCode == HttpStatus.notFound) {
         if (!_disposed) {
-          _profileDetails[bareId] = (
+          _putProfileDetail((bareId, isChannel), (
             status: '',
             type: '',
             number: null,
@@ -332,7 +353,7 @@ class ExteraBadgesService {
             text: '',
             deleted: false,
             fetchedAt: DateTime.now(),
-          );
+          ));
         }
         return;
       }
@@ -364,7 +385,10 @@ class ExteraBadgesService {
         text = (rawBadge['text'] ?? '').toString().trim();
       }
       final deleted = decoded['deleted'] == true;
-      _profileDetails[bareId] = (
+      final resolvedIsChannel = type == 'CHAT'
+          ? true
+          : (type == 'USER' ? false : isChannel);
+      _putProfileDetail((bareId, resolvedIsChannel), (
         status: status,
         type: type,
         number: number,
@@ -372,7 +396,7 @@ class ExteraBadgesService {
         text: text,
         deleted: deleted,
         fetchedAt: DateTime.now(),
-      );
+      ));
       _bump();
     } catch (_) {
       // Ignore network/timeout failures offline.
@@ -400,7 +424,7 @@ class ExteraBadgesService {
       return null;
     }
 
-    final detail = _profileDetails[bareId];
+    final detail = _profileDetails[(bareId, isChannelPeer)];
     if (detail != null && detail.deleted) {
       return null;
     }

@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 
 import '../models/chat_models.dart';
@@ -351,33 +349,6 @@ class _FolderItemButton extends StatefulWidget {
 class _FolderItemButtonState extends State<_FolderItemButton> {
   bool _hovered = false;
 
-  Future<bool> _waitForFolderSnapshot(
-    ChatStore store,
-    List<DialogItem> prevDialogs,
-  ) async {
-    final completer = Completer<bool>();
-    late final VoidCallback listener;
-    Timer? timer;
-
-    void finish(bool loaded) {
-      if (completer.isCompleted) {
-        return;
-      }
-      timer?.cancel();
-      store.dialogsTick.removeListener(listener);
-      completer.complete(loaded);
-    }
-
-    listener = () {
-      if (!identical(store.dialogs, prevDialogs)) {
-        finish(true);
-      }
-    };
-    store.dialogsTick.addListener(listener);
-    timer = Timer(const Duration(seconds: 3), () => finish(false));
-    return completer.future;
-  }
-
   Future<void> _openContextMenu(BuildContext context, Offset globalPos) async {
     final p = widget.palette;
     final cfg = widget.config;
@@ -433,34 +404,7 @@ class _FolderItemButtonState extends State<_FolderItemButton> {
       case 'mark_read':
         final targetKind = f.kind;
         final targetFilterId = f.kind == 1 ? 0 : f.filterId;
-        final store = widget.store;
-        if (!widget.active) {
-          final prevDialogs = store.dialogs;
-          final loadedFuture = _waitForFolderSnapshot(store, prevDialogs);
-          store.selectFolder(targetKind, targetFilterId);
-          final loaded = await loadedFuture;
-          if (!context.mounted) {
-            return;
-          }
-          if (!loaded ||
-              store.activeFolderKind != targetKind ||
-              store.activeFilterId != targetFilterId) {
-            store.showToast('Unable to load folder chats');
-            return;
-          }
-        }
-        final unreadPeerIds = store.dialogs
-            .where((d) => d.unreadCount > 0)
-            .map((d) => d.peerId)
-            .toList(growable: false);
-        for (final peerId in unreadPeerIds) {
-          store.bridge.markPeerReadExplicit(peerId);
-        }
-        store.showToast(
-          unreadPeerIds.isEmpty
-              ? 'No unread chats'
-              : 'Marked ${unreadPeerIds.length} ${unreadPeerIds.length == 1 ? 'chat' : 'chats'} as read',
-        );
+        widget.store.markFolderRead('$targetKind', targetFilterId);
         break;
       case 'delete':
         final confirmed = await showExteraConfirmDialog(

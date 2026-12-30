@@ -9,8 +9,8 @@ extension _DialogRowActions on _DialogRowState {
     final ff = widget.fontFamily;
     final idStr = _formatPeerIdForCopy(d.peerId, c.showIdMode);
     final isArchived = d.isArchived;
-    final displayTitle =
-        _isSelfPeer(d.peerId, d.isSelf, store) ? 'Saved Messages' : d.title;
+    final isSelf = _isSelfPeer(d.peerId, d.isSelf, store);
+    final displayTitle = isSelf ? 'Saved Messages' : d.title;
     final leaveLabel = d.peerKind == 'channel'
         ? 'Leave Channel'
         : (d.peerKind == 'group' ? 'Leave Group' : 'Delete Chat');
@@ -57,11 +57,12 @@ extension _DialogRowActions on _DialogRowState {
             }
           },
         ),
-        _DialogMenuAction(
-          icon: 'archive',
-          label: isArchived ? 'Unarchive' : 'Archive',
-          onTap: () => store.archiveDialog(d.peerId, !isArchived),
-        ),
+        if (!isSelf)
+          _DialogMenuAction(
+            icon: 'archive',
+            label: isArchived ? 'Unarchive' : 'Archive',
+            onTap: () => store.archiveDialog(d.peerId, !isArchived),
+          ),
         _DialogMenuAction(
           icon: d.unreadCount > 0 ? 'check_double' : 'chat_bubble',
           label: d.unreadCount > 0 ? 'Mark as Read' : 'Mark as Unread',
@@ -121,7 +122,7 @@ extension _DialogRowActions on _DialogRowState {
               confirmLabel: 'Clear',
               destructive: true,
             );
-            if (ok) {
+            if (ok && mounted) {
               store.clearChatHistory(d.peerId);
             }
           },
@@ -142,33 +143,34 @@ extension _DialogRowActions on _DialogRowState {
                 confirmLabel: 'Delete',
                 destructive: true,
               );
-              if (ok) {
+              if (ok && mounted) {
                 store.deleteOwnMessages(d.peerId);
               }
             },
           ),
-        _DialogMenuAction(
-          icon: 'delete',
-          label: leaveLabel,
-          destructive: true,
-          onTap: () async {
-            final ok = await showExteraConfirmDialog(
-              context,
-              palette: p,
-              config: c,
-              fontFamily: ff,
-              title: leaveLabel,
-              message: d.peerKind == 'user'
-                  ? 'Delete conversation with "$displayTitle"?'
-                  : 'Leave "$displayTitle"?',
-              confirmLabel: d.peerKind == 'user' ? 'Delete' : 'Leave',
-              destructive: true,
-            );
-            if (ok) {
-              store.deleteOrLeaveChat(d.peerId);
-            }
-          },
-        ),
+        if (!isSelf)
+          _DialogMenuAction(
+            icon: 'delete',
+            label: leaveLabel,
+            destructive: true,
+            onTap: () async {
+              final ok = await showExteraConfirmDialog(
+                context,
+                palette: p,
+                config: c,
+                fontFamily: ff,
+                title: leaveLabel,
+                message: d.peerKind == 'user'
+                    ? 'Delete conversation with "$displayTitle"?'
+                    : 'Leave "$displayTitle"?',
+                confirmLabel: d.peerKind == 'user' ? 'Delete' : 'Leave',
+                destructive: true,
+              );
+              if (ok && mounted) {
+                store.deleteOrLeaveChat(d.peerId);
+              }
+            },
+          ),
       ],
     );
   }

@@ -437,7 +437,7 @@ extension _WalletModalSettingsAndDetailViews on _WalletModalState {
             controller: _nftMaxFeeCtrl,
             palette: p,
             fontFamily: fontFamily,
-            labelText: 'Max Fee (TON, optional)',
+            labelText: 'Max Fee (TON)',
             hintText: '0.5',
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
           ),
@@ -451,7 +451,13 @@ extension _WalletModalSettingsAndDetailViews on _WalletModalState {
                 ? null
                 : () {
                     final maxFeeNano =
-                        _WalletModalState._parseTonToNano(_nftMaxFeeCtrl.text) ?? 500000000;
+                        _WalletModalState._parseTonToNano(_nftMaxFeeCtrl.text);
+                    if (maxFeeNano == null) {
+                      _setState(
+                        () => _formError = 'Enter a positive max fee in TON',
+                      );
+                      return;
+                    }
                     _dispatchAction(<String, dynamic>{
                       'action': 'move_gift_to_telegram',
                       'address': c.address,
@@ -490,29 +496,35 @@ extension _WalletModalSettingsAndDetailViews on _WalletModalState {
           hintText: 'Paste tc:// TON Connect link...',
           prefixIcon: 'link',
           trailing: GestureDetector(
-            onTap: () {
-              final link = _tcLinkCtrl.text.trim();
-              if (link.isEmpty) {
-                return;
-              }
-              _dispatchAction(<String, dynamic>{
-                'action': 'tonconnect_connect',
-                'link': link,
-              });
-            },
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-              decoration: BoxDecoration(
-                color: _kActionBlue.withValues(alpha: 0.16),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Text(
-                'Connect',
-                style: TextStyle(
-                  color: _kActionBlue,
-                  fontSize: 11.8,
-                  fontWeight: FontWeight.w600,
-                  fontFamily: fontFamily,
+            onTap: _actionBusy
+                ? null
+                : () {
+                    final link = _tcLinkCtrl.text.trim();
+                    if (link.isEmpty) {
+                      return;
+                    }
+                    _dispatchAction(<String, dynamic>{
+                      'action': 'tonconnect_connect',
+                      'link': link,
+                    });
+                  },
+            child: Opacity(
+              opacity: _actionBusy ? 0.5 : 1.0,
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: _kActionBlue.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  'Connect',
+                  style: TextStyle(
+                    color: _kActionBlue,
+                    fontSize: 11.8,
+                    fontWeight: FontWeight.w600,
+                    fontFamily: fontFamily,
+                  ),
                 ),
               ),
             ),
@@ -526,22 +538,27 @@ extension _WalletModalSettingsAndDetailViews on _WalletModalState {
             fontFamily: fontFamily,
           ),
           for (final req in pending)
-            _TonConnectPendingCard(
-              req: req,
-              palette: p,
-              fontFamily: fontFamily,
-              passcodeCtrl: _tcPasscodeCtrl,
-              busy: _actionBusy,
-              onApprove: () => _dispatchAction(<String, dynamic>{
-                'action': 'tonconnect_approve',
-                'id': req.id,
-                if (_tcPasscodeCtrl.text.isNotEmpty)
-                  'passcode': _tcPasscodeCtrl.text,
-              }),
-              onReject: () => _dispatchAction(<String, dynamic>{
-                'action': 'tonconnect_reject',
-                'id': req.id,
-              }),
+            Builder(
+              builder: (_) {
+                final passcodeCtrl = _tcPasscodeCtrlFor(req.id);
+                return _TonConnectPendingCard(
+                  req: req,
+                  palette: p,
+                  fontFamily: fontFamily,
+                  passcodeCtrl: passcodeCtrl,
+                  busy: _actionBusy,
+                  onApprove: () => _dispatchAction(<String, dynamic>{
+                    'action': 'tonconnect_approve',
+                    'id': req.id,
+                    if (passcodeCtrl.text.isNotEmpty)
+                      'passcode': passcodeCtrl.text,
+                  }),
+                  onReject: () => _dispatchAction(<String, dynamic>{
+                    'action': 'tonconnect_reject',
+                    'id': req.id,
+                  }),
+                );
+              },
             ),
         ],
         const SizedBox(height: 12),

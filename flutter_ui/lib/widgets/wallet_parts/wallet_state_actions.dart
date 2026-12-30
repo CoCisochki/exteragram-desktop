@@ -3,6 +3,11 @@ part of '../wallet_modal.dart';
 extension _WalletModalActions on _WalletModalState {
   void _requestStaking({bool notify = true}) {
     _stakingTimeoutTimer?.cancel();
+    final reqSeq = ++_stakingReqSeq;
+    _stakingStartActionSeq =
+        (widget.store.walletActionResultNotifier.value?['seq'] as num?)
+                ?.toInt() ??
+            0;
     void begin() {
       _stakingLoading = true;
       _stakingFailed = false;
@@ -16,7 +21,7 @@ extension _WalletModalActions on _WalletModalState {
     }
     widget.store.walletAction(const <String, dynamic>{'action': 'load_staking'});
     _stakingTimeoutTimer = Timer(const Duration(seconds: 10), () {
-      if (mounted && widget.store.walletStakingInfo == null && _stakingLoading) {
+      if (mounted && reqSeq == _stakingReqSeq && _stakingLoading) {
         _setState(() {
           _stakingLoading = false;
           _stakingFailed = true;
@@ -30,6 +35,9 @@ extension _WalletModalActions on _WalletModalState {
     if (!mounted) {
       return;
     }
+    _pruneTcPasscodeCtrls(
+      widget.store.walletState.pendingTonConnectList.map((r) => r.id),
+    );
     final curBal = widget.store.walletState.balanceNano;
     if (_lastKnownBalanceNano == null) {
       _lastKnownBalanceNano = curBal;
@@ -90,9 +98,11 @@ extension _WalletModalActions on _WalletModalState {
       return;
     }
     _lastActionSeq = seq;
+    _actionTimeoutTimer?.cancel();
     final ok = res['ok'] as bool? ?? false;
     final err = res['error'] as String? ?? '';
     final action = res['action'] as String? ?? '';
+    var reloadStaking = false;
     _setState(() {
       _actionBusy = false;
       if (ok) {
@@ -123,26 +133,45 @@ extension _WalletModalActions on _WalletModalState {
           _balancePulseTick++;
           _stakeAmountCtrl.clear();
           _stakingAll = false;
-          _requestStaking(notify: false);
+          reloadStaking = true;
+        } else if (action == 'load_staking' && seq > _stakingStartActionSeq) {
+          _stakingTimeoutTimer?.cancel();
+          _stakingLoading = false;
+          _stakingFailed = false;
+          _stakingError = '';
         }
       } else if (action == 'load_staking') {
-        _stakingTimeoutTimer?.cancel();
-        _stakingLoading = false;
-        _stakingFailed = true;
-        _stakingError =
-            err.isNotEmpty ? err : 'Failed to load staking info';
+        if (seq > _stakingStartActionSeq) {
+          _stakingTimeoutTimer?.cancel();
+          _stakingLoading = false;
+          _stakingFailed = true;
+          _stakingError =
+              err.isNotEmpty ? err : 'Failed to load staking info';
+        }
       } else if (err.isNotEmpty) {
         _formError = err;
       }
     });
+    if (reloadStaking) {
+      _requestStaking();
+    }
   }
 
   void _dispatchAction(Map<String, dynamic> payload) {
+    _actionTimeoutTimer?.cancel();
     _setState(() {
       _actionBusy = true;
       _formError = '';
     });
     widget.store.walletAction(payload);
+    _actionTimeoutTimer = Timer(const Duration(seconds: 15), () {
+      if (mounted && _actionBusy) {
+        _setState(() {
+          _actionBusy = false;
+          _formError = 'Request timed out. Please try again.';
+        });
+      }
+    });
   }
 
   String _resolveSelfCardName() {
@@ -198,6 +227,9 @@ extension _WalletModalActions on _WalletModalState {
   }
 
   void _estimateFee() {
+    if (_estimatingFee || _sending) {
+      return;
+    }
     final dest = _destCtrl.text.trim();
     if (dest.isEmpty) {
       _setState(() => _formError = 'Enter a recipient TON address or domain');
@@ -206,6 +238,10 @@ extension _WalletModalActions on _WalletModalState {
     final nano = _WalletModalState._parseTonToNano(_amountCtrl.text);
     if (nano == null || nano <= 0) {
       _setState(() => _formError = 'Enter a valid TON amount');
+      return;
+    }
+    if (nano > widget.store.walletState.balanceNano) {
+      _setState(() => _formError = 'Amount exceeds available balance');
       return;
     }
     _setState(() {
@@ -220,6 +256,9 @@ extension _WalletModalActions on _WalletModalState {
   }
 
   void _submitSend() {
+    if (_sending || _estimatingFee) {
+      return;
+    }
     final dest = _destCtrl.text.trim();
     if (dest.isEmpty) {
       _setState(() => _formError = 'Enter a recipient TON address or domain');
@@ -228,6 +267,10 @@ extension _WalletModalActions on _WalletModalState {
     final nano = _WalletModalState._parseTonToNano(_amountCtrl.text);
     if (nano == null || nano <= 0) {
       _setState(() => _formError = 'Enter a valid TON amount');
+      return;
+    }
+    if (nano > widget.store.walletState.balanceNano) {
+      _setState(() => _formError = 'Amount exceeds available balance');
       return;
     }
     _setState(() {
@@ -279,10 +322,12 @@ extension _WalletModalActions on _WalletModalState {
     if (_subView == next) {
       return;
     }
+    _cloudPwdCtrl.clear();
     _navForward = next != _WalletSubView.none;
     _setState(() {
       _subView = next;
       _formError = '';
+      _confirmingReset = false;
     });
   }
 

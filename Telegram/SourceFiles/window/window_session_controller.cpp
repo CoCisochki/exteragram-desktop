@@ -307,7 +307,11 @@ SendMenu::Details MainWindowShow::sendMenuDetails() const {
 	if (const auto section = window->activeLayerSection()) {
 		return section->sendMenuDetails();
 	}
-	return window->content()->sendMenuDetails();
+	if (cNewUiMode()) {
+		return SendMenu::Details();
+	}
+	const auto main = window->widget()->sessionContent();
+	return main ? main->sendMenuDetails() : SendMenu::Details();
 }
 
 bool MainWindowShow::showMediaPreview(
@@ -330,8 +334,10 @@ void MainWindowShow::processChosenSticker(
 		Ui::PostponeCall(window, [=, chosen = std::move(chosen)]() mutable {
 			if (const auto section = window->activeLayerSection()) {
 				section->processChosenSticker(std::move(chosen));
-			} else {
-				window->content()->processChosenSticker(std::move(chosen));
+			} else if (!cNewUiMode()) {
+				if (const auto main = window->widget()->sessionContent()) {
+					main->processChosenSticker(std::move(chosen));
+				}
 			}
 		});
 	}
@@ -1586,8 +1592,11 @@ void SessionNavigation::showThread(
 	} else {
 		showPeerHistory(thread->asHistory(), params, itemId);
 	}
-	if (parentController()->activeChatCurrent().thread() == thread) {
-		parentController()->content()->hideDragForwardInfo();
+	if (!cNewUiMode()
+		&& parentController()->activeChatCurrent().thread() == thread) {
+		if (const auto main = parentController()->widget()->sessionContent()) {
+			main->hideDragForwardInfo();
+		}
 	}
 }
 
@@ -1647,9 +1656,13 @@ void SessionNavigation::showByInitialId(
 		if (shown && shown->controller() != parent) {
 			shown->controller()->closeNews();
 		}
-		parent->content()->showFirstSection(
-			std::make_shared<Dialogs::NewsMemento>(),
-			anim::type::instant);
+		if (!cNewUiMode()) {
+			if (const auto main = parent->widget()->sessionContent()) {
+				main->showFirstSection(
+					std::make_shared<Dialogs::NewsMemento>(),
+					anim::type::instant);
+			}
+		}
 		break;
 	}
 	case SeparateType::Forum:
@@ -1726,7 +1739,12 @@ void SessionNavigation::searchMessages(
 		const QString &query,
 		Dialogs::Key inChat,
 		PeerData *searchFrom) {
-	parentController()->content()->searchMessages(query, inChat, searchFrom);
+	if (cNewUiMode()) {
+		return;
+	}
+	if (const auto main = parentController()->widget()->sessionContent()) {
+		main->searchMessages(query, inChat, searchFrom);
+	}
 }
 
 auto SessionNavigation::showToast(Ui::Toast::Config &&config)
@@ -2452,6 +2470,9 @@ void SessionController::openNews() {
 	} else if (!_hasDialogs) {
 		return;
 	}
+	if (cNewUiMode() || !content()) {
+		return;
+	}
 	content()->showFirstSection(
 		std::make_shared<Dialogs::NewsMemento>(),
 		anim::type::normal);
@@ -2548,6 +2569,9 @@ void SessionController::showForum(
 			});
 		}
 	};
+	if (cNewUiMode() || !content()) {
+		return;
+	}
 	content()->showForum(forum, params);
 	if (_shownForum.current() != forum) {
 		return;
@@ -2813,12 +2837,20 @@ bool SessionController::switchInlineQuery(
 
 Dialogs::RowDescriptor SessionController::resolveChatNext(
 		Dialogs::RowDescriptor from) const {
-	return content()->resolveChatNext(from);
+	if (cNewUiMode()) {
+		return {};
+	}
+	const auto main = widget()->sessionContent();
+	return main ? main->resolveChatNext(from) : Dialogs::RowDescriptor();
 }
 
 Dialogs::RowDescriptor SessionController::resolveChatPrevious(
 		Dialogs::RowDescriptor from) const {
-	return content()->resolveChatPrevious(from);
+	if (cNewUiMode()) {
+		return {};
+	}
+	const auto main = widget()->sessionContent();
+	return main ? main->resolveChatPrevious(from) : Dialogs::RowDescriptor();
 }
 
 void SessionController::pushToChatEntryHistory(Dialogs::RowDescriptor row) {
@@ -3387,11 +3419,21 @@ void SessionController::showChooseReportMessages(
 		not_null<PeerData*> peer,
 		Data::ReportInput reportInput,
 		Fn<void(std::vector<MsgId>)> done) const {
-	content()->showChooseReportMessages(peer, reportInput, std::move(done));
+	if (cNewUiMode()) {
+		return;
+	}
+	if (const auto main = widget()->sessionContent()) {
+		main->showChooseReportMessages(peer, reportInput, std::move(done));
+	}
 }
 
 void SessionController::clearChooseReportMessages() const {
-	content()->clearChooseReportMessages();
+	if (cNewUiMode()) {
+		return;
+	}
+	if (const auto main = widget()->sessionContent()) {
+		main->clearChooseReportMessages();
+	}
 }
 
 void SessionController::showInNewWindow(
@@ -3435,8 +3477,12 @@ void SessionController::showInNewWindow(
 					|| controller->windowId().hasChatsList()
 					|| owner)
 				&& controller->activeChatCurrent().thread() == id.thread) {
-				if (controller->content()->preventsCloseSection(retry)) {
-					return;
+				if (!cNewUiMode()) {
+					if (const auto main = controller->widget()->sessionContent()) {
+						if (main->preventsCloseSection(retry)) {
+							return;
+						}
+					}
 				}
 				if (owner) {
 					controller->showByInitialId();
@@ -3469,10 +3515,12 @@ void SessionController::showInNewWindow(
 void SessionController::toggleChooseChatTheme(
 		not_null<PeerData*> peer,
 		std::optional<bool> show) {
-	if (showFrozenError()) {
+	if (cNewUiMode() || showFrozenError()) {
 		return;
 	}
-	content()->toggleChooseChatTheme(peer, show);
+	if (const auto main = widget()->sessionContent()) {
+		main->toggleChooseChatTheme(peer, show);
+	}
 }
 
 void SessionController::finishChatThemeEdit(not_null<PeerData*> peer) {
@@ -3527,7 +3575,7 @@ void SessionController::showMessage(
 				if (params.activation != anim::activation::background) {
 					controller->window().activate();
 				}
-			} else {
+			} else if (!cNewUiMode() && controller->content()) {
 				controller->content()->showMessage(item, params);
 			}
 		});
@@ -3574,6 +3622,9 @@ void SessionController::showSection(
 		&& widget()->showSectionInExistingLayer(memento.get(), params)) {
 		return;
 	}
+	if (cNewUiMode() || !content()) {
+		return;
+	}
 	content()->showSection(std::move(memento), params);
 }
 
@@ -3585,6 +3636,9 @@ void SessionController::showBackFromStack(const SectionShow &params) {
 		const auto topic = _activeChatEntry.current().key.topic();
 		return topic && topic->forum()->topicDeleted(topic->rootId());
 	};
+	if (cNewUiMode() || !content()) {
+		return;
+	}
 	do {
 		const auto empty = content()->stackIsEmpty();
 		const auto shown = content()->showBackFromStack(params);
@@ -4346,7 +4400,16 @@ void SessionController::openPeerStories(
 
 HistoryView::PaintContext SessionController::preparePaintContext(
 		Ui::ChatPaintContextArgs &&args) {
-	const auto visibleAreaTopLocal = content()->mapFromGlobal(
+	const auto main = cNewUiMode() ? nullptr : widget()->sessionContent();
+	if (!main) {
+		return args.theme->preparePaintContext(
+			_chatStyle.get(),
+			QRect(),
+			QRect(),
+			args.clip,
+			true);
+	}
+	const auto visibleAreaTopLocal = main->mapFromGlobal(
 		args.visibleAreaPositionGlobal).y();
 	const auto area = QRect(
 		0,
@@ -4357,7 +4420,7 @@ HistoryView::PaintContext SessionController::preparePaintContext(
 		0,
 		args.visibleAreaTop - visibleAreaTopLocal,
 		args.visibleAreaWidth,
-		content()->height());
+		main->height());
 	return args.theme->preparePaintContext(
 		_chatStyle.get(),
 		viewport,

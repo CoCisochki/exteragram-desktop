@@ -168,7 +168,7 @@ class _StickerPackPreviewModal extends StatelessWidget {
                                   children: <Widget>[
                                     if (activePreview != null)
                                       Text(
-                                        '${activePreview.count} ${activePreview.isEmoji ? 'emojis' : 'stickers'}',
+                                        '${formatGroupedInt(activePreview.count)} ${activePreview.isEmoji ? 'emojis' : 'stickers'}',
                                         style: TextStyle(
                                           color: p.textSecondary,
                                           fontSize: 12,
@@ -519,6 +519,7 @@ class _StickerPreviewCellState extends State<_StickerPreviewCell> {
                     if (bytes != null) {
                       return Image.memory(
                         bytes,
+                        cacheWidth: 160,
                         fit: BoxFit.contain,
                         filterQuality: FilterQuality.medium,
                         gaplessPlayback: true,

@@ -1,5 +1,9 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 
+import '../../bridge/native_bridge.dart';
 import '../../kit/extera_kit.dart';
 import '../../models/chat_models.dart';
 import '../../state/chat_store.dart';
@@ -30,10 +34,85 @@ class ProxyPage extends StatefulWidget {
 }
 
 class _ProxyPageState extends State<ProxyPage> {
+  final Map<String, ProxyPingResult> _proxyPingResults =
+      <String, ProxyPingResult>{};
+  static const String _kInvalidPingSig = '__invalid__';
+
+  StreamSubscription<BridgeJsonEvent>? _pingSub;
+  String _pingListSig = '';
+
+  static String _proxyEndpointKey(ProxyEntryItem proxy) =>
+      '${proxy.type}:${proxy.host}:${proxy.port}:${proxy.user}';
+
+  static String _listSig(List<ProxyEntryItem> list) =>
+      list.map(_proxyEndpointKey).join('|');
+
   @override
   void initState() {
     super.initState();
+    _syncInitialPings();
+    _pingSub = widget.store.bridge.jsonStream.listen(_onBridgeEvent);
     widget.store.loadProxies();
+  }
+
+  @override
+  void didUpdateWidget(covariant ProxyPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.store != widget.store) {
+      _pingSub?.cancel();
+      _proxyPingResults.clear();
+      _syncInitialPings();
+      _pingSub = widget.store.bridge.jsonStream.listen(_onBridgeEvent);
+    }
+  }
+
+  @override
+  void dispose() {
+    _pingSub?.cancel();
+    super.dispose();
+  }
+
+  void _syncInitialPings() {
+    final list = widget.store.proxies.proxies;
+    _pingListSig = _listSig(list);
+    widget.store.proxyPingResults.forEach((index, ping) {
+      if (index >= 0 && index < list.length) {
+        _proxyPingResults[_proxyEndpointKey(list[index])] = ping;
+      }
+    });
+  }
+
+  void _onBridgeEvent(BridgeJsonEvent event) {
+    if (!mounted || event.kind != 'proxy_ping') {
+      return;
+    }
+    final list = widget.store.proxies.proxies;
+    final currentSig = _listSig(list);
+    if (_pingListSig.isNotEmpty && currentSig != _pingListSig) {
+      return;
+    }
+    var changed = false;
+    void applyItem(Map<String, dynamic> raw) {
+      final parsed = ProxyPingResult.fromJson(raw);
+      if (parsed.index >= 0 && parsed.index < list.length) {
+        _proxyPingResults[_proxyEndpointKey(list[parsed.index])] = parsed;
+        changed = true;
+      }
+    }
+
+    final rawResults = event.payload['results'];
+    if (rawResults is List) {
+      for (final item in rawResults) {
+        if (item is Map<String, dynamic>) {
+          applyItem(item);
+        }
+      }
+    } else {
+      applyItem(event.payload);
+    }
+    if (changed) {
+      setState(() {});
+    }
   }
 
   String _modeCaption(String mode) {
@@ -61,6 +140,8 @@ class _ProxyPageState extends State<ProxyPage> {
     if (!confirmed || !mounted) {
       return;
     }
+    _proxyPingResults.remove(_proxyEndpointKey(proxy));
+    _pingListSig = _kInvalidPingSig;
     widget.store.deleteProxy(index);
     widget.store.showToast('Proxy removed');
   }
@@ -136,16 +217,19 @@ class _ProxyPageState extends State<ProxyPage> {
             for (var i = 0; i < st.proxies.length; i++)
               _ProxyEntryRow(
                 proxy: st.proxies[i],
-                ping: widget.store.proxyPingResults[i],
+                ping: _proxyPingResults[_proxyEndpointKey(st.proxies[i])],
                 selected: i == st.selectedIdx && st.mode == 'enabled',
                 palette: p,
                 fontFamily: widget.fontFamily,
                 onTap: () =>
                     widget.store.setProxyMode('enabled', selectedIdx: i),
-                onPing: () => widget.store.proxyAction(<String, dynamic>{
-                  'action': 'ping_one',
-                  'index': i,
-                }),
+                onPing: () {
+                  _pingListSig = _listSig(st.proxies);
+                  widget.store.proxyAction(<String, dynamic>{
+                    'action': 'ping_one',
+                    'index': i,
+                  });
+                },
                 onDelete: () => _confirmDeleteProxy(i, st.proxies[i]),
               ),
             if (st.proxies.isNotEmpty)
@@ -157,9 +241,12 @@ class _ProxyPageState extends State<ProxyPage> {
                 title: 'Ping All',
                 subtitle: 'Check live latency for all saved servers',
                 titleColor: p.accent,
-                onTap: () => widget.store.proxyAction(
-                  const <String, dynamic>{'action': 'ping_all'},
-                ),
+                onTap: () {
+                  _pingListSig = _listSig(st.proxies);
+                  widget.store.proxyAction(
+                    const <String, dynamic>{'action': 'ping_all'},
+                  );
+                },
               ),
             ExteraSettingsRow(
               palette: p,
@@ -462,6 +549,27 @@ class _AddProxyDialogState extends State<_AddProxyDialog> {
     super.dispose();
   }
 
+  static bool _isValidMtProtoSecret(String secret) {
+    if (secret.isEmpty) {
+      return false;
+    }
+    if (RegExp(r'^[0-9A-Fa-f]+$').hasMatch(secret)) {
+      return secret.length >= 32 && secret.length.isEven;
+    }
+    if (!RegExp(r'^[A-Za-z0-9+/=_-]+$').hasMatch(secret)) {
+      return false;
+    }
+    try {
+      final normalized = base64Url.normalize(secret);
+      final bytes = normalized.contains('+') || normalized.contains('/')
+          ? base64.decode(normalized)
+          : base64Url.decode(normalized);
+      return bytes.length >= 16;
+    } catch (_) {
+      return false;
+    }
+  }
+
   void _submit() {
     final host = _host.text.trim();
     if (host.isEmpty) {
@@ -474,13 +582,18 @@ class _AddProxyDialogState extends State<_AddProxyDialog> {
       return;
     }
     if (_type == 'mtproto') {
+      final secret = _secret.text.trim();
+      if (!_isValidMtProtoSecret(secret)) {
+        widget.store.showToast('Enter a valid MTProto secret (hex or base64)');
+        return;
+      }
       // tdesktop MTP::ProxyData stores the MTProto secret in `password`.
       widget.store.addProxy(
         type: 'mtproto',
         host: host,
         port: port,
         user: '',
-        password: _secret.text.trim(),
+        password: secret,
       );
     } else {
       widget.store.addProxy(
@@ -492,7 +605,6 @@ class _AddProxyDialogState extends State<_AddProxyDialog> {
       );
     }
     Navigator.of(context).pop();
-    widget.store.showToast('Proxy saved and enabled');
   }
 
   @override

@@ -248,6 +248,36 @@ class _ScreenSourcePickerModal extends StatefulWidget {
 }
 
 class _ScreenSourcePickerModalState extends State<_ScreenSourcePickerModal> {
+  Timer? _timeoutTimer;
+  bool _timedOut = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _startScanTimeout();
+  }
+
+  @override
+  void dispose() {
+    _timeoutTimer?.cancel();
+    super.dispose();
+  }
+
+  void _startScanTimeout() {
+    _timeoutTimer?.cancel();
+    _timedOut = false;
+    _timeoutTimer = Timer(const Duration(seconds: 5), () {
+      if (mounted && widget.store.screenSources.isEmpty) {
+        setState(() => _timedOut = true);
+      }
+    });
+  }
+
+  void _refreshSources() {
+    setState(_startScanTimeout);
+    widget.store.loadScreenSources();
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -257,6 +287,10 @@ class _ScreenSourcePickerModalState extends State<_ScreenSourcePickerModal> {
         final cfg = widget.store.config;
         final fontFamily = ExteraTypography.fontFamily(cfg.fontMode);
         final sources = widget.store.screenSources;
+        if (sources.isNotEmpty) {
+          _timeoutTimer?.cancel();
+          _timedOut = false;
+        }
 
         return ExteraDialogShell(
           palette: p,
@@ -270,7 +304,7 @@ class _ScreenSourcePickerModalState extends State<_ScreenSourcePickerModal> {
               palette: p,
               icon: 'history',
               tooltip: 'Refresh Sources',
-              onTap: () => widget.store.loadScreenSources(),
+              onTap: _refreshSources,
             ),
           ],
           child: sources.isEmpty
@@ -281,23 +315,47 @@ class _ScreenSourcePickerModalState extends State<_ScreenSourcePickerModal> {
                   ),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      ExteraM3Loader(
-                        color: p.accent,
-                        size: 34,
-                        enabled: cfg.newLoadingStyle,
-                      ),
-                      const SizedBox(height: 12),
-                      Text(
-                        'Scanning screens and windows...',
-                        style: TextStyle(
-                          color: p.textSecondary,
-                          fontSize: 13.2,
-                          fontFamily: fontFamily,
-                          fontFamilyFallback: ExteraTypography.fallbackChain,
-                        ),
-                      ),
-                    ],
+                    children: _timedOut
+                        ? <Widget>[
+                            SolarIcon('maximize', size: 28, color: p.textMuted),
+                            const SizedBox(height: 10),
+                            Text(
+                              'No screens or windows found.',
+                              style: TextStyle(
+                                color: p.textSecondary,
+                                fontSize: 13.2,
+                                fontFamily: fontFamily,
+                                fontFamilyFallback:
+                                    ExteraTypography.fallbackChain,
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            ExteraTonalButton(
+                              palette: p,
+                              fontFamily: fontFamily,
+                              label: 'Retry',
+                              expanded: false,
+                              onTap: _refreshSources,
+                            ),
+                          ]
+                        : <Widget>[
+                            ExteraM3Loader(
+                              color: p.accent,
+                              size: 34,
+                              enabled: cfg.newLoadingStyle,
+                            ),
+                            const SizedBox(height: 12),
+                            Text(
+                              'Scanning screens and windows...',
+                              style: TextStyle(
+                                color: p.textSecondary,
+                                fontSize: 13.2,
+                                fontFamily: fontFamily,
+                                fontFamilyFallback:
+                                    ExteraTypography.fallbackChain,
+                              ),
+                            ),
+                          ],
                   ),
                 )
               : ListView(
@@ -361,6 +419,7 @@ class _CallWindowModalState extends State<CallWindowModal>
   bool _showAudioPrefs = false;
   bool _noiseSuppression = true;
   bool _audioDucking = true;
+  bool _depsReady = false;
   Offset? _pipOffset;
 
   @override
@@ -379,7 +438,7 @@ class _CallWindowModalState extends State<CallWindowModal>
     _bgCtrl = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 7),
-    )..repeat(reverse: true);
+    );
     final call = widget.store.callState;
     _volume = call.playbackVolume.clamp(0, 200).toDouble();
     _lastSentVolume = _volume.round();
@@ -388,6 +447,30 @@ class _CallWindowModalState extends State<CallWindowModal>
     widget.store.loadMediaDevices();
     widget.store.addListener(_onStoreChanged);
     _syncCallState(call);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _depsReady = true;
+    _syncBgAnimation();
+    _syncCallState(widget.store.callState);
+  }
+
+  void _syncBgAnimation() {
+    if (!mounted || !_depsReady) {
+      return;
+    }
+    final enabled = widget.store.callState.active &&
+        ExteraMotion.animationsEnabled(context) &&
+        TickerMode.of(context);
+    if (enabled) {
+      if (!_bgCtrl.isAnimating) {
+        _bgCtrl.repeat(reverse: true);
+      }
+    } else if (_bgCtrl.isAnimating) {
+      _bgCtrl.stop();
+    }
   }
 
   @override
@@ -472,9 +555,12 @@ class _CallWindowModalState extends State<CallWindowModal>
     }
     final call = widget.store.callState;
     if (!call.active) {
+      _syncBgAnimation();
+      _syncCallState(call);
       _closeIfNeeded();
       return;
     }
+    _syncBgAnimation();
     _syncCallState(call);
     if ((call.playbackVolume - _lastSentVolume).abs() > 1) {
       _volume = call.playbackVolume.clamp(0, 200).toDouble();
@@ -502,8 +588,9 @@ class _CallWindowModalState extends State<CallWindowModal>
   }
 
   void _syncCallState(CallStateInfo call) {
-    final animationsEnabled =
-        mounted ? ExteraMotion.animationsEnabled(context) : true;
+    final animationsEnabled = mounted && _depsReady
+        ? (ExteraMotion.animationsEnabled(context) && TickerMode.of(context))
+        : false;
     final shouldPulse = animationsEnabled &&
         call.active &&
         (call.state == 'calling' ||
@@ -878,14 +965,6 @@ class _CallWindowModalState extends State<CallWindowModal>
         : devices.captureId;
     final stageRadius = BorderRadius.circular(28);
     final peerDisplayName = call.peerName.isNotEmpty ? call.peerName : 'Call';
-    final animationsEnabled = ExteraMotion.animationsEnabled(context);
-    if (animationsEnabled) {
-      if (!_bgCtrl.isAnimating) {
-        _bgCtrl.repeat(reverse: true);
-      }
-    } else if (_bgCtrl.isAnimating) {
-      _bgCtrl.stop();
-    }
 
     final Color glowPrimary = call.state == 'active'
         ? const Color(0xFF1F7A4D)

@@ -159,9 +159,15 @@ part of '../chat_view.dart';
     return b.offset.compareTo(a.offset);
   });
 
+  var virtualLen = cur.length;
+
   void shiftRemainingEdits(int fromIndex, int pos, int delta) {
     if (delta == 0) {
       return;
+    }
+    virtualLen += delta;
+    if (virtualLen < 0) {
+      virtualLen = 0;
     }
     for (var j = fromIndex + 1; j < edits.length; j++) {
       final e = edits[j];
@@ -176,7 +182,7 @@ part of '../chat_view.dart';
       if (nextOffset != e.offset || nextEnd != e.offset + e.length) {
         edits[j] = (
           offset: nextOffset,
-          length: (nextEnd - nextOffset).clamp(0, cur.length + delta),
+          length: (nextEnd - nextOffset).clamp(0, virtualLen),
           prefix: e.prefix,
           suffix: e.suffix,
           quote: e.quote,
@@ -226,13 +232,26 @@ part of '../chat_view.dart';
 }
 
 String _applyEmoticonReplacements(String input) {
-  return input
-      .replaceAllMapped(RegExp(r'(^|\s):\)(?=\s|$)'), (m) => '${m[1]}😊')
-      .replaceAllMapped(RegExp(r'(^|\s):\((?=\s|$)'), (m) => '${m[1]}😞')
-      .replaceAllMapped(RegExp(r'(^|\s):D(?=\s|$)'), (m) => '${m[1]}😄')
-      .replaceAllMapped(RegExp(r'(^|\s);\)(?=\s|$)'), (m) => '${m[1]}😉')
-      .replaceAllMapped(RegExp(r'(^|\s)<3(?=\s|$)'), (m) => '${m[1]}❤️')
-      .replaceAllMapped(RegExp(r'(^|\s):P(?=\s|$)'), (m) => '${m[1]}😛');
+  final tokenRe = RegExp(
+    r'```[\s\S]*?```|`[^`\n]+`|https?://\S+|www\.\S+|(^|\s)(:\)|:\(|:D|;\)|<3|:P)(?=\s|$)',
+  );
+  return input.replaceAllMapped(tokenRe, (m) {
+    final token = m.group(2);
+    if (token == null) {
+      return m.group(0)!;
+    }
+    final lead = m.group(1) ?? '';
+    final replacement = switch (token) {
+      ':)' => '😊',
+      ':(' => '😞',
+      ':D' => '😄',
+      ';)' => '😉',
+      '<3' => '❤️',
+      ':P' => '😛',
+      _ => token,
+    };
+    return '$lead$replacement';
+  });
 }
 
 ({String text, List<Map<String, dynamic>> entities})
@@ -313,10 +332,11 @@ String _applyEmoticonReplacements(String input) {
   }
 
   // 1. Fenced code blocks (```lang\n...\n```) — atomic so inner markdown stays literal.
-  final preRe = RegExp(r'```([a-zA-Z0-9_+-]*)[ \t]*\n?([\s\S]*?)\n?```');
+  final preRe = RegExp(r'(```([a-zA-Z0-9_+-]*)[ \t]*\n?)([\s\S]*?)\n?```');
+  var minPreStart = 0;
   while (true) {
     RegExpMatch? match;
-    for (final m in preRe.allMatches(cur)) {
+    for (final m in preRe.allMatches(cur, minPreStart)) {
       if (!inAtomic(m.start, m.end)) {
         match = m;
         break;
@@ -325,17 +345,16 @@ String _applyEmoticonReplacements(String input) {
     if (match == null) {
       break;
     }
-    final lang = (match.group(1) ?? '').trim();
-    final body = match.group(2) ?? '';
+    final openingFence = match.group(1) ?? '';
+    final lang = (match.group(2) ?? '').trim();
+    final body = match.group(3) ?? '';
     if (body.isEmpty) {
-      break;
+      minPreStart = match.end;
+      continue;
     }
     final fullStart = match.start;
     final fullEnd = match.end;
-    final bodyStart = cur.indexOf(body, fullStart + 3);
-    if (bodyStart < 0) {
-      break;
-    }
+    final bodyStart = fullStart + openingFence.length;
     final bodyEnd = bodyStart + body.length;
     mutEntities.add((
       type: 'pre',
@@ -587,6 +606,7 @@ extension _ChatViewEditing on _ChatViewState {
       final restored = _draftBeforeEdit ?? '';
       _draftBeforeEdit = null;
       _lastEditingMsgId = null;
+      _suppressDraftSave = true;
       _suppressEntitySync = true;
       _composerController.value = TextEditingValue(
         text: restored,
@@ -594,6 +614,7 @@ extension _ChatViewEditing on _ChatViewState {
       );
       _lastTrackedComposerText = restored;
       _suppressEntitySync = false;
+      _suppressDraftSave = false;
     }
   }
 

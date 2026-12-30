@@ -269,6 +269,7 @@ class BubbleStoryCard extends StatelessWidget {
                             if (bytes != null) {
                               return Image.memory(
                                 bytes,
+                                cacheWidth: 420,
                                 fit: BoxFit.cover,
                                 gaplessPlayback: true,
                               );

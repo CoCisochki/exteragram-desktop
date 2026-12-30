@@ -121,12 +121,12 @@ class PerformancePolicy {
           allowHolographic: true,
           allowCustomEmojiAnimation: true,
           maxStickerFps: 60,
-          imageCacheMaxBytes: 64 * 1024 * 1024,
-          imageCacheMaxCount: 320,
-          maxCustomEmojiCache: 128,
+          imageCacheMaxBytes: 32 * 1024 * 1024,
+          imageCacheMaxCount: 160,
+          maxCustomEmojiCache: 72,
           transitionScale: 1.0,
           decodeScaleFactor: 2.0,
-          historyMemoryWindow: 500,
+          historyMemoryWindow: 200,
         );
       case PerformanceTier.auto:
       case PerformanceTier.balanced:
@@ -144,12 +144,12 @@ class PerformancePolicy {
           allowHolographic: true,
           allowCustomEmojiAnimation: true,
           maxStickerFps: 30,
-          imageCacheMaxBytes: 40 * 1024 * 1024,
-          imageCacheMaxCount: 200,
-          maxCustomEmojiCache: 96,
+          imageCacheMaxBytes: 24 * 1024 * 1024,
+          imageCacheMaxCount: 120,
+          maxCustomEmojiCache: 56,
           transitionScale: 0.85,
           decodeScaleFactor: 1.5,
-          historyMemoryWindow: 250,
+          historyMemoryWindow: 150,
         );
       case PerformanceTier.potato:
         return PerformancePolicy(
@@ -166,12 +166,12 @@ class PerformancePolicy {
           allowHolographic: false,
           allowCustomEmojiAnimation: false,
           maxStickerFps: 15,
-          imageCacheMaxBytes: 32 * 1024 * 1024,
-          imageCacheMaxCount: 150,
-          maxCustomEmojiCache: 64,
+          imageCacheMaxBytes: 16 * 1024 * 1024,
+          imageCacheMaxCount: 90,
+          maxCustomEmojiCache: 40,
           transitionScale: 0.35,
           decodeScaleFactor: 1.0,
-          historyMemoryWindow: 120,
+          historyMemoryWindow: 100,
         );
     }
   }

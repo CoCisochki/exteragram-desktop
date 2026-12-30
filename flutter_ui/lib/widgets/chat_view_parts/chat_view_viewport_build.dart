@@ -271,7 +271,9 @@ extension _ChatViewViewportBuild on _ChatViewState {
             final entryIds = entry.msgIds;
             final constrained = RepaintBoundary(
               child: _NewMessageAppear(
-                key: ValueKey<String>('appear_${entry.first.msgId}'),
+                key: ValueKey<String>(
+                  'appear_${entry.first.peerId}_${entry.first.msgId}',
+                ),
                 animate: animateAppear,
                 isOut: entry.first.isOut,
                 onComplete: animateAppear
@@ -282,7 +284,9 @@ extension _ChatViewViewportBuild on _ChatViewState {
             );
 
             return _TrackedMessageSlot(
-              key: ValueKey<int>(entry.first.msgId),
+              key: ValueKey<String>(
+                '${entry.first.peerId}_${entry.first.msgId}',
+              ),
               msgIds: entry.msgIds,
               onMount: (id, ctx) => _mountedMessageContexts[id] = ctx,
               onUnmount: (id) => _mountedMessageContexts.remove(id),

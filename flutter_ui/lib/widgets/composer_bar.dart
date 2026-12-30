@@ -186,6 +186,7 @@ class _ComposerBarState extends State<ComposerBar> {
     _maybeLoadSendAsPeers();
     _lastFocusedPeerId =
         widget.peerInfo?.peerId ?? widget.store?.activePeerId ?? 0;
+    _lastReplyKbPeerId = _lastFocusedPeerId;
     _lastFocusedTopicRootId = widget.store?.activeTopicRootId ?? 0;
     _scheduleComposerFocus();
   }
@@ -240,6 +241,11 @@ class _ComposerBarState extends State<ComposerBar> {
       _spellcheckSuggestions = const <String>[];
       _spellcheckMisspelled = false;
       _selectedEffect = null;
+      _micHoldTimer?.cancel();
+      _micPointerId = null;
+      _micHoldStarted = false;
+      _voiceLocked = false;
+      _voiceDragOffset = Offset.zero;
       widget.store?.clearInlineBotResults();
     }
     if (widget.editingMessage != null && _selectedEffect != null) {

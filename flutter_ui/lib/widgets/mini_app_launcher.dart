@@ -49,7 +49,6 @@ String buildTelegramThemeParamsJson(ExteraPalette p) {
 void _sendWebAppLaunchMeta(
   ChatStore store, {
   required int botPeerId,
-  required int chatPeerId,
   required String themeParamsJson,
   String title = '',
 }) {
@@ -61,7 +60,6 @@ void _sendWebAppLaunchMeta(
     'action': 'webapp_control',
     'op': 'prepare_launch',
     'botPeerId': '$botPeerId',
-    'chatPeerId': '$chatPeerId',
     'title': title,
     'themeParams': themeObj,
   });
@@ -78,7 +76,6 @@ void launchBotMainWebApp(
   _sendWebAppLaunchMeta(
     store,
     botPeerId: botPeerId,
-    chatPeerId: chatPeerId,
     themeParamsJson: themeJson,
     title: title,
   );
@@ -102,7 +99,6 @@ void launchInlineWebApp(
   _sendWebAppLaunchMeta(
     store,
     botPeerId: botPeerId,
-    chatPeerId: chatPeerId,
     themeParamsJson: themeJson,
     title: title,
   );

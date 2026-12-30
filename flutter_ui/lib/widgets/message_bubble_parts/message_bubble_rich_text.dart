@@ -27,12 +27,15 @@ extension _MessageBubbleRichText on _MessageBubbleState {
 
     final sliceKey = '$safeStart:$safeEnd';
     if (!forPreview) {
+      final entitiesFp = Object.hashAll(
+        msg.entities.map((e) => Object.hash(e.type, e.offset, e.length, e.data)),
+      );
       final recognizerKey = (
         msg.peerId,
         msg.msgId,
         text,
         msg.editDate,
-        msg.entities.length,
+        entitiesFp,
         _spoilerGeneration,
       );
       if (_recognizerCacheKey != recognizerKey) {
@@ -44,7 +47,7 @@ extension _MessageBubbleRichText on _MessageBubbleState {
         msg.msgId,
         text,
         msg.editDate,
-        msg.entities.length,
+        entitiesFp,
         widget.searchHighlight,
         config.fontMode,
         config.messageFontSize,
@@ -161,16 +164,14 @@ extension _MessageBubbleRichText on _MessageBubbleState {
     final highlightRanges = <({int start, int end})>[];
     final query = widget.searchHighlight.trim();
     if (query.isNotEmpty) {
-      final lowerSlice = text.substring(safeStart, safeEnd).toLowerCase();
-      final lowerQuery = query.toLowerCase();
-      var searchFrom = 0;
-      while (searchFrom < lowerSlice.length) {
-        final matchIdx = lowerSlice.indexOf(lowerQuery, searchFrom);
-        if (matchIdx < 0) {
-          break;
+      final slice = text.substring(safeStart, safeEnd);
+      final re = RegExp(RegExp.escape(query), caseSensitive: false);
+      for (final m in re.allMatches(slice)) {
+        if (m.end <= m.start) {
+          continue;
         }
-        final absStart = safeStart + matchIdx;
-        final absEnd = absStart + lowerQuery.length;
+        final absStart = safeStart + m.start;
+        final absEnd = safeStart + m.end;
         highlightRanges.add((start: absStart, end: absEnd));
         if (!insideCustomEmoji(absStart)) {
           cuts.add(absStart);
@@ -178,7 +179,6 @@ extension _MessageBubbleRichText on _MessageBubbleState {
         if (!insideCustomEmoji(absEnd)) {
           cuts.add(absEnd);
         }
-        searchFrom = matchIdx + lowerQuery.length;
       }
     }
 

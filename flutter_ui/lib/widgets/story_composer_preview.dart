@@ -102,6 +102,7 @@ extension _StoryComposerPreview on _StoryComposerModalState {
                   if (_videoThumbBytes != null)
                     Image.memory(
                       _videoThumbBytes!,
+                      cacheWidth: 960,
                       fit: BoxFit.cover,
                       gaplessPlayback: true,
                     )
@@ -187,6 +188,7 @@ extension _StoryComposerPreview on _StoryComposerModalState {
                         child: Image.file(
                           File(path),
                           fit: BoxFit.cover,
+                          cacheWidth: 352,
                           errorBuilder: (_, __, ___) => Center(
                             child: SolarIcon(
                               'photo',

@@ -61,7 +61,15 @@ class _StickersManagerPageState extends State<StickersManagerPage> {
         break;
       }
     }
-    return trimmed;
+    final qIdx = trimmed.indexOf('?');
+    if (qIdx >= 0) {
+      trimmed = trimmed.substring(0, qIdx);
+    }
+    final hIdx = trimmed.indexOf('#');
+    if (hIdx >= 0) {
+      trimmed = trimmed.substring(0, hIdx);
+    }
+    return trimmed.replaceFirst(RegExp(r'/+$'), '').trim();
   }
 
   void _installByShortName() {

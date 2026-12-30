@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/painting.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
@@ -60,15 +61,21 @@ class ChatStore extends ChangeNotifier {
     _rebuildRegexCache();
     _syncAyuSettingsToBridge();
     bridge.setDownloadBoost(_config.downloadBoostLevel);
+    PerformanceController.instance.applyToImageCache();
     bridge.requestInitialState();
     bridge.getAyuStats();
     exteraBadges.init();
     CurrencyConverterService.instance.ensureFresh();
   }
 
-  static const int _maxAvatarCache = 600;
-  static const int _maxPhotoCache = 60;
-  static const int _maxDocIdThumbCache = 450;
+  static const int _maxAvatarCache = 180;
+  static const int _maxPhotoCache = 24;
+  static const int _maxDocIdThumbCache = 160;
+  final List<ui.Image> _pendingImageDisposals = <ui.Image>[];
+  bool _imageDisposeScheduled = false;
+  Timer? _imageDisposeFallbackTimer;
+  Timer? _blurTrimTimer;
+  final ValueNotifier<bool> windowActiveNotifier = ValueNotifier<bool>(true);
 
   // Coarse slice ticks avoid rebuilding the root MaterialApp and sibling panes.
 
@@ -677,6 +684,13 @@ class ChatStore extends ChangeNotifier {
       img.dispose();
     }
     _customEmojiFrames.clear();
+    _blurTrimTimer?.cancel();
+    _imageDisposeFallbackTimer?.cancel();
+    for (final img in _pendingImageDisposals) {
+      img.dispose();
+    }
+    _pendingImageDisposals.clear();
+    windowActiveNotifier.dispose();
     for (final t in _customEmojiRetryTimers.values) {
       t.cancel();
     }

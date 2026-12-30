@@ -9,7 +9,9 @@ extension _EmojiStickerPickerEmojiTab on _EmojiStickerPickerState {
       return const SizedBox.shrink();
     }
     final width = variants.length * 36.0 + 12.0;
-    final left = (anchor.dx - width * 0.5).clamp(4.0, 352.0 - width);
+    final left = (anchor.dx - width * 0.5)
+        .clamp(4.0, math.max(4.0, 352.0 - width))
+        .toDouble();
     final top = (anchor.dy - 54.0).clamp(44.0, 380.0);
 
     return Positioned.fill(
@@ -115,9 +117,14 @@ extension _EmojiStickerPickerEmojiTab on _EmojiStickerPickerState {
           set.shortName.toLowerCase().contains(normalized)) {
         matchingCustomSets.add(set);
       } else {
-        final matchedItems = set.items
-            .where((it) => it.emoji.contains(normalized))
-            .toList(growable: false);
+        final matchedItems = set.items.where((it) {
+          if (it.emoji.contains(normalized)) {
+            return true;
+          }
+          final kw = _EmojiStickerPickerState
+              ._kEmojiKeywords[normalizeAppleEmojiKey(it.emoji)];
+          return kw != null && kw.contains(normalized);
+        }).toList(growable: false);
         if (matchedItems.isNotEmpty) {
           matchingCustomSets.add(
             _CustomEmojiPackSection(

@@ -194,8 +194,9 @@ extension _ChatViewListeners on _ChatViewState {
       return;
     }
     final store = widget.store;
+    final peerId = store.activePeerId;
     final isSavedMessages =
-        store.activePeerId != 0 && store.activePeerId == store.session.selfId;
+        peerId != 0 && peerId == store.session.selfId;
     final savedTagActive = isSavedMessages &&
         (store.savedTagSearchMessages.isNotEmpty ||
             store.savedTagSearchLoading);
@@ -205,7 +206,7 @@ extension _ChatViewListeners on _ChatViewState {
       return;
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || widget.store.activePeerId != store.activePeerId) {
+      if (!mounted || widget.store.activePeerId != peerId) {
         return;
       }
       _jumpToFirstUnread(displayMessages, animate: true);
@@ -232,8 +233,12 @@ extension _ChatViewListeners on _ChatViewState {
 
     if (store.activePeerId != _lastObservedPeerId ||
         store.activeTopicRootId != _lastObservedTopicRootId) {
+      _flushPendingDraft();
       _lastObservedPeerId = store.activePeerId;
       _lastObservedTopicRootId = store.activeTopicRootId;
+      _pendingScrollToBottom = false;
+      _searchDebounceTimer?.cancel();
+      _activePinIndex = 0;
       _customEmojiSpans.clear();
       _highlightedMsgId = null;
       _highlightTimer?.cancel();
@@ -241,10 +246,15 @@ extension _ChatViewListeners on _ChatViewState {
         final restored = _draftBeforeEdit ?? '';
         _draftBeforeEdit = null;
         _lastEditingMsgId = null;
+        _suppressDraftSave = true;
+        _suppressEntitySync = true;
         _composerController.value = TextEditingValue(
           text: restored,
           selection: TextSelection.collapsed(offset: restored.length),
         );
+        _lastTrackedComposerText = restored;
+        _suppressEntitySync = false;
+        _suppressDraftSave = false;
       }
       if (_emojiPickerOpen ||
           _searchJumpListOpen ||
@@ -259,10 +269,20 @@ extension _ChatViewListeners on _ChatViewState {
             _pendingJumpMsgId = null;
             _selectionMode = false;
             _selectedMsgIds.clear();
-            _activePinIndex = 0;
           });
         }
       }
+    }
+
+    _maybeScheduleThreadSideEffects(store);
+
+    if (_pendingScrollToBottom && !store.hasMoreNewer && store.activePeerId != 0) {
+      _pendingScrollToBottom = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !widget.store.hasMoreNewer) {
+          _scrollToBottom();
+        }
+      });
     }
 
     _syncEditingState(store);
@@ -335,6 +355,34 @@ extension _ChatViewListeners on _ChatViewState {
     }
   }
 
+  void _maybeScheduleThreadSideEffects(ChatStore store) {
+    final peerId = store.activePeerId;
+    final topicId = store.activeTopicRootId;
+    if (peerId == 0) {
+      _lastLoadedPinnedToken = '';
+      _initialHistoryTimer?.cancel();
+      _awaitingInitialHistory = false;
+      return;
+    }
+    final token = '$peerId:$topicId';
+    if (token == _lastLoadedPinnedToken) {
+      return;
+    }
+    _lastLoadedPinnedToken = token;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          widget.store.activePeerId != peerId ||
+          widget.store.activeTopicRootId != topicId ||
+          _lastLoadedPinnedToken != token) {
+        return;
+      }
+      widget.store.loadPinnedMessages(peerId, topicRootId: topicId);
+      if (widget.store.messages.isEmpty) {
+        _startInitialHistoryWindow();
+      }
+    });
+  }
+
   void _startInitialHistoryWindow() {
     _initialHistoryTimer?.cancel();
     _awaitingInitialHistory = true;
@@ -401,10 +449,19 @@ extension _ChatViewListeners on _ChatViewState {
     final inserted = botUsername.isNotEmpty
         ? '@$botUsername ${trimmed.isNotEmpty ? '$trimmed ' : ''}'
         : trimmed;
+    _customEmojiSpans.clear();
+    if (widget.store.editingMessage != null) {
+      _draftBeforeEdit = null;
+      _lastEditingMsgId = null;
+      widget.store.setEditingMessage(null);
+    }
+    _suppressEntitySync = true;
     _composerController.value = TextEditingValue(
       text: inserted,
       selection: TextSelection.collapsed(offset: inserted.length),
     );
+    _lastTrackedComposerText = inserted;
+    _suppressEntitySync = false;
     _composerFocus.requestFocus();
   }
 }

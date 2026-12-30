@@ -42,8 +42,10 @@ class _CloseFriendsPickerDialogState extends State<_CloseFriendsPickerDialog> {
   final Set<int> _selected = <int>{};
   List<_CloseFriendEntry> _entries = const <_CloseFriendEntry>[];
   StreamSubscription<dynamic>? _sub;
+  Timer? _loadTimer;
   bool _loading = true;
   bool _saving = false;
+  String? _errorText;
   String _query = '';
 
   @override
@@ -56,6 +58,7 @@ class _CloseFriendsPickerDialogState extends State<_CloseFriendsPickerDialog> {
     _sub = widget.store.bridge.jsonStream.listen((event) {
       if (!mounted) return;
       if (event.kind == 'close_friends_list') {
+        _loadTimer?.cancel();
         final raw = event.payload['users'] as List<dynamic>? ?? const [];
         final parsed = <_CloseFriendEntry>[];
         final picked = <int>{};
@@ -71,19 +74,47 @@ class _CloseFriendsPickerDialogState extends State<_CloseFriendsPickerDialog> {
             ..clear()
             ..addAll(picked);
           _loading = false;
+          _errorText = null;
         });
-      } else if (_saving &&
-          event.kind == 'wave4_action_result' &&
-          event.payload['action'] == 'save_close_friends') {
-        if (event.payload['ok'] as bool? ?? false) {
-          Navigator.of(context).pop();
-        } else {
-          setState(() => _saving = false);
+      } else if (event.kind == 'wave4_action_result') {
+        final action = event.payload['action'] as String? ?? '';
+        if (_saving && action == 'save_close_friends') {
+          if (event.payload['ok'] as bool? ?? false) {
+            Navigator.of(context).pop();
+          } else {
+            setState(() => _saving = false);
+          }
+        } else if (_loading &&
+            action == 'get_close_friends' &&
+            !(event.payload['ok'] as bool? ?? false)) {
+          _loadTimer?.cancel();
+          final err = (event.payload['error'] as String?) ?? '';
+          setState(() {
+            _loading = false;
+            _errorText =
+                err.isNotEmpty ? err : 'Failed to load close friends.';
+          });
         }
+      }
+    }, onError: (_) {
+      _loadTimer?.cancel();
+      if (mounted && _loading) {
+        setState(() {
+          _loading = false;
+          _errorText = 'Failed to load close friends.';
+        });
       }
     });
     final selfId = widget.store.session.selfId;
     if (selfId != 0) {
+      _loadTimer = Timer(const Duration(seconds: 6), () {
+        if (mounted && _loading) {
+          setState(() {
+            _loading = false;
+            _errorText = 'Timed out loading close friends.';
+          });
+        }
+      });
       widget.store.bridge.storyAction(
         selfId,
         1,
@@ -96,6 +127,7 @@ class _CloseFriendsPickerDialogState extends State<_CloseFriendsPickerDialog> {
 
   @override
   void dispose() {
+    _loadTimer?.cancel();
     _sub?.cancel();
     _searchCtrl.dispose();
     super.dispose();
@@ -164,9 +196,12 @@ class _CloseFriendsPickerDialogState extends State<_CloseFriendsPickerDialog> {
                           padding: const EdgeInsets.symmetric(vertical: 28),
                           child: Center(
                             child: Text(
-                              'No contacts found.',
+                              _errorText ?? 'No contacts found.',
+                              textAlign: TextAlign.center,
                               style: TextStyle(
-                                color: p.textSecondary,
+                                color: _errorText != null
+                                    ? p.danger
+                                    : p.textSecondary,
                                 fontSize: 13.0,
                                 fontFamily: fontFamily,
                               ),

@@ -7,10 +7,24 @@ Future<void> _showReportStoryDialog(
   required int storyId,
   required String storyLink,
 }) {
-  final p = store.palette;
-  final cfg = store.config;
-  final ff = ExteraTypography.fontFamily(cfg.fontMode);
-  const reasons = <String>[
+  return showExteraDialog<void>(
+    context: context,
+    barrierColor: Colors.black54,
+    builder: (_) => _ReportStoryDialog(store: store),
+  );
+}
+
+class _ReportStoryDialog extends StatefulWidget {
+  const _ReportStoryDialog({required this.store});
+
+  final ChatStore store;
+
+  @override
+  State<_ReportStoryDialog> createState() => _ReportStoryDialogState();
+}
+
+class _ReportStoryDialogState extends State<_ReportStoryDialog> {
+  static const List<String> _reasons = <String>[
     'Spam',
     'Violence',
     'Pornography',
@@ -19,99 +33,96 @@ Future<void> _showReportStoryDialog(
     'Fake',
     'Other',
   ];
-  var selectedReason = reasons.first;
-  final noteCtrl = TextEditingController();
 
-  return showExteraDialog<void>(
-    context: context,
-    barrierColor: Colors.black54,
-    builder: (dialogCtx) {
-      return StatefulBuilder(
-        builder: (_, setModalState) {
-          return ExteraDialogShell(
-            palette: p,
-            config: cfg,
-            fontFamily: ff,
-            title: 'Report Story',
-            width: 390,
-            maxHeight: 540,
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  ExteraSectionCard(
-                    palette: p,
-                    radius: cfg.sectionRadius,
-                    dividerIndent: 16.0,
-                    children: <Widget>[
-                      for (final reason in reasons)
-                        ExteraSettingsRow(
-                          palette: p,
-                          fontFamily: ff,
-                          title: reason,
-                          trailing: selectedReason == reason
-                              ? SolarIcon(
-                                  'check_circle',
-                                  size: 18,
-                                  color: p.accent,
-                                )
-                              : null,
-                          onTap: () =>
-                              setModalState(() => selectedReason = reason),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  ExteraTextField(
-                    controller: noteCtrl,
+  final TextEditingController _noteCtrl = TextEditingController();
+  String _selectedReason = _reasons.first;
+
+  @override
+  void dispose() {
+    _noteCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = widget.store;
+    final p = store.palette;
+    final cfg = store.config;
+    final ff = ExteraTypography.fontFamily(cfg.fontMode);
+
+    return ExteraDialogShell(
+      palette: p,
+      config: cfg,
+      fontFamily: ff,
+      title: 'Report Story',
+      width: 390,
+      maxHeight: 540,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            ExteraSectionCard(
+              palette: p,
+              radius: cfg.sectionRadius,
+              dividerIndent: 16.0,
+              children: <Widget>[
+                for (final reason in _reasons)
+                  ExteraSettingsRow(
                     palette: p,
                     fontFamily: ff,
-                    labelText: 'Additional details (optional)',
-                    hintText: 'Describe the issue...',
+                    title: reason,
+                    trailing: _selectedReason == reason
+                        ? SolarIcon(
+                            'check_circle',
+                            size: 18,
+                            color: p.accent,
+                          )
+                        : null,
+                    onTap: () => setState(() => _selectedReason = reason),
                   ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: ExteraTonalButton(
-                          palette: p,
-                          fontFamily: ff,
-                          label: 'Cancel',
-                          onTap: () => Navigator.of(dialogCtx).pop(),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: ExteraTonalButton(
-                          palette: p,
-                          fontFamily: ff,
-                          label: 'Report',
-                          danger: true,
-                          onTap: () {
-                            final note = noteCtrl.text.trim();
-                            final summary = note.isEmpty
-                                ? 'Report [$selectedReason]: $storyLink (peer=$peerId story=$storyId)'
-                                : 'Report [$selectedReason]: $storyLink (peer=$peerId story=$storyId) — $note';
-                            Clipboard.setData(ClipboardData(text: summary));
-                            Navigator.of(dialogCtx).pop();
-                            store.showToast(
-                              'Report copied ($selectedReason)',
-                            );
-                          },
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
+              ],
             ),
-          );
-        },
-      );
-    },
-  ).whenComplete(noteCtrl.dispose);
+            const SizedBox(height: 10),
+            ExteraTextField(
+              controller: _noteCtrl,
+              palette: p,
+              fontFamily: ff,
+              labelText: 'Additional details (optional)',
+              hintText: 'Describe the issue...',
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: ExteraTonalButton(
+                    palette: p,
+                    fontFamily: ff,
+                    label: 'Cancel',
+                    onTap: () => Navigator.of(context).pop(),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: ExteraTonalButton(
+                    palette: p,
+                    fontFamily: ff,
+                    label: 'Report',
+                    danger: true,
+                    onTap: () {
+                      Navigator.of(context).pop();
+                      store.showToast('Reporting is not supported yet');
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class _StoryRepostDialog extends StatefulWidget {
@@ -482,19 +493,19 @@ class _StoryViewsDialogState extends State<_StoryViewsDialog> {
                         children: <Widget>[
                           _StatChip(
                             icon: 'eye',
-                            label: '${data.viewsCount} views',
+                            label: '${formatGroupedInt(data.viewsCount)} views',
                             palette: p,
                             fontFamily: fontFamily,
                           ),
                           _StatChip(
                             icon: 'reactions',
-                            label: '${data.reactionsCount}',
+                            label: formatGroupedInt(data.reactionsCount),
                             palette: p,
                             fontFamily: fontFamily,
                           ),
                           _StatChip(
                             icon: 'forward',
-                            label: '${data.forwardsCount}',
+                            label: formatGroupedInt(data.forwardsCount),
                             palette: p,
                             fontFamily: fontFamily,
                           ),
@@ -557,11 +568,16 @@ class _StoryViewsDialogState extends State<_StoryViewsDialog> {
                                       trailing: trailing,
                                       onTap: () {
                                         final viewerId = v.peerId;
+                                        final hostCtx =
+                                            Navigator.of(context)
+                                                    .overlay
+                                                    ?.context ??
+                                                context;
                                         Navigator.of(context).pop();
                                         widget.onCloseParentViewer();
-                                        if (viewerId != 0) {
+                                        if (viewerId != 0 && hostCtx.mounted) {
                                           showPeerProfileModal(
-                                            context,
+                                            hostCtx,
                                             store,
                                             peerId: viewerId,
                                           );

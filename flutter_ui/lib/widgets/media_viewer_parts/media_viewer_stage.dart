@@ -32,6 +32,13 @@ extension _MediaViewerStage on _MediaViewerDialogState {
               _selectIndex(page, fromPageView: true),
           itemBuilder: (context, pageIdx) {
             final item = _items[pageIdx];
+            final maxW = constraints.maxWidth.isFinite
+                ? constraints.maxWidth
+                : MediaQuery.sizeOf(context).width;
+            final viewerCacheWidth =
+                (maxW * MediaQuery.devicePixelRatioOf(context))
+                    .round()
+                    .clamp(1, 1920);
             final isCurrentPage = pageIdx == _index;
             final itemIsVideo = _MediaViewerDialogState._isStreamingVideo(item);
             final itemMediaKey = item.mediaType != 'photo'
@@ -80,6 +87,7 @@ extension _MediaViewerStage on _MediaViewerDialogState {
                         child: displayBytes != null
                             ? Image.memory(
                                 displayBytes,
+                                cacheWidth: 1280,
                                 fit: BoxFit.contain,
                                 gaplessPlayback: true,
                               )
@@ -153,6 +161,7 @@ extension _MediaViewerStage on _MediaViewerDialogState {
                                     null) {
                                   mediaBody = Image.memory(
                                     displayBytes,
+                                    cacheWidth: viewerCacheWidth,
                                     fit: BoxFit.contain,
                                     gaplessPlayback: true,
                                   );
@@ -363,6 +372,7 @@ extension _MediaViewerStage on _MediaViewerDialogState {
                         borderRadius: BorderRadius.circular(14),
                         child: Image.memory(
                           displayBytes,
+                          cacheWidth: viewerCacheWidth,
                           fit: BoxFit.contain,
                           filterQuality: FilterQuality.high,
                           gaplessPlayback: true,

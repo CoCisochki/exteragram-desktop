@@ -253,7 +253,9 @@ class _PremiumFeatureDetailDialogState
   @override
   void initState() {
     super.initState();
-    _index = widget.initialIndex.clamp(0, widget.features.length - 1);
+    _index = widget.features.isEmpty
+        ? 0
+        : widget.initialIndex.clamp(0, widget.features.length - 1);
   }
 
   void _step(int delta) {
@@ -268,6 +270,9 @@ class _PremiumFeatureDetailDialogState
 
   @override
   Widget build(BuildContext context) {
+    if (widget.features.isEmpty) {
+      return const SizedBox.shrink();
+    }
     final p = widget.palette;
     final cfg = widget.config;
     final feat = widget.features[_index];

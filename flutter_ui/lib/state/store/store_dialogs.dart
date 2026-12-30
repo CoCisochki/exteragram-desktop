@@ -308,7 +308,6 @@ extension ChatStoreDialogs on ChatStore {
       'action': 'add_members_by_ids',
       'userIds': ids.map(ChatStore._u64).toList(growable: false),
       'userPeerIds': ids.map(ChatStore._u64).toList(growable: false),
-      'arg1': ids.map(ChatStore._u64).join(','),
     });
   }
 
@@ -690,5 +689,98 @@ extension ChatStoreDialogs on ChatStore {
     if (item.msgId != 0) {
       jumpToMessage(item.peerId, item.msgId);
     }
+  }
+
+  bool _dialogMatchesFolderFilter(
+    DialogItem dialog,
+    String kind,
+    int filterId, {
+    ChatFolderDetail? detail,
+    Set<int>? contactIds,
+  }) {
+    final norm = kind.trim().toLowerCase();
+    if (norm == 'archive' || norm == '1') {
+      return dialog.isArchived;
+    }
+    if ((norm == 'all' || norm == '0') && filterId == 0) {
+      return !dialog.isArchived;
+    }
+    if (detail == null) {
+      return _activeFolderKind == 2 && _activeFilterId == filterId;
+    }
+    if (detail.excludePeerIds.contains(dialog.peerId)) {
+      return false;
+    }
+    if (detail.includePeerIds.contains(dialog.peerId)) {
+      return true;
+    }
+    if (detail.excludeArchived && dialog.isArchived) {
+      return false;
+    }
+    if (detail.excludeMuted && dialog.isMuted) {
+      return false;
+    }
+    switch (dialog.peerKind) {
+      case 'bot':
+        return detail.bots;
+      case 'group':
+        return detail.groups;
+      case 'channel':
+        return detail.channels;
+      default:
+        final isContact = contactIds?.contains(dialog.peerId) ?? false;
+        return isContact ? detail.contacts : detail.nonContacts;
+    }
+  }
+
+  void markFolderRead(String kind, int filterId) {
+    final norm = kind.trim().toLowerCase();
+    final isArchive = norm == 'archive' || norm == '1';
+    final isAll = (norm == 'all' || norm == '0') && filterId == 0;
+    final folderKind = isArchive ? 1 : (isAll ? 0 : 2);
+    final targetFilterId = isArchive || isAll ? 0 : filterId;
+    if (bridge.hasMarkFolderRead) {
+      bridge.markFolderRead(folderKind, targetFilterId);
+      return;
+    }
+    final isCustom = !isArchive && !isAll;
+    ChatFolderDetail? detail;
+    Set<int>? contactIds;
+    if (isCustom) {
+      for (final f in _foldersDetail) {
+        if (f.id == filterId) {
+          detail = f;
+          break;
+        }
+      }
+      if (detail == null && !(_activeFolderKind == 2 && _activeFilterId == filterId)) {
+        showToast('Folder details unavailable');
+        return;
+      }
+      if (detail != null && detail.contacts != detail.nonContacts) {
+        contactIds = _contacts.map((c) => c.peerId).toSet();
+      }
+    }
+    final unreadPeerIds = <int>[];
+    for (final d in _dialogs) {
+      if (d.unreadCount > 0 &&
+          _dialogMatchesFolderFilter(
+            d,
+            kind,
+            filterId,
+            detail: detail,
+            contactIds: contactIds,
+          )) {
+        unreadPeerIds.add(d.peerId);
+      }
+    }
+    for (final peerId in unreadPeerIds) {
+      bridge.markPeerReadExplicit(peerId);
+    }
+    showToast(
+      unreadPeerIds.isEmpty
+          ? 'No unread chats'
+          : 'Marked ${unreadPeerIds.length} ${unreadPeerIds.length == 1 ? 'chat' : 'chats'} as read',
+    );
   }
 }

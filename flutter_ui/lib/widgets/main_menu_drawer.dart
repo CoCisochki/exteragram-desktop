@@ -373,6 +373,7 @@ class _MainMenuDrawerState extends State<MainMenuDrawer> {
                                     scale: 1.18,
                                     child: Image.memory(
                                       selfAvatar,
+                                      cacheWidth: 256,
                                       fit: BoxFit.cover,
                                       filterQuality: FilterQuality.medium,
                                       gaplessPlayback: true,

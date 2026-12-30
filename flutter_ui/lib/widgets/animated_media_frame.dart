@@ -133,8 +133,31 @@ class _AnimatedMediaFrameState extends State<AnimatedMediaFrame> {
     final bytes = widget.fallbackBytes;
     if (bytes != null) {
       final dpr = MediaQuery.devicePixelRatioOf(context);
-      final cw = widget.width != null ? (widget.width! * dpr).round() : null;
-      final ch = widget.height != null ? (widget.height! * dpr).round() : null;
+      final w = widget.width;
+      final h = widget.height;
+      final hasW = w != null && w.isFinite && w > 0;
+      final hasH = h != null && h.isFinite && h > 0;
+      final fallbackSize = (widget.targetSize * dpr).round().clamp(1, 2048);
+      final int? cw;
+      final int? ch;
+      if (hasW && hasH) {
+        if (w >= h) {
+          cw = (w * dpr).round().clamp(1, 4096);
+          ch = null;
+        } else {
+          cw = null;
+          ch = (h * dpr).round().clamp(1, 4096);
+        }
+      } else if (hasW) {
+        cw = (w * dpr).round().clamp(1, 4096);
+        ch = null;
+      } else if (hasH) {
+        cw = null;
+        ch = (h * dpr).round().clamp(1, 4096);
+      } else {
+        cw = fallbackSize;
+        ch = null;
+      }
       return Image.memory(
         bytes,
         width: widget.width,

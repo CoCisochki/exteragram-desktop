@@ -389,6 +389,13 @@ extension _StarGiftShopAuctions on _StarGiftShopModalState {
                     );
                     return;
                   }
+                  if (isUpdate && amt <= state.myBidStars) {
+                    _setState(
+                      () => _actionError =
+                          'New bid must exceed your current bid (${_StarGiftShopModalState._formatCount(state.myBidStars)} Stars)',
+                    );
+                    return;
+                  }
                   _setState(() {
                     _actionBusy = true;
                     _actionError = '';

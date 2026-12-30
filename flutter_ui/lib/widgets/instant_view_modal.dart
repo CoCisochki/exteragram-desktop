@@ -307,7 +307,7 @@ class _InstantViewDialogState extends State<_InstantViewDialog> {
     if (views >= 1000) {
       return '${(views / 1000).toStringAsFixed(1)}K views';
     }
-    return '$views views';
+    return '${formatGroupedInt(views)} views';
   }
 
   TextSpan _buildRichSpan(
@@ -1376,7 +1376,12 @@ class _InstantViewDialogState extends State<_InstantViewDialog> {
           fit: StackFit.expand,
           children: <Widget>[
             if (bytes != null)
-              Image.memory(bytes, fit: BoxFit.cover, gaplessPlayback: true)
+              Image.memory(
+                bytes,
+                cacheWidth: 960,
+                fit: BoxFit.cover,
+                gaplessPlayback: true,
+              )
             else
               Container(
                 color: p.isDark

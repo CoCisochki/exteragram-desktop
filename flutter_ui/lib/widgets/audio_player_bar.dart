@@ -83,10 +83,6 @@ class _AudioPlayerBarState extends State<AudioPlayerBar> {
       widget.store.playAudioFromPlaylist(playlist[pick]);
       return;
     }
-    if (_repeatMode == _AudioRepeatMode.one && playlist.isNotEmpty) {
-      widget.store.bridge.voiceSeek(st.peerId, st.msgId, 0.0);
-      return;
-    }
     if ((delta > 0 && st.canNext) || (delta < 0 && st.canPrev)) {
       widget.store.playerNextPrev(delta);
       return;
@@ -353,7 +349,7 @@ class _AudioPlayerBarState extends State<AudioPlayerBar> {
               }
             }
           });
-        } else if (st.durationMs > 0 && st.positionMs < st.durationMs - 1000) {
+        } else if (st.durationMs > 0 && st.positionMs < st.durationMs - 1500) {
           _lastAutoAdvanceKey = '';
         }
 

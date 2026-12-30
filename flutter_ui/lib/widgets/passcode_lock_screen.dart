@@ -156,6 +156,9 @@ class _PasscodeLockScreenState extends State<PasscodeLockScreen>
   }
 
   void _submit() {
+    if (_submitting) {
+      return;
+    }
     final code = _passcodeCtrl.text;
     if (code.isEmpty) {
       setState(() => _errorText = 'Enter your passcode.');

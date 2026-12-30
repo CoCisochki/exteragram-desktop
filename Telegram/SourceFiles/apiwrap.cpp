@@ -29,6 +29,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_news_settings.h"
 #include "api/api_peer_colors.h"
 #ifdef TDESKTOP_WITH_FLUTTER
+#include "flutter_bridge/ayu_hooks_qt.h"
 #include "flutter_bridge/ayu_store.h"
 #endif // TDESKTOP_WITH_FLUTTER
 #include "api/api_peer_photo.h"
@@ -1630,6 +1631,13 @@ void ApiWrap::deleteAllFromParticipant(
 			items.push_back(item);
 		}
 	}
+#ifdef TDESKTOP_WITH_FLUTTER
+	if (FlutterBridge::AyuShouldSaveDeletedMessages()) {
+		for (const auto &item : items) {
+			FlutterBridge::AyuSnapshotDeletedItem(item);
+		}
+	}
+#endif // TDESKTOP_WITH_FLUTTER
 	_session->data().destroyMessagesWithCacheCleanup(items);
 
 	_session->data().sendHistoryChangeNotifications();

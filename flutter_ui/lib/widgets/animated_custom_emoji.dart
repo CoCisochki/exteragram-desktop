@@ -78,7 +78,18 @@ class _AnimatedCustomEmojiState extends State<AnimatedCustomEmoji> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _tickerEnabled = TickerMode.of(context);
+    final enabled = TickerMode.of(context);
+    final resumed = !_tickerEnabled && enabled;
+    _tickerEnabled = enabled;
+    if (resumed) {
+      _capturedStatic = false;
+      _lastTickMs = 0;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _frameVersion.value = _frameVersion.value + 1;
+        }
+      });
+    }
   }
 
   @override

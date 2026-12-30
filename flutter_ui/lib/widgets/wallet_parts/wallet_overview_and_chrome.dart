@@ -209,13 +209,16 @@ extension _WalletModalOverviewAndChrome on _WalletModalState {
             fontFamily: fontFamily,
             icon: 'two_step',
             label: 'Security & Backup',
-            onTap: () => _setState(() {
-              _menuOpen = false;
-              _navForward = true;
-              _subView = _WalletSubView.security;
-              _formError = '';
-              _confirmingReset = false;
-            }),
+            onTap: () {
+              _cloudPwdCtrl.clear();
+              _setState(() {
+                _menuOpen = false;
+                _navForward = true;
+                _subView = _WalletSubView.security;
+                _formError = '';
+                _confirmingReset = false;
+              });
+            },
           ),
           _MenuActionRow(
             palette: p,

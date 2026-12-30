@@ -256,12 +256,7 @@ extension ChatStoreEventsMedia on ChatStore {
       case 'video_viewer_state':
         _videoViewerState = VideoViewerState.fromJson(event.payload);
         if (!_videoViewerState.active || _videoViewerState.stopped) {
-          _decodingStreamFrames.remove('vview');
-          final stale = _streamFrames.remove('vview');
-          if (stale != null) {
-            _deferImageDispose(stale);
-            _streamImageNotifiers['vview']?.value++;
-          }
+          _clearStreamFrame('vview');
         }
         videoViewerStateNotifier.value = _videoViewerState;
         _emitListeners();
@@ -278,14 +273,20 @@ extension ChatStoreEventsMedia on ChatStore {
                 _audioPlayerState.type == 'video_note')
             ? 'vnote:${_audioPlayerState.peerId}:${_audioPlayerState.msgId}'
             : null;
-        final staleVnoteKeys = _streamFrames.keys
-            .where((k) => k.startsWith('vnote:') && k != activeVnoteKey)
-            .toList(growable: false);
+        final staleVnoteKeys = <String>{
+          ..._streamFrames.keys.where(
+            (k) => k.startsWith('vnote:') && k != activeVnoteKey,
+          ),
+          ..._decodingStreamFrames.where(
+            (k) => k.startsWith('vnote:') && k != activeVnoteKey,
+          ),
+          ..._pendingRgbaDecodes.keys
+              .where((k) => k.startsWith('st:vnote:'))
+              .map((k) => k.substring(3))
+              .where((k) => k != activeVnoteKey),
+        };
         for (final k in staleVnoteKeys) {
-          _decodingStreamFrames.remove(k);
-          final stale = _streamFrames.remove(k);
-          _deferImageDispose(stale);
-          _streamImageNotifiers[k]?.value++;
+          _clearStreamFrame(k);
         }
         audioPlayerStateNotifier.value = _audioPlayerState;
         _emitListeners();
@@ -368,11 +369,17 @@ extension ChatStoreEventsMedia on ChatStore {
         _reactionsListLoading = false;
         _reactionsListAppend = false;
         if (shouldAppend && _reactionsList.items.isNotEmpty) {
-          final seen = _reactionsList.items.map((i) => i.peerId).toSet();
+          final seen = _reactionsList.items
+              .map((i) => (i.peerId, i.reactionEmoji, i.reactionDocId))
+              .toSet();
           _reactionsList = parsed.copyWith(
             items: <MessagePeerReactionItem>[
               ..._reactionsList.items,
-              ...parsed.items.where((i) => !seen.contains(i.peerId)),
+              ...parsed.items.where(
+                (i) => !seen.contains(
+                  (i.peerId, i.reactionEmoji, i.reactionDocId),
+                ),
+              ),
             ],
           );
         } else {

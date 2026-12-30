@@ -278,10 +278,12 @@ void Instance::startOutgoingCall(
 	if (user->callsStatus() == UserData::CallsStatus::Private) {
 		// Request full user once more to refresh the setting in case it was changed.
 		user->session().api().requestFullPeer(user);
-		Ui::show(Ui::MakeInformBox(tr::lng_call_error_not_available(
-			tr::now,
-			lt_user,
-			user->name())));
+		if (!cNewUiMode()) {
+			Ui::show(Ui::MakeInformBox(tr::lng_call_error_not_available(
+				tr::now,
+				lt_user,
+				user->name())));
+		}
 		return;
 	}
 	const auto session = &user->session();
@@ -1281,14 +1283,16 @@ void Instance::requestPermissionOrFail(Platform::PermissionType type, Fn<void()>
 		if (inGroupCall()) {
 			_currentGroupCall->hangup();
 		}
-		Ui::show(Ui::MakeConfirmBox({
-			.text = tr::lng_no_mic_permission(),
-			.confirmed = crl::guard(this, [=](Fn<void()> &&close) {
-				Platform::OpenSystemSettingsForPermission(type);
-				close();
-			}),
-			.confirmText = tr::lng_menu_settings(),
-		}));
+		if (!cNewUiMode()) {
+			Ui::show(Ui::MakeConfirmBox({
+				.text = tr::lng_no_mic_permission(),
+				.confirmed = crl::guard(this, [=](Fn<void()> &&close) {
+					Platform::OpenSystemSettingsForPermission(type);
+					close();
+				}),
+				.confirmText = tr::lng_menu_settings(),
+			}));
+		}
 	}
 }
 

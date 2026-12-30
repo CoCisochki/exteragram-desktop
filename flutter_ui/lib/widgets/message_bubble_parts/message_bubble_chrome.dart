@@ -454,7 +454,7 @@ extension _MessageBubbleChrome on _MessageBubbleState {
                 Expanded(
                   child: Text(
                     msg.repliesCount > 0
-                        ? '${msg.repliesCount} Comments'
+                        ? '${formatGroupedInt(msg.repliesCount)} ${msg.repliesCount == 1 ? 'Comment' : 'Comments'}'
                         : 'Leave a comment',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,

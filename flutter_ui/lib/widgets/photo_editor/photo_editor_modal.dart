@@ -98,7 +98,11 @@ class _PhotoEditorModalState extends State<_PhotoEditorModal> {
     final pic = rec.endRecording(); final base = await pic.toImage(w, h); pic.dispose();
     final next = await buildMosaicImage(base); base.dispose();
     if (!mounted || key != _mosaicKey) { next.dispose(); return; }
-    final prev = _mosaicImage; setState(() => _mosaicImage = next); prev?.dispose();
+    final prev = _mosaicImage;
+    setState(() => _mosaicImage = next);
+    if (prev != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => prev.dispose());
+    }
   }
 
   double? _presetAspect(String preset) => switch (preset) { '1:1' => 1.0, '4:3' => 4 / 3, '16:9' => 16 / 9, _ => null };
@@ -197,21 +201,34 @@ class _PhotoEditorModalState extends State<_PhotoEditorModal> {
     final target = _presetAspect(_doc.cropPreset);
     if (target != null && _srcImage != null) {
       final normRatio = target / (_rotSize.width / math.max(1.0, _rotSize.height));
-      var nw = ri - l, nh = nw / normRatio;
-      if (nh > 1.0) { nh = 1.0; nw = nh * normRatio; }
-      if (nw > 1.0) { nw = 1.0; nh = nw / normRatio; }
-      if (_cropHandle == _CropHandle.tl) { l = (ri - nw).clamp(0.0, ri - minSz); t = (b - nh).clamp(0.0, b - minSz); }
-      else if (_cropHandle == _CropHandle.tr) { ri = (l + nw).clamp(l + minSz, 1.0); t = (b - nh).clamp(0.0, b - minSz); }
-      else if (_cropHandle == _CropHandle.bl) { l = (ri - nw).clamp(0.0, ri - minSz); b = (t + nh).clamp(t + minSz, 1.0); }
-      else { ri = (l + nw).clamp(l + minSz, 1.0); b = (t + nh).clamp(t + minSz, 1.0); }
+      final maxW = (_cropHandle == _CropHandle.tl || _cropHandle == _CropHandle.bl) ? ri : (1.0 - l);
+      final maxH = (_cropHandle == _CropHandle.tl || _cropHandle == _CropHandle.tr) ? b : (1.0 - t);
+      var nw = math.min(ri - l, maxW), nh = nw / normRatio;
+      if (nh > maxH) { nh = maxH; nw = nh * normRatio; }
+      final minW = math.min(maxW, math.max(minSz, minSz * normRatio));
+      final maxWFit = math.min(maxW, maxH * normRatio);
+      if (nw < minW && minW <= maxWFit) { nw = minW; nh = nw / normRatio; }
+      if (nw > maxWFit) { nw = maxWFit; nh = nw / normRatio; }
+      if (_cropHandle == _CropHandle.tl) { l = ri - nw; t = b - nh; }
+      else if (_cropHandle == _CropHandle.tr) { ri = l + nw; t = b - nh; }
+      else if (_cropHandle == _CropHandle.bl) { l = ri - nw; b = t + nh; }
+      else { ri = l + nw; b = t + nh; }
     }
     setState(() => _doc = _doc.copyWith(cropRect: Rect.fromLTRB(l, t, ri, b)));
   }
 
-  void _resetAll() => setState(() {
-    _undoStack.clear(); _redoStack.clear(); _selectedTextIdx = null; _selectedEmojiIdx = null;
-    _textDraftActive = false; _doc = const PhotoEditorDocument();
-  });
+  void _resetAll() {
+    _mosaicKey++;
+    final prevMosaic = _mosaicImage;
+    setState(() {
+      _undoStack.clear(); _redoStack.clear(); _selectedTextIdx = null; _selectedEmojiIdx = null;
+      _activeStroke = null; _mosaicImage = null; _textDraftActive = false; _textCtrl.clear();
+      _doc = const PhotoEditorDocument();
+    });
+    if (prevMosaic != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => prevMosaic.dispose());
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -221,9 +238,15 @@ class _PhotoEditorModalState extends State<_PhotoEditorModal> {
         const SingleActivator(LogicalKeyboardKey.escape): () {
           if (_textDraftActive) { setState(() => _textDraftActive = false); } else { Navigator.of(context).pop(); }
         },
-        const SingleActivator(LogicalKeyboardKey.keyZ, control: true): _undoStroke,
-        const SingleActivator(LogicalKeyboardKey.keyZ, control: true, shift: true): _redoStroke,
-        const SingleActivator(LogicalKeyboardKey.keyY, control: true): _redoStroke,
+        const SingleActivator(LogicalKeyboardKey.keyZ, control: true): () {
+          if (!_textFocus.hasFocus) _undoStroke();
+        },
+        const SingleActivator(LogicalKeyboardKey.keyZ, control: true, shift: true): () {
+          if (!_textFocus.hasFocus) _redoStroke();
+        },
+        const SingleActivator(LogicalKeyboardKey.keyY, control: true): () {
+          if (!_textFocus.hasFocus) _redoStroke();
+        },
       },
       child: Focus(
         autofocus: true,

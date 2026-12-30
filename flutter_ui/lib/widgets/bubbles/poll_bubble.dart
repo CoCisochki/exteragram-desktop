@@ -236,6 +236,7 @@ class _PollBubbleState extends State<PollBubble> {
                   ? widget.store.pollVotersFor(
                       widget.message.msgId,
                       poll.answers[i].optionHex,
+                      peerId: widget.message.peerId,
                     )
                   : const <PollVoterItem>[],
               onTap: showResults ? null : () => _onOptionTap(poll.answers[i]),
@@ -282,7 +283,11 @@ class _PollBubbleState extends State<PollBubble> {
             children: <Widget>[
               Expanded(
                 child: Text(
-                  _voteCountLabel(poll.totalVoters),
+                  _voteCountLabel(
+                    poll.totalVoters == 0 && totalVotes > 0
+                        ? totalVotes
+                        : poll.totalVoters,
+                  ),
                   style: TextStyle(
                     color: secondaryText,
                     fontSize: 12.2,
@@ -392,7 +397,11 @@ class _PollResultsDialogState extends State<_PollResultsDialog> {
   void _requestOption(String hex) {
     _activeHex = hex;
     widget.store.loadPollVoters(widget.message.peerId, widget.message.msgId, hex);
-    final existing = widget.store.pollVotersFor(widget.message.msgId, hex);
+    final existing = widget.store.pollVotersFor(
+      widget.message.msgId,
+      hex,
+      peerId: widget.message.peerId,
+    );
     if (!identical(existing, const <PollVoterItem>[])) {
       _loadedOptions.add(hex);
       return;
@@ -409,7 +418,11 @@ class _PollResultsDialogState extends State<_PollResultsDialog> {
     if (!mounted) {
       return;
     }
-    final existing = widget.store.pollVotersFor(widget.message.msgId, _activeHex);
+    final existing = widget.store.pollVotersFor(
+      widget.message.msgId,
+      _activeHex,
+      peerId: widget.message.peerId,
+    );
     if (!identical(existing, const <PollVoterItem>[]) &&
         _loadedOptions.add(_activeHex)) {
       _timeoutTimer?.cancel();
@@ -432,7 +445,11 @@ class _PollResultsDialogState extends State<_PollResultsDialog> {
         final cfg = store.config;
         final fontFamily =
             widget.fontFamily ?? ExteraTypography.fontFamily(cfg.fontMode);
-        final voters = store.pollVotersFor(msg.msgId, _activeHex);
+        final voters = store.pollVotersFor(
+          msg.msgId,
+          _activeHex,
+          peerId: msg.peerId,
+        );
         final isLoaded = _loadedOptions.contains(_activeHex) ||
             !identical(voters, const <PollVoterItem>[]);
 
@@ -466,7 +483,10 @@ class _PollResultsDialogState extends State<_PollResultsDialog> {
                         child: GestureDetector(
                           behavior: HitTestBehavior.opaque,
                           onTap: () {
-                            setState(() => _requestOption(opt.optionHex));
+                            _requestOption(opt.optionHex);
+                            if (mounted) {
+                              setState(() {});
+                            }
                           },
                           child: Container(
                             padding: const EdgeInsets.symmetric(horizontal: 10),

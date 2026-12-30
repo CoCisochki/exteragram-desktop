@@ -207,6 +207,9 @@ bool Launcher::launchUpdater(UpdaterLaunch action) {
 			argumentsList.push_back("-workdir");
 			argumentsList.push_back(cWorkingDir().toStdString());
 		}
+		if (!cNewUiMode()) {
+			argumentsList.push_back("-legacy-ui");
+		}
 	} else {
 		// Don't relaunch Telegram.
 		argumentsList.push_back("-justupdate");

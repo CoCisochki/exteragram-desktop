@@ -26,7 +26,12 @@ extension _PeerProfileModalStateActions on _PeerProfileModalState {
         isChannel: kind == 'channel',
       );
       if (isSelf || (existingBadge != null && existingBadge.number == null)) {
-        unawaited(widget.store.exteraBadges.fetchProfileDetail(bareId));
+        unawaited(
+          widget.store.exteraBadges.fetchProfileDetail(
+            bareId,
+            isChannel: kind == 'channel',
+          ),
+        );
       }
     }
     if (isSelf) {

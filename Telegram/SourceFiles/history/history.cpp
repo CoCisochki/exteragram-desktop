@@ -17,6 +17,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "calls/calls_instance.h"
 #include "core/application.h"
 #include "core/ui_integration.h"
+#ifdef TDESKTOP_WITH_FLUTTER
+#include "flutter_bridge/ayu_hooks_qt.h"
+#include "flutter_bridge/ayu_store.h"
+#endif // TDESKTOP_WITH_FLUTTER
 #include "data/business/data_shortcut_messages.h"
 #include "data/components/credits.h"
 #include "data/components/scheduled_messages.h"
@@ -774,6 +778,13 @@ void History::destroyMessagesByDates(TimeId minDate, TimeId maxDate) {
 		}
 	}
 	if (!toDestroy.empty()) {
+#ifdef TDESKTOP_WITH_FLUTTER
+		if (FlutterBridge::AyuShouldSaveDeletedMessages()) {
+			for (const auto &item : toDestroy) {
+				FlutterBridge::AyuSnapshotDeletedItem(item);
+			}
+		}
+#endif // TDESKTOP_WITH_FLUTTER
 		owner().notifyItemsAboutToBeDestroyed(toDestroy);
 	}
 	for (const auto &item : toDestroy) {
@@ -790,6 +801,13 @@ void History::destroyMessagesByTopic(MsgId topicRootId) {
 		}
 	}
 	if (!toDestroy.empty()) {
+#ifdef TDESKTOP_WITH_FLUTTER
+		if (FlutterBridge::AyuShouldSaveDeletedMessages()) {
+			for (const auto &item : toDestroy) {
+				FlutterBridge::AyuSnapshotDeletedItem(item);
+			}
+		}
+#endif // TDESKTOP_WITH_FLUTTER
 		owner().notifyItemsAboutToBeDestroyed(toDestroy);
 	}
 	for (const auto &item : toDestroy) {
@@ -807,6 +825,13 @@ void History::destroyMessagesBySublist(not_null<PeerData*> sublistPeer) {
 		}
 	}
 	if (!toDestroy.empty()) {
+#ifdef TDESKTOP_WITH_FLUTTER
+		if (FlutterBridge::AyuShouldSaveDeletedMessages()) {
+			for (const auto &item : toDestroy) {
+				FlutterBridge::AyuSnapshotDeletedItem(item);
+			}
+		}
+#endif // TDESKTOP_WITH_FLUTTER
 		owner().notifyItemsAboutToBeDestroyed(toDestroy);
 	}
 	for (const auto &item : toDestroy) {
@@ -4556,6 +4581,11 @@ void History::clearUpTill(MsgId availableMinId) {
 		if (!item->isRegular()) {
 			continue;
 		} else if (itemId == availableMinId) {
+#ifdef TDESKTOP_WITH_FLUTTER
+			if (FlutterBridge::AyuShouldSaveDeletedMessages()) {
+				FlutterBridge::AyuSnapshotDeletedItem(item.get());
+			}
+#endif // TDESKTOP_WITH_FLUTTER
 			Tgw::DeleteMessageStorage(item.get());
 			owner().scheduleItemPhotoCacheClear(item.get());
 			item->applyEditionToHistoryCleared();
@@ -4564,6 +4594,13 @@ void History::clearUpTill(MsgId availableMinId) {
 		}
 	}
 	if (!remove.empty()) {
+#ifdef TDESKTOP_WITH_FLUTTER
+		if (FlutterBridge::AyuShouldSaveDeletedMessages()) {
+			for (const auto &item : remove) {
+				FlutterBridge::AyuSnapshotDeletedItem(item);
+			}
+		}
+#endif // TDESKTOP_WITH_FLUTTER
 		owner().notifyItemsAboutToBeDestroyed(remove);
 	}
 	for (const auto &item : remove) {

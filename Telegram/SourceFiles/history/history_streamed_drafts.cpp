@@ -9,6 +9,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "api/api_text_entities.h"
 #include "apiwrap.h"
+#ifdef TDESKTOP_WITH_FLUTTER
+#include "flutter_bridge/ayu_store.h"
+#endif // TDESKTOP_WITH_FLUTTER
 #include "chat_helpers/stickers_lottie.h"
 #include "data/stickers/data_custom_emoji.h"
 #include "data/data_changes.h"
@@ -339,14 +342,19 @@ void HistoryStreamedDrafts::requestStop(MsgId rootId) {
 		return;
 	}
 	const auto topMsgId = _drafts.find(*randomId)->second.topMsgId;
-	_history->session().api().request(MTPmessages_SetTyping(
-		MTP_flags(topMsgId
-			? MTPmessages_SetTyping::Flag::f_top_msg_id
-			: MTPmessages_SetTyping::Flag(0)),
-		_history->peer->input(),
-		MTP_int(topMsgId),
-		MTP_sendMessageStopDraftAction(MTP_long(*randomId))
-	)).send();
+#ifdef TDESKTOP_WITH_FLUTTER
+	if (!FlutterBridge::AyuShouldSuppressTyping())
+#endif // TDESKTOP_WITH_FLUTTER
+	{
+		_history->session().api().request(MTPmessages_SetTyping(
+			MTP_flags(topMsgId
+				? MTPmessages_SetTyping::Flag::f_top_msg_id
+				: MTPmessages_SetTyping::Flag(0)),
+			_history->peer->input(),
+			MTP_int(topMsgId),
+			MTP_sendMessageStopDraftAction(MTP_long(*randomId))
+		)).send();
+	}
 	applyStop(*randomId);
 }
 

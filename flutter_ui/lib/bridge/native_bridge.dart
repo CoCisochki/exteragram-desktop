@@ -361,6 +361,7 @@ abstract class _NativeBridgeBase {
   _SetSearchDart? _messageExtraAction;
   _LoadStarGiftsPagedDart? _loadStarGiftsPaged;
   _SetSearchDart? _resolveUsernameInfo;
+  _SelectFolderDart? _markFolderRead;
 
   void _bindOptionalSymbols(DynamicLibrary lib);
 
@@ -449,18 +450,26 @@ abstract class _NativeBridgeBase {
     if (!_connected || fn == null) {
       return;
     }
-    final firstPtr = first.toNativeUtf8();
-    final secondPtr = second.toNativeUtf8();
+    Pointer<Utf8>? firstPtr;
+    Pointer<Utf8>? secondPtr;
     try {
+      firstPtr = first.toNativeUtf8();
+      secondPtr = second.toNativeUtf8();
       fn(firstPtr, secondPtr);
     } finally {
-      calloc.free(firstPtr);
-      calloc.free(secondPtr);
+      if (firstPtr != null) {
+        calloc.free(firstPtr);
+      }
+      if (secondPtr != null) {
+        calloc.free(secondPtr);
+      }
     }
   }
 
   void dispose() {
-    if (_connected) {
+    final wasConnected = _connected;
+    _connected = false;
+    if (wasConnected) {
       _unregisterPort?.call();
     }
     _receiveSub?.cancel();

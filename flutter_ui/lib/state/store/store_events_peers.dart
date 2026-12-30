@@ -299,20 +299,6 @@ extension ChatStoreEventsPeers on ChatStore {
         messagesTick.value++;
         _notifyPeerInfo();
         break;
-      case 'dialog_meta':
-        final peerId = parseUint64Id(event.payload['peerId']);
-        if (peerId != 0) {
-          final rawCmds =
-              event.payload['botCommands'] as List<dynamic>? ?? const [];
-          final cmds = rawCmds
-              .whereType<Map<String, dynamic>>()
-              .map(BotCommandItem.fromJson)
-              .where((c) => c.command.isNotEmpty)
-              .toList(growable: false);
-          _botCommandsByPeer[peerId] = cmds;
-          _notifyComposer();
-        }
-        break;
       case 'profile_info':
         final profileTopicRootId = parseUint64Id(event.payload['topicRootId']);
         if (profileTopicRootId != 0) {
@@ -483,10 +469,6 @@ extension ChatStoreEventsPeers on ChatStore {
             break;
           }
           final key = '$peerId:$kind';
-          final existing = _sharedMedia[key];
-          if (parsed.isEmpty && existing != null && existing.isNotEmpty) {
-            break;
-          }
           _sharedMedia[key] = parsed;
           _notifyPeerInfo();
         }
@@ -587,11 +569,12 @@ extension ChatStoreEventsPeers on ChatStore {
         _notifyMessages();
         break;
       case 'poll_voters':
+        final peerId = parseUint64Id(event.payload['peerId']);
         final msgId = parseUint64Id(event.payload['msgId']);
         final optionHex = event.payload['optionHex'] as String? ?? '';
         final rawVoters = event.payload['voters'] as List<dynamic>? ?? const [];
-        if (msgId != 0) {
-          _pollVoters['$msgId:$optionHex'] = rawVoters
+        if (peerId != 0 && msgId != 0) {
+          _pollVoters['$peerId:$msgId:$optionHex'] = rawVoters
               .whereType<Map<String, dynamic>>()
               .map(PollVoterItem.fromJson)
               .toList(growable: false);
@@ -827,8 +810,15 @@ extension ChatStoreEventsPeers on ChatStore {
 
   String get globalSearchError => _globalSearchError;
 
-  List<PollVoterItem> pollVotersFor(int msgId, String optionHex) =>
-      _pollVoters['$msgId:$optionHex'] ?? const <PollVoterItem>[];
+  List<PollVoterItem> pollVotersFor(
+    int msgId,
+    String optionHex, {
+    int peerId = 0,
+  }) {
+    final resolvedPeerId = peerId != 0 ? peerId : _activePeerId;
+    return _pollVoters['$resolvedPeerId:$msgId:$optionHex'] ??
+        const <PollVoterItem>[];
+  }
 
   InlineBotResultsState get inlineBotResults => _inlineBotResults;
 

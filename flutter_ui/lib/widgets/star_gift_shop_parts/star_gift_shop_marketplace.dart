@@ -17,7 +17,8 @@ extension _StarGiftShopMarketplace on _StarGiftShopModalState {
     final models = withResell.isNotEmpty
         ? withResell
         : (candidates.isNotEmpty ? candidates : catalog);
-    final resale = store.resaleStarGifts;
+    final resale =
+        _resaleFetching ? const <StarGiftItem>[] : store.resaleStarGifts;
 
     return Column(
       key: const ValueKey<String>('marketplace'),

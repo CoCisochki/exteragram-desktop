@@ -480,7 +480,7 @@ extension _ChatAdminInfoTab on _ChatAdminDialogState {
                     subtitle: admin.discussionPeerId != 0
                         ? (admin.discussionTitle.isNotEmpty
                             ? admin.discussionTitle
-                            : 'Group #${admin.discussionPeerId}')
+                            : 'Linked Group')
                         : 'No linked discussion group',
                     trailing: canEdit
                         ? SolarIcon(
@@ -619,16 +619,17 @@ extension _ChatAdminInfoTab on _ChatAdminDialogState {
               ),
             ],
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 14, 14, 4),
-            child: ExteraDangerButton(
-              palette: p,
-              fontFamily: fontFamily,
-              icon: 'delete',
-              label: 'Delete Chat',
-              onTap: () => _confirmDeleteChat(admin),
+          if (admin.isCreator)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 14, 14, 4),
+              child: ExteraDangerButton(
+                palette: p,
+                fontFamily: fontFamily,
+                icon: 'delete',
+                label: 'Delete Chat',
+                onTap: () => _confirmDeleteChat(admin),
+              ),
             ),
-          ),
         ],
       ),
     );

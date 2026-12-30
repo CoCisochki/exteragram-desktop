@@ -933,7 +933,9 @@ void RepliesList::readTill(
 		HistoryItem *tillIdItem) {
 #ifdef TDESKTOP_WITH_FLUTTER
 	if (FlutterBridge::AyuShouldSuppressRead()
-		&& !FlutterBridge::AyuHasOneShotRead(_history->peer->id.value)) {
+		&& !FlutterBridge::AyuHasOneShotRead(
+			_history->peer->id.value,
+			_history->session().userId().bare)) {
 		return;
 	}
 #endif // TDESKTOP_WITH_FLUTTER
@@ -976,12 +978,20 @@ void RepliesList::readTill(
 
 void RepliesList::sendReadTillRequest() {
 #ifdef TDESKTOP_WITH_FLUTTER
-	if (FlutterBridge::AyuShouldSuppressRead()
-		&& !FlutterBridge::AyuHasOneShotRead(_history->peer->id.value)) {
+	const auto suppressRead = FlutterBridge::AyuShouldSuppressRead();
+	if (suppressRead
+		&& !FlutterBridge::AyuHasOneShotRead(
+			_history->peer->id.value,
+			_history->session().userId().bare)) {
 		if (_readRequestTimer.isActive()) {
 			_readRequestTimer.cancel();
 		}
 		return;
+	}
+	if (suppressRead) {
+		FlutterBridge::AyuConsumeOneShotRead(
+			_history->peer->id.value,
+			_history->session().userId().bare);
 	}
 #endif // TDESKTOP_WITH_FLUTTER
 	if (_readRequestTimer.isActive()) {

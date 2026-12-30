@@ -244,7 +244,7 @@ class _CreatePollDialogState extends State<_CreatePollDialog> {
                                 ),
                               ),
                               _CharCounter(
-                                count: _questionCtrl.text.length,
+                                count: _questionCtrl.text.trim().length,
                                 max: _kMaxQuestionLen,
                                 palette: p,
                                 fontFamily: fontFamily,
@@ -432,7 +432,7 @@ class _CreatePollDialogState extends State<_CreatePollDialog> {
                                 ),
                               ),
                               _CharCounter(
-                                count: _explanationCtrl.text.length,
+                                count: _explanationCtrl.text.trim().length,
                                 max: _kMaxExplanationLen,
                                 palette: p,
                                 fontFamily: fontFamily,

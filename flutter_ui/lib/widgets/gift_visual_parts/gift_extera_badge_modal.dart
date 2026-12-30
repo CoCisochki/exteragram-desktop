@@ -21,7 +21,9 @@ Future<void> showExteraBadgePerksModal(
   final bareId =
       targetPeerId != 0 ? ExteraBadgesService.peerIdToBareId(targetPeerId) : 0;
   if (bareId > 0) {
-    unawaited(store.exteraBadges.fetchProfileDetail(bareId));
+    unawaited(
+      store.exteraBadges.fetchProfileDetail(bareId, isChannel: isChannel),
+    );
   }
 
   final p = store.palette;

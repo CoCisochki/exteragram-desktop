@@ -1,6 +1,7 @@
 #include "flutter_bridge/bridge_controller.h"
 
 #include <QtCore/QRegularExpression>
+#include <cstring>
 
 namespace FlutterBridge::detail {
 
@@ -527,19 +528,79 @@ void AyuSnapshotDeletedItem(not_null<HistoryItem*> item) {
 			rec.mediaType = "photo";
 			rec.mediaLabel = "Photo";
 			if (AyuShouldSaveDeletedMedia()) {
-				if (const auto view = photo->activeMediaView()) {
-					Image *img = view->image(Data::PhotoSize::Large);
-					if (!img) {
-						img = view->image(Data::PhotoSize::Thumbnail);
+				auto view = photo->activeMediaView();
+				if (!view) {
+					view = photo->createMediaView();
+				}
+				Image *img = view ? view->image(Data::PhotoSize::Large) : nullptr;
+				if (!img && view) {
+					img = view->image(Data::PhotoSize::Thumbnail);
+				}
+				if (img) {
+					const QByteArray jpg = EncodePhotoForBridge(img->original(), true);
+					if (!jpg.isEmpty()) {
+						rec.mediaBlobPath = AyuArchiveMediaBytes(
+							static_cast<int64_t>(photo->id),
+							reinterpret_cast<const uint8_t*>(jpg.constData()),
+							static_cast<size_t>(jpg.size()),
+							".jpg");
 					}
-					if (img) {
-						const QByteArray jpg = EncodePhotoForBridge(img->original(), true);
-						if (!jpg.isEmpty()) {
-							rec.mediaBlobPath = AyuArchiveMediaBytes(
-								static_cast<int64_t>(photo->id),
-								reinterpret_cast<const uint8_t*>(jpg.constData()),
-								static_cast<size_t>(jpg.size()),
-								".jpg");
+				} else {
+					const auto largeKey = photo->location(Data::PhotoSize::Large).file().cacheKey();
+					const auto thumbKey = photo->location(Data::PhotoSize::Thumbnail).file().cacheKey();
+					if (largeKey || thumbKey) {
+						const auto weakSession = base::make_weak(&photo->owner().session());
+						const auto photoId = static_cast<int64_t>(photo->id);
+						const auto archiveCached = [rec, photoId](const QByteArray &bytes) {
+							if (bytes.isEmpty()) {
+								return false;
+							}
+							const char *ext = ".jpg";
+							if (bytes.size() >= 8
+									&& std::memcmp(bytes.constData(), "\x89PNG\r\n\x1a\n", 8) == 0) {
+								ext = ".png";
+							} else if (bytes.size() >= 12
+									&& std::memcmp(bytes.constData(), "RIFF", 4) == 0
+									&& std::memcmp(bytes.constData() + 8, "WEBP", 4) == 0) {
+								ext = ".webp";
+							}
+							const auto path = AyuArchiveMediaBytes(
+								photoId,
+								reinterpret_cast<const uint8_t*>(bytes.constData()),
+								static_cast<size_t>(bytes.size()),
+								ext);
+							if (path.empty()) {
+								return false;
+							}
+							auto updated = rec;
+							updated.mediaBlobPath = path;
+							AyuRecordDeletedMessage(updated);
+							return true;
+						};
+						if (largeKey) {
+							photo->owner().cache().get(
+								largeKey,
+								[weakSession, thumbKey, archiveCached](QByteArray bytes) mutable {
+									if (archiveCached(std::move(bytes)) || !thumbKey) {
+										return;
+									}
+									crl::on_main(weakSession, [weakSession, thumbKey, archiveCached = std::move(archiveCached)]() mutable {
+										if (!weakSession) {
+											return;
+										}
+										weakSession->data().cache().get(
+											thumbKey,
+											[archiveCached = std::move(archiveCached)](QByteArray tb) mutable {
+												(void)archiveCached(std::move(tb));
+											});
+									});
+								});
+						} else {
+							photo->owner().cache().get(
+								thumbKey,
+								[archiveCached](QByteArray tb) mutable {
+									(void)archiveCached(std::move(tb));
+								});
 						}
 					}
 				}
@@ -594,13 +655,15 @@ void AyuSnapshotPreEdit(
 		int64_t msgId,
 		int64_t editedAt,
 		const QString &prevText,
-		const QString &prevMediaLabel) {
+		const QString &prevMediaLabel,
+		uint64_t accountUserId) {
 	AyuRecordPreEdit(
 		peerId,
 		msgId,
 		editedAt,
 		prevText.toStdString(),
-		prevMediaLabel.toStdString());
+		prevMediaLabel.toStdString(),
+		accountUserId);
 }
 
 } // namespace FlutterBridge

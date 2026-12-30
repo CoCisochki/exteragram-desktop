@@ -18,7 +18,13 @@ extension _ComposerBarFormattingAutocomplete on _ComposerBarState {
     final seen = <String>{};
 
     if (token.trigger == '/') {
-      final cmds = info?.botCommands ?? const [];
+      final peerId = info?.peerId ?? store?.activePeerId ?? 0;
+      final storeCmds = (store != null && peerId != 0)
+          ? store.botCommandsFor(peerId)
+          : const <BotCommandItem>[];
+      final cmds = storeCmds.isNotEmpty
+          ? storeCmds
+          : (info?.botCommands ?? const <BotCommandItem>[]);
       for (final c in cmds) {
         if (q.isEmpty ||
             c.command.toLowerCase().contains(q) ||

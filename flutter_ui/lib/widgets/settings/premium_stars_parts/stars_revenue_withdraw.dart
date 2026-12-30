@@ -80,25 +80,69 @@ class _WithdrawRevenueDialogState extends State<_WithdrawRevenueDialog> {
     }
   }
 
+  String _formatMaxTonNano(int nano) {
+    if (nano <= 0) {
+      return '0';
+    }
+    final whole = nano ~/ 1000000000;
+    final frac = nano % 1000000000;
+    if (frac == 0) {
+      return '$whole';
+    }
+    final fracStr =
+        frac.toString().padLeft(9, '0').replaceFirst(RegExp(r'0+$'), '');
+    return '$whole.$fracStr';
+  }
+
   int _parseAmount() {
     final raw = _amountCtrl.text.trim();
     if (raw.isEmpty) {
       return 0;
     }
     if (!widget.isTon) {
-      return int.tryParse(raw.replaceAll(',', '')) ?? 0;
+      final parsed = int.tryParse(raw.replaceAll(',', ''));
+      return (parsed != null && parsed > 0) ? parsed : 0;
     }
-    final parsed = double.tryParse(raw.replaceAll(',', ''));
-    if (parsed == null || parsed <= 0) {
+    final normalized = raw.replaceAll(',', '');
+    if (!RegExp(r'^(?:\d+(?:\.\d*)?|\.\d+)$').hasMatch(normalized)) {
       return 0;
     }
-    return (parsed * 1e9).round();
+    final dot = normalized.indexOf('.');
+    final wholeStr = dot < 0 ? normalized : normalized.substring(0, dot);
+    final fracStr = dot < 0 ? '' : normalized.substring(dot + 1);
+    if (fracStr.length > 9) {
+      return 0;
+    }
+    const nanoPerTon = 1000000000;
+    const maxInt64 = 0x7FFFFFFFFFFFFFFF;
+    const maxWhole = maxInt64 ~/ nanoPerTon;
+    const maxFrac = maxInt64 % nanoPerTon;
+    final whole = wholeStr.isEmpty ? 0 : int.tryParse(wholeStr);
+    if (whole == null || whole < 0 || whole > maxWhole) {
+      return 0;
+    }
+    final frac = fracStr.isEmpty ? 0 : int.tryParse(fracStr.padRight(9, '0'));
+    if (frac == null || frac < 0) {
+      return 0;
+    }
+    if (whole == maxWhole && frac > maxFrac) {
+      return 0;
+    }
+    final nano = whole * nanoPerTon + frac;
+    return nano > 0 ? nano : 0;
   }
 
   void _submit() {
+    if (_submitting) {
+      return;
+    }
     final amount = _parseAmount();
     if (amount <= 0) {
       setState(() => _errorText = 'Enter a valid withdrawal amount');
+      return;
+    }
+    if (amount > widget.stats.availableBalance) {
+      setState(() => _errorText = 'Amount exceeds available balance');
       return;
     }
     setState(() {
@@ -167,8 +211,7 @@ class _WithdrawRevenueDialogState extends State<_WithdrawRevenueDialog> {
                   setState(() {
                     if (widget.isTon) {
                       _amountCtrl.text =
-                          (widget.stats.availableBalance / 1e9)
-                              .toStringAsFixed(4);
+                          _formatMaxTonNano(widget.stats.availableBalance);
                     } else {
                       _amountCtrl.text = '${widget.stats.availableBalance}';
                     }

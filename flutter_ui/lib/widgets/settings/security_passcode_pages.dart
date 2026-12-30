@@ -318,6 +318,8 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
   final TextEditingController _recoveryNewPwdCtrl = TextEditingController();
 
   int _lastResultSeq = 0;
+  int _lastSecuritySeq = 0;
+  Map<String, dynamic>? _lastSecurityRes;
   bool _submitting = false;
   bool _showChangeForm = false;
   bool _recoveryMode = false;
@@ -328,6 +330,8 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
   void initState() {
     super.initState();
     _lastResultSeq = widget.store.lastCloudPasswordResult?.seq ?? 0;
+    _lastSecurityRes = widget.store.securityActionNotifier.value;
+    _lastSecuritySeq = (_lastSecurityRes?['seq'] as num?)?.toInt() ?? 0;
     widget.store.addListener(_onStoreChanged);
     widget.store.securityActionNotifier.addListener(_onSecurityAction);
     widget.store.loadCloudPassword();
@@ -340,6 +344,8 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
       oldWidget.store.removeListener(_onStoreChanged);
       oldWidget.store.securityActionNotifier.removeListener(_onSecurityAction);
       _lastResultSeq = widget.store.lastCloudPasswordResult?.seq ?? 0;
+      _lastSecurityRes = widget.store.securityActionNotifier.value;
+      _lastSecuritySeq = (_lastSecurityRes?['seq'] as num?)?.toInt() ?? 0;
       widget.store.addListener(_onStoreChanged);
       widget.store.securityActionNotifier.addListener(_onSecurityAction);
     }
@@ -379,6 +385,16 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
     if (res == null) {
       return;
     }
+    final seq = (res['seq'] as num?)?.toInt() ?? 0;
+    if (seq > 0) {
+      if (seq <= _lastSecuritySeq) {
+        return;
+      }
+      _lastSecuritySeq = seq;
+    } else if (identical(res, _lastSecurityRes)) {
+      return;
+    }
+    _lastSecurityRes = res;
     final action = res['action'] as String? ?? '';
     final ok = res['ok'] as bool? ?? false;
     final err = res['error'] as String? ?? '';
@@ -448,6 +464,9 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
   }
 
   void _enablePassword() {
+    if (_submitting) {
+      return;
+    }
     final next = _newCtrl.text;
     final confirm = _confirmCtrl.text;
     final hint = _hintCtrl.text.trim();
@@ -480,6 +499,9 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
   }
 
   void _changePassword() {
+    if (_submitting) {
+      return;
+    }
     final current = _currentCtrl.text;
     final next = _newCtrl.text;
     final confirm = _confirmCtrl.text;
@@ -562,6 +584,9 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
   }
 
   void _cancelReset() {
+    if (_submitting) {
+      return;
+    }
     setState(() {
       _submitting = true;
       _inlineError = null;
@@ -570,6 +595,9 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
   }
 
   void _confirmEmail() {
+    if (_submitting) {
+      return;
+    }
     final code = _codeCtrl.text.trim();
     if (code.isEmpty) {
       setState(() => _inlineError = 'Enter the email verification code.');
@@ -583,6 +611,9 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
   }
 
   void _resendEmail() {
+    if (_submitting) {
+      return;
+    }
     setState(() {
       _submitting = true;
       _inlineError = null;
@@ -591,6 +622,9 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
   }
 
   void _cancelPendingEmail() {
+    if (_submitting) {
+      return;
+    }
     setState(() {
       _submitting = true;
       _inlineError = null;
@@ -657,6 +691,9 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
   }
 
   void _requestEmailRecovery() {
+    if (_submitting) {
+      return;
+    }
     setState(() {
       _submitting = true;
       _inlineError = null;
@@ -668,6 +705,9 @@ class _TwoStepVerificationPageState extends State<TwoStepVerificationPage> {
   }
 
   void _submitEmailRecovery() {
+    if (_submitting) {
+      return;
+    }
     final code = _recoveryCodeCtrl.text.trim();
     if (code.isEmpty) {
       setState(() => _inlineError = 'Enter the recovery code sent to your email.');
@@ -1314,6 +1354,7 @@ class _PasscodeLockPageState extends State<PasscodeLockPage> {
   final TextEditingController _confirmCtrl = TextEditingController();
 
   int _lastResultSeq = 0;
+  int _lastBackendAutoLockSec = 0;
   bool _submitting = false;
   int? _pendingAutoLockSec;
   String? _inlineError;
@@ -1322,6 +1363,7 @@ class _PasscodeLockPageState extends State<PasscodeLockPage> {
   void initState() {
     super.initState();
     _lastResultSeq = widget.store.lastPasscodeResult?.seq ?? 0;
+    _lastBackendAutoLockSec = widget.store.passcodeState.autoLockSeconds;
     widget.store.addListener(_onStoreChanged);
     widget.store.loadPasscodeState();
   }
@@ -1332,6 +1374,8 @@ class _PasscodeLockPageState extends State<PasscodeLockPage> {
     if (oldWidget.store != widget.store) {
       oldWidget.store.removeListener(_onStoreChanged);
       _lastResultSeq = widget.store.lastPasscodeResult?.seq ?? 0;
+      _lastBackendAutoLockSec = widget.store.passcodeState.autoLockSeconds;
+      _pendingAutoLockSec = null;
       widget.store.addListener(_onStoreChanged);
     }
   }
@@ -1354,6 +1398,11 @@ class _PasscodeLockPageState extends State<PasscodeLockPage> {
   void _onStoreChanged() {
     if (!mounted) {
       return;
+    }
+    final backendAutoLock = widget.store.passcodeState.autoLockSeconds;
+    if (backendAutoLock != _lastBackendAutoLockSec) {
+      _lastBackendAutoLockSec = backendAutoLock;
+      _pendingAutoLockSec = null;
     }
     final res = widget.store.lastPasscodeResult;
     if (res != null && res.seq > _lastResultSeq) {
@@ -1378,6 +1427,9 @@ class _PasscodeLockPageState extends State<PasscodeLockPage> {
   }
 
   void _enablePasscode() {
+    if (_submitting) {
+      return;
+    }
     final code = _newCtrl.text;
     final confirm = _confirmCtrl.text;
     if (code.isEmpty) {
@@ -1396,6 +1448,9 @@ class _PasscodeLockPageState extends State<PasscodeLockPage> {
   }
 
   void _changePasscode() {
+    if (_submitting) {
+      return;
+    }
     final old = _currentCtrl.text;
     final next = _newCtrl.text;
     final confirm = _confirmCtrl.text;
@@ -1724,9 +1779,7 @@ class _LoginEmailDialogState extends State<_LoginEmailDialog> {
     final state = widget.store.loginEmailState;
     if (_verifySubmitted &&
         state.error.isEmpty &&
-        (state.step == 'done' ||
-            state.step == 'verified' ||
-            state.step == 'idle')) {
+        (state.step == 'done' || state.step == 'verified')) {
       widget.store.showToast('Login email verified');
       widget.store.loadCloudPassword();
       Navigator.of(context).pop();
@@ -1739,6 +1792,10 @@ class _LoginEmailDialogState extends State<_LoginEmailDialog> {
   }
 
   void _sendCode() {
+    final step = widget.store.loginEmailState.step;
+    if (step == 'sending' || step == 'verifying') {
+      return;
+    }
     final email = _emailCtrl.text.trim();
     if (email.isEmpty || !email.contains('@')) {
       setState(() => _localError = 'Enter a valid email address.');
@@ -1753,6 +1810,10 @@ class _LoginEmailDialogState extends State<_LoginEmailDialog> {
   }
 
   void _verifyCode() {
+    final step = widget.store.loginEmailState.step;
+    if (step == 'sending' || step == 'verifying') {
+      return;
+    }
     final code = _codeCtrl.text.trim();
     if (code.isEmpty) {
       setState(() => _localError = 'Enter the verification code.');

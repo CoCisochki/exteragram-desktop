@@ -189,6 +189,10 @@ class _ChatAdminDialogState extends State<_ChatAdminDialog> {
     if (event.kind != 'wave4_action_result' || !mounted) {
       return;
     }
+    final eventPeerId = parseUint64Id(event.payload['peerId']);
+    if (eventPeerId != 0 && eventPeerId != widget.peerId) {
+      return;
+    }
     final ok = event.payload['ok'] as bool? ?? false;
     final action = event.payload['action'] as String? ?? '';
     if (!ok) {

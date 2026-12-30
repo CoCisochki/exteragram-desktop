@@ -15,6 +15,7 @@ extern "C" {
 TG_BRIDGE_EXPORT intptr_t tg_bridge_init_dart_api_dl(void *data);
 TG_BRIDGE_EXPORT void tg_bridge_register_port(int64_t send_port);
 TG_BRIDGE_EXPORT void tg_bridge_unregister_port(void);
+TG_BRIDGE_EXPORT int tg_bridge_is_event_port_ready(void);
 TG_BRIDGE_EXPORT void tg_bridge_ping(uint64_t seq, int64_t client_ts_us);
 
 TG_BRIDGE_EXPORT void tg_bridge_window_start_drag(void);
@@ -26,6 +27,7 @@ TG_BRIDGE_EXPORT void tg_bridge_window_close(void);
 // Slice 1 core bridge entrypoints.
 TG_BRIDGE_EXPORT void tg_bridge_request_initial_state(void);
 TG_BRIDGE_EXPORT void tg_bridge_select_folder(int32_t folder_kind, int32_t filter_id);
+TG_BRIDGE_EXPORT void tg_bridge_mark_folder_read(int32_t folder_kind, int32_t filter_id);
 TG_BRIDGE_EXPORT void tg_bridge_load_more_dialogs(void);
 TG_BRIDGE_EXPORT void tg_bridge_set_dialog_search(const char *query_utf8);
 TG_BRIDGE_EXPORT void tg_bridge_open_chat(int64_t peer_id_raw);
@@ -389,7 +391,8 @@ TG_BRIDGE_EXPORT void tg_bridge_forward_messages_batch(
 	const char *msg_ids_csv,
 	uint64_t to_peer_id,
 	bool hide_sender,
-	const char *comment);
+	const char *comment,
+	int64_t topic_root_id);
 TG_BRIDGE_EXPORT void tg_bridge_load_star_gift_catalog(void);
 TG_BRIDGE_EXPORT void tg_bridge_send_star_gift(
 	uint64_t peer_id_raw,

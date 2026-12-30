@@ -392,7 +392,7 @@ extension ChatStoreEventsCore on ChatStore {
             ..clear()
             ..addAll(survivors);
         }
-        _messages = optState.pending.isEmpty
+        _messages = (optState.pending.isEmpty || _hasMoreNewer)
             ? serverMessages
             : List<ChatMessage>.unmodifiable(<ChatMessage>[
                 ...serverMessages,
@@ -465,11 +465,24 @@ extension ChatStoreEventsCore on ChatStore {
           _notifyMessages();
         }
         break;
+      case 'window_active':
+        final active = event.payload['active'] as bool? ?? true;
+        if (windowActiveNotifier.value != active) {
+          windowActiveNotifier.value = active;
+        }
+        _blurTrimTimer?.cancel();
+        if (!active) {
+          _blurTrimTimer = Timer(
+            const Duration(seconds: 3),
+            trimMemoryCaches,
+          );
+        }
+        break;
       case 'forum_topics':
         final peerId =
             parseUint64Id(event.payload['peerId']);
         if (peerId != 0) {
-          if (peerId == _activeForumPeerId || _activeForumPeerId == 0) {
+          if (peerId == _activeForumPeerId) {
             _activeForumMembersCount =
                 (event.payload['membersCount'] as num?)?.toInt() ?? 0;
           }
@@ -479,6 +492,16 @@ extension ChatStoreEventsCore on ChatStore {
               .map(ForumTopicItem.fromJson)
               .toList(growable: false);
           _notifyDialogs();
+        }
+        break;
+      case 'send_todo_result':
+      case 'send_location_result':
+      case 'send_contact_result':
+      case 'send_bot_requested_peer_result':
+        final ok = event.payload['ok'] as bool? ?? false;
+        final err = (event.payload['error'] as String? ?? '').trim();
+        if (!ok) {
+          showToast(err.isNotEmpty ? err : 'Failed to send');
         }
         break;
       default:
@@ -565,7 +588,7 @@ extension ChatStoreEventsCore on ChatStore {
     }
     bridge.messageExtraAction(<String, dynamic>{
       'action': 'unpin_all',
-      'peerId': '$peerId',
+      'peerId': formatUint64Id(peerId),
       if (topMsgId > 0) 'topMsgId': '$topMsgId',
     });
     _pinnedMessagesByKey.remove('$peerId:$topMsgId');
@@ -584,7 +607,7 @@ extension ChatStoreEventsCore on ChatStore {
     }
     bridge.messageExtraAction(<String, dynamic>{
       'action': 'topic_mute',
-      'peerId': '$forumPeerId',
+      'peerId': formatUint64Id(forumPeerId),
       'rootId': '$rootId',
       'muted': muted,
     });
@@ -596,7 +619,7 @@ extension ChatStoreEventsCore on ChatStore {
     }
     bridge.messageExtraAction(<String, dynamic>{
       'action': 'topic_read',
-      'peerId': '$forumPeerId',
+      'peerId': formatUint64Id(forumPeerId),
       'rootId': '$rootId',
     });
     _clearLocalTopicUnread(forumPeerId, rootId);
@@ -628,6 +651,7 @@ extension ChatStoreEventsCore on ChatStore {
     int toPeerId, {
     bool hideSender = false,
     String comment = '',
+    int topicRootId = 0,
   }) {
     if (fromPeerId == 0 || toPeerId == 0 || msgIds.isEmpty) {
       return;
@@ -638,6 +662,7 @@ extension ChatStoreEventsCore on ChatStore {
       toPeerId,
       hideSender: hideSender,
       comment: comment,
+      topicRootId: topicRootId,
     );
     showToast(
       msgIds.length == 1
@@ -990,6 +1015,13 @@ extension ChatStoreEventsCore on ChatStore {
     _compiledAyuFilters = const [];
     _ayuSpyEnabled = false;
     _ayuSpyLog = const <AyuSpyLogItem>[];
+    _addingAccount = false;
+    _lastAddContactError = null;
+    _lastAddContactOk = false;
+    _popoutPeerId = 0;
+    _instantViewPage = const InstantViewPage.empty();
+    _dataExportProgress = const ExportProgressState.idle();
+    _showFilteredMessages = false;
     botCallbackAlertNotifier.value =
         (peerId: 0, msgId: 0, message: '', url: '', seq: 0);
     openChatTargetNotifier.value = null;

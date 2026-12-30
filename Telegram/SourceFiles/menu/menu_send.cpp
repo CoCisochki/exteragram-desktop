@@ -9,6 +9,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "api/api_common.h"
 #include "apiwrap.h"
+#ifdef TDESKTOP_WITH_FLUTTER
+#include "flutter_bridge/ayu_store.h"
+#endif // TDESKTOP_WITH_FLUTTER
 #include "base/event_filter.h"
 #include "boxes/abstract_box.h"
 #include "boxes/premium_preview_box.h"
@@ -1017,6 +1020,15 @@ void SetupUnreadMentionsMenu(
 			return;
 		}
 		const auto peer = thread->peer();
+#ifdef TDESKTOP_WITH_FLUTTER
+		if (FlutterBridge::AyuShouldSuppressRead()
+			&& !FlutterBridge::AyuHasOneShotRead(
+				peer->id.value,
+				peer->session().userId().bare)) {
+			done();
+			return;
+		}
+#endif // TDESKTOP_WITH_FLUTTER
 		const auto topic = thread->asTopic();
 		const auto rootId = topic ? topic->rootId() : 0;
 		using Flag = MTPmessages_ReadMentions::Flag;
@@ -1060,6 +1072,15 @@ void SetupUnreadReactionsMenu(
 		const auto topic = thread->asTopic();
 		const auto sublist = thread->asSublist();
 		const auto peer = thread->peer();
+#ifdef TDESKTOP_WITH_FLUTTER
+		if (FlutterBridge::AyuShouldSuppressRead()
+			&& !FlutterBridge::AyuHasOneShotRead(
+				peer->id.value,
+				peer->session().userId().bare)) {
+			done();
+			return;
+		}
+#endif // TDESKTOP_WITH_FLUTTER
 		const auto rootId = topic ? topic->rootId() : 0;
 		using Flag = MTPmessages_ReadReactions::Flag;
 		peer->session().api().request(MTPmessages_ReadReactions(
@@ -1105,6 +1126,15 @@ void SetupUnreadPollVotesMenu(
 		}
 		const auto topic = thread->asTopic();
 		const auto peer = thread->peer();
+#ifdef TDESKTOP_WITH_FLUTTER
+		if (FlutterBridge::AyuShouldSuppressRead()
+			&& !FlutterBridge::AyuHasOneShotRead(
+				peer->id.value,
+				peer->session().userId().bare)) {
+			done();
+			return;
+		}
+#endif // TDESKTOP_WITH_FLUTTER
 		const auto rootId = topic ? topic->rootId() : 0;
 		using Flag = MTPmessages_ReadPollVotes::Flag;
 		peer->session().api().request(MTPmessages_ReadPollVotes(

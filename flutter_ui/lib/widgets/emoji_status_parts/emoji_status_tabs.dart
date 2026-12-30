@@ -104,9 +104,10 @@ extension _EmojiStatusTabs on _EmojiStatusPickerOverlayState {
             tooltip: 'Emoji Packs Settings',
             onTap: () {
               final nav = Navigator.of(context);
+              final hostCtx = nav.context;
               nav.pop();
               showExteraSettingsModal(
-                context,
+                hostCtx,
                 widget.store,
                 initialPage: 'stickers',
               );
@@ -174,48 +175,71 @@ extension _EmojiStatusTabs on _EmojiStatusPickerOverlayState {
               SizedBox(
                 width: math.min(160.0, groups.length * 30.0),
                 height: 28,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  physics: const BouncingScrollPhysics(),
-                  itemCount: groups.length,
-                  separatorBuilder: (_, __) => const SizedBox(width: 2),
-                  itemBuilder: (_, idx) {
-                    final g = groups[idx];
-                    final active = _selectedGroupIdx == idx;
-                    final chipColor = active ? p.accent : p.iconSecondary;
-                    return Tooltip(
-                      message: g.emoticons.first,
-                      child: MouseRegion(
-                        cursor: SystemMouseCursors.click,
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () => _toggleGroup(idx, groups),
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 140),
-                            width: 28,
-                            height: 28,
-                            decoration: BoxDecoration(
-                              color:
-                                  active ? p.accentSoft : Colors.transparent,
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            alignment: Alignment.center,
-                            child: AnimatedCustomEmoji(
-                              store: widget.store,
-                              docId: g.iconDocId,
-                              size: 18,
-                              animate: true,
-                              color: chipColor,
-                              fallbackEmoji: g.emoticons.first,
-                              fallbackStyle: TextStyle(
-                                color: chipColor,
-                                fontFamilyFallback:
-                                    ExteraTypography.fallbackChain,
+                child: Builder(
+                  builder: (_) {
+                    final strip = ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      physics: const BouncingScrollPhysics(),
+                      itemCount: groups.length,
+                      separatorBuilder: (_, __) => const SizedBox(width: 2),
+                      itemBuilder: (_, idx) {
+                        final g = groups[idx];
+                        final active = _selectedGroupIdx == idx;
+                        final chipColor = active ? p.accent : p.iconSecondary;
+                        return Tooltip(
+                          message:
+                              g.emoticons.isNotEmpty ? g.emoticons.first : '',
+                          child: MouseRegion(
+                            cursor: SystemMouseCursors.click,
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () => _toggleGroup(idx, groups),
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 140),
+                                width: 28,
+                                height: 28,
+                                decoration: BoxDecoration(
+                                  color: active
+                                      ? p.accentSoft
+                                      : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                alignment: Alignment.center,
+                                child: AnimatedCustomEmoji(
+                                  store: widget.store,
+                                  docId: g.iconDocId,
+                                  size: 18,
+                                  animate: true,
+                                  color: chipColor,
+                                  fallbackEmoji: g.emoticons.isNotEmpty
+                                      ? g.emoticons.first
+                                      : '',
+                                  fallbackStyle: TextStyle(
+                                    color: chipColor,
+                                    fontFamilyFallback:
+                                        ExteraTypography.fallbackChain,
+                                  ),
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                      ),
+                        );
+                      },
+                    );
+                    if (groups.length * 30.0 <= 160.0) {
+                      return strip;
+                    }
+                    return ShaderMask(
+                      shaderCallback: (b) => const LinearGradient(
+                        colors: <Color>[
+                          Colors.white,
+                          Colors.white,
+                          Colors.transparent,
+                        ],
+                        stops: <double>[0.0, 0.82, 1.0],
+                      ).createShader(b),
+                      blendMode: BlendMode.dstIn,
+                      child: strip,
                     );
                   },
                 ),

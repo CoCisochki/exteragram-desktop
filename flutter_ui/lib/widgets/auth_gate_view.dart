@@ -109,6 +109,7 @@ class _AuthGateViewState extends State<AuthGateView> {
   String _lastQrUrl = '';
   String _lastQrBits = '';
   String _lastAutoSubmittedCode = '';
+  bool _qrRefreshRequested = false;
   int _qrSecondsLeft = 0;
   int _resendSecondsLeft = 0;
   Timer? _qrTimer;
@@ -199,11 +200,13 @@ class _AuthGateViewState extends State<AuthGateView> {
       if (tokenChanged) {
         _lastQrUrl = auth.url;
         _lastQrBits = auth.qrBits;
+        _qrRefreshRequested = false;
         _qrSecondsLeft = auth.expiresIn > 0 ? auth.expiresIn : 30;
         _startQrTimer();
       }
     } else {
       _stopQrTimer();
+      _qrRefreshRequested = false;
       _lastQrUrl = '';
       _lastQrBits = '';
     }
@@ -218,6 +221,15 @@ class _AuthGateViewState extends State<AuthGateView> {
       }
       if (_qrSecondsLeft > 0) {
         setState(() => _qrSecondsLeft--);
+        if (_qrSecondsLeft == 0 && !_qrRefreshRequested) {
+          _qrRefreshRequested = true;
+          timer.cancel();
+          widget.store.authStartQr();
+        }
+      } else if (!_qrRefreshRequested) {
+        _qrRefreshRequested = true;
+        timer.cancel();
+        widget.store.authStartQr();
       }
     });
   }
@@ -300,7 +312,7 @@ class _AuthGateViewState extends State<AuthGateView> {
   }
 
   String _fullPhoneNumber() {
-    final local = _phoneCtrl.text.trim();
+    final local = _phoneCtrl.text.replaceAll(RegExp(r'\s+'), '');
     if (local.isEmpty) {
       return '';
     }

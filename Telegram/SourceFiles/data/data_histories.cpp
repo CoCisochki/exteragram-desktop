@@ -10,6 +10,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_text_entities.h"
 #ifdef TDESKTOP_WITH_FLUTTER
 #include "api/api_updates.h"
+#include "data/data_replies_list.h"
+#include "flutter_bridge/ayu_hooks_qt.h"
 #include "flutter_bridge/ayu_store.h"
 #endif // TDESKTOP_WITH_FLUTTER
 #include "apiwrap.h"
@@ -262,7 +264,10 @@ void Histories::readInboxTill(not_null<History*> history, MsgId tillId) {
 	readInboxTill(
 		history,
 		tillId,
-		FlutterBridge::AyuHasOneShotRead(history->peer->id.value));
+		IsServerMsgId(tillId)
+			&& FlutterBridge::AyuHasOneShotRead(
+				history->peer->id.value,
+				history->session().userId().bare));
 #else // TDESKTOP_WITH_FLUTTER
 	readInboxTill(history, tillId, false);
 #endif // TDESKTOP_WITH_FLUTTER
@@ -276,7 +281,9 @@ void Histories::readInboxTill(
 
 #ifdef TDESKTOP_WITH_FLUTTER
 	if (!force && FlutterBridge::AyuShouldSuppressRead()
-			&& !FlutterBridge::AyuHasOneShotRead(history->peer->id.value)) {
+			&& !FlutterBridge::AyuHasOneShotRead(
+				history->peer->id.value,
+				history->session().userId().bare)) {
 		return;
 	}
 #endif // TDESKTOP_WITH_FLUTTER
@@ -688,8 +695,12 @@ void Histories::sendPendingReadInbox(not_null<History*> history) {
 		}
 	}
 #ifdef TDESKTOP_WITH_FLUTTER
-	if (const auto st = lookup(history); !st || !st->willReadTill) {
-		FlutterBridge::AyuConsumeOneShotRead(history->peer->id.value);
+	if (FlutterBridge::AyuShouldSuppressRead()) {
+		if (const auto st = lookup(history); !st || !st->willReadTill) {
+			FlutterBridge::AyuConsumeOneShotRead(
+				history->peer->id.value,
+				history->session().userId().bare);
+		}
 	}
 #endif // TDESKTOP_WITH_FLUTTER
 }
@@ -762,12 +773,18 @@ void Histories::sendReadRequests() {
 			continue;
 #ifdef TDESKTOP_WITH_FLUTTER
 		} else if (suppressRead
-			&& !FlutterBridge::AyuHasOneShotRead(history->peer->id.value)) {
+			&& !FlutterBridge::AyuHasOneShotRead(
+				history->peer->id.value,
+				history->session().userId().bare)) {
 			continue;
 #endif // TDESKTOP_WITH_FLUTTER
 		} else if (state.willReadWhen <= now) {
 #ifdef TDESKTOP_WITH_FLUTTER
-			FlutterBridge::AyuConsumeOneShotRead(history->peer->id.value);
+			if (suppressRead) {
+				FlutterBridge::AyuConsumeOneShotRead(
+					history->peer->id.value,
+					history->session().userId().bare);
+			}
 #endif // TDESKTOP_WITH_FLUTTER
 			DEBUG_LOG(("Reading: sending with till %1."
 				).arg(state.willReadTill.bare));
@@ -1090,6 +1107,13 @@ void Histories::deleteMessages(const MessageIdsList &ids, bool revoke) {
 	}
 
 	if (!remove.empty()) {
+#ifdef TDESKTOP_WITH_FLUTTER
+		if (FlutterBridge::AyuShouldSaveDeletedMessages()) {
+			for (const auto &item : remove) {
+				FlutterBridge::AyuSnapshotDeletedItem(item);
+			}
+		}
+#endif // TDESKTOP_WITH_FLUTTER
 		_owner->notifyItemsAboutToBeDestroyed(remove);
 	}
 	for (const auto &item : remove) {
@@ -1254,17 +1278,62 @@ int Histories::sendPreparedMessage(
 				done(result, response);
 #ifdef TDESKTOP_WITH_FLUTTER
 				if (FlutterBridge::AyuShouldReadOnSendReply()) {
-					FlutterBridge::AyuGrantOneShotRead(history->peer->id.value);
-					if (const auto last = history->lastServerMessage()) {
-						readInboxTill(history, last->id, true);
-					} else if (const auto maxId = history->maxMsgId();
-							IsServerMsgId(maxId)) {
-						readInboxTill(history, maxId, true);
-					}
-					if (const auto st = lookup(history);
-							!st || !st->willReadTill) {
-						FlutterBridge::AyuConsumeOneShotRead(
-							history->peer->id.value);
+					const auto peerId = history->peer->id.value;
+					const auto accountUserId = session->userId().bare;
+					const auto topicRootId = realReplyTo.topicRootId;
+					if (topicRootId > 0 && history->isForum()) {
+						if (const auto topic = history->peer->forumTopicFor(
+								topicRootId)) {
+							const auto replies = topic->replies();
+							const auto topicUnread = replies->unreadCountKnown()
+								? (replies->unreadCountCurrent() > 0)
+								: (topic->chatListUnreadState().messages > 0);
+							if (topicUnread) {
+								MsgId tillId = 0;
+								if (const auto last = topic->lastServerMessage()) {
+									tillId = last->id;
+								} else if (const auto maxId
+										= topic->lastKnownServerMessageId();
+										IsServerMsgId(maxId)) {
+									tillId = maxId;
+								}
+								const auto readTillBefore
+									= replies->computeInboxReadTillFull();
+								if (IsServerMsgId(tillId)
+									&& tillId > readTillBefore) {
+									FlutterBridge::AyuGrantOneShotRead(
+										peerId,
+										accountUserId);
+									replies->readTill(tillId);
+									if (replies->computeInboxReadTillFull()
+											<= readTillBefore) {
+										FlutterBridge::AyuConsumeOneShotRead(
+											peerId,
+											accountUserId);
+									}
+								}
+							}
+						}
+					} else if (history->unreadCount() > 0) {
+						MsgId tillId = 0;
+						if (const auto last = history->lastServerMessage()) {
+							tillId = last->id;
+						} else if (const auto maxId = history->maxMsgId();
+								IsServerMsgId(maxId)) {
+							tillId = maxId;
+						}
+						if (IsServerMsgId(tillId)) {
+							FlutterBridge::AyuGrantOneShotRead(
+								peerId,
+								accountUserId);
+							readInboxTill(history, tillId, true);
+							if (const auto st = lookup(history);
+									!st || !st->willReadTill) {
+								FlutterBridge::AyuConsumeOneShotRead(
+									peerId,
+									accountUserId);
+							}
+						}
 					}
 				}
 				if (FlutterBridge::AyuShouldGoOfflineAfterSend()) {

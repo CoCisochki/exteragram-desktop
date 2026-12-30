@@ -173,12 +173,11 @@ extension _StarGiftDetailUpgradeTransfer on _StarGiftDetailDialogState {
                   fontFamily: fontFamily,
                   icon: 'star',
                   title: 'Pay with Stars',
-                  subtitle: '${_StarGiftDetailDialogState._formatCount(upgradeCost)} Stars',
-                  switchValue: _upgradePayStars,
+                  subtitle: '${_StarGiftDetailDialogState._formatCount(upgradeCost)} Stars (required)',
+                  switchValue: true,
                   md3Controls: config.md3Controls,
                   transitionMode: config.transitionMode,
-                  onSwitchChanged: (v) =>
-                      _setState(() => _upgradePayStars = v),
+                  onSwitchChanged: null,
                 ),
             ],
           ),
@@ -193,7 +192,7 @@ extension _StarGiftDetailUpgradeTransfer on _StarGiftDetailDialogState {
             icon: 'settings_premium',
             label: _busy
                 ? 'Upgrading...'
-                : (upgradeCost > 0 && _upgradePayStars
+                : (upgradeCost > 0
                     ? 'Upgrade for ${_StarGiftDetailDialogState._formatCount(upgradeCost)} Stars'
                     : 'Confirm Upgrade'),
             onTap: _busy
@@ -206,7 +205,7 @@ extension _StarGiftDetailUpgradeTransfer on _StarGiftDetailDialogState {
                     store.upgradeStarGift(
                       gift.savedId,
                       keepOriginalDetails: _keepOriginalDetails,
-                      payStars: _upgradePayStars,
+                      payStars: upgradeCost > 0 ? true : _upgradePayStars,
                     );
                   },
           ),
@@ -351,12 +350,11 @@ extension _StarGiftDetailUpgradeTransfer on _StarGiftDetailDialogState {
                   fontFamily: fontFamily,
                   icon: 'star',
                   title: 'Transfer Fee',
-                  subtitle: '${_StarGiftDetailDialogState._formatCount(gift.transferStars)} Stars',
-                  switchValue: _transferPayStars,
+                  subtitle: '${_StarGiftDetailDialogState._formatCount(gift.transferStars)} Stars (required)',
+                  switchValue: true,
                   md3Controls: config.md3Controls,
                   transitionMode: config.transitionMode,
-                  onSwitchChanged: (v) =>
-                      _setState(() => _transferPayStars = v),
+                  onSwitchChanged: null,
                 ),
               ],
             ),
@@ -381,7 +379,7 @@ extension _StarGiftDetailUpgradeTransfer on _StarGiftDetailDialogState {
                     store.transferStarGift(
                       gift.savedId,
                       resolvedPeerId,
-                      payStars: _transferPayStars,
+                      payStars: gift.transferStars > 0 ? true : _transferPayStars,
                     );
                   },
           ),
@@ -412,7 +410,14 @@ extension _StarGiftDetailUpgradeTransfer on _StarGiftDetailDialogState {
               (value: false, label: 'Offer Stars'),
               (value: true, label: 'Offer TON'),
             ],
-            onChanged: (v) => _setState(() => _offerIsTon = v),
+            onChanged: (v) {
+              if (v == _offerIsTon) return;
+              _offerAmountCtrl.clear();
+              _setState(() {
+                _offerIsTon = v;
+                _errorText = '';
+              });
+            },
           ),
           const SizedBox(height: 10),
           ExteraTextField(
@@ -422,7 +427,7 @@ extension _StarGiftDetailUpgradeTransfer on _StarGiftDetailDialogState {
             labelText: _offerIsTon ? 'Offer Amount (TON)' : 'Offer Amount (Stars)',
             hintText: _offerIsTon ? '2.0' : '1000',
             prefixIcon: _offerIsTon ? 'filter_money' : 'star',
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            keyboardType: TextInputType.numberWithOptions(decimal: _offerIsTon),
           ),
           const SizedBox(height: 10),
           ExteraPillSelector<int>(
@@ -531,11 +536,6 @@ extension _StarGiftDetailUpgradeTransfer on _StarGiftDetailDialogState {
                       else
                         'addSavedIds': <String>[gift.savedId],
                     });
-                    store.showToast(
-                      member
-                          ? 'Removed from ${col.title}'
-                          : 'Added to ${col.title}',
-                    );
                   },
                 );
               }).toList(growable: false),

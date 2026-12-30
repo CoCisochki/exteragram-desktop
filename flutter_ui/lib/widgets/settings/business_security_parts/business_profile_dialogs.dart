@@ -153,7 +153,15 @@ extension _BusinessProfileDialogs on _BusinessSettingsPageState {
                         palette: widget.palette,
                         fontFamily: widget.fontFamily,
                         label: 'Save',
-                        onTap: () => Navigator.of(ctx).pop(true),
+                        onTap: () {
+                          if (enabled && shortcutId == 0) {
+                            widget.store.showToast(
+                              'Select a Quick Reply shortcut first',
+                            );
+                            return;
+                          }
+                          Navigator.of(ctx).pop(true);
+                        },
                       ),
                     ),
                   ],
@@ -165,6 +173,10 @@ extension _BusinessProfileDialogs on _BusinessSettingsPageState {
       ),
     );
     if (res == true && mounted) {
+      if (enabled && shortcutId == 0) {
+        widget.store.showToast('Select a Quick Reply shortcut first');
+        return;
+      }
       widget.store.businessAction(<String, dynamic>{
         'action': 'save_greeting',
         'enabled': enabled,
@@ -296,7 +308,15 @@ extension _BusinessProfileDialogs on _BusinessSettingsPageState {
                         palette: widget.palette,
                         fontFamily: widget.fontFamily,
                         label: 'Save',
-                        onTap: () => Navigator.of(ctx).pop(true),
+                        onTap: () {
+                          if (enabled && shortcutId == 0) {
+                            widget.store.showToast(
+                              'Select a Quick Reply shortcut first',
+                            );
+                            return;
+                          }
+                          Navigator.of(ctx).pop(true);
+                        },
                       ),
                     ),
                   ],
@@ -308,6 +328,10 @@ extension _BusinessProfileDialogs on _BusinessSettingsPageState {
       ),
     );
     if (res == true && mounted) {
+      if (enabled && shortcutId == 0) {
+        widget.store.showToast('Select a Quick Reply shortcut first');
+        return;
+      }
       final scheduleType = !enabled
           ? 0
           : switch (mode) {
@@ -449,9 +473,28 @@ class _BusinessLocationDialogState extends State<_BusinessLocationDialog> {
                     label: 'Save',
                     onTap: () {
                       final addr = _addrCtrl.text.trim();
-                      final lat = double.tryParse(_latCtrl.text.trim());
-                      final lon = double.tryParse(_lonCtrl.text.trim());
-                      final hasPoint = lat != null && lon != null;
+                      final latRaw = _latCtrl.text.trim();
+                      final lonRaw = _lonCtrl.text.trim();
+                      final anyCoord = latRaw.isNotEmpty || lonRaw.isNotEmpty;
+                      double? lat;
+                      double? lon;
+                      if (anyCoord) {
+                        lat = double.tryParse(latRaw);
+                        lon = double.tryParse(lonRaw);
+                        final validLat =
+                            lat != null && lat.isFinite && lat >= -90 && lat <= 90;
+                        final validLon = lon != null &&
+                            lon.isFinite &&
+                            lon >= -180 &&
+                            lon <= 180;
+                        if (!validLat || !validLon) {
+                          widget.store.showToast(
+                            'Enter valid latitude (-90 to 90) and longitude (-180 to 180)',
+                          );
+                          return;
+                        }
+                      }
+                      final hasPoint = anyCoord && lat != null && lon != null;
                       widget.store.businessAction(<String, dynamic>{
                         'action': 'save_location',
                         'address': addr,

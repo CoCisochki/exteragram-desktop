@@ -63,11 +63,21 @@ class TextureRegistry {
     if (cur != null && (textureId == 0 || cur.textureId == textureId)) {
       notifier.value = null;
     }
+    if (notifier.value == null && !notifier.hasListeners) {
+      _slots.remove(key)?.dispose();
+    }
   }
 
   void clear() {
-    for (final notifier in _slots.values) {
+    final staleKeys = <String>[];
+    _slots.forEach((key, notifier) {
       notifier.value = null;
+      if (!notifier.hasListeners) {
+        staleKeys.add(key);
+      }
+    });
+    for (final key in staleKeys) {
+      _slots.remove(key)?.dispose();
     }
   }
 }

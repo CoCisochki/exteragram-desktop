@@ -34,12 +34,18 @@ class _ActiveCallOverlayState extends State<ActiveCallOverlay>
   Timer? _timer;
   int _activeSeconds = 0;
   String _lastState = '';
+  bool _depsReady = false;
   Offset? _floatingPipOffset;
 
   @override
   void didUpdateWidget(covariant ActiveCallOverlay oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.store != widget.store) {
+      oldWidget.store.removeListener(_onStoreOrModalChanged);
+      widget.store.addListener(_onStoreOrModalChanged);
+    }
     _syncTimer();
+    _syncPulseFromState();
   }
 
   @override
@@ -49,7 +55,34 @@ class _ActiveCallOverlayState extends State<ActiveCallOverlay>
       vsync: this,
       duration: const Duration(milliseconds: 1600),
     );
+    widget.store.addListener(_onStoreOrModalChanged);
+    CallWindowModal.isOpen.addListener(_onStoreOrModalChanged);
     _syncTimer();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _depsReady = true;
+    _syncPulseFromState();
+  }
+
+  void _onStoreOrModalChanged() {
+    if (!mounted) {
+      return;
+    }
+    _syncTimer();
+    _syncPulseFromState();
+  }
+
+  void _syncPulseFromState() {
+    if (!mounted || !_depsReady) {
+      return;
+    }
+    final enabled = !CallWindowModal.isOpen.value &&
+        ExteraMotion.animationsEnabled(context) &&
+        TickerMode.of(context);
+    _syncPulse(widget.store.callState, enabled);
   }
 
   void _syncPulse(CallStateInfo call, bool enabled) {
@@ -95,6 +128,8 @@ class _ActiveCallOverlayState extends State<ActiveCallOverlay>
 
   @override
   void dispose() {
+    widget.store.removeListener(_onStoreOrModalChanged);
+    CallWindowModal.isOpen.removeListener(_onStoreOrModalChanged);
     _timer?.cancel();
     _pulseCtrl.dispose();
     super.dispose();
@@ -163,8 +198,8 @@ class _ActiveCallOverlayState extends State<ActiveCallOverlay>
   ) {
     final config = widget.store.config;
     final fingerprint = call.emojiFingerprint.take(4).toList(growable: false);
-    final animationsEnabled = ExteraMotion.animationsEnabled(context);
-    _syncPulse(call, animationsEnabled);
+    final animationsEnabled =
+        ExteraMotion.animationsEnabled(context) && TickerMode.of(context);
     final ringColor = call.state == 'active'
         ? const Color(0xFF2EA44F)
         : p.accent;

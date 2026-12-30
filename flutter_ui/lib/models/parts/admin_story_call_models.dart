@@ -99,10 +99,12 @@ class ChatAdminState {
     this.slowMode = 0,
     this.historyTtl = 0,
     this.membersCount = 0,
+    this.isCreator = false,
     this.canEditInfo = false,
     this.canManageAdmins = false,
     this.canBanUsers = false,
     this.canInvite = false,
+    this.canDeleteMessages = false,
     this.canManageTopics = false,
     this.signatures = false,
     this.signatureProfiles = false,
@@ -137,10 +139,12 @@ class ChatAdminState {
       slowMode: (json['slowMode'] as num?)?.toInt() ?? 0,
       historyTtl: (json['historyTtl'] as num?)?.toInt() ?? 0,
       membersCount: (json['membersCount'] as num?)?.toInt() ?? 0,
+      isCreator: json['isCreator'] as bool? ?? false,
       canEditInfo: json['canEditInfo'] as bool? ?? false,
       canManageAdmins: json['canManageAdmins'] as bool? ?? false,
       canBanUsers: json['canBanUsers'] as bool? ?? false,
       canInvite: json['canInvite'] as bool? ?? false,
+      canDeleteMessages: json['canDeleteMessages'] as bool? ?? false,
       canManageTopics: _parseBool(json['canManageTopics']),
       signatures: json['signatures'] as bool? ?? false,
       signatureProfiles: json['signatureProfiles'] as bool? ?? false,
@@ -177,10 +181,12 @@ class ChatAdminState {
   final int slowMode;
   final int historyTtl;
   final int membersCount;
+  final bool isCreator;
   final bool canEditInfo;
   final bool canManageAdmins;
   final bool canBanUsers;
   final bool canInvite;
+  final bool canDeleteMessages;
   final bool canManageTopics;
   final bool signatures;
   final bool signatureProfiles;

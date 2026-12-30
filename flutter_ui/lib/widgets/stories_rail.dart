@@ -1097,6 +1097,7 @@ class _ArchiveStoryTile extends StatelessWidget {
                     if (bytes != null) {
                       return Image.memory(
                         bytes,
+                        cacheWidth: 320,
                         fit: BoxFit.cover,
                         gaplessPlayback: true,
                       );

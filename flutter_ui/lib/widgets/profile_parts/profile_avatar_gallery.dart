@@ -541,6 +541,7 @@ class _PeerAvatarGalleryDialogState extends State<_PeerAvatarGalleryDialog> {
                                         borderRadius: BorderRadius.circular(18),
                                         child: Image.memory(
                                           bytes,
+                                          cacheWidth: 1024,
                                           fit: BoxFit.contain,
                                           filterQuality: FilterQuality.high,
                                           gaplessPlayback: true,
@@ -568,6 +569,7 @@ class _PeerAvatarGalleryDialogState extends State<_PeerAvatarGalleryDialog> {
                                         borderRadius: BorderRadius.circular(18),
                                         child: Image.memory(
                                           bytes,
+                                          cacheWidth: 1024,
                                           fit: BoxFit.contain,
                                           filterQuality: FilterQuality.high,
                                           gaplessPlayback: true,

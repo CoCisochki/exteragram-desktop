@@ -1760,7 +1760,7 @@ void Call::handleRequestError(const QString &error) {
 			"{user}",
 			_user->name())
 		: error;
-	if (!inform.isEmpty()) {
+	if (!inform.isEmpty() && !cNewUiMode()) {
 		if (const auto window = Core::App().windowFor(
 				::Window::SeparateId(_user))) {
 			window->show(Ui::MakeInformBox(inform));
@@ -1779,7 +1779,7 @@ void Call::handleControllerError(const QString &error) {
 		: (error == u"ERROR_AUDIO_IO"_q)
 		? tr::lng_call_error_audio_io(tr::now)
 		: QString();
-	if (!inform.isEmpty()) {
+	if (!inform.isEmpty() && !cNewUiMode()) {
 		if (const auto window = Core::App().windowFor(
 				::Window::SeparateId(_user))) {
 			window->show(Ui::MakeInformBox(inform));

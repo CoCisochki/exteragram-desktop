@@ -953,27 +953,6 @@ class ExteraConfig {
   factory ExteraConfig.fromJson(Map<String, dynamic> json) {
     final base = ExteraConfig.defaults();
     final version = _asInt(json['version'], 1);
-    if (version < 2) {
-      // Upgrade old v1 defaults cleanly to v2 user-approved defaults while
-      // keeping themeMode & drawer item customizations.
-      final rawFilters = json['ayuRegexFilters'] is List ? json['ayuRegexFilters'] as List<dynamic> : null;
-    final parsedFilters = rawFilters != null
-        ? List<String>.unmodifiable(
-            rawFilters.whereType<String>().where((s) => s.trim().isNotEmpty),
-          )
-        : base.ayuRegexFilters;
-
-    return base.copyWith(
-        themeMode: _parseEnum(
-          ExteraThemeMode.values,
-          json['themeMode'],
-          base.themeMode,
-        ),
-        monetSeedIndex: _asInt(json['monetSeedIndex'], base.monetSeedIndex),
-        ayuRegexFilters: parsedFilters,
-      );
-    }
-
     final rawOrder = json['drawerItems'] is List ? json['drawerItems'] as List<dynamic> : null;
     List<DrawerMenuItemId> parsedOrder = base.drawerItems;
     if (rawOrder != null) {
@@ -1011,6 +990,22 @@ class ExteraConfig {
             rawFilters.whereType<String>().where((s) => s.trim().isNotEmpty),
           )
         : base.ayuRegexFilters;
+
+    if (version < 2) {
+      // Upgrade old v1 defaults cleanly to v2 user-approved defaults while
+      // keeping themeMode & drawer item customizations.
+      return base.copyWith(
+        themeMode: _parseEnum(
+          ExteraThemeMode.values,
+          json['themeMode'],
+          base.themeMode,
+        ),
+        monetSeedIndex: _asInt(json['monetSeedIndex'], base.monetSeedIndex),
+        drawerItems: parsedOrder,
+        hiddenDrawerItems: Set<DrawerMenuItemId>.unmodifiable(parsedHidden),
+        ayuRegexFilters: parsedFilters,
+      );
+    }
 
     return base.copyWith(
       themeMode: _parseEnum(

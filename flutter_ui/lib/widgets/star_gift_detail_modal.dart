@@ -98,6 +98,7 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
   _DetailPanel _panel = _DetailPanel.main;
   final GlobalKey _dialogCardKey = GlobalKey();
   final GlobalKey _moreBtnKey = GlobalKey();
+  final ScrollController _overflowScrollCtrl = ScrollController();
   OverlayEntry? _overflowEntry;
   bool _keepOriginalDetails = true;
   bool _upgradePayStars = true;
@@ -151,6 +152,7 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
   @override
   void dispose() {
     _dismissOverflowMenu();
+    _overflowScrollCtrl.dispose();
     _resaleAmountCtrl.removeListener(_onResaleInputChanged);
     widget.store.starGiftActionNotifier.removeListener(_onGiftAction);
     _transferSearchCtrl.dispose();
@@ -207,8 +209,7 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
         final screen = MediaQuery.sizeOf(ctx);
         const menuW = 224.0;
         const margin = 12.0;
-        // Reserve bottom space so the menu never covers the footer / TON Blockchain bar.
-        const bottomReserve = 124.0;
+        const bottomReserve = 16.0;
         final boundsLeft = dialogRect != null
             ? math.max(margin, dialogRect.left + margin)
             : margin;
@@ -226,7 +227,7 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
             : screen.height - margin;
         final boundsBottom = math.max(boundsTop + 80.0, rawBottom);
         final maxMenuH = math.max(60.0, boundsBottom - boundsTop);
-        final estH = (items.length * 41.0 + 16.0).clamp(60.0, maxMenuH);
+        final estH = (items.length * 37.0 + 2.0).clamp(60.0, maxMenuH);
         final left = (btnBottomRight.dx - menuW)
             .clamp(boundsLeft, math.max(boundsLeft, boundsRight - menuW))
             .toDouble();
@@ -266,6 +267,8 @@ class _StarGiftDetailDialogState extends State<_StarGiftDetailDialog> {
                       config,
                       fontFamily,
                       items,
+                      maxHeight: maxMenuH,
+                      scrollController: _overflowScrollCtrl,
                     ),
                   ),
                 ),

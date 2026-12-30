@@ -3,8 +3,11 @@ part of '../chat_view.dart';
 extension _ChatViewScrollAndSearch on _ChatViewState {
   void _scrollToBottom() {
     if (widget.store.hasMoreNewer) {
+      _pendingScrollToBottom = true;
       widget.store.jumpToLatest();
+      return;
     }
+    _pendingScrollToBottom = false;
     if (!_didMarkReadOnCurrentChat && widget.store.activePeerId != 0) {
       _didMarkReadOnCurrentChat = true;
       if (widget.store.activeTopicRootId != 0) {
@@ -41,7 +44,7 @@ extension _ChatViewScrollAndSearch on _ChatViewState {
     if (explicitUnreadId > 0) {
       for (var i = 0; i < displayMessages.length; i++) {
         final m = displayMessages[i];
-        if (!m.isService && m.msgId >= explicitUnreadId) {
+        if (!m.isService && !m.isOut && m.msgId >= explicitUnreadId) {
           return i;
         }
       }
@@ -396,7 +399,21 @@ extension _ChatViewScrollAndSearch on _ChatViewState {
     ChatStore store,
     List<ChatMessage> messages,
   ) {
-    _runInChatSearch(value, store, messages);
+    _searchDebounceTimer?.cancel();
+    if (value.trim().isEmpty) {
+      _runInChatSearch(value, store, store.visibleMessages);
+      return;
+    }
+    final targetPeerId = store.activePeerId;
+    final targetTopicId = store.activeTopicRootId;
+    _searchDebounceTimer = Timer(const Duration(milliseconds: 250), () {
+      if (!mounted ||
+          widget.store.activePeerId != targetPeerId ||
+          widget.store.activeTopicRootId != targetTopicId) {
+        return;
+      }
+      _runInChatSearch(value, widget.store, widget.store.visibleMessages);
+    });
   }
 
   Future<void> _openSearchSenderPicker(

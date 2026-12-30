@@ -104,23 +104,18 @@ class _AlbumCaptionRichTextState extends State<_AlbumCaptionRichText> {
     final highlightRanges = <({int start, int end})>[];
     final query = widget.searchHighlight.trim();
     if (query.isNotEmpty) {
-      final lower = text.toLowerCase();
-      final lowerQ = query.toLowerCase();
-      var from = 0;
-      while (from < lower.length) {
-        final idx = lower.indexOf(lowerQ, from);
-        if (idx < 0) {
-          break;
+      final re = RegExp(RegExp.escape(query), caseSensitive: false);
+      for (final m in re.allMatches(text)) {
+        if (m.end <= m.start) {
+          continue;
         }
-        final end = idx + lowerQ.length;
-        highlightRanges.add((start: idx, end: end));
-        if (!insideCustomEmoji(idx)) {
-          cuts.add(idx);
+        highlightRanges.add((start: m.start, end: m.end));
+        if (!insideCustomEmoji(m.start)) {
+          cuts.add(m.start);
         }
-        if (!insideCustomEmoji(end)) {
-          cuts.add(end);
+        if (!insideCustomEmoji(m.end)) {
+          cuts.add(m.end);
         }
-        from = end;
       }
     }
 
@@ -437,6 +432,7 @@ class _AlbumPhotoTileState extends State<_AlbumPhotoTile> {
               previewBytes,
               width: rect.width,
               height: rect.height,
+              cacheWidth: (rect.width * 2).round().clamp(128, 720),
               fit: BoxFit.cover,
               errorBuilder: (_, __, ___) => const SizedBox.shrink(),
             ),

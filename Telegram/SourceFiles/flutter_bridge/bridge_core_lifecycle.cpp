@@ -375,12 +375,14 @@ void CoreBridgeController::RequestInitialState() {
 	if (!freshlyStarted) {
 		EmitSessionState();
 		EmitPasscodeState();
+		EmitAccountsList();
 		EmitCoreSettings();
 		EmitFoldersAndDialogs();
 		EmitHistorySlice();
 		EmitPeerInfo();
 	} else {
 		EmitPasscodeState();
+		EmitAccountsList();
 	}
 }
 
@@ -596,6 +598,9 @@ void CoreBridgeController::EncodeQr(const QString &text) {
 void CoreBridgeController::SwitchAccount(int32_t index) {
 	for (const auto &entry : Core::App().domain().accounts()) {
 		if (entry.index == index && entry.account) {
+			if (!entry.account->sessionExists()) {
+				return;
+			}
 			Core::App().domain().activate(entry.account.get());
 			EmitAccountsList();
 			return;
@@ -654,6 +659,8 @@ void CoreBridgeController::Shutdown() {
 	_sendAsLifetime.destroy();
 	_activeSendAsPeerId = PeerId();
 	_requestedPersonalChannelMsgPeers.clear();
+	FlutterBridge::HostCloseAllWebAppWindows();
+	_scheduledPeerId = PeerId();
 	if (_authApi && _authRequestId) {
 		_authApi->request(base::take(_authRequestId)).cancel();
 	}
@@ -706,6 +713,7 @@ void CoreBridgeController::Shutdown() {
 		_storyViewer->stop();
 		_storyViewer.reset();
 	}
+	ReleaseGpuTextureSlot("frame:story");
 	_storyViewerPeerId = 0;
 	_storyViewerId = 0;
 	_storyViewerDefaultW = 0;
@@ -716,6 +724,7 @@ void CoreBridgeController::Shutdown() {
 		_videoViewer->stop();
 		_videoViewer.reset();
 	}
+	ReleaseGpuTextureSlot("frame:vview");
 	_videoViewerPeerId = 0;
 	_videoViewerMsgId = 0;
 	_videoViewerDocId = 0;
@@ -742,6 +751,7 @@ void CoreBridgeController::Shutdown() {
 		if (stream && stream->timer) {
 			stream->timer->cancel();
 		}
+		ReleaseGpuTextureSlot("frame:" + k);
 	}
 	_mediaStreams.clear();
 	_mediaStreamOrder.clear();
@@ -812,6 +822,10 @@ void CoreBridgeController::Shutdown() {
 }
 
 void CoreBridgeController::OnSessionChanged(Main::Session *session) {
+	if (_aliveToken) {
+		*_aliveToken = false;
+	}
+	_aliveToken = std::make_shared<bool>(true);
 	_historyTimer.cancel();
 	_dialogsTimer.cancel();
 	_connectionTimer.cancel();
@@ -888,12 +902,6 @@ void CoreBridgeController::OnSessionChanged(Main::Session *session) {
 	_storyDocViews.clear();
 	_pendingStoryMedia.clear();
 	_scheduledPeerId = PeerId();
-	_privacyCache.clear();
-	_archivedStickerSetsCache = QJsonArray();
-	_featuredStickerSetsCache = QJsonArray();
-	_effectsSubscribed = false;
-	_tagsSubscribed = false;
-	_savedSublistTagsLifetime.destroy();
 	if (_session && _gifSearchReqId) {
 		_session->api().request(base::take(_gifSearchReqId)).cancel();
 	}
@@ -921,6 +929,7 @@ void CoreBridgeController::OnSessionChanged(Main::Session *session) {
 		if (stream && stream->timer) {
 			stream->timer->cancel();
 		}
+		ReleaseGpuTextureSlot("frame:" + k);
 	}
 	_mediaStreams.clear();
 	_mediaStreamOrder.clear();
@@ -952,6 +961,7 @@ void CoreBridgeController::OnSessionChanged(Main::Session *session) {
 		_videoViewer->stop();
 		_videoViewer.reset();
 	}
+	ReleaseGpuTextureSlot("frame:vview");
 	_videoViewerPeerId = 0;
 	_videoViewerMsgId = 0;
 	_videoViewerDocId = 0;
@@ -967,6 +977,7 @@ void CoreBridgeController::OnSessionChanged(Main::Session *session) {
 		_storyViewer->stop();
 		_storyViewer.reset();
 	}
+	ReleaseGpuTextureSlot("frame:story");
 	_storyViewerPeerId = 0;
 	_storyViewerId = 0;
 	_storyViewerDefaultW = 0;

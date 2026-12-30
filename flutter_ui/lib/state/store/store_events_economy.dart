@@ -123,7 +123,8 @@ extension ChatStoreEventsEconomy on ChatStore {
         break;
       case 'wallet_state':
         _walletState = WalletState.fromJson(event.payload);
-        if (_walletState.tonUsdRate > 0) {
+        if (_walletState.fiatCurrency.toUpperCase() == 'USD' &&
+            _walletState.tonUsdRate > 0) {
           CurrencyConverterService.instance.tonUsd = _walletState.tonUsdRate;
         }
         _emitListeners();
@@ -592,7 +593,8 @@ extension ChatStoreEventsEconomy on ChatStore {
   BoostsState? boostsFor(int peerId) => _boostsByPeer[peerId];
 
   void refreshCurrencyRates() {
-    final rate = _walletState.tonUsdRate;
+    final isUsd = _walletState.fiatCurrency.toUpperCase() == 'USD';
+    final rate = isUsd ? _walletState.tonUsdRate : 0.0;
     CurrencyConverterService.instance.ensureFresh(
       tonUsd: rate > 0 ? rate : null,
       force: true,

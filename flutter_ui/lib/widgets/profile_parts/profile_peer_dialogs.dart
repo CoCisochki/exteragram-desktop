@@ -241,10 +241,28 @@ Future<void> showReportPeerDialog(
   required int peerId,
   required String title,
 }) {
-  final p = store.palette;
-  final cfg = store.config;
-  final ff = ExteraTypography.fontFamily(cfg.fontMode);
-  const reasons = <String>[
+  return showExteraDialog<void>(
+    context: context,
+    barrierColor: Colors.black54,
+    builder: (_) => _ReportPeerDialog(store: store, title: title),
+  );
+}
+
+class _ReportPeerDialog extends StatefulWidget {
+  const _ReportPeerDialog({
+    required this.store,
+    required this.title,
+  });
+
+  final ChatStore store;
+  final String title;
+
+  @override
+  State<_ReportPeerDialog> createState() => _ReportPeerDialogState();
+}
+
+class _ReportPeerDialogState extends State<_ReportPeerDialog> {
+  static const List<String> _reasons = <String>[
     'Spam',
     'Violence',
     'Pornography',
@@ -253,88 +271,96 @@ Future<void> showReportPeerDialog(
     'Fake',
     'Other',
   ];
-  var selectedReason = reasons.first;
-  final noteCtrl = TextEditingController();
 
-  return showExteraDialog<void>(
-    context: context,
-    barrierColor: Colors.black54,
-    builder: (dialogCtx) => StatefulBuilder(
-      builder: (_, setModalState) => ExteraDialogShell(
-        palette: p,
-        config: cfg,
-        fontFamily: ff,
-        title: 'Report $title',
-        width: 390,
-        maxHeight: 540,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              ExteraSectionCard(
-                palette: p,
-                radius: cfg.sectionRadius,
-                dividerIndent: 16.0,
-                children: <Widget>[
-                  for (final reason in reasons)
-                    ExteraSettingsRow(
-                      palette: p,
-                      fontFamily: ff,
-                      title: reason,
-                      trailing: selectedReason == reason
-                          ? SolarIcon(
-                              'check_circle',
-                              size: 18,
-                              color: p.accent,
-                            )
-                          : null,
-                      onTap: () =>
-                          setModalState(() => selectedReason = reason),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              ExteraTextField(
-                controller: noteCtrl,
-                palette: p,
-                fontFamily: ff,
-                labelText: 'Additional details (optional)',
-                hintText: 'Describe the issue...',
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: ExteraTonalButton(
-                      palette: p,
-                      fontFamily: ff,
-                      label: 'Cancel',
-                      onTap: () => Navigator.of(dialogCtx).pop(),
-                    ),
+  final TextEditingController _noteCtrl = TextEditingController();
+  String _selectedReason = _reasons.first;
+
+  @override
+  void dispose() {
+    _noteCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = widget.store;
+    final p = store.palette;
+    final cfg = store.config;
+    final ff = ExteraTypography.fontFamily(cfg.fontMode);
+
+    return ExteraDialogShell(
+      palette: p,
+      config: cfg,
+      fontFamily: ff,
+      title: 'Report ${widget.title}',
+      width: 390,
+      maxHeight: 540,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            ExteraSectionCard(
+              palette: p,
+              radius: cfg.sectionRadius,
+              dividerIndent: 16.0,
+              children: <Widget>[
+                for (final reason in _reasons)
+                  ExteraSettingsRow(
+                    palette: p,
+                    fontFamily: ff,
+                    title: reason,
+                    trailing: _selectedReason == reason
+                        ? SolarIcon(
+                            'check_circle',
+                            size: 18,
+                            color: p.accent,
+                          )
+                        : null,
+                    onTap: () => setState(() => _selectedReason = reason),
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: ExteraTonalButton(
-                      palette: p,
-                      fontFamily: ff,
-                      label: 'Report',
-                      danger: true,
-                      onTap: () {
-                        Navigator.of(dialogCtx).pop();
-                        store.showToast('Report submitted ($selectedReason)');
-                      },
-                    ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            ExteraTextField(
+              controller: _noteCtrl,
+              palette: p,
+              fontFamily: ff,
+              labelText: 'Additional details (optional)',
+              hintText: 'Describe the issue...',
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: ExteraTonalButton(
+                    palette: p,
+                    fontFamily: ff,
+                    label: 'Cancel',
+                    onTap: () => Navigator.of(context).pop(),
                   ),
-                ],
-              ),
-            ],
-          ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: ExteraTonalButton(
+                    palette: p,
+                    fontFamily: ff,
+                    label: 'Report',
+                    danger: true,
+                    onTap: () {
+                      Navigator.of(context).pop();
+                      store.showToast('Reporting is not supported yet');
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ],
         ),
       ),
-    ),
-  ).whenComplete(noteCtrl.dispose);
+    );
+  }
 }
 
 Future<void> showSearchMembersDialog(
@@ -343,95 +369,136 @@ Future<void> showSearchMembersDialog(
   required int peerId,
   required String title,
 }) {
-  final p = store.palette;
-  final cfg = store.config;
-  final ff = ExteraTypography.fontFamily(cfg.fontMode);
-  final searchCtrl = TextEditingController();
-  var query = '';
-  store.loadChatParticipants(peerId, 'recent');
-
   return showExteraDialog<void>(
     context: context,
     barrierColor: Colors.black54,
-    builder: (dlgCtx) => StatefulBuilder(
-      builder: (ctx, setModalState) => ExteraDialogShell(
-        palette: p,
-        config: cfg,
-        title: 'Search Members',
-        width: 410,
-        maxHeight: 540,
-        fontFamily: ff,
-        child: Column(
-          children: <Widget>[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-              child: ExteraTextField(
-                controller: searchCtrl,
-                palette: p,
-                fontFamily: ff,
-                labelText: 'Search in $title',
-                prefixIcon: 'search',
-                onChanged: (v) {
-                  setModalState(() => query = v);
-                  store.loadChatParticipants(peerId, 'recent', query: v.trim());
-                },
-              ),
-            ),
-            Expanded(
-              child: AnimatedBuilder(
-                animation: store,
-                builder: (context, _) {
-                  final q = query.trim().toLowerCase();
-                  final all = store.chatParticipantsFor(peerId, 'recent');
-                  final filtered = q.isEmpty
-                      ? all
-                      : all
-                          .where((m) =>
-                              m.name.toLowerCase().contains(q) ||
-                              m.username.toLowerCase().contains(q))
-                          .toList(growable: false);
-                  if (filtered.isEmpty) {
-                    return Center(
-                      child: Text(
-                        'No matching members',
-                        style: TextStyle(
-                          color: p.textSecondary,
-                          fontSize: 13.0,
-                          fontFamily: ff,
-                        ),
-                      ),
-                    );
-                  }
-                  return ListView.builder(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    itemCount: filtered.length,
-                    itemBuilder: (context, i) {
-                      final member = filtered[i];
-                      return _ProfileMemberRow(
-                        store: store,
-                        palette: p,
-                        member: member,
-                        avatarCorners: cfg.avatarCorners,
-                        fontFamily: ff,
-                        onTap: () {
-                          Navigator.of(dlgCtx).pop();
-                          showPeerProfileModal(
-                            context,
-                            store,
-                            peerId: member.peerId,
-                          );
-                        },
-                      );
-                    },
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
-      ),
+    builder: (_) => _SearchMembersDialog(
+      store: store,
+      peerId: peerId,
+      title: title,
     ),
-  ).whenComplete(searchCtrl.dispose);
+  );
+}
+
+class _SearchMembersDialog extends StatefulWidget {
+  const _SearchMembersDialog({
+    required this.store,
+    required this.peerId,
+    required this.title,
+  });
+
+  final ChatStore store;
+  final int peerId;
+  final String title;
+
+  @override
+  State<_SearchMembersDialog> createState() => _SearchMembersDialogState();
+}
+
+class _SearchMembersDialogState extends State<_SearchMembersDialog> {
+  final TextEditingController _searchCtrl = TextEditingController();
+  String _query = '';
+
+  @override
+  void initState() {
+    super.initState();
+    widget.store.loadChatParticipants(widget.peerId, 'recent');
+  }
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = widget.store;
+    final p = store.palette;
+    final cfg = store.config;
+    final ff = ExteraTypography.fontFamily(cfg.fontMode);
+
+    return ExteraDialogShell(
+      palette: p,
+      config: cfg,
+      title: 'Search Members',
+      width: 410,
+      maxHeight: 540,
+      fontFamily: ff,
+      child: Column(
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+            child: ExteraTextField(
+              controller: _searchCtrl,
+              palette: p,
+              fontFamily: ff,
+              labelText: 'Search in ${widget.title}',
+              prefixIcon: 'search',
+              onChanged: (v) {
+                setState(() => _query = v);
+                store.loadChatParticipants(
+                  widget.peerId,
+                  'recent',
+                  query: v.trim(),
+                );
+              },
+            ),
+          ),
+          Expanded(
+            child: AnimatedBuilder(
+              animation: store,
+              builder: (context, _) {
+                final q = _query.trim().toLowerCase();
+                final all = store.chatParticipantsFor(widget.peerId, 'recent');
+                final filtered = q.isEmpty
+                    ? all
+                    : all
+                        .where((m) =>
+                            m.name.toLowerCase().contains(q) ||
+                            m.username.toLowerCase().contains(q))
+                        .toList(growable: false);
+                if (filtered.isEmpty) {
+                  return Center(
+                    child: Text(
+                      'No matching members',
+                      style: TextStyle(
+                        color: p.textSecondary,
+                        fontSize: 13.0,
+                        fontFamily: ff,
+                      ),
+                    ),
+                  );
+                }
+                return ListView.builder(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  itemCount: filtered.length,
+                  itemBuilder: (context, i) {
+                    final member = filtered[i];
+                    return _ProfileMemberRow(
+                      store: store,
+                      palette: p,
+                      member: member,
+                      avatarCorners: cfg.avatarCorners,
+                      fontFamily: ff,
+                      onTap: () {
+                        Navigator.of(context).pop();
+                        showPeerProfileModal(
+                          context,
+                          store,
+                          peerId: member.peerId,
+                        );
+                      },
+                    );
+                  },
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 Future<void> showChangeUsernameDialog(
@@ -713,6 +780,5 @@ Future<void> confirmAndDeleteMyMessages(
   if (!ok) {
     return;
   }
-  store.clearChatHistory(peerId, revoke: true);
-  store.showToast('Messages deleted');
+  store.deleteOwnMessages(peerId);
 }

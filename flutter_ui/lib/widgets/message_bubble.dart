@@ -166,7 +166,7 @@ class _MessageBubbleState extends State<MessageBubble>
   int _segMsgId = 0;
   String? _segText;
   int _segEditDate = -1;
-  int _segEntitiesLen = -1;
+  int _segEntitiesFp = -1;
   List<_MessageSegment> _cachedSegments = const <_MessageSegment>[];
 
   OverlayEntry? _currencyTooltipEntry;
@@ -639,15 +639,57 @@ class _MessageBubbleState extends State<MessageBubble>
     if (msg.entities.isEmpty || msg.entities.length > 3) {
       return false;
     }
-    var coveredLen = 0;
+    final text = msg.text;
+    final len = text.length;
+    if (len == 0) {
+      return false;
+    }
+    final ranges = <({int start, int end})>[];
     for (final e in msg.entities) {
       if (e.type != 'custom_emoji' || parseUint64Id(e.data) == 0) {
         return false;
       }
-      coveredLen += e.length;
+      final s = e.offset.clamp(0, len);
+      final end = (e.offset + e.length).clamp(0, len);
+      if (end > s) {
+        ranges.add((start: s, end: end));
+      }
     }
-    final nonSpace = msg.text.replaceAll(RegExp(r'\s+'), '');
-    return nonSpace.length <= coveredLen;
+    if (ranges.isEmpty) {
+      return false;
+    }
+    ranges.sort((a, b) => a.start.compareTo(b.start));
+    final merged = <({int start, int end})>[ranges.first];
+    for (var i = 1; i < ranges.length; i++) {
+      final last = merged.last;
+      final cur = ranges[i];
+      if (cur.start <= last.end) {
+        if (cur.end > last.end) {
+          merged[merged.length - 1] = (start: last.start, end: cur.end);
+        }
+      } else {
+        merged.add(cur);
+      }
+    }
+    var rangeIdx = 0;
+    var hasNonSpace = false;
+    final wsRe = RegExp(r'\s');
+    for (var i = 0; i < len; i++) {
+      while (rangeIdx < merged.length && merged[rangeIdx].end <= i) {
+        rangeIdx++;
+      }
+      final covered = rangeIdx < merged.length &&
+          i >= merged[rangeIdx].start &&
+          i < merged[rangeIdx].end;
+      if (covered) {
+        hasNonSpace = true;
+        continue;
+      }
+      if (!wsRe.hasMatch(text[i])) {
+        return false;
+      }
+    }
+    return hasNonSpace;
   }
 
   static bool _isPureLargeEmoji(String raw) {

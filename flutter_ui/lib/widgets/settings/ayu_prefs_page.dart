@@ -35,10 +35,16 @@ class AyuPreferencesPage extends StatefulWidget {
 class _AyuPreferencesPageState extends State<AyuPreferencesPage> {
   static int _exportPathSeq = 910000;
   int _pendingExportReqId = 0;
+  int _lastAyuDbSeq = 0;
+  Map<String, dynamic>? _lastAyuDbRes;
+  bool _expectingVacuum = false;
+  bool _expectingExport = false;
 
   @override
   void initState() {
     super.initState();
+    _lastAyuDbRes = widget.store.ayuDbActionNotifier.value;
+    _lastAyuDbSeq = (_lastAyuDbRes?['seq'] as num?)?.toInt() ?? 0;
     widget.store.requestAyuStats();
     widget.store.loadAyuRegexFilters();
     widget.store.loadAyuSpyLog();
@@ -55,6 +61,10 @@ class _AyuPreferencesPageState extends State<AyuPreferencesPage> {
     if (oldWidget.store != widget.store) {
       oldWidget.store.savePathPickedNotifier.removeListener(_onSavePathPicked);
       oldWidget.store.ayuDbActionNotifier.removeListener(_onAyuDbResult);
+      _lastAyuDbRes = widget.store.ayuDbActionNotifier.value;
+      _lastAyuDbSeq = (_lastAyuDbRes?['seq'] as num?)?.toInt() ?? 0;
+      _expectingVacuum = false;
+      _expectingExport = false;
       widget.store.savePathPickedNotifier.addListener(_onSavePathPicked);
       widget.store.ayuDbActionNotifier.addListener(_onAyuDbResult);
     }
@@ -81,6 +91,7 @@ class _AyuPreferencesPageState extends State<AyuPreferencesPage> {
     if (path.isEmpty) {
       return;
     }
+    _expectingExport = true;
     widget.store.ayuDbAction(<String, dynamic>{
       'action': 'export',
       'path': path,
@@ -92,14 +103,41 @@ class _AyuPreferencesPageState extends State<AyuPreferencesPage> {
     if (!mounted || res == null) {
       return;
     }
-    if (!(res['ok'] as bool? ?? false)) {
+    final seq = (res['seq'] as num?)?.toInt() ?? 0;
+    if (seq > 0) {
+      if (seq <= _lastAyuDbSeq) {
+        return;
+      }
+      _lastAyuDbSeq = seq;
+    } else if (identical(res, _lastAyuDbRes)) {
       return;
     }
+    _lastAyuDbRes = res;
     final action = res['action'] as String? ?? '';
+    final ok = res['ok'] as bool? ?? false;
+    final err = (res['error'] as String? ?? '').trim();
     if (action == 'vacuum') {
-      widget.store.showToast('Database optimized');
+      if (!_expectingVacuum) {
+        return;
+      }
+      _expectingVacuum = false;
+      if (ok) {
+        widget.store.showToast('Database optimized');
+      } else {
+        widget.store.showToast(err.isNotEmpty ? err : 'Database vacuum failed');
+      }
     } else if (action == 'export') {
-      widget.store.showToast('AyuStore database exported');
+      if (!_expectingExport) {
+        return;
+      }
+      _expectingExport = false;
+      if (ok) {
+        widget.store.showToast('AyuStore database exported');
+      } else {
+        widget.store.showToast(err.isNotEmpty ? err : 'Database export failed');
+      }
+    } else if (!ok && err.isNotEmpty) {
+      widget.store.showToast(err);
     }
   }
 
@@ -286,7 +324,8 @@ class _AyuPreferencesPageState extends State<AyuPreferencesPage> {
               iconColor: const Color(0xFF8B5CF6),
               title: 'Deleted & Edited Archive',
               subtitle: 'Browse and export local message history',
-              trailingText: '${stats.deletedCount + stats.editCount}',
+              trailingText:
+                  formatGroupedInt(stats.deletedCount + stats.editCount),
               showChevron: true,
               onTap: () => showAyuHistoryModal(
                 context,
@@ -603,9 +642,12 @@ class _AyuPreferencesPageState extends State<AyuPreferencesPage> {
               iconColor: p.accent,
               title: 'Optimize Database (VACUUM)',
               subtitle: 'Compact SQLite storage and reclaim unused pages',
-              onTap: () => widget.store.ayuDbAction(
-                const <String, dynamic>{'action': 'vacuum'},
-              ),
+              onTap: () {
+                _expectingVacuum = true;
+                widget.store.ayuDbAction(
+                  const <String, dynamic>{'action': 'vacuum'},
+                );
+              },
             ),
             ExteraSettingsRow(
               palette: p,

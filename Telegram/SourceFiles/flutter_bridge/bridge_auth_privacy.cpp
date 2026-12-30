@@ -682,6 +682,13 @@ void CoreBridgeController::EmitPasscodeState() {
 void CoreBridgeController::SetLocalPasscode(
 		const std::string &oldUtf8,
 		const std::string &newUtf8) {
+	if (!Core::App().domain().started() || Core::App().passcodeLocked()) {
+		QJsonObject res;
+		res[u"ok"_q] = false;
+		res[u"error"_q] = u"Unlock the app before changing the local passcode"_q;
+		PostJsonEvent("passcode_result", ToUtf8Json(res));
+		return;
+	}
 	auto &local = Core::App().domain().local();
 	std::optional<Storage::PasscodeVerification> verification;
 	if (local.hasLocalPasscode()) {
@@ -699,7 +706,9 @@ void CoreBridgeController::SetLocalPasscode(
 		verification.value_or(Storage::PasscodeVerification()));
 	QJsonObject res;
 	res[u"ok"_q] = (result == Storage::SetPasscodeResult::Success);
-	if (result == Storage::SetPasscodeResult::NeedsVerification) {
+	if (result == Storage::SetPasscodeResult::Success) {
+		Core::App().localPasscodeChanged();
+	} else if (result == Storage::SetPasscodeResult::NeedsVerification) {
 		res[u"error"_q] = u"Current passcode verification required"_q;
 	} else if (result == Storage::SetPasscodeResult::Failed) {
 		res[u"error"_q] = u"Failed to update local passcode"_q;
@@ -763,6 +772,13 @@ Main::Account *CoreBridgeController::EnsureAuthAccount() {
 			}
 		}
 		if (account->sessionExists()) {
+			if (static_cast<int>(domain.accounts().size()) >= domain.maxAccounts()) {
+				QJsonObject st;
+				st[u"step"_q] = u"error"_q;
+				st[u"error"_q] = u"Account limit reached"_q;
+				PostJsonEvent("auth_state", ToUtf8Json(st));
+				return nullptr;
+			}
 			account = domain.add(MTP::Environment::Production).get();
 		}
 	}
@@ -1130,14 +1146,35 @@ void CoreBridgeController::AuthCancel() {
 	_authLifetime.destroy();
 	_authApi.reset();
 	auto *stale = base::take(_authAccount);
+	_authPwdState = {};
 	_authPhone.clear();
 	_authPhoneHash.clear();
 	if (stale
 			&& !stale->sessionExists()
 			&& Core::App().domain().started()
 			&& Core::App().domain().accountsAuthedCount() > 0) {
-		stale->logOut();
-		Core::App().domain().removeRedundantAccounts();
+		auto &domain = Core::App().domain();
+		if (&domain.active() == stale) {
+			Main::Account *fallback = domain.maybeLastOrSomeAuthedAccount();
+			if (!fallback || fallback == stale || !fallback->sessionExists()) {
+				fallback = nullptr;
+				for (const auto &entry : domain.accounts()) {
+					if (entry.account
+							&& entry.account.get() != stale
+							&& entry.account->sessionExists()) {
+						fallback = entry.account.get();
+						break;
+					}
+				}
+			}
+			if (fallback) {
+				domain.activate(fallback);
+			}
+		}
+		if (&domain.active() != stale) {
+			stale->logOut();
+			domain.removeRedundantAccounts();
+		}
 		EmitAccountsList();
 	}
 }
@@ -1176,9 +1213,12 @@ void CoreBridgeController::FinishNativeAuth(
 				}
 			}
 		}
-		_authApi->request(MTPmessages_GetDialogFilters(
+		_authRequestId = _authApi->request(MTPmessages_GetDialogFilters(
 		)).done([this, alive, account, user](const MTPmessages_DialogFilters &result) {
 			if (!*alive) return;
+			if (_authAccount == account) {
+				_authRequestId = 0;
+			}
 			bool stillExists = false;
 			for (const auto &[_, existing] : Core::App().domain().accounts()) {
 				if (existing.get() == account) {
@@ -1186,7 +1226,7 @@ void CoreBridgeController::FinishNativeAuth(
 					break;
 				}
 			}
-			if (!stillExists) return;
+			if (!stillExists || account->sessionExists()) return;
 			const auto &d = result.data();
 			auto settings = std::make_unique<Main::SessionSettings>();
 			const auto hasFilters = ranges::contains(
@@ -1204,6 +1244,9 @@ void CoreBridgeController::FinishNativeAuth(
 			Core::App().domain().activate(account);
 		}).fail([this, alive, account, user](const MTP::Error &) {
 			if (!*alive) return;
+			if (_authAccount == account) {
+				_authRequestId = 0;
+			}
 			bool stillExists = false;
 			for (const auto &[_, existing] : Core::App().domain().accounts()) {
 				if (existing.get() == account) {
@@ -1211,7 +1254,7 @@ void CoreBridgeController::FinishNativeAuth(
 					break;
 				}
 			}
-			if (!stillExists) return;
+			if (!stillExists || account->sessionExists()) return;
 			auto settings = std::make_unique<Main::SessionSettings>();
 			account->createSession(user, std::move(settings));
 			account->local().enforceModernStorageIdBots();

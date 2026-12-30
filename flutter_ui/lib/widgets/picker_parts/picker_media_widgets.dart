@@ -66,6 +66,7 @@ class _StickerTileState extends State<_StickerTile> {
                 : (widget.bytes != null
                     ? Image.memory(
                         widget.bytes!,
+                        cacheWidth: 160,
                         fit: BoxFit.contain,
                         filterQuality: FilterQuality.medium,
                         gaplessPlayback: true,
@@ -187,6 +188,7 @@ class _StickerSearchResultRowState extends State<_StickerSearchResultRow> {
                           if (bytes != null) {
                             return Image.memory(
                               bytes,
+                              cacheWidth: 64,
                               fit: BoxFit.contain,
                               gaplessPlayback: true,
                             );
@@ -326,6 +328,7 @@ class _GifTileState extends State<_GifTile> {
             else if (widget.bytes != null)
               Image.memory(
                 widget.bytes!,
+                cacheWidth: 360,
                 fit: BoxFit.cover,
                 filterQuality: FilterQuality.medium,
                 gaplessPlayback: true,
@@ -444,6 +447,7 @@ class _PackRailTileState extends State<_PackRailTile> {
             child: widget.thumbBytes != null
                 ? Image.memory(
                     widget.thumbBytes!,
+                    cacheWidth: 64,
                     fit: BoxFit.contain,
                     gaplessPlayback: true,
                   )

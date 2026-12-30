@@ -10,6 +10,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_unread_things.h"
 #include "apiwrap.h"
 #include "core/application.h"
+#ifdef TDESKTOP_WITH_FLUTTER
+#include "flutter_bridge/ayu_store.h"
+#endif // TDESKTOP_WITH_FLUTTER
 #include "data/data_changes.h"
 #include "data/data_channel.h"
 #include "data/data_drafts.h"
@@ -617,6 +620,19 @@ void SavedSublist::readTill(
 	if (!IsServerMsgId(tillId)) {
 		return;
 	}
+#ifdef TDESKTOP_WITH_FLUTTER
+	if (const auto parentChat = _parent->parentChat()) {
+		if (FlutterBridge::AyuShouldSuppressRead()
+			&& !FlutterBridge::AyuHasOneShotRead(
+				parentChat->id.value,
+				_parent->session().userId().bare)) {
+			if (_readRequestTimer.isActive()) {
+				_readRequestTimer.cancel();
+			}
+			return;
+		}
+	}
+#endif // TDESKTOP_WITH_FLUTTER
 	if (unreadMark()) {
 		owner().histories().changeSublistUnreadMark(this, false);
 	}
@@ -652,6 +668,23 @@ void SavedSublist::sendReadTillRequest() {
 	if (!parentChat) {
 		return;
 	}
+#ifdef TDESKTOP_WITH_FLUTTER
+	const auto suppressRead = FlutterBridge::AyuShouldSuppressRead();
+	if (suppressRead
+		&& !FlutterBridge::AyuHasOneShotRead(
+			parentChat->id.value,
+			_parent->session().userId().bare)) {
+		if (_readRequestTimer.isActive()) {
+			_readRequestTimer.cancel();
+		}
+		return;
+	}
+	if (suppressRead) {
+		FlutterBridge::AyuConsumeOneShotRead(
+			parentChat->id.value,
+			_parent->session().userId().bare);
+	}
+#endif // TDESKTOP_WITH_FLUTTER
 	if (_readRequestTimer.isActive()) {
 		_readRequestTimer.cancel();
 	}

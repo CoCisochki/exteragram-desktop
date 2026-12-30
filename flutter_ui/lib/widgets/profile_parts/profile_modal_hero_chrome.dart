@@ -458,6 +458,7 @@ Widget _buildExpandedAvatarHero(
               if (bytes != null) {
                 return Image.memory(
                   bytes,
+                  cacheWidth: 840,
                   fit: BoxFit.cover,
                   filterQuality: FilterQuality.high,
                   gaplessPlayback: true,

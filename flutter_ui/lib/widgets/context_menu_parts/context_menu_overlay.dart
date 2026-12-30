@@ -124,7 +124,9 @@ class _MessageContextMenuOverlayState extends State<_MessageContextMenuOverlay>
   }
 
   void _closeAndRun(VoidCallback? action) {
-    Navigator.of(widget.dialogContext).pop();
+    if (widget.dialogContext.mounted) {
+      Navigator.of(widget.dialogContext).pop();
+    }
     action?.call();
   }
 
@@ -231,9 +233,11 @@ class _MessageContextMenuOverlayState extends State<_MessageContextMenuOverlay>
           label: 'Seen By',
           color: p.textPrimary,
           hoverColor: p.hoverRow,
-          onTap: () => _closeAndRun(
-            () => _showSeenByDialog(widget.parentContext, widget.store, msg),
-          ),
+          onTap: () => _closeAndRun(() {
+            if (widget.parentContext.mounted) {
+              _showSeenByDialog(widget.parentContext, widget.store, msg);
+            }
+          }),
         ),
       if (!msg.isOut && msg.msgId > 0 && msg.peerId != 0 && !msg.isDeletedLocally)
         _MenuActionSpec(
@@ -251,15 +255,17 @@ class _MessageContextMenuOverlayState extends State<_MessageContextMenuOverlay>
           label: 'View Sticker Pack',
           color: p.textPrimary,
           hoverColor: p.hoverRow,
-          onTap: () => _closeAndRun(
-            () => showStickerPackPreviewModal(
-              widget.parentContext,
-              widget.store,
-              setId: msg.stickerSetId,
-              accessHash: msg.stickerSetAccessHash,
-              shortName: msg.stickerSetShortName,
-            ),
-          ),
+          onTap: () => _closeAndRun(() {
+            if (widget.parentContext.mounted) {
+              showStickerPackPreviewModal(
+                widget.parentContext,
+                widget.store,
+                setId: msg.stickerSetId,
+                accessHash: msg.stickerSetAccessHash,
+                shortName: msg.stickerSetShortName,
+              );
+            }
+          }),
         ),
       if (stickerDocId != 0)
         _MenuActionSpec(
@@ -482,6 +488,9 @@ class _MessageContextMenuOverlayState extends State<_MessageContextMenuOverlay>
       return;
     }
     if (info.matchedSets.length == 1) {
+      if (!widget.parentContext.mounted) {
+        return;
+      }
       final s = info.matchedSets.first;
       showStickerPackPreviewModal(
         widget.parentContext,
@@ -490,6 +499,9 @@ class _MessageContextMenuOverlayState extends State<_MessageContextMenuOverlay>
         accessHash: s.accessHash,
         shortName: s.shortName,
       );
+      return;
+    }
+    if (!widget.parentContext.mounted) {
       return;
     }
     final p = widget.palette;
@@ -520,14 +532,18 @@ class _MessageContextMenuOverlayState extends State<_MessageContextMenuOverlay>
                   iconColor: p.accent,
                   title: s.title.isNotEmpty ? s.title : s.shortName,
                   onTap: () {
-                    Navigator.of(dlgCtx).pop();
-                    showStickerPackPreviewModal(
-                      widget.parentContext,
-                      widget.store,
-                      setId: s.id,
-                      accessHash: s.accessHash,
-                      shortName: s.shortName,
-                    );
+                    if (dlgCtx.mounted) {
+                      Navigator.of(dlgCtx).pop();
+                    }
+                    if (widget.parentContext.mounted) {
+                      showStickerPackPreviewModal(
+                        widget.parentContext,
+                        widget.store,
+                        setId: s.id,
+                        accessHash: s.accessHash,
+                        shortName: s.shortName,
+                      );
+                    }
                   },
                 ),
             ],

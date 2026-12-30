@@ -106,6 +106,7 @@ class TelegramOrbitingGiftsLayer extends StatelessWidget {
     this.scrollProgress = 0.0,
     this.animate = true,
     this.surfaceKey = 'orbit',
+    this.hasBadgePill = false,
     this.onTapGift,
   });
 
@@ -118,6 +119,7 @@ class TelegramOrbitingGiftsLayer extends StatelessWidget {
   final double scrollProgress;
   final bool animate;
   final String surfaceKey;
+  final bool hasBadgePill;
   final void Function(StarGiftItem)? onTapGift;
 
   @override
@@ -150,8 +152,12 @@ class TelegramOrbitingGiftsLayer extends StatelessWidget {
 
         // Wider horizontal orbit spread matching mobile exteraGram / Telegram hero.
         final xScale = (w / 320.0).clamp(0.75, 1.75);
-        // Lift the bottom-right slot on narrow heroes so it clears the badge pill row.
+        // Lift and tuck the bottom-right slot when a badge pill sits below the avatar.
         final isNarrowHero = w < 420.0;
+        final brXOffset =
+            hasBadgePill ? 38.0 : (isNarrowHero ? 58.0 : 48.0);
+        final brYOffset =
+            hasBadgePill ? 36.0 : (isNarrowHero ? 28.0 : 18.0);
         final slots = <({double x, double y, double delay})>[
           (x: ax - 74.0 * xScale, y: acy - 12.0, delay: 1.6), // L
           (x: ax - 28.0 * xScale, y: ay - 6.0, delay: 0.0), // TL
@@ -159,8 +165,8 @@ class TelegramOrbitingGiftsLayer extends StatelessWidget {
           (x: ax + aw + 64.0 * xScale, y: acy - 12.0, delay: 1.6), // R
           (x: acx + (aw / 3.0 + 38.0) * xScale, y: ay - 6.0, delay: 0.9), // TR
           (
-            x: acx + (aw / 3.0 + (isNarrowHero ? 58.0 : 48.0)) * xScale,
-            y: ay + ah - (isNarrowHero ? 28.0 : 18.0),
+            x: acx + (aw / 3.0 + brXOffset) * xScale,
+            y: ay + ah - brYOffset,
             delay: 0.0,
           ), // BR
         ];

@@ -56,15 +56,58 @@ class BubblePaidMediaCard extends StatelessWidget {
               child: Stack(
                 fit: StackFit.expand,
                 children: <Widget>[
-                  if (firstPath.isNotEmpty && File(firstPath).existsSync())
-                    Image.file(File(firstPath), fit: BoxFit.cover)
+                  if (firstPath.isNotEmpty)
+                    Image.file(
+                      File(firstPath),
+                      cacheWidth: 528,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => firstDocId != 0
+                          ? ValueListenableBuilder<int>(
+                              valueListenable:
+                                  store.docThumbByIdNotifier(firstDocId),
+                              builder: (context, _, __) {
+                                final bytes = store.docThumbById(firstDocId);
+                                if (bytes != null) {
+                                  return Image.memory(
+                                    bytes,
+                                    cacheWidth: 528,
+                                    fit: BoxFit.cover,
+                                  );
+                                }
+                                return ColoredBox(
+                                  color: p.accentSoft,
+                                  child: Center(
+                                    child: SolarIcon(
+                                      'photo',
+                                      size: 28,
+                                      color: p.accent,
+                                    ),
+                                  ),
+                                );
+                              },
+                            )
+                          : ColoredBox(
+                              color: p.accentSoft,
+                              child: Center(
+                                child: SolarIcon(
+                                  'photo',
+                                  size: 28,
+                                  color: p.accent,
+                                ),
+                              ),
+                            ),
+                    )
                   else if (firstDocId != 0)
                     ValueListenableBuilder<int>(
                       valueListenable: store.docThumbByIdNotifier(firstDocId),
                       builder: (context, _, __) {
                         final bytes = store.docThumbById(firstDocId);
                         if (bytes != null) {
-                          return Image.memory(bytes, fit: BoxFit.cover);
+                          return Image.memory(
+                            bytes,
+                            cacheWidth: 528,
+                            fit: BoxFit.cover,
+                          );
                         }
                         return ColoredBox(
                           color: p.accentSoft,
@@ -144,7 +187,11 @@ class BubblePaidMediaCard extends StatelessWidget {
                 builder: (context, _, __) {
                   final bytes = store.docThumbById(firstThumbDocId);
                   if (bytes != null) {
-                    return Image.memory(bytes, fit: BoxFit.cover);
+                    return Image.memory(
+                      bytes,
+                      cacheWidth: 264,
+                      fit: BoxFit.cover,
+                    );
                   }
                   return ColoredBox(color: p.accent.withValues(alpha: 0.25));
                 },

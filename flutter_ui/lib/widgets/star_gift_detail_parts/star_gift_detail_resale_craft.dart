@@ -32,7 +32,7 @@ extension _StarGiftDetailResaleCraft on _StarGiftDetailDialogState {
     _setState(() {
       _errorText = '';
       _craftSelectedIds.clear();
-      if (gift.savedId.isNotEmpty) {
+      if (gift.savedId.isNotEmpty && !gift.burned) {
         _craftSelectedIds.add(gift.savedId);
       }
       _panel = _DetailPanel.craft;
@@ -51,7 +51,7 @@ extension _StarGiftDetailResaleCraft on _StarGiftDetailDialogState {
         return item;
       }
     }
-    return list.isNotEmpty ? list.first : null;
+    return null;
   }
 
   Widget _buildResaleView(
@@ -211,10 +211,14 @@ extension _StarGiftDetailResaleCraft on _StarGiftDetailDialogState {
                 (value: false, label: 'Price in Stars'),
                 (value: true, label: 'Price in TON'),
               ],
-              onChanged: (v) => _setState(() {
-                _resaleIsTon = v;
-                _errorText = '';
-              }),
+              onChanged: (v) {
+                if (v == _resaleIsTon) return;
+                _resaleAmountCtrl.clear();
+                _setState(() {
+                  _resaleIsTon = v;
+                  _errorText = '';
+                });
+              },
             ),
           const SizedBox(height: 12),
           ExteraTextField(

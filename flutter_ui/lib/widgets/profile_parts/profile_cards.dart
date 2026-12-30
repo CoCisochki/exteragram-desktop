@@ -456,6 +456,7 @@ class _PersonalChannelCardState extends State<PersonalChannelCard> {
                                                       bytes,
                                                       width: 16,
                                                       height: 16,
+                                                      cacheWidth: 48,
                                                       fit: BoxFit.cover,
                                                       gaplessPlayback: true,
                                                     );

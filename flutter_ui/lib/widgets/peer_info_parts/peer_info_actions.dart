@@ -197,18 +197,19 @@ extension _PeerInfoPanelActions on _PeerInfoPanelState {
         bool trailingChevron,
         VoidCallback onTap,
       })>[
-        (
-          icon: 'autodelete',
-          label: 'Auto-Delete',
-          destructive: false,
-          trailingChevron: true,
-          onTap: () => showAutoDeleteTtlDialog(
-            context,
-            store,
-            peerId: info.peerId,
-            currentTtl: admin?.historyTtl ?? 0,
+        if (canEditChat)
+          (
+            icon: 'autodelete',
+            label: 'Auto-Delete',
+            destructive: false,
+            trailingChevron: true,
+            onTap: () => showAutoDeleteTtlDialog(
+              context,
+              store,
+              peerId: info.peerId,
+              currentTtl: admin?.historyTtl ?? 0,
+            ),
           ),
-        ),
         (
           icon: 'search',
           label: 'Search Members',

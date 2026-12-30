@@ -44,7 +44,10 @@ extension ChatStoreSettings on ChatStore {
         prev.ayuReadOnSendReply != next.ayuReadOnSendReply ||
         prev.ayuDontSendTyping != next.ayuDontSendTyping ||
         prev.ayuDontSendOnline != next.ayuDontSendOnline ||
-        prev.ayuOfflineAfterSend != next.ayuOfflineAfterSend) {
+        prev.ayuOfflineAfterSend != next.ayuOfflineAfterSend ||
+        prev.ayuDontReadStories != next.ayuDontReadStories ||
+        prev.ayuDontIncrementViews != next.ayuDontIncrementViews ||
+        prev.ayuStreamerMode != next.ayuStreamerMode) {
       _syncAyuSettingsToBridge();
     }
     _scheduleConfigSave();
@@ -76,6 +79,7 @@ extension ChatStoreSettings on ChatStore {
 
   void resetConfig() {
     _config = ExteraConfig.defaults();
+    ExteraSectionHeader.separatedHeaders = _config.sectionsSeparatedHeaders;
     dialogsWidthNotifier.value = _config.dialogsWidth;
     _rebuildRegexCache();
     _syncAyuSettingsToBridge();

@@ -233,6 +233,7 @@ Future<void> _showStickerInfoDialog(
                           bytes,
                           width: 148,
                           height: 148,
+                          cacheWidth: 296,
                           fit: BoxFit.contain,
                         );
                       }

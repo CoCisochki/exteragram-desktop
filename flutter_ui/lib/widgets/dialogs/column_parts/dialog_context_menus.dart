@@ -221,24 +221,31 @@ Future<void> _showDialogContextMenu({
                   outlineStyle: outlineStyle,
                   borderRadius: BorderRadius.circular(radius),
                   padding: const EdgeInsets.symmetric(vertical: 6),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      for (final action in actions)
-                        _DialogContextMenuRow(
-                          palette: palette,
-                          fontFamily: fontFamily,
-                          icon: action.icon,
-                          label: action.label,
-                          isPillHover: isGlass,
-                          destructive: action.destructive,
-                          onTap: () {
-                            Navigator.of(ctx).pop();
-                            action.onTap();
-                          },
-                        ),
-                    ],
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: math.max(120.0, screen.height - 24.0),
+                    ),
+                    child: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: <Widget>[
+                          for (final action in actions)
+                            _DialogContextMenuRow(
+                              palette: palette,
+                              fontFamily: fontFamily,
+                              icon: action.icon,
+                              label: action.label,
+                              isPillHover: isGlass,
+                              destructive: action.destructive,
+                              onTap: () {
+                                Navigator.of(ctx).pop();
+                                action.onTap();
+                              },
+                            ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ),

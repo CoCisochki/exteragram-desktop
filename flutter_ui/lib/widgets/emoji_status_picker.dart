@@ -511,7 +511,12 @@ class _EmojiStatusPickerOverlayState extends State<_EmojiStatusPickerOverlay> {
                                 store.selfEmojiStatusUntil,
                                 statuses.selfStatusUntil,
                               )
-                            : (store.peerInfo?.emojiStatusUntil ?? 0);
+                            : (store.peerInfo?.peerId == widget.peerId
+                                ? (store.peerInfo?.emojiStatusUntil ?? 0)
+                                : (store
+                                        .profileFor(widget.peerId)
+                                        ?.emojiStatusUntil ??
+                                    0));
                         final hasExpiry = activeUntil > nowSec &&
                             (widget.currentDocId != 0 ||
                                 widget.currentCollectibleId != 0);

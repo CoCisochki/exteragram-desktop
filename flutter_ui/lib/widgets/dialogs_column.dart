@@ -563,32 +563,36 @@ class _DialogsColumnState extends State<DialogsColumn> {
                                 }
                                 return KeyEventResult.ignored;
                               },
-                              child: Stack(
-                                alignment: Alignment.centerRight,
-                                children: <Widget>[
-                                  ExteraSearchBar(
-                                    controller: _searchController,
-                                    focusNode: _searchFocus,
-                                    palette: p,
-                                    hintText: (!inSearchMode &&
-                                            config.actionBarTitle !=
-                                                ActionBarTitleMode.appName)
-                                        ? 'Search · ${_resolveActionBarTitle(store, config)}'
-                                        : 'Search',
-                                    fontFamily: fontFamily,
-                                    onChanged: _onSearchTextChanged,
-                                    onClear: _exitSearch,
-                                  ),
-                                  if (!inSearchMode &&
-                                      store.passcodeState.hasPasscode)
-                                    Positioned(
-                                      right: 4,
-                                      child: _SearchBarLockButton(
-                                        palette: p,
-                                        onTap: store.lockPasscode,
-                                      ),
+                              child: Listener(
+                                // Block WindowDragArea underneath so clicking/selecting inside Search never initiates window drag.
+                                behavior: HitTestBehavior.opaque,
+                                child: Stack(
+                                  alignment: Alignment.centerRight,
+                                  children: <Widget>[
+                                    ExteraSearchBar(
+                                      controller: _searchController,
+                                      focusNode: _searchFocus,
+                                      palette: p,
+                                      hintText: (!inSearchMode &&
+                                              config.actionBarTitle !=
+                                                  ActionBarTitleMode.appName)
+                                          ? 'Search · ${_resolveActionBarTitle(store, config)}'
+                                          : 'Search',
+                                      fontFamily: fontFamily,
+                                      onChanged: _onSearchTextChanged,
+                                      onClear: _exitSearch,
                                     ),
-                                ],
+                                    if (!inSearchMode &&
+                                        store.passcodeState.hasPasscode)
+                                      Positioned(
+                                        right: 4,
+                                        child: _SearchBarLockButton(
+                                          palette: p,
+                                          onTap: store.lockPasscode,
+                                        ),
+                                      ),
+                                  ],
+                                ),
                               ),
                             ),
                           ),

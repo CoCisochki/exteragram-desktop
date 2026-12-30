@@ -90,7 +90,6 @@ class _ForwardPickerDialogState extends State<_ForwardPickerDialog> {
   final Set<int> _requestedForumTopics = <int>{};
   String _query = '';
   bool _hideSender = false;
-  bool _hideCaptions = false;
 
   @override
   void initState() {
@@ -172,14 +171,18 @@ class _ForwardPickerDialogState extends State<_ForwardPickerDialog> {
       }
     }
     for (final toPeerId in _selectedPeerIds) {
+      final topicRootId = _selectedTopicByPeer[toPeerId] ?? 0;
+      var sentComment = false;
       for (final entry in grouped.entries) {
         widget.store.forwardMessagesBatch(
           entry.key,
           entry.value,
           toPeerId,
           hideSender: _hideSender,
-          comment: comment,
+          comment: sentComment ? '' : comment,
+          topicRootId: topicRootId,
         );
+        sentComment = true;
       }
     }
     widget.onForwarded?.call();
@@ -633,57 +636,6 @@ class _ForwardPickerDialogState extends State<_ForwardPickerDialog> {
                                   transitionMode: config.transitionMode,
                                   onChanged: (v) =>
                                       setState(() => _hideSender = v),
-                                ),
-                              ],
-                            ),
-                            Container(
-                              height: 0.75,
-                              margin: const EdgeInsets.symmetric(vertical: 4),
-                              color: p.divider.withValues(alpha: 0.45),
-                            ),
-                            Row(
-                              children: <Widget>[
-                                SolarIcon(
-                                  'edit',
-                                  size: 16,
-                                  color: p.iconSecondary,
-                                ),
-                                const SizedBox(width: 9),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: <Widget>[
-                                      Text(
-                                        'Hide captions',
-                                        style: TextStyle(
-                                          color: p.textPrimary,
-                                          fontSize: 13.0,
-                                          fontWeight: FontWeight.w500,
-                                          fontFamily: fontFamily,
-                                          fontFamilyFallback:
-                                              ExteraTypography.fallbackChain,
-                                        ),
-                                      ),
-                                      if (_hideCaptions)
-                                        Text(
-                                          'Applied once native bridge supports drop captions',
-                                          style: TextStyle(
-                                            color: p.textMuted,
-                                            fontSize: 10.6,
-                                            fontFamily: fontFamily,
-                                          ),
-                                        ),
-                                    ],
-                                  ),
-                                ),
-                                ExteraM3Switch(
-                                  palette: p,
-                                  value: _hideCaptions,
-                                  md3: config.md3Controls,
-                                  transitionMode: config.transitionMode,
-                                  onChanged: (v) =>
-                                      setState(() => _hideCaptions = v),
                                 ),
                               ],
                             ),

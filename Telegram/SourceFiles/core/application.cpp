@@ -112,6 +112,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/cached_webview_availability.h"
 #include "flutter_bridge/flutter_bridge_internal.h"
 #include "flutter_bridge/flutter_host.h"
+#ifdef TDESKTOP_WITH_FLUTTER
+#include "flutter_bridge/flutter_bridge_api.h"
+#endif // TDESKTOP_WITH_FLUTTER
 
 #include <QtCore/QStandardPaths>
 #include <QtCore/QMimeDatabase>
@@ -226,6 +229,11 @@ Application::Application()
 		if (session && !UpdaterDisabled()) { // #TODO multi someSessionValue
 			UpdateChecker().setMtproto(session);
 		}
+#ifdef TDESKTOP_WITH_FLUTTER
+		if (session && cNewUiMode() && !cRefStartUrls().isEmpty()) {
+			checkStartUrls();
+		}
+#endif // TDESKTOP_WITH_FLUTTER
 	}, _lifetime);
 
 	MTP::WebProxy::Transport::StateChanges(
@@ -239,7 +247,8 @@ Application::Application()
 			return;
 		}
 		const auto &proxy = settings().proxy();
-		if (_webProxyFallbackBox
+		if (cNewUiMode()
+			|| _webProxyFallbackBox
 			|| !proxy.isEnabled()
 			|| proxy.selected() != change.proxy) {
 			return;
@@ -282,6 +291,8 @@ Application::~Application() {
 	_windowStack.clear();
 	setLastActiveWindow(nullptr);
 	_windowInSettings = _lastActivePrimaryWindow = nullptr;
+	// ShutdownHost runs ShutdownCoreBridge (which owns AyuShutdown) and destroys
+	// the GTK/FlView window before _domain->finish tears down accounts.
 	FlutterBridge::ShutdownHost();
 	_closingAsyncWindows.clear();
 	_windows.clear();
@@ -474,12 +485,19 @@ void Application::run() {
 
 	if (!flutterHostStarted) {
 		if (cNewUiMode()) {
+			cSetNewUiMode(false);
 			// Initialize deferred Qt-UI subsystems before falling back.
 			Ui::Accessible::Init();
 			Ui::StartCachedCorners();
 			Ui::PreloadTextSpoilerMask(_lifetime);
 			SetupSyntaxHighlighting();
 			startEmojiImageLoader();
+			// Re-run session/intro widget setup skipped while cNewUiMode() was set.
+			for (auto &[id, window] : _windows) {
+				if (window && window->id().account) {
+					window->showAccount(window->id().account);
+				}
+			}
 		}
 		_lastActivePrimaryWindow->firstShow();
 	} else {
@@ -500,6 +518,8 @@ void Application::run() {
 		}
 
 		_lastActivePrimaryWindow->updateIsActiveFocus();
+	} else if (!passcodeLocked()) {
+		checkStartUrls();
 	}
 
 	for (const auto &error : Shortcuts::Errors()) {
@@ -566,6 +586,9 @@ void Application::checkWindowId(not_null<Window::Controller*> window) {
 }
 
 void Application::showOpenGLCrashNotification() {
+	if (cNewUiMode()) {
+		return;
+	}
 	const auto enable = [=] {
 		Ui::GL::CrashCheckFinish();
 		settings().setDisableOpenGL(false);
@@ -865,6 +888,8 @@ bool Application::eventFilter(QObject *object, QEvent *e) {
 					const auto activated = checkStartUrlsActivating();
 					if (!activateRequired) {
 						return;
+					} else if (cNewUiMode() && FlutterBridge::ActivateHost()) {
+						return;
 					} else if (activated) {
 						base::Platform::ActivateThisProcessWindow(
 							activated->winId());
@@ -1017,7 +1042,8 @@ auto Application::proxyChanges() const -> rpl::producer<ProxyChange> {
 
 void Application::badMtprotoConfigurationError(const MTP::ProxyData &proxy) {
 	const auto &current = settings().proxy();
-	if (_badProxyDisableBox
+	if (cNewUiMode()
+		|| _badProxyDisableBox
 		|| _badProxyConfiguration == proxy
 		|| !current.isEnabled()
 		|| current.selected() != proxy) {
@@ -1130,7 +1156,7 @@ void Application::logoutWithChecks(Main::Account *account) {
 			logoutWithChecks(account);
 		}
 	};
-	if (!account || !account->sessionExists()) {
+	if (!account || !account->sessionExists() || cNewUiMode()) {
 		logout(account);
 	} else if (_exportManager->inProgress(&account->session())) {
 		_exportManager->stopWithConfirmation(retry);
@@ -1148,6 +1174,13 @@ void Application::logoutWithChecks(Main::Account *account) {
 void Application::forceLogOut(
 		not_null<Main::Account*> account,
 		const TextWithEntities &explanation) {
+	if (cNewUiMode()) {
+		const auto weak = base::make_weak(account);
+		crl::on_main(weak, [=] {
+			account->forcedLogOut();
+		});
+		return;
+	}
 	const auto box = Ui::show(Ui::MakeConfirmBox({
 		.text = explanation,
 		.confirmText = tr::lng_passcode_logout(tr::now),
@@ -1308,6 +1341,9 @@ bool Application::downloadPreventsQuit() {
 }
 
 bool Application::preventsQuit(QuitReason reason) {
+	if (cNewUiMode()) {
+		return false;
+	}
 	if (exportPreventsQuit()
 		|| storyPostPreventsQuit()
 		|| uploadPreventsQuit()
@@ -1358,9 +1394,33 @@ void Application::checkStartUrls() {
 			urls
 		) | ranges::views::filter([&](const QUrl &url) {
 			if (url.scheme() == u"tonsite"_q) {
+#ifdef TDESKTOP_WITH_FLUTTER
+				if (cNewUiMode()) {
+					if (!tg_bridge_is_event_port_ready()
+						|| !maybePrimarySession()) {
+						return true;
+					}
+					FlutterBridge::ActivateHost();
+					FlutterBridge::DispatchOpenTelegramUrl(
+						url.toString(QUrl::FullyEncoded).toStdString());
+					return false;
+				}
+#endif // TDESKTOP_WITH_FLUTTER
 				iv().showTonSite(url.toString(), {});
 				return false;
 			} else if (url.scheme() == u"ton"_q) {
+#ifdef TDESKTOP_WITH_FLUTTER
+				if (cNewUiMode()) {
+					if (!tg_bridge_is_event_port_ready()
+						|| !maybePrimarySession()) {
+						return true;
+					}
+					FlutterBridge::ActivateHost();
+					FlutterBridge::DispatchOpenTelegramUrl(
+						url.toString(QUrl::FullyEncoded).toStdString());
+					return false;
+				}
+#endif // TDESKTOP_WITH_FLUTTER
 				const auto window = _lastActivePrimaryWindow;
 				const auto controller = (window && !window->locked())
 					? window->sessionController()
@@ -1372,11 +1432,17 @@ void Application::checkStartUrls() {
 					controller,
 					url.toString(QUrl::FullyEncoded));
 				return false;
-			} else if (cNewUiMode() && !passcodeLocked()) {
+#ifdef TDESKTOP_WITH_FLUTTER
+			} else if (cNewUiMode() && !passcodeLocked() && !url.isLocalFile()) {
+				if (!tg_bridge_is_event_port_ready()
+					|| !maybePrimarySession()) {
+					return true;
+				}
 				FlutterBridge::ActivateHost();
 				FlutterBridge::DispatchOpenTelegramUrl(
 					url.toString(QUrl::FullyEncoded).toStdString());
 				return false;
+#endif // TDESKTOP_WITH_FLUTTER
 			} else if (_lastActivePrimaryWindow) {
 				const auto local = TryConvertUrlToLocal(url.toString());
 				return IsGetPremiumLocalUrl(local)

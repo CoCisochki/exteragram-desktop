@@ -171,7 +171,7 @@ class _EditHistoryModalState extends State<_EditHistoryModal> {
                                   ),
                                 ),
                                 Text(
-                                  '${entries.length} recorded versions',
+                                  '${entries.length} recorded ${entries.length == 1 ? 'version' : 'versions'}',
                                   style: TextStyle(
                                     color: p.textSecondary,
                                     fontSize: 12,

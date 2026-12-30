@@ -313,8 +313,10 @@ extension _StarGiftDetailMainView on _StarGiftDetailDialogState {
             store: store,
             onTap: tgPeerId != 0
                 ? () {
+                    final hostCtx =
+                        Navigator.of(context).overlay?.context ?? context;
                     Navigator.of(context).pop();
-                    showPeerProfileModal(context, store, peerId: tgPeerId);
+                    showPeerProfileModal(hostCtx, store, peerId: tgPeerId);
                   }
                 : null,
           ),
@@ -330,8 +332,10 @@ extension _StarGiftDetailMainView on _StarGiftDetailDialogState {
           onTap: gift.ownerPeerId != 0
               ? () {
                   final targetId = gift.ownerPeerId;
+                  final hostCtx =
+                      Navigator.of(context).overlay?.context ?? context;
                   Navigator.of(context).pop();
-                  showPeerProfileModal(context, store, peerId: targetId);
+                  showPeerProfileModal(hostCtx, store, peerId: targetId);
                 }
               : null,
         ),
@@ -347,8 +351,10 @@ extension _StarGiftDetailMainView on _StarGiftDetailDialogState {
           onTap: !gift.anonymous && gift.fromPeerId != 0
               ? () {
                   final targetId = gift.fromPeerId;
+                  final hostCtx =
+                      Navigator.of(context).overlay?.context ?? context;
                   Navigator.of(context).pop();
-                  showPeerProfileModal(context, store, peerId: targetId);
+                  showPeerProfileModal(hostCtx, store, peerId: targetId);
                 }
               : null,
         ),
@@ -695,8 +701,10 @@ extension _StarGiftDetailMainView on _StarGiftDetailDialogState {
     ExteraConfig config,
     String fontFamily,
     List<({String icon, String label, bool destructive, VoidCallback onTap})>
-        overflowItems,
-  ) {
+        overflowItems, {
+    double? maxHeight,
+    ScrollController? scrollController,
+  }) {
     return Container(
       width: 218,
       decoration: BoxDecoration(
@@ -720,13 +728,18 @@ extension _StarGiftDetailMainView on _StarGiftDetailDialogState {
           child: Builder(
             builder: (menuCtx) {
               final screenH = MediaQuery.sizeOf(menuCtx).height;
-              final maxMenuH =
-                  math.min(340.0, math.max(120.0, screenH - 140.0));
+              final maxMenuH = maxHeight ?? math.max(120.0, screenH - 32.0);
               return ConstrainedBox(
                 constraints: BoxConstraints(maxHeight: maxMenuH),
-                child: SingleChildScrollView(
-                  physics: const BouncingScrollPhysics(),
-                  child: Column(
+                child: Scrollbar(
+                  controller: scrollController,
+                  thickness: 3.0,
+                  radius: const Radius.circular(99),
+                  child: SingleChildScrollView(
+                    controller: scrollController,
+                    primary: false,
+                    physics: const BouncingScrollPhysics(),
+                    child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
                       for (var i = 0; i < overflowItems.length; i++) ...<Widget>[
@@ -783,6 +796,7 @@ extension _StarGiftDetailMainView on _StarGiftDetailDialogState {
                       ],
                     ],
                   ),
+                ),
                 ),
               );
             },

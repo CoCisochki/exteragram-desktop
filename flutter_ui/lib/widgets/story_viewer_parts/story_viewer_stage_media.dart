@@ -187,6 +187,7 @@ extension _StoryStageCardMedia on _StoryStageCard {
                         Center(
                           child: Image.memory(
                             mediaBytes,
+                            cacheWidth: 1280,
                             fit: BoxFit.contain,
                             filterQuality: FilterQuality.high,
                             gaplessPlayback: true,
@@ -225,6 +226,7 @@ extension _StoryStageCardMedia on _StoryStageCard {
         return Center(
           child: Image.memory(
             mediaBytes,
+            cacheWidth: 1280,
             fit: BoxFit.contain,
             filterQuality: FilterQuality.high,
             gaplessPlayback: true,
@@ -302,6 +304,7 @@ class _SiblingStoryPreviewCardState extends State<_SiblingStoryPreviewCard> {
                           if (bytes != null) {
                             return Image.memory(
                               bytes,
+                              cacheWidth: 1280,
                               fit: BoxFit.cover,
                               gaplessPlayback: true,
                             );
@@ -473,7 +476,9 @@ class _StoryMenuButton extends StatelessWidget {
       width: 214.0,
       options: options,
     );
-    onMenuOpenChanged(false);
+    if (btnCtx.mounted) {
+      onMenuOpenChanged(false);
+    }
     if (choice != null) {
       onSelected(choice);
     }

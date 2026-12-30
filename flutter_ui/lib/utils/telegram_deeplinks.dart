@@ -414,9 +414,11 @@ class TelegramDeeplinks {
                   return InkWell(
                     onTap: () {
                       Navigator.of(dlgCtx).pop();
-                      store.bridge.sendText(d.peerId, payloadText);
+                      if (payloadText.isNotEmpty) {
+                        store.bridge.sendText(d.peerId, payloadText);
+                        store.showToast('Shared to ${d.title}');
+                      }
                       store.openChat(d.peerId);
-                      store.showToast('Shared to ${d.title}');
                     },
                     child: Padding(
                       padding: const EdgeInsets.symmetric(

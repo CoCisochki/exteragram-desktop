@@ -120,12 +120,15 @@ void CoreBridgeController::SendFile(
 	const auto peerId = PeerId(static_cast<uint64>(peerIdRaw));
 	const auto history = _session->data().history(peerId);
 	Api::SendAction action(history);
-	if (replyToMsgId > 0 || _activeTopicRootId > 0) {
+	const auto topicRoot = (peerId == _activePeerId)
+		? _activeTopicRootId
+		: MsgId(0);
+	if (replyToMsgId > 0 || topicRoot > 0) {
 		action.replyTo = FullReplyTo{
 			.messageId = FullMsgId(
 				peerId,
-				replyToMsgId > 0 ? MsgId(replyToMsgId) : _activeTopicRootId),
-			.topicRootId = _activeTopicRootId,
+				replyToMsgId > 0 ? MsgId(replyToMsgId) : topicRoot),
+			.topicRootId = topicRoot,
 		};
 	}
 	const auto album = (list.files.size() > 1)
@@ -183,12 +186,15 @@ void CoreBridgeController::SendAlbum(
 	const auto peerId = PeerId(static_cast<uint64>(peerIdRaw));
 	const auto history = _session->data().history(peerId);
 	Api::SendAction action(history);
-	if (replyToMsgId > 0 || _activeTopicRootId > 0) {
+	const auto topicRoot = (peerId == _activePeerId)
+		? _activeTopicRootId
+		: MsgId(0);
+	if (replyToMsgId > 0 || topicRoot > 0) {
 		action.replyTo = FullReplyTo{
 			.messageId = FullMsgId(
 				peerId,
-				replyToMsgId > 0 ? MsgId(replyToMsgId) : _activeTopicRootId),
-			.topicRootId = _activeTopicRootId,
+				replyToMsgId > 0 ? MsgId(replyToMsgId) : topicRoot),
+			.topicRootId = topicRoot,
 		};
 	}
 	const auto album = (list.files.size() > 1)
@@ -342,11 +348,17 @@ void CoreBridgeController::SaveMediaToDownloads(int64_t peerIdRaw, int64_t msgId
 	} else if (auto *doc = item->media()->document()) {
 		const auto src = ResolveDocLocalPath(doc);
 		if (!src.isEmpty()) {
-			const auto name = doc->filename().isEmpty()
-				? QStringLiteral("exteragram_%1%2")
+			auto rawName = doc->filename();
+			rawName.replace(QLatin1Char('\\'), QLatin1Char('/'));
+			auto name = QFileInfo(rawName).fileName();
+			name.replace(QLatin1Char('/'), QLatin1Char('_'));
+			name.replace(QLatin1Char('\\'), QLatin1Char('_'));
+			name = name.trimmed();
+			if (name.isEmpty() || name == u"."_q || name == u".."_q) {
+				name = QStringLiteral("exteragram_%1%2")
 					.arg(msgId)
-					.arg(QString::fromStdString(ExtensionForDoc(doc, src)))
-				: doc->filename();
+					.arg(QString::fromStdString(ExtensionForDoc(doc, src)));
+			}
 			auto dst = downloads + u"/"_q + name;
 			if (QFileInfo::exists(dst)) {
 				dst = downloads + u"/%1_%2"_q.arg(msgId).arg(name);
@@ -433,6 +445,11 @@ void CoreBridgeController::SaveMediaToPath(
 	const auto copyFile = [&](const QString &srcPath) -> bool {
 		if (srcPath.isEmpty() || !QFileInfo::exists(srcPath)) {
 			return false;
+		}
+		const auto srcCanonical = QFileInfo(srcPath).canonicalFilePath();
+		const auto dstCanonical = QFileInfo(destPath).canonicalFilePath();
+		if (!srcCanonical.isEmpty() && srcCanonical == dstCanonical) {
+			return true;
 		}
 		if (QFileInfo::exists(destPath)) {
 			QFile::remove(destPath);
@@ -795,6 +812,7 @@ void CoreBridgeController::VideoViewerOpen(
 		_videoViewer->stop();
 		_videoViewer.reset();
 	}
+	ReleaseGpuTextureSlot("frame:vview");
 	DocumentData *doc = nullptr;
 	Data::FileOrigin origin;
 	FullMsgId fullId;
@@ -1111,7 +1129,10 @@ void CoreBridgeController::LoadSharedMedia(
 	}
 	const auto mediaType = ParseSharedMediaKind(mediaKindUtf8);
 	// Immediate seed from currently loaded history slice so UI populates before server roundtrip.
-	if (offsetId == 0 && _activeHistory && _activePeerId == peer->id) {
+	if (offsetId == 0
+			&& _activeHistory
+			&& _activePeerId == peer->id
+			&& _activeTopicRootId == 0) {
 		QJsonArray localArr;
 		for (auto it = _lastSliceIds.rbegin(); it != _lastSliceIds.rend(); ++it) {
 			if (auto *item = _session->data().message(*it)) {
@@ -1314,12 +1335,15 @@ void CoreBridgeController::SendDice(
 	const auto history = _session->data().history(peerId);
 	Api::SendAction action(history);
 	action.options.silent = Core::App().settings().sendSilentByDefault();
-	if (replyToMsgId > 0 || _activeTopicRootId > 0) {
+	const auto topicRoot = (peerId == _activePeerId)
+		? _activeTopicRootId
+		: MsgId(0);
+	if (replyToMsgId > 0 || topicRoot > 0) {
 		action.replyTo = FullReplyTo{
 			.messageId = FullMsgId(
 				peerId,
-				replyToMsgId > 0 ? MsgId(replyToMsgId) : _activeTopicRootId),
-			.topicRootId = _activeTopicRootId,
+				replyToMsgId > 0 ? MsgId(replyToMsgId) : topicRoot),
+			.topicRootId = topicRoot,
 		};
 	}
 	Api::MessageToSend message(action);
@@ -1542,6 +1566,10 @@ void CoreBridgeController::RequestCustomEmoji(int64_t docIdRaw, int32_t sizePx) 
 		_customEmojiOrder.push_back(docId);
 		_customEmojiEntries.emplace(docId, std::move(entry));
 	} else {
+		_customEmojiOrder.erase(
+			std::remove(_customEmojiOrder.begin(), _customEmojiOrder.end(), docId),
+			_customEmojiOrder.end());
+		_customEmojiOrder.push_back(docId);
 		it->second->sizePx = logicalSize;
 		if (it->second->sizeTag != tag || !it->second->emoji) {
 			it->second->sizeTag = tag;
@@ -1578,9 +1606,10 @@ void CoreBridgeController::VoiceRecordStart(int64_t peerIdRaw) {
 	}
 
 	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
 	cap->updated(
-	) | rpl::on_next_error([this, alive](const Media::Capture::Update &upd) {
-		if (!*alive) {
+	) | rpl::on_next_error([this, alive, capturedSession](const Media::Capture::Update &upd) {
+		if (!*alive || _session != capturedSession || !_session) {
 			return;
 		}
 		const auto now = crl::now();
@@ -1597,8 +1626,8 @@ void CoreBridgeController::VoiceRecordStart(int64_t peerIdRaw) {
 		o[u"durationMs"_q] = static_cast<qint64>(
 			std::max<crl::time>(0, now - _captureStartMs));
 		PostJsonEvent("voice_record_level", ToUtf8Json(o));
-	}, [this, alive](const Media::Capture::Error &) {
-		if (!*alive) {
+	}, [this, alive, capturedSession](const Media::Capture::Error &) {
+		if (!*alive || _session != capturedSession || !_session) {
 			return;
 		}
 		QJsonObject o;
@@ -1650,12 +1679,15 @@ void CoreBridgeController::VoiceRecordStop(
 		const auto history = _session->data().history(peerId);
 		Api::SendAction action(history);
 		action.options.silent = Core::App().settings().sendSilentByDefault();
-		if (replyToMsgId > 0 || _activeTopicRootId > 0) {
+		const auto topicRoot = (peerId == _activePeerId)
+			? _activeTopicRootId
+			: MsgId(0);
+		if (replyToMsgId > 0 || topicRoot > 0) {
 			action.replyTo = FullReplyTo{
 				.messageId = FullMsgId(
 					peerId,
-					replyToMsgId > 0 ? MsgId(replyToMsgId) : _activeTopicRootId),
-				.topicRootId = _activeTopicRootId,
+					replyToMsgId > 0 ? MsgId(replyToMsgId) : topicRoot),
+				.topicRootId = topicRoot,
 			};
 		}
 		_session->api().sendVoiceMessage(
@@ -1801,16 +1833,22 @@ void CoreBridgeController::SendExistingDoc(
 		return;
 	}
 	auto doc = _session->data().document(static_cast<DocumentId>(docIdRaw));
+	if (doc->isNull()) {
+		return;
+	}
 	const auto peerId = PeerId(static_cast<uint64>(peerIdRaw));
 	const auto history = _session->data().history(peerId);
 	Api::SendAction action(history);
 	action.options.silent = Core::App().settings().sendSilentByDefault();
-	if (replyToMsgId > 0 || _activeTopicRootId > 0) {
+	const auto topicRoot = (peerId == _activePeerId)
+		? _activeTopicRootId
+		: MsgId(0);
+	if (replyToMsgId > 0 || topicRoot > 0) {
 		action.replyTo = FullReplyTo{
 			.messageId = FullMsgId(
 				peerId,
-				replyToMsgId > 0 ? MsgId(replyToMsgId) : _activeTopicRootId),
-			.topicRootId = _activeTopicRootId,
+				replyToMsgId > 0 ? MsgId(replyToMsgId) : topicRoot),
+			.topicRootId = topicRoot,
 		};
 	}
 	Api::SendExistingDocument(Api::MessageToSend(action), doc);
@@ -1831,6 +1869,11 @@ DocEntry &CoreBridgeController::TouchPickerDocEntry(
 		it = _pickerDocViews.emplace(
 			docId,
 			DocEntry{ doc->createMediaView() }).first;
+	} else {
+		_pickerDocOrder.erase(
+			std::remove(_pickerDocOrder.begin(), _pickerDocOrder.end(), docId),
+			_pickerDocOrder.end());
+		_pickerDocOrder.push_back(docId);
 	}
 	return it->second;
 }
@@ -2071,6 +2114,9 @@ void CoreBridgeController::PaintCustomEmoji(DocumentId docId) {
 		return;
 	}
 	auto &entry = *it->second;
+	if (!entry.forceFirstFrame && !FlutterBridge::IsHostWindowActive()) {
+		return;
+	}
 	const crl::time nowMs = crl::now();
 	if (!entry.forceFirstFrame
 			&& entry.lastPaintMs > 0
@@ -2316,10 +2362,13 @@ void CoreBridgeController::EmitCustomEmojiSets() {
 	const auto coloredSetId =
 		_session->data().customEmojiManager().coloredSetId();
 	QJsonArray setsArr;
+	constexpr int kMaxEmittedSets = 120;
+	constexpr int kMaxEagerSetFetches = 24;
 	int emittedSets = 0;
+	int requestedCount = 0;
 	bool requestedAny = false;
 	for (const auto setId : candidateIds) {
-		if (emittedSets >= 160) {
+		if (emittedSets >= kMaxEmittedSets) {
 			break;
 		}
 		if (setId >= Data::Stickers::MegagroupSetId
@@ -2336,10 +2385,14 @@ void CoreBridgeController::EmitCustomEmojiSets() {
 			continue;
 		}
 		if (set->flags & Data::StickersSetFlag::NotLoaded) {
-			_session->api().scheduleStickerSetRequest(
-				set->id,
-				set->accessHash);
-			requestedAny = true;
+			// Avoid eagerly pulling every unloaded pack into Data::Stickers on open.
+			if (requestedCount < kMaxEagerSetFetches) {
+				_session->api().scheduleStickerSetRequest(
+					set->id,
+					set->accessHash);
+				requestedCount++;
+				requestedAny = true;
+			}
 			continue;
 		}
 		if (set->stickers.isEmpty()) {
@@ -3041,12 +3094,15 @@ void CoreBridgeController::SendInlineGif(
 	using SendFlag = MTPmessages_SendInlineBotResult::Flag;
 	auto flags = MTPmessages_SendInlineBotResult::Flags(SendFlag::f_hide_via);
 	FullReplyTo replyTo;
-	if (replyToMsgId > 0 || _activeTopicRootId > 0) {
+	const auto topicRoot = (peerId == _activePeerId)
+		? _activeTopicRootId
+		: MsgId(0);
+	if (replyToMsgId > 0 || topicRoot > 0) {
 		flags |= SendFlag::f_reply_to;
 		replyTo.messageId = FullMsgId(
 			peerId,
-			replyToMsgId > 0 ? MsgId(replyToMsgId) : _activeTopicRootId);
-		replyTo.topicRootId = _activeTopicRootId;
+			replyToMsgId > 0 ? MsgId(replyToMsgId) : topicRoot);
+		replyTo.topicRootId = topicRoot;
 	}
 	if (Core::App().settings().sendSilentByDefault()) {
 		flags |= SendFlag::f_silent;
@@ -3362,7 +3418,7 @@ void CoreBridgeController::SendInlineResult(
 	FullReplyTo replyTo;
 	const auto effectiveTopic = (topicRootId != 0)
 		? MsgId(topicRootId)
-		: _activeTopicRootId;
+		: ((peerId == _activePeerId) ? _activeTopicRootId : MsgId(0));
 	if (replyToMsgId != 0 || effectiveTopic != 0) {
 		flags |= SendFlag::f_reply_to;
 		replyTo.messageId = FullMsgId(
@@ -3431,6 +3487,11 @@ AvatarEntry &CoreBridgeController::TouchAvatarEntry(uint64 rawId, not_null<PeerD
 		it = _avatarViews.emplace(
 			rawId,
 			AvatarEntry{ peer->createUserpicView() }).first;
+	} else {
+		_avatarOrder.erase(
+			std::remove(_avatarOrder.begin(), _avatarOrder.end(), rawId),
+			_avatarOrder.end());
+		_avatarOrder.push_back(rawId);
 	}
 	return it->second;
 }
@@ -3448,6 +3509,11 @@ PhotoEntry &CoreBridgeController::TouchPhotoEntry(FullMsgId fullId, not_null<Pho
 		it = _photoViews.emplace(
 			fullId,
 			PhotoEntry{ photo->createMediaView(), false }).first;
+	} else {
+		_photoOrder.erase(
+			std::remove(_photoOrder.begin(), _photoOrder.end(), fullId),
+			_photoOrder.end());
+		_photoOrder.push_back(fullId);
 	}
 	return it->second;
 }
@@ -3465,6 +3531,11 @@ DocEntry &CoreBridgeController::TouchDocEntry(FullMsgId fullId, not_null<Documen
 		it = _docViews.emplace(
 			fullId,
 			DocEntry{ doc->createMediaView() }).first;
+	} else {
+		_docOrder.erase(
+			std::remove(_docOrder.begin(), _docOrder.end(), fullId),
+			_docOrder.end());
+		_docOrder.push_back(fullId);
 	}
 	return it->second;
 }

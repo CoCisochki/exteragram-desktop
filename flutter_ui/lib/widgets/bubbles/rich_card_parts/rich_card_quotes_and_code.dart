@@ -99,10 +99,12 @@ class _BubbleReplyQuoteState extends State<BubbleReplyQuote> {
     }
 
     final quoteText = msg.replyQuote.trim();
+    final rawPreview = msg.replyToPreview;
+    final trimmedPreview = rawPreview.trim();
     final previewText = quoteText.isNotEmpty
         ? quoteText
-        : (msg.replyToPreview.isNotEmpty
-            ? msg.replyToPreview
+        : (trimmedPreview.isNotEmpty
+            ? trimmedPreview
             : (msg.replyHasPhoto ? 'Photo' : ''));
 
     if (msg.replyToAuthor.isEmpty && previewText.isEmpty) {
@@ -253,12 +255,46 @@ class _BubbleReplyQuoteState extends State<BubbleReplyQuote> {
                                             .isAnimationEnabled(
                                           PowerSavingBits.emojiChat,
                                         );
+                                    final List<MessageEntity> previewEntities;
+                                    if (quoteText.isNotEmpty ||
+                                        rawPreview.isEmpty ||
+                                        msg.replyToEntities.isEmpty) {
+                                      previewEntities = const <MessageEntity>[];
+                                    } else {
+                                      final leadingTrim = rawPreview.length -
+                                          rawPreview.trimLeft().length;
+                                      if (leadingTrim == 0) {
+                                        previewEntities = msg.replyToEntities;
+                                      } else {
+                                        previewEntities = <MessageEntity>[
+                                          for (final e in msg.replyToEntities)
+                                            if (e.offset - leadingTrim + e.length >
+                                                    0 &&
+                                                e.offset - leadingTrim <
+                                                    previewText.length)
+                                              MessageEntity(
+                                                type: e.type,
+                                                offset: (e.offset - leadingTrim)
+                                                    .clamp(0, previewText.length),
+                                                length: (e.offset -
+                                                            leadingTrim +
+                                                            e.length)
+                                                        .clamp(
+                                                            0, previewText.length) -
+                                                    (e.offset - leadingTrim)
+                                                        .clamp(
+                                                            0, previewText.length),
+                                                data: e.data,
+                                              ),
+                                        ];
+                                      }
+                                    }
                                     return Text.rich(
                                       TextSpan(
                                         children: buildRichPreviewSpans(
                                           store: widget.store,
                                           text: previewText,
-                                          entities: msg.replyToEntities,
+                                          entities: previewEntities,
                                           style: previewStyle,
                                           animate: animateCe,
                                         ),

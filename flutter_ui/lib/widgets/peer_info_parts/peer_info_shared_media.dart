@@ -196,10 +196,11 @@ class _SharedMediaSection extends StatelessWidget {
       (e) => e.tab == activeTab,
       orElse: () => visibleTabs.first,
     );
-    final isMembersTab = activeTab == _SharedMediaTab.members;
-    final isGiftsTab = activeTab == _SharedMediaTab.gifts;
-    final isGroupsTab = activeTab == _SharedMediaTab.groups;
-    final isSimilarTab = activeTab == _SharedMediaTab.similar;
+    final resolvedTab = activeSpec.tab;
+    final isMembersTab = resolvedTab == _SharedMediaTab.members;
+    final isGiftsTab = resolvedTab == _SharedMediaTab.gifts;
+    final isGroupsTab = resolvedTab == _SharedMediaTab.groups;
+    final isSimilarTab = resolvedTab == _SharedMediaTab.similar;
     final peerGiftsAll = store.starGiftsFor(peerId);
     final giftThumbDocIds = peerGiftsAll
         .where((g) => g.docId != 0)
@@ -212,7 +213,7 @@ class _SharedMediaSection extends StatelessWidget {
             ? allGifts.where((g) => !g.refunded).toList(growable: false)
             : allGifts.where((g) => !g.hidden && !g.refunded).toList(growable: false))
         : const <StarGiftItem>[];
-    final giftBaseList = visibleGifts.isNotEmpty || isSelf ? visibleGifts : allGifts;
+    final giftBaseList = visibleGifts;
     final giftCollections = isGiftsTab
         ? store.starGiftCollectionsFor(peerId)
         : const <StarGiftCollectionItem>[];
@@ -230,7 +231,7 @@ class _SharedMediaSection extends StatelessWidget {
                 : (isGiftsTab
                     ? (filteredGifts.isEmpty && giftCollections.isEmpty && !isSelf)
                     : items.isEmpty)));
-    final emptySubtitle = switch (activeTab) {
+    final emptySubtitle = switch (resolvedTab) {
       _SharedMediaTab.members => 'Group members will appear here once loaded',
       _SharedMediaTab.gifts => 'Gifts displayed on this profile will appear here',
       _SharedMediaTab.polls => 'Polls shared in this chat will appear here',

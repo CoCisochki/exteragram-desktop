@@ -259,7 +259,11 @@ class _InvoiceCheckoutDialogState extends State<_InvoiceCheckoutDialog> {
     final form = widget.store.paymentForm;
     if (_loading && form != null && !identical(form, _initialSnapshot)) {
       _loading = false;
-      _prefillFromForm(form);
+      if (form.error.isNotEmpty) {
+        _errorText = form.error;
+      } else {
+        _prefillFromForm(form);
+      }
     }
     setState(() {});
   }
@@ -293,6 +297,14 @@ class _InvoiceCheckoutDialogState extends State<_InvoiceCheckoutDialog> {
     final action = res['action'] as String? ?? '';
     final ok = res['ok'] as bool? ?? false;
     final err = res['error'] as String? ?? '';
+
+    if (action == 'load_form' && !ok) {
+      setState(() {
+        _loading = false;
+        _errorText = err.isNotEmpty ? err : 'Failed to load payment form';
+      });
+      return;
+    }
 
     if (action == 'validate_info' && _validating) {
       _validating = false;
@@ -371,9 +383,15 @@ class _InvoiceCheckoutDialogState extends State<_InvoiceCheckoutDialog> {
       setState(() => _errorText = 'Enter your email address');
       return;
     }
+    final countryIso2 = _countryCtrl.text.trim().toUpperCase();
     if (form.needShippingAddress &&
         (_streetCtrl.text.trim().isEmpty || _cityCtrl.text.trim().isEmpty)) {
       setState(() => _errorText = 'Enter street and city for shipping');
+      return;
+    }
+    if (form.needShippingAddress &&
+        !RegExp(r'^[A-Z]{2}$').hasMatch(countryIso2)) {
+      setState(() => _errorText = 'Enter a 2-letter country code');
       return;
     }
     setState(() {
@@ -404,9 +422,7 @@ class _InvoiceCheckoutDialogState extends State<_InvoiceCheckoutDialog> {
             'street2': '',
             'city': _cityCtrl.text.trim(),
             'state': '',
-            'countryIso2': _countryCtrl.text.trim().isNotEmpty
-                ? _countryCtrl.text.trim().toUpperCase()
-                : 'US',
+            'countryIso2': countryIso2,
             'postCode': _postCodeCtrl.text.trim(),
           },
       },
@@ -498,6 +514,7 @@ class _InvoiceCheckoutDialogState extends State<_InvoiceCheckoutDialog> {
           bytes,
           width: 52,
           height: 52,
+          cacheWidth: 104,
           fit: BoxFit.cover,
           gaplessPlayback: true,
           errorBuilder: (_, __, ___) => fallback,
@@ -518,6 +535,7 @@ class _InvoiceCheckoutDialogState extends State<_InvoiceCheckoutDialog> {
               thumb,
               width: 52,
               height: 52,
+              cacheWidth: 104,
               fit: BoxFit.cover,
               gaplessPlayback: true,
               errorBuilder: (_, __, ___) => fallback,

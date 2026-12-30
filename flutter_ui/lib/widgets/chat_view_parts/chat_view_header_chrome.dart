@@ -421,7 +421,7 @@ class _ChatHeaderChrome extends StatelessWidget {
                 ? info.subtitle
                 : (info.membersCount > 0 &&
                         (info.peerKind == 'channel' || info.peerKind == 'group')
-                    ? '${info.membersCount} ${info.peerKind == 'channel' ? (info.membersCount == 1 ? 'subscriber' : 'subscribers') : (info.membersCount == 1 ? 'member' : 'members')}'
+                    ? '${formatGroupedInt(info.membersCount)} ${info.peerKind == 'channel' ? (info.membersCount == 1 ? 'subscriber' : 'subscribers') : (info.membersCount == 1 ? 'member' : 'members')}'
                     : (info.username.isNotEmpty ? '@${info.username}' : ''))));
     final counted = _formatSubtitleCounts(rawSub);
     final resolved = (config.relativeLastSeen &&

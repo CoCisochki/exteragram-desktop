@@ -60,15 +60,21 @@ extension _ChatViewSendAndActions on _ChatViewState {
     _lastTrackedComposerText = '';
     _suppressEntitySync = false;
     _suppressDraftSave = false;
-    widget.store.saveDraft(
-      widget.store.activePeerId,
-      '',
-      topicRootId: widget.store.activeTopicRootId,
-    );
+    if (editing == null) {
+      widget.store.saveDraft(
+        widget.store.activePeerId,
+        '',
+        topicRootId: widget.store.activeTopicRootId,
+      );
+    }
     _composerFocus.requestFocus();
   }
 
   Future<void> _scheduleSend() async {
+    if (widget.store.editingMessage != null) {
+      widget.store.showToast('Finish editing before scheduling');
+      return;
+    }
     final text = _composerController.text;
     final peerId = widget.store.activePeerId;
     if (text.trim().isEmpty || peerId == 0) {
@@ -112,6 +118,7 @@ extension _ChatViewSendAndActions on _ChatViewState {
         finalText,
         scheduledAt,
         replyToMsgId: widget.store.replyingTo?.msgId ?? 0,
+        topicRootId: widget.store.activeTopicRootId,
       );
     }
     _draftSaveTimer?.cancel();
@@ -130,54 +137,132 @@ extension _ChatViewSendAndActions on _ChatViewState {
   void _sendSilent() {
     final store = widget.store;
     final raw = _composerController.text;
-    if (raw.trim().isNotEmpty && store.editingMessage == null) {
+    if (raw.trim().isNotEmpty &&
+        store.editingMessage == null &&
+        store.pendingAttachments.isEmpty) {
       final parsed = _parseComposerFormatting(raw, _customEmojiSpans);
-      if (_disableWebPreview ||
-          _invertMedia ||
-          _replyQuoteText.isNotEmpty ||
-          parsed.entities.isNotEmpty) {
-        final finalText = parsed.text.trim().isNotEmpty ? parsed.text : raw;
-        _customEmojiSpans.clear();
-        store.sendTextExWithEntities(
-          store.activePeerId,
-          finalText,
-          parsed.entities,
-          replyToMsgId: store.replyingTo?.msgId ?? 0,
-          topicRootId: store.activeTopicRootId,
-          quoteText: _replyQuoteText,
-          silent: true,
-          disableWebPagePreview: _disableWebPreview,
-          invertMedia: _invertMedia,
-        );
-        _replyQuoteText = '';
-        _disableWebPreview = false;
-        _invertMedia = false;
-        _draftSaveTimer?.cancel();
-        _suppressDraftSave = true;
-        _suppressEntitySync = true;
-        _composerController.clear();
-        _lastTrackedComposerText = '';
-        _suppressEntitySync = false;
-        _suppressDraftSave = false;
-        store.saveDraft(
-          store.activePeerId,
-          '',
-          topicRootId: store.activeTopicRootId,
-        );
-        _composerFocus.requestFocus();
-        store.showToast('Sent without sound');
+      final finalText = parsed.text.trim().isNotEmpty ? parsed.text : raw;
+      _customEmojiSpans.clear();
+      store.sendTextExWithEntities(
+        store.activePeerId,
+        finalText,
+        parsed.entities,
+        replyToMsgId: store.replyingTo?.msgId ?? 0,
+        topicRootId: store.activeTopicRootId,
+        quoteText: _replyQuoteText,
+        silent: true,
+        disableWebPagePreview: _disableWebPreview,
+        invertMedia: _invertMedia,
+      );
+      _replyQuoteText = '';
+      _disableWebPreview = false;
+      _invertMedia = false;
+      _draftSaveTimer?.cancel();
+      _suppressDraftSave = true;
+      _suppressEntitySync = true;
+      _composerController.clear();
+      _lastTrackedComposerText = '';
+      _suppressEntitySync = false;
+      _suppressDraftSave = false;
+      store.saveDraft(
+        store.activePeerId,
+        '',
+        topicRootId: store.activeTopicRootId,
+      );
+      _composerFocus.requestFocus();
+      store.showToast('Sent without sound');
+      return;
+    }
+    final hasAttachments = store.pendingAttachments.isNotEmpty &&
+        store.editingMessage == null;
+    if (hasAttachments) {
+      final peerId = store.activePeerId;
+      final cleanPaths = store.pendingAttachments
+          .map((path) => path.trim())
+          .where((path) => path.isNotEmpty)
+          .toList(growable: false);
+      if (peerId == 0 || cleanPaths.isEmpty) {
         return;
       }
+      final parsed = _parseComposerFormatting(raw, _customEmojiSpans);
+      final finalCaption = parsed.text.trim().isNotEmpty ? parsed.text : raw;
+      _customEmojiSpans.clear();
+      final replyToMsgId = store.replyingTo?.msgId ?? 0;
+      final topicRootId = store.activeTopicRootId;
+      final imgPattern =
+          RegExp(r'\.(jpe?g|png|webp|bmp)$', caseSensitive: false);
+      final photoPaths = <String>[];
+      final docPaths = <String>[];
+      for (final path in cleanPaths) {
+        if (imgPattern.hasMatch(path)) {
+          photoPaths.add(path);
+        } else {
+          docPaths.add(path);
+        }
+      }
+      String encodePaths(List<String> chunk) {
+        if (!chunk.any((p) => p.contains(','))) {
+          return chunk.join(',');
+        }
+        String escapeJson(String s) => s
+            .replaceAll(r'\', r'\\')
+            .replaceAll('"', r'\"')
+            .replaceAll('\n', r'\n')
+            .replaceAll('\r', r'\r')
+            .replaceAll('\t', r'\t');
+        return '[${chunk.map((p) => '"${escapeJson(p)}"').join(',')}]';
+      }
+
+      var captionSent = false;
+      void dispatchSilent(List<String> group, {required bool asDocument}) {
+        for (var start = 0; start < group.length; start += 10) {
+          final end =
+              (start + 10) < group.length ? (start + 10) : group.length;
+          final chunk = group.sublist(start, end);
+          store.sendMediaAdvanced(
+            peerId,
+            encodePaths(chunk),
+            caption: captionSent ? '' : finalCaption,
+            asDocument: asDocument,
+            silent: true,
+            replyToMsgId: replyToMsgId,
+            topicRootId: topicRootId,
+          );
+          captionSent = true;
+        }
+      }
+
+      if (imgPattern.hasMatch(cleanPaths.first)) {
+        dispatchSilent(photoPaths, asDocument: false);
+        dispatchSilent(docPaths, asDocument: true);
+      } else {
+        dispatchSilent(docPaths, asDocument: true);
+        dispatchSilent(photoPaths, asDocument: false);
+      }
+      store.clearPendingAttachments(deleteTempFiles: false);
+      _replyQuoteText = '';
+      _disableWebPreview = false;
+      _invertMedia = false;
+      _draftSaveTimer?.cancel();
+      _suppressDraftSave = true;
+      _suppressEntitySync = true;
+      _composerController.clear();
+      _lastTrackedComposerText = '';
+      _suppressEntitySync = false;
+      _suppressDraftSave = false;
+      store.saveDraft(
+        peerId,
+        '',
+        topicRootId: topicRootId,
+      );
+      _composerFocus.requestFocus();
+      store.showToast('Sent without sound');
+      return;
     }
-    final wasSilent = store.coreSettings.sendSilentByDefault;
-    if (!wasSilent) {
-      store.setCoreBool('sendSilentByDefault', true);
+    if (raw.trim().isEmpty) {
+      return;
     }
     _send();
-    if (!wasSilent) {
-      store.setCoreBool('sendSilentByDefault', false);
-    }
-    store.showToast('Sent without sound');
   }
 
   bool _isMessagePinned(ChatMessage msg) {
@@ -520,9 +605,6 @@ extension _ChatViewSendAndActions on _ChatViewState {
       extraMessages: selected.length > 1 ? selected : null,
       onForwarded: _exitSelectionMode,
     );
-    if (mounted && _selectionMode) {
-      _exitSelectionMode();
-    }
   }
 
   Future<void> _deleteSelectedMessages(

@@ -62,7 +62,10 @@ extension ChatStoreEventsSocial on ChatStore {
         _emitListeners();
         break;
       case 'proxies_state':
-        _proxies = ProxiesState.fromJson(event.payload);
+        final prevProxies = _proxies.proxies;
+        final nextProxies = ProxiesState.fromJson(event.payload);
+        _proxies = nextProxies;
+        _remapProxyPingResults(prevProxies, nextProxies.proxies);
         _emitListeners();
         break;
       case 'message_translated':
@@ -309,8 +312,11 @@ extension ChatStoreEventsSocial on ChatStore {
         storySendResultNotifier.value = copy;
         final ok = event.payload['ok'] as bool? ?? false;
         final err = event.payload['error'] as String? ?? '';
+        final isRepost = event.payload['kind'] == 'repost';
         if (ok) {
-          showToast('Story posted');
+          if (!isRepost) {
+            showToast('Story posted');
+          }
         } else if (err.isNotEmpty) {
           showToast(err);
         }
@@ -377,42 +383,6 @@ extension ChatStoreEventsSocial on ChatStore {
       case 'channel_stats':
         _channelStats = ChannelStatsData.fromJson(event.payload);
         _emitListeners();
-        break;
-      case 'self_profile':
-        final parsed = PeerInfo.fromJson(event.payload);
-        _selfProfile = parsed;
-        _syncSelfEmojiStatusFromPeer(parsed, event.payload);
-        final selfId = parsed.peerId != 0 ? parsed.peerId : _session.selfId;
-        if (selfId != 0) {
-          _profileCache[selfId] = parsed;
-          if (_activePeerId == selfId) {
-            _peerInfo = parsed;
-          }
-        }
-        if (event.payload.containsKey('accentColorIndex') ||
-            event.payload.containsKey('backgroundEmojiId') ||
-            event.payload.containsKey('profileColorIndex') ||
-            event.payload.containsKey('profileBackgroundEmojiId')) {
-          _peerColorsPalette = _peerColorsPalette.copyWith(
-            selfAccentIndex: event.payload.containsKey('accentColorIndex')
-                ? parsed.accentColorIndex
-                : null,
-            selfBackgroundEmojiId:
-                event.payload.containsKey('backgroundEmojiId')
-                    ? parsed.backgroundEmojiId
-                    : null,
-            selfProfileColorIndex:
-                event.payload.containsKey('profileColorIndex')
-                    ? parsed.profileColorIndex
-                    : null,
-            selfProfileBackgroundEmojiId:
-                event.payload.containsKey('profileBackgroundEmojiId')
-                    ? parsed.profileBackgroundEmojiId
-                    : null,
-          );
-        }
-        _notifyPeerInfo();
-        _notifyShell();
         break;
       case 'change_phone_state':
         _changePhoneState = ChangePhoneState.fromJson(event.payload);
@@ -607,4 +577,61 @@ extension ChatStoreEventsSocial on ChatStore {
 
   List<EditHistoryEntry> editHistoryFor(int peerId, int msgId) =>
       _editHistory['$peerId:$msgId'] ?? const <EditHistoryEntry>[];
+
+  void _remapProxyPingResults(
+    List<ProxyEntryItem> prev,
+    List<ProxyEntryItem> next,
+  ) {
+    if (_proxyPingResults.isEmpty) {
+      return;
+    }
+    if (next.isEmpty) {
+      _proxyPingResults.clear();
+      return;
+    }
+    if (prev.isEmpty) {
+      return;
+    }
+    String keyOf(ProxyEntryItem p) =>
+        '${p.type}\u0000${p.host}\u0000${p.port}\u0000${p.user}';
+    var identicalList = prev.length == next.length;
+    if (identicalList) {
+      for (var i = 0; i < prev.length; i++) {
+        if (keyOf(prev[i]) != keyOf(next[i])) {
+          identicalList = false;
+          break;
+        }
+      }
+      if (identicalList) {
+        return;
+      }
+    }
+    final oldIndicesByKey = <String, Queue<int>>{};
+    for (var i = 0; i < prev.length; i++) {
+      oldIndicesByKey.putIfAbsent(keyOf(prev[i]), Queue<int>.new).add(i);
+    }
+    final remapped = <int, ProxyPingResult>{};
+    for (var i = 0; i < next.length; i++) {
+      final queue = oldIndicesByKey[keyOf(next[i])];
+      if (queue == null || queue.isEmpty) {
+        continue;
+      }
+      final existing = _proxyPingResults[queue.removeFirst()];
+      if (existing != null) {
+        remapped[i] = ProxyPingResult(
+          index: i,
+          status: existing.status,
+          host: existing.host,
+          port: existing.port,
+          pingMs: existing.pingMs,
+          available: existing.available,
+          checking: existing.checking,
+          error: existing.error,
+        );
+      }
+    }
+    _proxyPingResults
+      ..clear()
+      ..addAll(remapped);
+  }
 }

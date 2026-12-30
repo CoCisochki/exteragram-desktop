@@ -27,6 +27,7 @@ struct SecretChatRecord {
 	int32_t outSeqNo = 0;
 	int64_t typing = 0;
 	int64_t updatedAt = 0;
+	uint64_t accountUserId = 0;
 };
 
 struct SecretMessageRecord {
@@ -55,14 +56,16 @@ struct ExpiredBatch {
 
 bool StoreInit(const std::string &workDirUtf8);
 void StoreShutdown();
+void StoreSetAccountUserId(uint64_t userId);
 [[nodiscard]] bool StoreIsOpen();
 [[nodiscard]] std::string StoreMediaDirUtf8();
 
 bool UpsertChat(const SecretChatRecord &chat);
-[[nodiscard]] std::optional<SecretChatRecord> GetChat(int32_t chatId);
-[[nodiscard]] std::vector<SecretChatRecord> ListChats();
-bool UpdateChatTyping(int32_t chatId, int64_t typingUntilUnix);
-bool DiscardChat(int32_t chatId, bool deleteHistory, int64_t nowUnix);
+[[nodiscard]] std::optional<SecretChatRecord> GetChat(int32_t chatId, uint64_t accountUserId = 0);
+[[nodiscard]] std::vector<SecretChatRecord> ListChats(uint64_t accountUserId = 0);
+[[nodiscard]] std::optional<int32_t> ReserveOutSeqNo(int32_t chatId, uint64_t accountUserId = 0);
+bool UpdateChatTyping(int32_t chatId, int64_t typingUntilUnix, uint64_t accountUserId = 0);
+bool DiscardChat(int32_t chatId, bool deleteHistory, int64_t nowUnix, uint64_t accountUserId = 0);
 
 bool InsertMessage(const SecretMessageRecord &msg);
 bool UpdateMessageMedia(
@@ -73,19 +76,21 @@ bool UpdateMessageMedia(
 	const std::string &mediaMime,
 	const std::string &mediaName,
 	int64_t mediaSize,
-	const std::optional<std::string> &textOverride = std::nullopt);
+	const std::optional<std::string> &textOverride = std::nullopt,
+	uint64_t accountUserId = 0);
 [[nodiscard]] std::vector<SecretMessageRecord> ListMessages(
 	int32_t chatId,
 	int32_t beforeDate,
 	int64_t beforeRandomId,
 	int limit,
-	bool *outHasMore = nullptr);
-bool DeleteMessages(int32_t chatId, const std::vector<int64_t> &randomIds);
-bool FlushChatMessages(int32_t chatId);
-bool MarkReadByPeer(int32_t chatId, int32_t maxDate, int64_t nowUnix);
-bool MarkLocalRead(int32_t chatId, int32_t maxDate, int64_t nowUnix);
-[[nodiscard]] int32_t GetMaxIncomingDate(int32_t chatId);
-[[nodiscard]] int64_t NextExpireAt();
-[[nodiscard]] ExpiredBatch PurgeExpiredMessages(int64_t nowUnix);
+	bool *outHasMore = nullptr,
+	uint64_t accountUserId = 0);
+bool DeleteMessages(int32_t chatId, const std::vector<int64_t> &randomIds, uint64_t accountUserId = 0);
+bool FlushChatMessages(int32_t chatId, uint64_t accountUserId = 0);
+bool MarkReadByPeer(int32_t chatId, int32_t maxDate, int64_t nowUnix, uint64_t accountUserId = 0);
+bool MarkLocalRead(int32_t chatId, int32_t maxDate, int64_t nowUnix, uint64_t accountUserId = 0);
+[[nodiscard]] int32_t GetMaxIncomingDate(int32_t chatId, uint64_t accountUserId = 0);
+[[nodiscard]] int64_t NextExpireAt(uint64_t accountUserId = 0);
+[[nodiscard]] ExpiredBatch PurgeExpiredMessages(int64_t nowUnix, uint64_t accountUserId = 0);
 
 } // namespace FlutterBridge::SecretChats

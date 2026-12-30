@@ -40,7 +40,9 @@ void ResetSettingsAndAuthBridgeState();
 void ResetDialogsFoldersBridgeState();
 
 void DispatchRequestInitialState();
+void DispatchPortRegistered();
 void DispatchSelectFolder(int32_t folderKind, int32_t filterId);
+void DispatchMarkFolderRead(int32_t folderKind, int32_t filterId);
 void DispatchLoadMoreDialogs();
 void DispatchSetDialogSearch(std::string queryUtf8);
 void DispatchOpenChat(int64_t peerIdRaw);
@@ -308,7 +310,8 @@ void DispatchForwardMessagesBatch(
 	std::string msgIdsCsvUtf8,
 	uint64_t toPeerIdRaw,
 	bool hideSender,
-	std::string commentUtf8);
+	std::string commentUtf8,
+	int64_t topicRootId);
 void DispatchLoadStarGiftCatalog();
 void DispatchSendStarGift(
 	uint64_t peerIdRaw,

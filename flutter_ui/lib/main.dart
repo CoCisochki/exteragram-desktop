@@ -227,10 +227,12 @@ class _ExteraGramAppState extends State<ExteraGramApp>
     } else if (cmd == 'open_chat_admin') {
       final pid = _store.activePeerId != 0
           ? _store.activePeerId
-          : (_store.dialogs.firstWhere(
-              (d) => d.peerKind == 'group' || d.peerKind == 'channel',
-              orElse: () => _store.dialogs.first,
-            ).peerId);
+          : (_store.dialogs.isNotEmpty
+              ? _store.dialogs.firstWhere(
+                  (d) => d.peerKind == 'group' || d.peerKind == 'channel',
+                  orElse: () => _store.dialogs.first,
+                ).peerId
+              : 0);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         final ctx = _navKey.currentContext;
         if (mounted && ctx != null && pid != 0) {
@@ -743,7 +745,13 @@ class _ExteraGramAppState extends State<ExteraGramApp>
           builder: (context, child) {
             final scale = config.interfaceScale.clamp(0.75, 3.0).toDouble();
             final mq = MediaQuery.of(context);
-            final content = IconPackScope(
+            final content = ValueListenableBuilder<bool>(
+              valueListenable: _store.windowActiveNotifier,
+              builder: (_, active, inner) => TickerMode(
+                enabled: active,
+                child: inner!,
+              ),
+              child: IconPackScope(
               pack: config.iconPack,
               child: Stack(
                 fit: StackFit.expand,
@@ -783,6 +791,7 @@ class _ExteraGramAppState extends State<ExteraGramApp>
                     ),
                 ],
               ),
+            ),
             );
             if ((scale - 1.0).abs() <= 0.005 || mq.size.isEmpty) {
               return content;
@@ -1669,7 +1678,19 @@ class _SnowflakesOverlayState extends State<_SnowflakesOverlay>
     _ctrl = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 16),
-    )..repeat();
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final shouldAnimate =
+        ExteraMotion.animationsEnabled(context) && TickerMode.of(context);
+    if (shouldAnimate) {
+      if (!_ctrl.isAnimating) _ctrl.repeat();
+    } else {
+      if (_ctrl.isAnimating) _ctrl.stop();
+    }
   }
 
   @override

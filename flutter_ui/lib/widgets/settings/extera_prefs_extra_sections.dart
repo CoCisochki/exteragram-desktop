@@ -137,11 +137,6 @@ List<Widget> buildExteraGeneralTranslateExtras({
   required ExteraPalette palette, required ExteraConfig config,
   required String? fontFamily,
 }) {
-  const providers = <ExteraPickerOption<String>>[
-    ExteraPickerOption(value: 'telegram', label: 'Telegram'), ExteraPickerOption(value: 'google', label: 'Google'),
-    ExteraPickerOption(value: 'yandex', label: 'Yandex'), ExteraPickerOption(value: 'deepl', label: 'DeepL'),
-    ExteraPickerOption(value: 'lingva', label: 'Lingva'),
-  ];
   const langs = <ExteraPickerOption<String>>[
     ExteraPickerOption(value: 'follow', label: 'Follow App'),
     ExteraPickerOption(value: 'en', label: 'English'), ExteraPickerOption(value: 'ru', label: 'Russian'),
@@ -151,42 +146,12 @@ List<Widget> buildExteraGeneralTranslateExtras({
     ExteraPickerOption(value: 'tr', label: 'Turkish'), ExteraPickerOption(value: 'zh', label: 'Chinese'),
     ExteraPickerOption(value: 'ja', label: 'Japanese'),
   ];
-  final excluded = config.doNotTranslate;
   return <Widget>[
-    ExteraSettingsPickerRow<String>(
-      palette: palette, config: config, fontFamily: fontFamily,
-      icon: 'translate', iconColor: palette.textSecondary,
-      title: 'Translation Provider', value: config.translationProvider, options: providers,
-      onChanged: (v) => store.updateConfig((c) => c.copyWith(translationProvider: v)),
-    ),
     ExteraSettingsPickerRow<String>(
       palette: palette, config: config, fontFamily: fontFamily,
       icon: 'language', iconColor: palette.textSecondary,
       title: 'Target Language', value: config.targetLanguage, options: langs,
       onChanged: (v) => store.updateConfig((c) => c.copyWith(targetLanguage: v)),
-    ),
-    ExteraSettingsRow(
-      palette: palette, fontFamily: fontFamily,
-      icon: 'eye_off', iconColor: palette.textSecondary,
-      title: 'Do Not Translate',
-      trailingText: excluded.isEmpty ? 'None' : excluded.join(', ').toUpperCase(),
-      onTap: () async {
-        final raw = await showExteraTextInputDialog(
-          context,
-          palette: palette, config: config, fontFamily: fontFamily,
-          title: 'Do Not Translate',
-          message: 'Comma-separated ISO language codes (e.g. en, ru, de).',
-          initialValue: excluded.join(', '), hintText: 'en, ru', confirmLabel: 'Save',
-        );
-        if (raw == null) return;
-        final next = raw
-            .split(',')
-            .map((e) => e.trim().toLowerCase())
-            .where((e) => e.isNotEmpty)
-            .toSet()
-            .toList(growable: false);
-        store.updateConfig((c) => c.copyWith(doNotTranslate: next));
-      },
     ),
   ];
 }
@@ -254,7 +219,6 @@ class ExteraChatsExtrasSections extends StatelessWidget {
             ('Disable Greeting Sticker', null, c.disableGreetingSticker, (v) => store.updateConfig((x) => x.copyWith(disableGreetingSticker: v))),
           if (!_isDesktop)
             ('Run Widgets Automatically', null, c.runWidgetsAutomatically, (v) => store.updateConfig((x) => x.copyWith(runWidgetsAutomatically: v))),
-          ('Quick Admin Shortcuts', null, c.quickAdminShortcuts, (v) => store.updateConfig((x) => x.copyWith(quickAdminShortcuts: v))),
           ('Wide Posts', null, c.widePosts, (v) => store.updateConfig((x) => x.copyWith(widePosts: v))),
           if (!_isDesktop)
             ('Quick Swipe Transition', null, c.quickSwipeTransition, (v) => store.updateConfig((x) => x.copyWith(quickSwipeTransition: v))),

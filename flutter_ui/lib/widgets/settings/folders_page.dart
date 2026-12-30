@@ -125,12 +125,14 @@ class FoldersPage extends StatefulWidget {
 class _FoldersPageState extends State<FoldersPage> {
   int _lastExportedSeq = 0;
   List<ChatFolderDetail>? _optimisticFolders;
+  List<ChatFolderDetail>? _lastServerList;
   String _lastServerIdsKey = '';
 
   @override
   void initState() {
     super.initState();
     _lastExportedSeq = widget.store.exportedFolderLinkNotifier.value?.seq ?? 0;
+    _lastServerList = widget.store.foldersDetail;
     widget.store.exportedFolderLinkNotifier.addListener(_onExportedFolderLink);
     widget.store.loadFoldersDetail();
     widget.store.businessAction(const <String, dynamic>{'action': 'load'});
@@ -157,8 +159,17 @@ class _FoldersPageState extends State<FoldersPage> {
 
   List<ChatFolderDetail> _resolvedFolders() {
     final server = widget.store.foldersDetail;
-    final serverKey = server.map((f) => '${f.id}:${f.title}:${f.colorIndex}').join('|');
-    if (serverKey != _lastServerIdsKey) {
+    final serverKey =
+        server.map((f) => '${f.id}:${f.title}:${f.colorIndex}').join('|');
+    final reloaded = !identical(server, _lastServerList);
+    final mismatch = _optimisticFolders != null &&
+        (_optimisticFolders!.length != server.length ||
+            !_optimisticFolders!
+                .map((f) => f.id)
+                .toSet()
+                .containsAll(server.map((f) => f.id)));
+    if (reloaded || serverKey != _lastServerIdsKey || mismatch) {
+      _lastServerList = server;
       _lastServerIdsKey = serverKey;
       _optimisticFolders = null;
     }
@@ -536,13 +547,15 @@ class _FoldersPageState extends State<FoldersPage> {
                                           ),
                                         ],
                                       );
-                                      if (!mounted || action == null) {
+                                      if (!mounted ||
+                                          !this.context.mounted ||
+                                          action == null) {
                                         return;
                                       }
                                       switch (action) {
                                         case 'edit':
                                           _openFolderEditor(
-                                            context,
+                                            this.context,
                                             existing: f,
                                           );
                                           break;
@@ -565,7 +578,7 @@ class _FoldersPageState extends State<FoldersPage> {
                                           );
                                           break;
                                         case 'delete':
-                                          _confirmDeleteFolder(context, f);
+                                          _confirmDeleteFolder(this.context, f);
                                           break;
                                       }
                                     },

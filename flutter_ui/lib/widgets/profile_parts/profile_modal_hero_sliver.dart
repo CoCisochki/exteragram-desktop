@@ -277,6 +277,7 @@ extension _PeerProfileModalHeroSliver on _PeerProfileModalState {
                         animate: animateGifts,
                         surfaceKey:
                             'profile_orbit:$pid',
+                        hasBadgePill: badgeGift != null,
                         onTapGift: (g) =>
                             StarGiftDetailModal.show(
                           context,

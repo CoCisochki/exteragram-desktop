@@ -176,12 +176,12 @@ namespace FlutterBridge::detail {
 inline constexpr int kMaxDialogsEmit = 200;
 inline constexpr int kInitialHistoryLimit = 50;
 inline constexpr int kHistoryPageStep = 50;
-inline constexpr size_t kMaxAvatarCache = 200;
-inline constexpr size_t kMaxPhotoCache = 80;
-inline constexpr size_t kMaxDocCache = 80;
-inline constexpr size_t kMaxPickerDocCache = 96;
-inline constexpr size_t kMaxCustomEmojiCache = 128;
-inline constexpr size_t kMaxMediaStreams = 16;
+inline constexpr size_t kMaxAvatarCache = 96;
+inline constexpr size_t kMaxPhotoCache = 32;
+inline constexpr size_t kMaxDocCache = 32;
+inline constexpr size_t kMaxPickerDocCache = 48;
+inline constexpr size_t kMaxCustomEmojiCache = 72;
+inline constexpr size_t kMaxMediaStreams = 8;
 
 Storage::SharedMediaType ParseSharedMediaKind(const std::string &kind);
 int64_t SteadyNowUs();
@@ -250,6 +250,7 @@ public:
 	void SetCoreSetting(const std::string &key, const std::string &value);
 	void EmitCoreSettings();
 	void SelectFolder(int32_t folderKind, int32_t filterId);
+	void MarkFolderRead(int32_t folderKind, int32_t filterId);
 	void LoadMoreDialogs();
 	void SetDialogSearch(const std::string &queryUtf8);
 	void OpenChat(int64_t peerIdRaw);
@@ -311,7 +312,8 @@ public:
 			const std::string &msgIdsCsv,
 			uint64_t toPeerIdRaw,
 			bool hideSender,
-			const std::string &comment);
+			const std::string &comment,
+			int64_t topicRootId);
 	void PinMessage(
 			int64_t peerIdRaw,
 			int64_t msgId,

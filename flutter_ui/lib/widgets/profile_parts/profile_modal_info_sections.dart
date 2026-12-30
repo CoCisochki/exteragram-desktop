@@ -214,11 +214,9 @@ extension _PeerProfileModalInfoSections on _PeerProfileModalState {
       final isCopied = _copiedField == _CopyField.peerId;
       final idLabel = data.peerKind == 'user' ? 'User ID' : 'Peer ID';
       final dcLoc = data.info?.dcLocation.trim() ?? '';
-      final idSubtitle = maskId
-          ? (dcLoc.isNotEmpty
-              ? '$dcLoc · Tap to reveal'
-              : '$idLabel · Tap to reveal')
-          : (dcLoc.isNotEmpty ? dcLoc : idLabel);
+      final idLabelWithDc = dcLoc.isNotEmpty ? '$idLabel · $dcLoc' : idLabel;
+      final idSubtitle =
+          maskId ? '$idLabelWithDc · Tap to reveal' : idLabelWithDc;
       final parsedRegId =
           int.tryParse(info?.bareId.isNotEmpty == true ? info!.bareId : rawDisplayId) ??
               0;

@@ -114,8 +114,8 @@ extension _ChannelStatsBoostsTab on _ChannelStatsDialogState {
                         const SizedBox(height: 2),
                         Text(
                           isMax
-                              ? '${bs.boosts} active boosts · Max level'
-                              : '${bs.boosts} / ${bs.nextLevelBoosts} boosts to Level ${bs.level + 1}',
+                              ? '${formatGroupedInt(bs.boosts)} active boosts · Max level'
+                              : '${formatGroupedInt(bs.boosts)} / ${formatGroupedInt(bs.nextLevelBoosts)} boosts to Level ${bs.level + 1}',
                           style: TextStyle(
                             color: p.textSecondary,
                             fontSize: 12.6,

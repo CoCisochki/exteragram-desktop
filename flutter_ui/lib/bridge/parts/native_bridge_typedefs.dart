@@ -155,9 +155,9 @@ typedef _SendInlineGifDart = void Function(
     int, Pointer<Utf8>, Pointer<Utf8>, int);
 
 typedef _ForwardMessagesBatchNative = Void Function(
-    Uint64, Pointer<Utf8>, Uint64, Bool, Pointer<Utf8>);
+    Uint64, Pointer<Utf8>, Uint64, Bool, Pointer<Utf8>, Int64);
 typedef _ForwardMessagesBatchDart = void Function(
-    int, Pointer<Utf8>, int, bool, Pointer<Utf8>);
+    int, Pointer<Utf8>, int, bool, Pointer<Utf8>, int);
 
 typedef _SendStarGiftNative = Void Function(
     Uint64, Uint64, Pointer<Utf8>, Bool, Bool);

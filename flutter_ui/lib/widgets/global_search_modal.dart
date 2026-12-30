@@ -395,12 +395,6 @@ class _GlobalSearchDialogState extends State<_GlobalSearchDialog> {
     List<GlobalSearchMessageItem> raw,
   ) {
     final minDate = _dateMinUnix();
-    final channelPeerIds = _tab == 'posts'
-        ? <int>{
-            for (final d in store.dialogs)
-              if (d.peerKind == 'channel') d.peerId,
-          }
-        : const <int>{};
     return raw.where((item) {
       if (minDate > 0 && item.date > 0 && item.date < minDate) {
         return false;
@@ -409,11 +403,6 @@ class _GlobalSearchDialogState extends State<_GlobalSearchDialog> {
           item.senderName.toLowerCase() != _senderFilter.toLowerCase() &&
           item.peerTitle.toLowerCase() != _senderFilter.toLowerCase()) {
         return false;
-      }
-      if (_tab == 'posts' && channelPeerIds.isNotEmpty) {
-        if (!channelPeerIds.contains(item.peerId)) {
-          return false;
-        }
       }
       return true;
     }).toList(growable: false);
@@ -1111,146 +1100,216 @@ class _GlobalSearchDialogState extends State<_GlobalSearchDialog> {
       }
       if (downloads.isNotEmpty) {
         final dividerColor = p.divider.withValues(alpha: p.isDark ? 0.36 : 0.72);
+        final tabbedMatches = q.length >= 2
+            ? _applyFilters(store, store.globalSearchTabbedItems)
+            : const <GlobalSearchMessageItem>[];
         return Padding(
           padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
-          child: Container(
-            decoration: BoxDecoration(
-              color: p.settingsCard,
-              borderRadius: BorderRadius.circular(cardRadius),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: ListView(
-              controller: _scrollController,
-              padding: EdgeInsets.zero,
-              children: <Widget>[
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
-                  child: Row(
-                    children: <Widget>[
-                      Text(
-                        'Downloads',
-                        style: TextStyle(
-                          color: p.accent,
-                          fontSize: 11.8,
-                          fontWeight: FontWeight.w600,
-                          fontFamily: fontFamily,
-                          fontFamilyFallback: ExteraTypography.fallbackChain,
+          child: ListView(
+            controller: _scrollController,
+            padding: EdgeInsets.zero,
+            children: <Widget>[
+              Container(
+                decoration: BoxDecoration(
+                  color: p.settingsCard,
+                  borderRadius: BorderRadius.circular(cardRadius),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
+                      child: Row(
+                        children: <Widget>[
+                          Text(
+                            'Downloads',
+                            style: TextStyle(
+                              color: p.accent,
+                              fontSize: 11.8,
+                              fontWeight: FontWeight.w600,
+                              fontFamily: fontFamily,
+                              fontFamilyFallback: ExteraTypography.fallbackChain,
+                            ),
+                          ),
+                          const Spacer(),
+                          if (downloads.any((d) => d.done))
+                            MouseRegion(
+                              cursor: SystemMouseCursors.click,
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: () =>
+                                    store.loadDownloads(clearFinished: true),
+                                child: Text(
+                                  'Clear Finished',
+                                  style: TextStyle(
+                                    color: p.accent,
+                                    fontSize: 12.0,
+                                    fontWeight: FontWeight.w500,
+                                    fontFamily: fontFamily,
+                                    fontFamilyFallback:
+                                        ExteraTypography.fallbackChain,
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    for (var i = 0; i < downloads.length; i++) ...<Widget>[
+                      MouseRegion(
+                        cursor: downloads[i].peerId != 0
+                            ? SystemMouseCursors.click
+                            : SystemMouseCursors.basic,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: downloads[i].peerId == 0
+                              ? null
+                              : () => _openSearchTarget(
+                                    context,
+                                    store,
+                                    peerId: downloads[i].peerId,
+                                    msgId: downloads[i].msgId,
+                                  ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 10,
+                            ),
+                            child: Row(
+                              children: <Widget>[
+                                Container(
+                                  width: 34,
+                                  height: 34,
+                                  decoration: BoxDecoration(
+                                    color: p.accent.withValues(alpha: 0.14),
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Center(
+                                    child: SolarIcon(
+                                      downloads[i].done ? 'file' : 'download',
+                                      size: 17,
+                                      color: p.accent,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: <Widget>[
+                                      Text(
+                                        downloads[i].fileName,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: p.textPrimary,
+                                          fontSize: 13.4,
+                                          fontWeight: FontWeight.w500,
+                                          fontFamily: fontFamily,
+                                          fontFamilyFallback:
+                                              ExteraTypography.fallbackChain,
+                                        ),
+                                      ),
+                                      if (downloads[i].peerTitle.isNotEmpty)
+                                        Text(
+                                          downloads[i].peerTitle,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: p.textSecondary,
+                                            fontSize: 12.0,
+                                            fontFamily: fontFamily,
+                                            fontFamilyFallback:
+                                                ExteraTypography.fallbackChain,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
                       ),
-                      const Spacer(),
-                      if (downloads.any((d) => d.done))
-                        MouseRegion(
-                          cursor: SystemMouseCursors.click,
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: () => store.loadDownloads(clearFinished: true),
-                            child: Text(
-                              'Clear Finished',
-                              style: TextStyle(
-                                color: p.accent,
-                                fontSize: 12.0,
-                                fontWeight: FontWeight.w500,
-                                fontFamily: fontFamily,
-                                fontFamilyFallback:
-                                    ExteraTypography.fallbackChain,
-                              ),
+                      if (i < downloads.length - 1)
+                        Padding(
+                          padding: const EdgeInsets.only(left: 58),
+                          child: ColoredBox(
+                            color: dividerColor,
+                            child: const SizedBox(
+                              width: double.infinity,
+                              height: 0.75,
                             ),
                           ),
                         ),
                     ],
+                  ],
+                ),
+              ),
+              if (tabbedMatches.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 10),
+                Container(
+                  decoration: BoxDecoration(
+                    color: p.settingsCard,
+                    borderRadius: BorderRadius.circular(cardRadius),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
+                        child: Text(
+                          'Files in Chats',
+                          style: TextStyle(
+                            color: p.accent,
+                            fontSize: 11.8,
+                            fontWeight: FontWeight.w600,
+                            fontFamily: fontFamily,
+                            fontFamilyFallback: ExteraTypography.fallbackChain,
+                          ),
+                        ),
+                      ),
+                      for (var i = 0;
+                          i < tabbedMatches.length;
+                          i++) ...<Widget>[
+                        _GlobalSearchResultRow(
+                          store: store,
+                          palette: p,
+                          fontFamily: fontFamily,
+                          item: tabbedMatches[i],
+                          query: _controller.text.trim(),
+                          avatarCorners: avatarCorners,
+                          onTap: () => _openSearchTarget(
+                            context,
+                            store,
+                            peerId: tabbedMatches[i].peerId,
+                            msgId: tabbedMatches[i].msgId,
+                            itemIsForum: tabbedMatches[i].isForum,
+                          ),
+                        ),
+                        if (i < tabbedMatches.length - 1)
+                          Padding(
+                            padding: const EdgeInsets.only(left: 64),
+                            child: ColoredBox(
+                              color: dividerColor,
+                              child: const SizedBox(
+                                width: double.infinity,
+                                height: 0.75,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ],
                   ),
                 ),
-                for (var i = 0; i < downloads.length; i++) ...<Widget>[
-                  MouseRegion(
-                    cursor: downloads[i].peerId != 0
-                        ? SystemMouseCursors.click
-                        : SystemMouseCursors.basic,
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: downloads[i].peerId == 0
-                          ? null
-                          : () => _openSearchTarget(
-                                context,
-                                store,
-                                peerId: downloads[i].peerId,
-                                msgId: downloads[i].msgId,
-                              ),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 10,
-                        ),
-                        child: Row(
-                          children: <Widget>[
-                            Container(
-                              width: 34,
-                              height: 34,
-                              decoration: BoxDecoration(
-                                color: p.accent.withValues(alpha: 0.14),
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Center(
-                                child: SolarIcon(
-                                  downloads[i].done ? 'file' : 'download',
-                                  size: 17,
-                                  color: p.accent,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: <Widget>[
-                                  Text(
-                                    downloads[i].fileName,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: p.textPrimary,
-                                      fontSize: 13.4,
-                                      fontWeight: FontWeight.w500,
-                                      fontFamily: fontFamily,
-                                      fontFamilyFallback:
-                                          ExteraTypography.fallbackChain,
-                                    ),
-                                  ),
-                                  if (downloads[i].peerTitle.isNotEmpty)
-                                    Text(
-                                      downloads[i].peerTitle,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        color: p.textSecondary,
-                                        fontSize: 12.0,
-                                        fontFamily: fontFamily,
-                                        fontFamilyFallback:
-                                            ExteraTypography.fallbackChain,
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                  if (i < downloads.length - 1)
-                    Padding(
-                      padding: const EdgeInsets.only(left: 58),
-                      child: ColoredBox(
-                        color: dividerColor,
-                        child: const SizedBox(
-                          width: double.infinity,
-                          height: 0.75,
-                        ),
-                      ),
-                    ),
-                ],
               ],
-            ),
+            ],
           ),
         );
       }

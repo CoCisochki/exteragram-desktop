@@ -159,11 +159,14 @@ class _ScheduledMessagesDialogState extends State<_ScheduledMessagesDialog> {
     ExteraConfig cfg,
     String fontFamily,
   ) async {
+    final isUser = widget.store.dialogs
+        .any((d) => d.peerId == widget.peerId && d.peerKind == 'user');
     final nextDate = await showScheduleDatePicker(
       context,
       p,
       cfg,
       fontFamily: fontFamily,
+      allowWhenOnline: isUser,
     );
     if (nextDate == null || !mounted) {
       return;
@@ -196,7 +199,7 @@ class _ScheduledMessagesDialogState extends State<_ScheduledMessagesDialog> {
       initialValue: item.text,
       hintText: item.hasMedia ? 'Caption' : 'Message text',
       confirmLabel: 'Save',
-      maxLines: item.hasMedia ? 4 : 1,
+      maxLines: 4,
     );
     if (nextText == null || !mounted) {
       return;

@@ -72,10 +72,13 @@ class _TelegramStarsPageState extends State<TelegramStarsPage> {
     _lastEconomySeq = seq;
     final action = res['action'] as String? ?? '';
     final ok = res['ok'] as bool? ?? false;
+    final err = (res['error'] as String? ?? '').trim();
     if (ok &&
         (action == 'cancel' || action == 'renew' || action == 'fulfill')) {
       widget.store.showToast('Subscription updated');
       _loadSubscriptions();
+    } else if (!ok && err.isNotEmpty) {
+      widget.store.showToast(err);
     }
   }
 

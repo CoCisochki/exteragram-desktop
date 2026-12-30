@@ -50,18 +50,8 @@ class _AdminRightsDialogState extends State<_AdminRightsDialog> {
     });
   }
 
-  void _grantAll() {
-    var m = 0;
-    for (final def in _kAdminRightDefs) {
-      m |= (1 << def.bit);
-    }
-    setState(() => _mask = m);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final p = widget.palette;
-    final defs = _kAdminRightDefs.where((d) {
+  List<_PermissionBitDef> _visibleDefs() {
+    return _kAdminRightDefs.where((d) {
       if (d.channelOnly && !widget.admin.isChannel) {
         return false;
       }
@@ -70,6 +60,20 @@ class _AdminRightsDialogState extends State<_AdminRightsDialog> {
       }
       return true;
     }).toList(growable: false);
+  }
+
+  void _grantAll() {
+    var m = 0;
+    for (final def in _visibleDefs()) {
+      m |= (1 << def.bit);
+    }
+    setState(() => _mask = m);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final defs = _visibleDefs();
 
     return ExteraDialogShell(
       palette: p,

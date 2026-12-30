@@ -196,8 +196,10 @@ class _LanguagePageState extends State<LanguagePage> {
                       ),
                     ]
                   : langs.map((l) {
-                      final active = l.isCurrent ||
-                          l.id == widget.store.currentLanguageId;
+                      final currentId = widget.store.currentLanguageId.trim();
+                      final active = currentId.isNotEmpty
+                          ? l.id == currentId
+                          : l.isCurrent;
                       return ExteraSettingsRow(
                         palette: p,
                         fontFamily: widget.fontFamily,

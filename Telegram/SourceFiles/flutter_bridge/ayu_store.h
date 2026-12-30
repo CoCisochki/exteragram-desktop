@@ -130,9 +130,9 @@ void AyuSetStreamerMode(bool enabled);
 int AyuDownloadBoostLevel();
 void AyuSetDownloadBoostLevel(int level);
 
-void AyuGrantOneShotRead(uint64_t peerIdRaw);
-bool AyuHasOneShotRead(uint64_t peerIdRaw);
-bool AyuConsumeOneShotRead(uint64_t peerIdRaw);
+void AyuGrantOneShotRead(uint64_t peerIdRaw, uint64_t accountUserId = 0);
+bool AyuHasOneShotRead(uint64_t peerIdRaw, uint64_t accountUserId = 0);
+bool AyuConsumeOneShotRead(uint64_t peerIdRaw, uint64_t accountUserId = 0);
 
 std::string AyuArchiveMediaFile(
 	int64_t docOrPhotoId,
@@ -150,7 +150,8 @@ void AyuRecordPreEdit(
 	int64_t msgId,
 	int64_t editedAt,
 	const std::string &prevText,
-	const std::string &prevMediaLabel);
+	const std::string &prevMediaLabel,
+	uint64_t accountUserId = 0);
 
 std::vector<AyuDeletedMessage> AyuLoadDeletedInRange(
 	uint64_t peerId,

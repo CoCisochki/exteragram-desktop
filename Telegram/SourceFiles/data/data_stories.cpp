@@ -1292,7 +1292,13 @@ void Stories::markAsRead(FullStoryId id, bool viewed) {
 	}
 	const auto story = *maybeStory;
 	const auto expired = story->expired();
+#ifdef TDESKTOP_WITH_FLUTTER
+	if (expired
+		&& story->inProfile()
+		&& !FlutterBridge::AyuShouldSuppressViews()) {
+#else // TDESKTOP_WITH_FLUTTER
 	if (expired && story->inProfile()) {
+#endif // TDESKTOP_WITH_FLUTTER
 		_incrementViewsPending[id.peer].emplace(id.story);
 		if (!_incrementViewsTimer.isActive()) {
 			_incrementViewsTimer.callOnce(kIncrementViewsDelay);
@@ -1515,7 +1521,8 @@ void Stories::sendMarkAsReadRequests() {
 
 void Stories::sendIncrementViewsRequests() {
 #ifdef TDESKTOP_WITH_FLUTTER
-	if (FlutterBridge::AyuShouldSuppressStoryRead()) {
+	if (FlutterBridge::AyuShouldSuppressStoryRead()
+		|| FlutterBridge::AyuShouldSuppressViews()) {
 		_incrementViewsPending.clear();
 		return;
 	}

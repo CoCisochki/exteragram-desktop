@@ -474,7 +474,11 @@ class _ColorTokenPickerDialogState extends State<_ColorTokenPickerDialog> {
   }
 
   void _applyHexInput(String raw) {
-    final cleaned = raw.trim().replaceFirst('#', '');
+    final trimmed = raw.trim();
+    if (!RegExp(r'^#?[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$').hasMatch(trimmed)) {
+      return;
+    }
+    final cleaned = trimmed.replaceFirst('#', '');
     if (cleaned.length == 6) {
       final rgb = int.tryParse(cleaned, radix: 16);
       if (rgb != null) {

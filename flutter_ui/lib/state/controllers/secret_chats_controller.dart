@@ -46,7 +46,10 @@ class SecretChatItem {
   String get initials {
     final parts = displayTitle.split(RegExp(r'\s+')).where((s) => s.isNotEmpty).toList();
     if (parts.isEmpty) return '?';
-    return parts.length == 1 ? parts.first[0].toUpperCase() : '${parts[0][0]}${parts[1][0]}'.toUpperCase();
+    String firstChar(String s) => String.fromCharCode(s.runes.first);
+    return parts.length == 1
+        ? firstChar(parts.first).toUpperCase()
+        : '${firstChar(parts[0])}${firstChar(parts[1])}'.toUpperCase();
   }
 
   SecretChatItem copyWith({bool? typing}) => SecretChatItem(

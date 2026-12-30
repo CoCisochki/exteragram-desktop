@@ -316,6 +316,7 @@ class DialogMediaMiniThumb extends StatelessWidget {
           cacheHeight: cachePx,
           fit: mediaKind == 'sticker' ? BoxFit.contain : BoxFit.cover,
           gaplessPlayback: true,
+          errorBuilder: (_, __, ___) => buildFallback(),
         ),
       );
     }

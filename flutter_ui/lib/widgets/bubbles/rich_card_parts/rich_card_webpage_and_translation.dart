@@ -256,6 +256,7 @@ class _BubbleWebpagePreviewBodyState extends State<_BubbleWebpagePreviewBody> {
                                           children: <Widget>[
                                             Image.memory(
                                               bytes,
+                                              cacheWidth: 720,
                                               fit: BoxFit.cover,
                                               gaplessPlayback: true,
                                             ),

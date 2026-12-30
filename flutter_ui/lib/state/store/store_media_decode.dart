@@ -101,9 +101,10 @@ extension ChatStoreMediaDecode on ChatStore {
           _customEmojiColored.remove(docId);
           final stale = _customEmojiFrames.remove(docId);
           _deferImageDispose(stale);
+          _pruneNotifierIfUnused(_customEmojiImageNotifiers, docId);
           bridge.messageExtraAction(<String, dynamic>{
             'action': 'release_custom_emoji',
-            'docId': '$docId',
+            'docId': formatUint64Id(docId),
           });
         },
       );
@@ -145,13 +146,119 @@ extension ChatStoreMediaDecode on ChatStore {
     }
   }
 
+  void _flushDeferredImageDisposals() {
+    _imageDisposeScheduled = false;
+    _imageDisposeFallbackTimer?.cancel();
+    _imageDisposeFallbackTimer = null;
+    if (_pendingImageDisposals.isEmpty) {
+      return;
+    }
+    final batch = List<ui.Image>.from(_pendingImageDisposals);
+    _pendingImageDisposals.clear();
+    for (final img in batch) {
+      img.dispose();
+    }
+  }
+
   void _deferImageDispose(ui.Image? image) {
     if (image == null) {
       return;
     }
+    _pendingImageDisposals.add(image);
+    if (_imageDisposeScheduled) {
+      return;
+    }
+    _imageDisposeScheduled = true;
     SchedulerBinding.instance.addPostFrameCallback((_) {
-      image.dispose();
+      _flushDeferredImageDisposals();
     });
+    // Fallback ensures replaced frames release even when occluded with no vsync.
+    _imageDisposeFallbackTimer?.cancel();
+    _imageDisposeFallbackTimer = Timer(
+      const Duration(milliseconds: 250),
+      _flushDeferredImageDisposals,
+    );
+  }
+
+  void trimMemoryCaches() {
+    if (_disposed) {
+      return;
+    }
+    while (_photoBytes.length > 8) {
+      final evicted = _photoBytes.keys.first;
+      _photoBytes.remove(evicted);
+      _pruneNotifierIfUnused(_photoNotifiers, evicted);
+    }
+    while (_docThumbBytes.length > 8) {
+      final evicted = _docThumbBytes.keys.first;
+      _docThumbBytes.remove(evicted);
+      _pruneNotifierIfUnused(_docThumbNotifiers, evicted);
+    }
+    while (_peerPhotoBytes.length > 6) {
+      final evicted = _peerPhotoBytes.keys.first;
+      _peerPhotoBytes.remove(evicted);
+      _pruneNotifierIfUnused(_peerPhotoNotifiers, evicted);
+    }
+    while (_storyMediaBytes.length > 2) {
+      final evicted = _storyMediaBytes.keys.first;
+      _storyMediaBytes.remove(evicted);
+      _requestedStoryMedia.remove(evicted);
+      _pruneNotifierIfUnused(_storyMediaNotifiers, evicted);
+    }
+    while (_avatarBytes.length > 48) {
+      final evicted = _avatarBytes.keys.first;
+      _avatarBytes.remove(evicted);
+      _pruneNotifierIfUnused(_avatarNotifiers, evicted);
+    }
+    while (_docIdThumbs.length > 64) {
+      final evicted = _docIdThumbs.keys.first;
+      _docIdThumbs.remove(evicted);
+      _pruneNotifierIfUnused(_docThumbByIdNotifiers, evicted);
+    }
+    void capIntMap<V>(Map<int, V> map, int max) {
+      final active = _activePeerId;
+      for (final k in map.keys.toList(growable: false)) {
+        if (map.length <= max) {
+          break;
+        }
+        if (k == active) {
+          continue;
+        }
+        map.remove(k);
+      }
+    }
+    void capStrMap<V>(Map<String, V> map, int max) {
+      final activePrefix = '${_activePeerId}:';
+      for (final k in map.keys.toList(growable: false)) {
+        if (map.length <= max) {
+          break;
+        }
+        if (_activePeerId != 0 && k.startsWith(activePrefix)) {
+          continue;
+        }
+        map.remove(k);
+      }
+    }
+    capIntMap(_profileCache, 48);
+    capIntMap(_forumTopics, 32);
+    capIntMap(_peerPhotos, 32);
+    capIntMap(_starGifts, 24);
+    capIntMap(_availableReactionsByPeer, 48);
+    capIntMap(_peerStories, 32);
+    capStrMap(_sharedMedia, 32);
+    capStrMap(_topicSharedMedia, 32);
+    capStrMap(_editHistory, 32);
+    capStrMap(_chatParticipants, 24);
+    final activeCeCap = PerformanceController.instance.policy.maxCustomEmojiCache ~/ 2;
+    _trimCustomEmojiCache(activeCeCap);
+    _pruneUnusedNotifiers(_avatarNotifiers);
+    _pruneUnusedNotifiers(_typingNotifiers);
+    _pruneUnusedNotifiers(_onlineNotifiers);
+    _pruneUnusedNotifiers(_streamImageNotifiers);
+    _flushDeferredImageDisposals();
+    try {
+      PaintingBinding.instance.imageCache.clear();
+    } catch (_) {}
   }
 
   void _clearStreamFrame(String key) {
@@ -366,7 +473,7 @@ extension ChatStoreMediaDecode on ChatStore {
           ? '${parseUint64Id(rawKey.substring(0, sep))}:${parseUint64Id(rawKey.substring(sep + 1))}'
           : rawKey;
       _peerPhotoBytes.remove(key);
-      while (_peerPhotoBytes.length >= 96) {
+      while (_peerPhotoBytes.length >= 20) {
         final evicted = _peerPhotoBytes.keys.first;
         _peerPhotoBytes.remove(evicted);
         _pruneNotifierIfUnused(_peerPhotoNotifiers, evicted);
@@ -418,7 +525,7 @@ extension ChatStoreMediaDecode on ChatStore {
     } else if (event.key.startsWith('story:')) {
       final key = event.key.substring(6);
       _storyMediaBytes.remove(key);
-      while (_storyMediaBytes.length >= 24) {
+      while (_storyMediaBytes.length >= 8) {
         final evicted = _storyMediaBytes.keys.first;
         _storyMediaBytes.remove(evicted);
         _requestedStoryMedia.remove(evicted);
@@ -481,7 +588,10 @@ extension ChatStoreMediaDecode on ChatStore {
           break;
         }
       }
-      final evictedId = evictCandidate ?? _customEmojiFrames.keys.first;
+      if (evictCandidate == null) {
+        break;
+      }
+      final evictedId = evictCandidate;
       final evictedImg = _customEmojiFrames.remove(evictedId);
       _requestedCustomEmojiAt.remove(evictedId);
       _customEmojiColored.remove(evictedId);

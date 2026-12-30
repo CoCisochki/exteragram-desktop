@@ -3166,21 +3166,23 @@ void Session::updateEditedMessage(const MTPMessage &data) {
 		updateExistingMessage(data.c_message());
 	}
 #ifdef TDESKTOP_WITH_FLUTTER
-	const auto prevText = existing->originalText().text;
+	const auto mediaLabelOf = [](not_null<HistoryItem*> item) {
+		if (const auto *m = item->media()) {
+			if (m->photo()) {
+				return u"Photo"_q;
+			} else if (const auto *d = m->document()) {
+				return d->filename().isEmpty() ? u"Media"_q : d->filename();
+			}
+		}
+		return QString();
+	};
+	const auto prevTw = existing->originalText();
+	const auto prevText = prevTw.text;
+	const auto prevEntities = prevTw.entities;
 	const auto *prevEdited = existing->Get<HistoryMessageEdited>();
 	const TimeId prevEditDate = prevEdited ? prevEdited->date : 0;
-	QString prevMediaLabel;
-	if (const auto *m = existing->media()) {
-		if (m->photo()) {
-			prevMediaLabel = u"Photo"_q;
-		} else if (const auto *d = m->document()) {
-			prevMediaLabel = d->filename().isEmpty()
-				? u"Media"_q
-				: d->filename();
-		}
-	}
+	const auto prevMediaLabel = mediaLabelOf(existing);
 	const auto isRegularEdit = (data.type() == mtpc_message)
-		&& !data.c_message().is_edit_hide()
 		&& !existing->isLocal();
 #endif // TDESKTOP_WITH_FLUTTER
 	data.match([](const MTPDmessageEmpty &) {
@@ -3193,14 +3195,36 @@ void Session::updateEditedMessage(const MTPMessage &data) {
 	if (isRegularEdit && FlutterBridge::AyuShouldSaveEditHistory()) {
 		const auto *nowEdited = existing->Get<HistoryMessageEdited>();
 		const TimeId nowEditDate = nowEdited ? nowEdited->date : 0;
-		if (nowEditDate != prevEditDate
-			|| existing->originalText().text != prevText) {
+		const auto &nowTw = existing->originalText();
+		const auto entitiesChanged = [&] {
+			if (nowTw.entities.size() != prevEntities.size()) {
+				return true;
+			}
+			for (auto i = 0, n = int(prevEntities.size()); i < n; ++i) {
+				const auto &a = prevEntities[i];
+				const auto &b = nowTw.entities[i];
+				if (a.type() != b.type()
+					|| a.offset() != b.offset()
+					|| a.length() != b.length()
+					|| a.data() != b.data()) {
+					return true;
+				}
+			}
+			return false;
+		}();
+		const auto nowMediaLabel = mediaLabelOf(existing);
+		const auto isEditHide = data.c_message().is_edit_hide();
+		const auto contentChanged = (nowTw.text != prevText)
+			|| entitiesChanged
+			|| (nowMediaLabel != prevMediaLabel);
+		if ((nowEditDate != prevEditDate && !isEditHide) || contentChanged) {
 			FlutterBridge::AyuSnapshotPreEdit(
 				existing->history()->peer->id.value,
 				existing->id.bare,
 				nowEditDate ? nowEditDate : existing->date(),
 				prevText,
-				prevMediaLabel);
+				prevMediaLabel,
+				existing->history()->session().userId().bare);
 		}
 	}
 #endif // TDESKTOP_WITH_FLUTTER
@@ -3418,6 +3442,11 @@ void Session::checkMediaDestroys() {
 		i = _mediaDestroyMessages.erase(i);
 	}
 	for (const auto &item : expired) {
+#ifdef TDESKTOP_WITH_FLUTTER
+		if (FlutterBridge::AyuShouldSaveDeletedMessages()) {
+			FlutterBridge::AyuSnapshotDeletedItem(item);
+		}
+#endif // TDESKTOP_WITH_FLUTTER
 		item->clearMediaAsExpired();
 	}
 	scheduleNextMediaDestroys();

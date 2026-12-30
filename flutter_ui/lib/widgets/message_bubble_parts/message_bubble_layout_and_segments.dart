@@ -413,18 +413,21 @@ extension _MessageBubbleLayout on _MessageBubbleState {
   }
 
   List<_MessageSegment> _getOrSegmentMessage(ChatMessage msg) {
+    final entitiesFp = Object.hashAll(
+      msg.entities.map((e) => Object.hash(e.type, e.offset, e.length, e.data)),
+    );
     if (_segPeerId == msg.peerId &&
         _segMsgId == msg.msgId &&
         _segText == msg.text &&
         _segEditDate == msg.editDate &&
-        _segEntitiesLen == msg.entities.length) {
+        _segEntitiesFp == entitiesFp) {
       return _cachedSegments;
     }
     _segPeerId = msg.peerId;
     _segMsgId = msg.msgId;
     _segText = msg.text;
     _segEditDate = msg.editDate;
-    _segEntitiesLen = msg.entities.length;
+    _segEntitiesFp = entitiesFp;
     _cachedSegments = _segmentMessage(msg);
     return _cachedSegments;
   }

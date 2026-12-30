@@ -15,6 +15,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/components/promo_suggestions.h"
 #include "data/data_thread.h"
 #include "export/export_manager.h"
+#ifdef TDESKTOP_WITH_FLUTTER
+#include "flutter_bridge/flutter_host.h"
+#endif // TDESKTOP_WITH_FLUTTER
+#include "inline_bots/bot_attach_web_view.h"
 #include "intro/intro_widget.h"
 #include "lang/lang_hardcoded.h"
 #include "lang/lang_keys.h"
@@ -403,18 +407,27 @@ void Controller::checkThemeEditor() {
 }
 
 void Controller::setupPasscodeLock() {
+	if (cNewUiMode()) {
+		if (const auto sessionController = _sessionController.get()) {
+			sessionController->session().attachWebView().closeAll();
+		}
+		return;
+	}
 	_widget.setupPasscodeLock();
 }
 
 void Controller::clearPasscodeLock() {
 	if (!_id) {
 		showAccount(&Core::App().activeAccount());
-	} else {
+	} else if (!cNewUiMode()) {
 		_widget.clearPasscodeLock();
 	}
 }
 
 void Controller::setupSetupEmailLock() {
+	if (cNewUiMode()) {
+		return;
+	}
 	if (const auto &session = _sessionController) {
 		if (session->session().promoSuggestions().setupEmailState()
 			!= Data::SetupEmailState::None) {
@@ -424,6 +437,9 @@ void Controller::setupSetupEmailLock() {
 }
 
 void Controller::clearSetupEmailLock() {
+	if (cNewUiMode()) {
+		return;
+	}
 	_widget.clearSetupEmailLock();
 }
 
@@ -453,6 +469,9 @@ void Controller::setupMain(
 }
 
 void Controller::showSettings() {
+	if (cNewUiMode()) {
+		return;
+	}
 	_widget.showSettings();
 }
 
@@ -480,6 +499,9 @@ void Controller::showLayer(
 		std::unique_ptr<Ui::LayerWidget> &&layer,
 		Ui::LayerOptions options,
 		anim::type animated) {
+	if (cNewUiMode()) {
+		return;
+	}
 	_widget.showOrHideBoxOrLayer(std::move(layer), options, animated);
 }
 
@@ -487,10 +509,16 @@ void Controller::showBox(
 		object_ptr<Ui::BoxContent> content,
 		Ui::LayerOptions options,
 		anim::type animated) {
+	if (cNewUiMode()) {
+		return;
+	}
 	_widget.showOrHideBoxOrLayer(std::move(content), options, animated);
 }
 
 void Controller::showRightColumn(object_ptr<Ui::RpWidget> widget) {
+	if (cNewUiMode()) {
+		return;
+	}
 	_widget.showRightColumn(std::move(widget));
 }
 
@@ -526,6 +554,12 @@ void Controller::sideBarChanged() {
 }
 
 void Controller::activate() {
+#ifdef TDESKTOP_WITH_FLUTTER
+	if (cNewUiMode()) {
+		FlutterBridge::ActivateHost();
+		return;
+	}
+#endif // TDESKTOP_WITH_FLUTTER
 	_widget.activate();
 	Core::App().registerWindowActivation(&_widget);
 }

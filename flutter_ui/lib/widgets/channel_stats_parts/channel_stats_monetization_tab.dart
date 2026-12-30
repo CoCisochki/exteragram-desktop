@@ -70,9 +70,20 @@ extension _ChannelStatsMonetizationTab on _ChannelStatsDialogState {
         ),
       );
     } else {
+      String formatTon(int nanoTon) {
+        final v = nanoTon / 1e9;
+        final raw = v.toStringAsFixed(v.abs() >= 1 ? 4 : 9);
+        if (!raw.contains('.')) return raw;
+        return raw.replaceFirst(RegExp(r'0+$'), '').replaceFirst(RegExp(r'\.$'), '');
+      }
+
+      String formatValue(int amount, {required bool isTon}) =>
+          isTon ? formatTon(amount) : _formatCompactNumber(amount.toDouble());
+
       String usdHint(int amount) {
         if (data.usdRate <= 0) return '';
-        final usd = amount * data.usdRate;
+        final scaled = data.isTon ? amount / 1e9 : amount.toDouble();
+        final usd = scaled * data.usdRate;
         return '~\$${usd.toStringAsFixed(2)}';
       }
 
@@ -88,19 +99,19 @@ extension _ChannelStatsMonetizationTab on _ChannelStatsDialogState {
                 final specs = <({String label, String val, String sub})>[
                   (
                     label: 'Current Balance',
-                    val: '${_formatCompactNumber(data.currentBalance.toDouble())} $unit',
+                    val: '${formatValue(data.currentBalance, isTon: data.isTon)} $unit',
                     sub: usdHint(data.currentBalance),
                   ),
                   (
                     label: 'Available',
-                    val: '${_formatCompactNumber(data.availableBalance.toDouble())} $unit',
+                    val: '${formatValue(data.availableBalance, isTon: data.isTon)} $unit',
                     sub: data.withdrawalEnabled
                         ? 'Eligible for withdrawal'
                         : 'Withdrawal locked',
                   ),
                   (
                     label: 'Total Revenue',
-                    val: '${_formatCompactNumber(data.overallRevenue.toDouble())} $unit',
+                    val: '${formatValue(data.overallRevenue, isTon: data.isTon)} $unit',
                     sub: usdHint(data.overallRevenue),
                   ),
                 ];
@@ -234,7 +245,7 @@ extension _ChannelStatsMonetizationTab on _ChannelStatsDialogState {
                         ),
                         const SizedBox(width: 8),
                         Text(
-                          '$prefix${tx.amount} ${tx.isTon ? 'TON' : 'Stars'}',
+                          '$prefix${tx.isTon ? formatTon(tx.amount) : tx.amount} ${tx.isTon ? 'TON' : 'Stars'}',
                           style: TextStyle(
                             color: color,
                             fontSize: 13.0,

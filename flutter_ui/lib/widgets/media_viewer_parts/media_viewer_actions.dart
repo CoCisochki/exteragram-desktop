@@ -13,8 +13,11 @@ extension _MediaViewerActions on _MediaViewerDialogState {
     ExteraPalette p,
     String? fontFamily,
   ) {
+    final entitiesFp = Object.hashAll(
+      msg.entities.map((e) => Object.hash(e.type, e.offset, e.length, e.data)),
+    );
     final key =
-        '${msg.peerId}:${msg.msgId}:${msg.text.hashCode}:${msg.entities.length}:${p.accent.toARGB32()}:${p.textPrimary.toARGB32()}:$fontFamily';
+        '${msg.peerId}:${msg.msgId}:${msg.editDate}:${msg.text.length}:$entitiesFp:${msg.text}:${p.accent.toARGB32()}:${p.textPrimary.toARGB32()}:$fontFamily';
     if (key == _captionMsgKey && _cachedCaptionSpan != null) {
       return _cachedCaptionSpan!;
     }
@@ -50,6 +53,12 @@ extension _MediaViewerActions on _MediaViewerDialogState {
           query: tag,
           seq: prev.seq + 1,
         );
+        if (mounted) {
+          Navigator.of(context).pop();
+        }
+      },
+      onMentionTap: (handle) {
+        widget.store.resolveUsernameInfo(handle);
         if (mounted) {
           Navigator.of(context).pop();
         }
@@ -244,16 +253,19 @@ extension _MediaViewerActions on _MediaViewerDialogState {
   }
 
   Future<Uint8List?> _encodePng(Uint8List raw) async {
+    ui.Codec? codec;
+    ui.FrameInfo? frame;
     try {
-      final codec = await ui.instantiateImageCodec(raw);
-      final frame = await codec.getNextFrame();
+      codec = await ui.instantiateImageCodec(raw);
+      frame = await codec.getNextFrame();
       final data =
           await frame.image.toByteData(format: ui.ImageByteFormat.png);
-      frame.image.dispose();
-      codec.dispose();
       return data?.buffer.asUint8List();
     } on Object {
       return null;
+    } finally {
+      frame?.image.dispose();
+      codec?.dispose();
     }
   }
 
@@ -375,8 +387,7 @@ extension _MediaViewerActions on _MediaViewerDialogState {
     final admin = (store.chatAdmin?.peerId == msg.peerId)
         ? store.chatAdmin
         : null;
-    final canAdminDelete = admin != null &&
-        (admin.canBanUsers || admin.canEditInfo || admin.canManageAdmins);
+    final canAdminDelete = admin != null && admin.canDeleteMessages;
     final canRevoke =
         !isSavedMessages && (msg.isOut || isPrivateChat || canAdminDelete);
     final revokeLabel = isPrivateChat

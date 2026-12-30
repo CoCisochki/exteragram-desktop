@@ -251,8 +251,11 @@ Future<void> showMessageContextMenu({
               message.localFilePath.toLowerCase().endsWith('.jpg') ||
               message.localFilePath.toLowerCase().endsWith('.jpeg') ||
               message.localFilePath.toLowerCase().endsWith('.webp')));
-  final canReport =
-      !message.isOut && message.peerId != store.session.selfId;
+  final canReport = message.msgId > 0 &&
+      !message.isService &&
+      !message.isDeletedLocally &&
+      !message.isOut &&
+      message.peerId != store.session.selfId;
 
   final duration = Material3Tokens.durationFor(
     config.transitionMode,

@@ -19,6 +19,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_saved_sublist.h"
 #include "data/data_session.h"
 #include "data/data_user.h"
+#ifdef TDESKTOP_WITH_FLUTTER
+#include "flutter_bridge/flutter_host.h"
+#endif // TDESKTOP_WITH_FLUTTER
 #include "history/history.h"
 #include "info/media/info_media_widget.h" // SharedMediaTitle.
 #include "lang/lang_keys.h"
@@ -658,6 +661,14 @@ void MainWindow::handleVisibleChanged(bool visible) {
 }
 
 void MainWindow::showFromTray() {
+#ifdef TDESKTOP_WITH_FLUTTER
+	if (cNewUiMode()) {
+		FlutterBridge::ActivateHost();
+		unreadCounterChangedHook();
+		Core::App().tray().updateIconCounters();
+		return;
+	}
+#endif // TDESKTOP_WITH_FLUTTER
 	InvokeQueued(this, [=] {
 		updateGlobalMenu();
 	});
@@ -671,6 +682,12 @@ void MainWindow::quitFromTray() {
 }
 
 void MainWindow::activate() {
+#ifdef TDESKTOP_WITH_FLUTTER
+	if (cNewUiMode()) {
+		FlutterBridge::ActivateHost();
+		return;
+	}
+#endif // TDESKTOP_WITH_FLUTTER
 	bool wasHidden = !isVisible();
 	setWindowState(windowState() & ~Qt::WindowMinimized);
 	setVisible(true);

@@ -368,7 +368,9 @@ System::SkipState System::skipNotification(
 		return { SkipState::Skip };
 	}
 #ifdef TDESKTOP_WITH_FLUTTER
-	if (cNewUiMode() && FlutterBridge::IsHostWindowActive()) {
+	if (cNewUiMode()
+		&& FlutterBridge::IsHostWindowActive()
+		&& (&item->history()->session() == Core::App().maybePrimarySession())) {
 		const auto peer = item->history()->peer;
 		if (peer->id.value == FlutterBridge::ActivePeerIdRaw()) {
 			if (!peer->isForum() || peer->isBot()) {
@@ -897,7 +899,27 @@ void System::showGrouped() {
 				rememberShownIncoming(thread, lastItem);
 			}
 #ifdef TDESKTOP_WITH_FLUTTER
-			if (!(cNewUiMode() && FlutterBridge::IsHostWindowActive()))
+			const auto suppressHostToast = [&] {
+				if (!cNewUiMode()
+					|| !FlutterBridge::IsHostWindowActive()
+					|| (session != Core::App().maybePrimarySession())) {
+					return false;
+				}
+				const auto peer = lastItem->history()->peer;
+				if (peer->id.value != FlutterBridge::ActivePeerIdRaw()) {
+					return false;
+				}
+				if (!peer->isForum() || peer->isBot()) {
+					return true;
+				}
+				const auto activeTopic = FlutterBridge::ActiveTopicRootIdRaw();
+				const auto itemTopic = lastItem->topicRootId().bare;
+				return activeTopic > 0
+					&& (itemTopic == activeTopic
+						|| (itemTopic == 0
+							&& activeTopic == Data::ForumTopic::kGeneralId));
+			}();
+			if (!suppressHostToast)
 #endif // TDESKTOP_WITH_FLUTTER
 			{
 				_manager->showNotification({
@@ -1203,7 +1225,28 @@ void System::showNext() {
 					rememberShownIncoming(thread, notify->item);
 				}
 #ifdef TDESKTOP_WITH_FLUTTER
-				if (!(cNewUiMode() && FlutterBridge::IsHostWindowActive()))
+				const auto suppressHostToast = [&] {
+					if (!cNewUiMode()
+						|| !FlutterBridge::IsHostWindowActive()
+						|| (&notify->item->history()->session()
+							!= Core::App().maybePrimarySession())) {
+						return false;
+					}
+					const auto peer = notify->item->history()->peer;
+					if (peer->id.value != FlutterBridge::ActivePeerIdRaw()) {
+						return false;
+					}
+					if (!peer->isForum() || peer->isBot()) {
+						return true;
+					}
+					const auto activeTopic = FlutterBridge::ActiveTopicRootIdRaw();
+					const auto itemTopic = notify->item->topicRootId().bare;
+					return activeTopic > 0
+						&& (itemTopic == activeTopic
+							|| (itemTopic == 0
+								&& activeTopic == Data::ForumTopic::kGeneralId));
+				}();
+				if (!suppressHostToast)
 #endif // TDESKTOP_WITH_FLUTTER
 				{
 					_manager->showNotification({
@@ -1644,6 +1687,20 @@ Window::SessionController *Manager::openNotificationMessage(
 		: Window::SeparateId(Window::SeparateType::Forum, history);
 	const auto separate = Core::App().separateWindowFor(separateId);
 	const auto itemId = openExactlyMessage ? messageId : ShowAtUnreadMsgId;
+#ifdef TDESKTOP_WITH_FLUTTER
+	if (cNewUiMode()) {
+		auto &account = history->session().account();
+		if (&Core::App().domain().active() != &account) {
+			Core::App().domain().activate(&account);
+		}
+		FlutterBridge::ActivateHost();
+		FlutterBridge::DispatchOpenChatTarget(
+			static_cast<int64_t>(history->peer->id.value),
+			topic ? static_cast<int64_t>(topic->rootId().bare) : 0,
+			static_cast<int64_t>(itemId.bare));
+		return history->session().tryResolveWindow();
+	}
+#endif // TDESKTOP_WITH_FLUTTER
 	if (openSeparated && !separate && !topic) {
 		// In case we're opening a chat history we first try to open it like
 		// it is done from the main window context menu (that checks if the
@@ -1678,16 +1735,6 @@ Window::SessionController *Manager::openNotificationMessage(
 			separateId,
 			itemId)->sessionController()
 		: history->session().tryResolveWindow();
-#ifdef TDESKTOP_WITH_FLUTTER
-	if (cNewUiMode() && !separate && !openSeparated) {
-		FlutterBridge::ActivateHost();
-		FlutterBridge::DispatchOpenChatTarget(
-			static_cast<int64_t>(history->peer->id.value),
-			topic ? static_cast<int64_t>(topic->rootId().bare) : 0,
-			static_cast<int64_t>(itemId.bare));
-		return window;
-	}
-#endif // TDESKTOP_WITH_FLUTTER
 	if (window) {
 		window->widget()->showFromTray();
 		if (topic) {

@@ -211,8 +211,11 @@ class _FullAccountExportDialogState extends State<_FullAccountExportDialog> {
                           color: p.accent.withValues(alpha: 0.16),
                           alignment: Alignment.centerLeft,
                           child: FractionallySizedBox(
-                            widthFactor:
-                                prog.total > 0 ? prog.progress : 0.35,
+                            widthFactor: prog.total > 0
+                                ? (prog.progress.isFinite
+                                    ? prog.progress.clamp(0.0, 1.0)
+                                    : 0.0)
+                                : 0.35,
                             heightFactor: 1.0,
                             child: DecoratedBox(
                               decoration: BoxDecoration(

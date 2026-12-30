@@ -9,6 +9,9 @@
 
 #include <flutter_linux/flutter_linux.h>
 #include <glib/gstdio.h>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif // __GLIBC__
 #include <gtk/gtk.h>
 
 namespace FlutterBridge {
@@ -45,7 +48,35 @@ bool gDragHoverActive = false;
 std::function<void()> gOnWindowClosed;
 bool gShuttingDown = false;
 LastButtonPress gLastPress;
-std::vector<GtkNativeDialog*> gOpenDialogs;
+struct OpenDialogEntry {
+	GtkNativeDialog *dialog = nullptr;
+	gulong responseHandlerId = 0;
+};
+std::vector<OpenDialogEntry> gOpenDialogs;
+
+void EraseOpenDialog(GtkNativeDialog *dialog) {
+	const auto it = std::find_if(
+		gOpenDialogs.begin(),
+		gOpenDialogs.end(),
+		[dialog](const OpenDialogEntry &entry) {
+			return entry.dialog == dialog;
+		});
+	if (it != gOpenDialogs.end()) {
+		gOpenDialogs.erase(it);
+	}
+}
+
+void DestroyOpenDialogs() {
+	auto dialogs = std::move(gOpenDialogs);
+	gOpenDialogs.clear();
+	for (const auto &entry : dialogs) {
+		if (entry.responseHandlerId != 0) {
+			g_signal_handler_disconnect(entry.dialog, entry.responseHandlerId);
+		}
+		gtk_native_dialog_destroy(entry.dialog);
+		g_object_unref(entry.dialog);
+	}
+}
 
 void DestroyReqId(gpointer ptr) {
 	delete static_cast<int64_t*>(ptr);
@@ -162,10 +193,7 @@ void OnFileChooserResponse(
 	auto *reqIdPtr = static_cast<int64_t*>(
 		g_object_get_data(G_OBJECT(dialog), "tg_req_id"));
 	const int64_t requestId = reqIdPtr ? *reqIdPtr : 0;
-	auto it = std::find(gOpenDialogs.begin(), gOpenDialogs.end(), dialog);
-	if (it != gOpenDialogs.end()) {
-		gOpenDialogs.erase(it);
-	}
+	EraseOpenDialog(dialog);
 
 	std::string json = "{\"requestId\":" + std::to_string(requestId)
 		+ ",\"paths\":[";
@@ -199,10 +227,7 @@ void OnSaveFileChooserResponse(
 	auto *reqIdPtr = static_cast<int64_t*>(
 		g_object_get_data(G_OBJECT(dialog), "tg_req_id"));
 	const int64_t requestId = reqIdPtr ? *reqIdPtr : 0;
-	auto it = std::find(gOpenDialogs.begin(), gOpenDialogs.end(), dialog);
-	if (it != gOpenDialogs.end()) {
-		gOpenDialogs.erase(it);
-	}
+	EraseOpenDialog(dialog);
 
 	std::string pathStr;
 	if (responseId == GTK_RESPONSE_ACCEPT) {
@@ -223,6 +248,7 @@ void OnWindowDestroy(GtkWidget *, gpointer) {
 	SetHostWindowActive(false);
 	ResetBridgePort();
 	HostCloseAllWebAppWindows();
+	DestroyOpenDialogs();
 	// Clear registrar before freeing tracked wrappers: GTK destroys child FlView
 	// (and its FlEngine) prior to emitting the window's "destroy" signal.
 	SetLinuxTextureRegistrar(nullptr);
@@ -284,8 +310,15 @@ void OnWindowActiveNotify(GObject *obj, GParamSpec *, gpointer) {
 	}
 	const gboolean active = gtk_window_is_active(GTK_WINDOW(obj));
 	SetHostWindowActive(active != FALSE);
+	PostJsonEvent(
+		"window_active",
+		active ? "{\"active\":true}" : "{\"active\":false}");
 	if (active) {
 		DispatchNotifyUserActivity();
+	} else {
+#ifdef __GLIBC__
+		malloc_trim(0);
+#endif // __GLIBC__
 	}
 }
 
@@ -487,10 +520,13 @@ bool StartHost(std::function<void()> onWindowClosed) {
 
 	g_autoptr(FlDartProject) project = fl_dart_project_new();
 	FlView *view = fl_view_new(project);
-	if (view) {
-		if (FlEngine *engine = fl_view_get_engine(view)) {
-			SetLinuxTextureRegistrar(fl_engine_get_texture_registrar(engine));
-		}
+	if (!view) {
+		gtk_widget_destroy(windowWidget);
+		gOnWindowClosed = nullptr;
+		return false;
+	}
+	if (FlEngine *engine = fl_view_get_engine(view)) {
+		SetLinuxTextureRegistrar(fl_engine_get_texture_registrar(engine));
 	}
 	gtk_widget_add_events(GTK_WIDGET(view), GDK_BUTTON_PRESS_MASK);
 	gButtonPressHandlerId = g_signal_connect(
@@ -566,7 +602,9 @@ bool ActivateHost() {
 	gtk_widget_show(GTK_WIDGET(gWindow));
 	gtk_window_deiconify(gWindow);
 	gtk_window_present(gWindow);
-	SetHostWindowActive(true);
+	if (gView) {
+		gtk_widget_grab_focus(GTK_WIDGET(gView));
+	}
 	return true;
 }
 
@@ -633,11 +671,7 @@ void ShutdownHost() {
 	}
 	gOnWindowClosed = nullptr;
 	gLastPress = {};
-	for (GtkNativeDialog *dlg : gOpenDialogs) {
-		gtk_native_dialog_destroy(dlg);
-		g_object_unref(dlg);
-	}
-	gOpenDialogs.clear();
+	DestroyOpenDialogs();
 	gtk_widget_destroy(GTK_WIDGET(window));
 	gShuttingDown = false;
 }
@@ -692,6 +726,7 @@ void HostHide() {
 	if (gWindow) {
 		SetHostWindowActive(false);
 		gtk_widget_hide(GTK_WIDGET(gWindow));
+		PostJsonEvent("window_active", "{\"active\":false}");
 	}
 }
 
@@ -729,12 +764,12 @@ void HostPickFile(int64_t requestId, bool mediaOnly) {
 		"tg_req_id",
 		new int64_t(requestId),
 		DestroyReqId);
-	gOpenDialogs.push_back(GTK_NATIVE_DIALOG(chooser));
-	g_signal_connect(
+	const gulong handlerId = g_signal_connect(
 		chooser,
 		"response",
 		G_CALLBACK(OnFileChooserResponse),
 		nullptr);
+	gOpenDialogs.push_back({ GTK_NATIVE_DIALOG(chooser), handlerId });
 	gtk_native_dialog_show(GTK_NATIVE_DIALOG(chooser));
 }
 
@@ -863,12 +898,12 @@ void HostPickSavePath(
 		"tg_req_id",
 		new int64_t(requestId),
 		DestroyReqId);
-	gOpenDialogs.push_back(GTK_NATIVE_DIALOG(chooser));
-	g_signal_connect(
+	const gulong handlerId = g_signal_connect(
 		chooser,
 		"response",
 		G_CALLBACK(OnSaveFileChooserResponse),
 		nullptr);
+	gOpenDialogs.push_back({ GTK_NATIVE_DIALOG(chooser), handlerId });
 	gtk_native_dialog_show(GTK_NATIVE_DIALOG(chooser));
 }
 

@@ -317,25 +317,34 @@ extension _ComposerBarSendAndSlowmode on _ComposerBarState {
     final store = widget.store;
     final peerId = widget.peerInfo?.peerId ?? store?.activePeerId ?? 0;
     final rawText = widget.controller.text;
+    final canSendEffect =
+        rawText.trim().isNotEmpty && widget.pendingAttachments.isEmpty;
+    // Attachments open the preview sheet before sending; do not start slowmode on unconfirmed sends.
+    final willSend =
+        rawText.trim().isNotEmpty &&
+        widget.pendingAttachments.isEmpty &&
+        widget.editingMessage == null;
     if (effect != null &&
         widget.editingMessage == null &&
         store != null &&
         peerId != 0 &&
-        rawText.trim().isNotEmpty &&
-        widget.pendingAttachments.isEmpty) {
+        canSendEffect) {
+      final topicRootId = store.activeTopicRootId;
       store.sendMessageWithEffect(
         peerId,
         rawText,
         replyToMsgId: widget.replyingTo?.msgId ?? 0,
+        topicRootId: topicRootId,
         effectId: effect.effectId,
       );
       widget.controller.clear();
+      store.saveDraft(peerId, '', topicRootId: topicRootId);
       _setState(() => _selectedEffect = null);
     } else {
       widget.onSend();
     }
     final sm = widget.peerInfo?.slowmodeSeconds ?? 0;
-    if (sm > 0 && widget.editingMessage == null) {
+    if (willSend && sm > 0 && widget.editingMessage == null) {
       _setState(() => _slowmodeRemaining = sm);
       _startSlowmodeTimer();
     }

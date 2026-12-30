@@ -179,6 +179,9 @@ class _ChatViewState extends State<ChatView> {
   int _initialScrollPeerId = 0;
   int _initialScrollTopicId = 0;
   bool _didMarkReadOnCurrentChat = false;
+  bool _pendingScrollToBottom = false;
+  String _lastLoadedPinnedToken = '';
+  Timer? _searchDebounceTimer;
   int _jumpGeneration = 0;
   int _lastJumpCheckMessagesTick = -1;
   String _knownThreadKey = '';
@@ -211,6 +214,7 @@ class _ChatViewState extends State<ChatView> {
     _lastObservedPeerId = widget.store.activePeerId;
     _lastObservedTopicRootId = widget.store.activeTopicRootId;
     _syncEditingState(widget.store);
+    _maybeScheduleThreadSideEffects(widget.store);
   }
 
   @override
@@ -238,7 +242,9 @@ class _ChatViewState extends State<ChatView> {
       widget.store.resolvedUsernameNotifier.addListener(_onResolvedUsername);
       _lastObservedPeerId = widget.store.activePeerId;
       _lastObservedTopicRootId = widget.store.activeTopicRootId;
+      _lastLoadedPinnedToken = '';
       _syncEditingState(widget.store);
+      _maybeScheduleThreadSideEffects(widget.store);
     }
   }
 
@@ -254,6 +260,7 @@ class _ChatViewState extends State<ChatView> {
     widget.store.resolvedUsernameNotifier.removeListener(_onResolvedUsername);
     _initialHistoryTimer?.cancel();
     _highlightTimer?.cancel();
+    _searchDebounceTimer?.cancel();
     _arrivalCleanupTimer?.cancel();
     _flushPendingDraft();
     _composerController.removeListener(_onComposerTextChanged);
@@ -304,6 +311,9 @@ class _ChatViewState extends State<ChatView> {
       _searchDateLabel = '';
       _savedSublistsOpen = false;
       _didMarkReadOnCurrentChat = false;
+      _pendingScrollToBottom = false;
+      _searchDebounceTimer?.cancel();
+      _activePinIndex = 0;
       _knownThreadKey = '${store.activePeerId}:${store.activeTopicRootId}';
       _knownMaxMsgId = 0;
       _seenTransientMsgIds.clear();
@@ -315,16 +325,10 @@ class _ChatViewState extends State<ChatView> {
         _needsInitialUnreadScroll = true;
         _initialScrollPeerId = store.activePeerId;
         _initialScrollTopicId = store.activeTopicRootId;
-        store.loadPinnedMessages(
-          store.activePeerId,
-          topicRootId: store.activeTopicRootId,
-        );
-        _startInitialHistoryWindow();
       } else {
         _needsInitialUnreadScroll = false;
         _initialScrollPeerId = 0;
         _initialScrollTopicId = 0;
-        _initialHistoryTimer?.cancel();
         _awaitingInitialHistory = false;
       }
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -351,6 +355,7 @@ class _ChatViewState extends State<ChatView> {
           }
         });
       } else {
+        _searchDebounceTimer?.cancel();
         _matchCursor = 0;
         _searchJumpListOpen = false;
         _pendingJumpMsgId = null;

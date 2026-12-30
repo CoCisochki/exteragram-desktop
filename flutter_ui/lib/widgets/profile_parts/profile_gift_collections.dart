@@ -244,18 +244,62 @@ Future<void> showStarGiftCollectionsDialog(
   required String fontFamily,
   int selectedCollectionId = 0,
   VoidCallback? onCollectionDeleted,
-}) async {
-  final p = store.palette;
-  final config = store.config;
-  final titleCtrl = TextEditingController();
-  final selectedSavedIds = <String>{};
-  int? editingCollectionId;
-
-  await showExteraDialog<void>(
+}) {
+  return showExteraDialog<void>(
     context: context,
     barrierColor: Colors.black54,
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setDialogState) {
+    builder: (_) => _StarGiftCollectionsDialog(
+      store: store,
+      peerId: peerId,
+      fontFamily: fontFamily,
+      selectedCollectionId: selectedCollectionId,
+      onCollectionDeleted: onCollectionDeleted,
+    ),
+  );
+}
+
+class _StarGiftCollectionsDialog extends StatefulWidget {
+  const _StarGiftCollectionsDialog({
+    required this.store,
+    required this.peerId,
+    required this.fontFamily,
+    required this.selectedCollectionId,
+    this.onCollectionDeleted,
+  });
+
+  final ChatStore store;
+  final int peerId;
+  final String fontFamily;
+  final int selectedCollectionId;
+  final VoidCallback? onCollectionDeleted;
+
+  @override
+  State<_StarGiftCollectionsDialog> createState() =>
+      _StarGiftCollectionsDialogState();
+}
+
+class _StarGiftCollectionsDialogState
+    extends State<_StarGiftCollectionsDialog> {
+  final TextEditingController titleCtrl = TextEditingController();
+  final Set<String> selectedSavedIds = <String>{};
+  int? editingCollectionId;
+
+  @override
+  void dispose() {
+    titleCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = widget.store;
+    final peerId = widget.peerId;
+    final fontFamily = widget.fontFamily;
+    final selectedCollectionId = widget.selectedCollectionId;
+    final onCollectionDeleted = widget.onCollectionDeleted;
+    final p = store.palette;
+    final config = store.config;
+    final setDialogState = setState;
         return ListenableBuilder(
           listenable: store,
           builder: (context, _) {
@@ -525,8 +569,5 @@ Future<void> showStarGiftCollectionsDialog(
             );
           },
         );
-      },
-    ),
-  );
-  titleCtrl.dispose();
+  }
 }

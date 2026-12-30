@@ -83,7 +83,9 @@ Future<String?> renderTrimmedVideo(String inputPath, VideoTrimResult trim) async
       'extera_trim_${DateTime.now().microsecondsSinceEpoch}.mp4';
   final hasTrim = trim.isTrimmed && trim.totalSec > 0;
   final start = hasTrim ? trim.startSec.clamp(0.0, math.max(0.0, trim.totalSec - 0.1)) : 0.0;
-  final dur = hasTrim ? (trim.endSec - start).clamp(0.1, trim.totalSec) : 0.0;
+  final dur = hasTrim
+      ? (trim.endSec - start).clamp(math.min(0.1, trim.totalSec), trim.totalSec)
+      : 0.0;
   final startStr = start.toStringAsFixed(2);
   final durStr = dur.toStringAsFixed(2);
   final coarseTrim = hasTrim && (start - start.round()).abs() < 0.05 && (dur - dur.round()).abs() < 0.05;

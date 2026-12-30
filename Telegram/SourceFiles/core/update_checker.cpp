@@ -25,6 +25,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/version.h"
 #include "data/data_channel.h"
 #include "data/data_session.h"
+#ifdef TDESKTOP_WITH_FLUTTER
+#include "flutter_bridge/flutter_host.h"
+#endif // TDESKTOP_WITH_FLUTTER
 #include "mainwindow.h"
 #include "main/main_account.h"
 #include "main/main_session.h"
@@ -2388,18 +2391,25 @@ void UpdateApplication() {
 			? Core::App().activePrimaryWindow()
 			: nullptr;
 		if (window) {
-			if (const auto controller = window->sessionController()) {
-				controller->showSection(
-					std::make_shared<Info::Memento>(
-						Info::Settings::Tag{ controller->session().user() },
-						::Settings::AdvancedId()),
-					Window::SectionShow());
-			} else {
-				window->widget()->showSpecialLayer(
-					Box<::Settings::LayerWidget>(window),
-					anim::type::normal);
+#ifdef TDESKTOP_WITH_FLUTTER
+			if (cNewUiMode()) {
+				FlutterBridge::ActivateHost();
+			} else
+#endif // TDESKTOP_WITH_FLUTTER
+			{
+				if (const auto controller = window->sessionController()) {
+					controller->showSection(
+						std::make_shared<Info::Memento>(
+							Info::Settings::Tag{ controller->session().user() },
+							::Settings::AdvancedId()),
+						Window::SectionShow());
+				} else {
+					window->widget()->showSpecialLayer(
+						Box<::Settings::LayerWidget>(window),
+						anim::type::normal);
+				}
+				window->widget()->showFromTray();
 			}
-			window->widget()->showFromTray();
 		}
 		cSetLastUpdateCheck(0);
 		Core::UpdateChecker().start();

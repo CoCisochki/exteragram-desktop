@@ -12,7 +12,7 @@ namespace {
 
 std::atomic<Dart_Port_DL> gSendPort{ILLEGAL_PORT};
 std::atomic<bool> gDartApiReady{false};
-std::atomic<bool> gHostWindowActive{true};
+std::atomic<bool> gHostWindowActive{false};
 
 void PostPong(const FlutterBridge::PingReply &reply) {
 	if (!gDartApiReady.load(std::memory_order_acquire)) {
@@ -182,13 +182,22 @@ intptr_t tg_bridge_init_dart_api_dl(void *data) {
 }
 
 void tg_bridge_register_port(int64_t send_port) {
-	gSendPort.store(
-		static_cast<Dart_Port_DL>(send_port),
-		std::memory_order_release);
+	const auto port = static_cast<Dart_Port_DL>(send_port);
+	gSendPort.store(port, std::memory_order_release);
+	if (port != ILLEGAL_PORT) {
+		FlutterBridge::DispatchPortRegistered();
+	}
 }
 
 void tg_bridge_unregister_port(void) {
 	gSendPort.store(ILLEGAL_PORT, std::memory_order_release);
+}
+
+int tg_bridge_is_event_port_ready(void) {
+	return (gDartApiReady.load(std::memory_order_acquire)
+		&& gSendPort.load(std::memory_order_acquire) != ILLEGAL_PORT)
+		? 1
+		: 0;
 }
 
 void tg_bridge_ping(uint64_t seq, int64_t client_ts_us) {
@@ -223,6 +232,10 @@ void tg_bridge_request_initial_state(void) {
 
 void tg_bridge_select_folder(int32_t folder_kind, int32_t filter_id) {
 	FlutterBridge::DispatchSelectFolder(folder_kind, filter_id);
+}
+
+void tg_bridge_mark_folder_read(int32_t folder_kind, int32_t filter_id) {
+	FlutterBridge::DispatchMarkFolderRead(folder_kind, filter_id);
 }
 
 void tg_bridge_load_more_dialogs(void) {
@@ -1105,13 +1118,15 @@ void tg_bridge_forward_messages_batch(
 		const char *msg_ids_csv,
 		uint64_t to_peer_id,
 		bool hide_sender,
-		const char *comment) {
+		const char *comment,
+		int64_t topic_root_id) {
 	FlutterBridge::DispatchForwardMessagesBatch(
 		from_peer_id,
 		std::string(msg_ids_csv ? msg_ids_csv : ""),
 		to_peer_id,
 		hide_sender,
-		std::string(comment ? comment : ""));
+		std::string(comment ? comment : ""),
+		topic_root_id);
 }
 
 void tg_bridge_load_star_gift_catalog(void) {

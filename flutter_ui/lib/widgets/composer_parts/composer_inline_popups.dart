@@ -277,6 +277,7 @@ class _InlineGalleryTileState extends State<_InlineGalleryTile> {
                       if (bytes != null) {
                         return Image.memory(
                           bytes,
+                          cacheWidth: 240,
                           fit: BoxFit.cover,
                           gaplessPlayback: true,
                         );
@@ -371,6 +372,7 @@ class _InlineListRowState extends State<_InlineListRow> {
                         if (bytes != null) {
                           return Image.memory(
                             bytes,
+                            cacheWidth: 80,
                             fit: BoxFit.cover,
                             gaplessPlayback: true,
                           );

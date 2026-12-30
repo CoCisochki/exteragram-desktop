@@ -11,8 +11,11 @@ String formatCompactViews(int count, bool disableRounding) {
   if (count <= 0) {
     return '';
   }
-  if (disableRounding || count < 1000) {
+  if (count < 1000) {
     return '$count';
+  }
+  if (disableRounding) {
+    return formatGroupedInt(count);
   }
   if (count < 1000000) {
     final k = count / 1000.0;

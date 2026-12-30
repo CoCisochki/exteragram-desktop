@@ -409,6 +409,18 @@ class CurrencyConverterService extends ChangeNotifier {
   int _ratesTimestampMs = 0;
   int _lastAttemptMs = 0;
   bool _inFlight = false;
+  bool _notifyScheduled = false;
+
+  void _scheduleNotifyListeners() {
+    if (_notifyScheduled) {
+      return;
+    }
+    _notifyScheduled = true;
+    scheduleMicrotask(() {
+      _notifyScheduled = false;
+      notifyListeners();
+    });
+  }
 
   DateTime? get lastUpdatedAt => _ratesTimestampMs > 0
       ? DateTime.fromMillisecondsSinceEpoch(_ratesTimestampMs)
@@ -424,7 +436,7 @@ class CurrencyConverterService extends ChangeNotifier {
       _tonUsd = value;
       _usdRates['TON'] = value;
       if (changed) {
-        notifyListeners();
+        _scheduleNotifyListeners();
       }
     }
   }
@@ -556,7 +568,7 @@ class CurrencyConverterService extends ChangeNotifier {
     }
     _inFlight = true;
     _lastAttemptMs = nowMs;
-    notifyListeners();
+    _scheduleNotifyListeners();
 
     final client = HttpClient()..connectionTimeout = _httpTimeout;
     try {
@@ -613,7 +625,7 @@ class CurrencyConverterService extends ChangeNotifier {
     } finally {
       _inFlight = false;
       client.close(force: true);
-      notifyListeners();
+      _scheduleNotifyListeners();
     }
   }
 
@@ -720,7 +732,9 @@ class CurrencyConverterService extends ChangeNotifier {
     if (text.isEmpty) {
       return const <CurrencyMatch>[];
     }
-    ensureFresh();
+    if (!_inFlight) {
+      ensureFresh();
+    }
     final normTarget = normalizeCode(targetCurrency);
     if (!supports(normTarget)) {
       return const <CurrencyMatch>[];
@@ -868,7 +882,9 @@ class CurrencyConverterService extends ChangeNotifier {
     if (prevChar == '=' || prevChar == '!' || prevChar == '<' || prevChar == '>') {
       return null;
     }
-    ensureFresh();
+    if (!_inFlight) {
+      ensureFresh();
+    }
 
     final normTarget = normalizeCode(targetCurrency);
     final spacedBeforeEquals = prevChar == ' ' || prevChar == '\t';
@@ -1179,11 +1195,18 @@ class CurrencyConverterService extends ChangeNotifier {
     final isNeg = value < 0;
     final absVal = value.abs();
     final factor = math.pow(10, maxDecimals).toDouble();
-    final rounded = (absVal * factor).roundToDouble() / factor;
+    final scaled = (absVal * factor).roundToDouble();
+    final rounded = scaled.isFinite ? (scaled / factor) : absVal;
+    if (!rounded.isFinite || rounded >= 9e18) {
+      return value.toStringAsExponential(2);
+    }
     final fixed = rounded.toStringAsFixed(maxDecimals);
     final dotIdx = fixed.indexOf('.');
     final intStr = dotIdx >= 0 ? fixed.substring(0, dotIdx) : fixed;
-    final intPart = int.tryParse(intStr) ?? 0;
+    final intPart = int.tryParse(intStr);
+    if (intPart == null) {
+      return value.toStringAsExponential(2);
+    }
     final groupedInt =
         formatGroupedInt(isNeg && intPart > 0 ? -intPart : intPart);
     final prefix = (isNeg && intPart == 0 && rounded > 0) ? '-' : '';

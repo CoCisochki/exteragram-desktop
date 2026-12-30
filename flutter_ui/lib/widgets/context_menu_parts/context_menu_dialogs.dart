@@ -263,17 +263,8 @@ Future<void> _showReportMessageDialog(
                           label: 'Report',
                           danger: true,
                           onTap: () {
-                            final ref = messageLink ??
-                                'peer=${msg.peerId} msg=${msg.msgId}';
-                            final note = noteCtrl.text.trim();
-                            final summary = note.isEmpty
-                                ? 'Report [$selectedReason]: $ref'
-                                : 'Report [$selectedReason]: $ref — $note';
-                            Clipboard.setData(ClipboardData(text: summary));
                             Navigator.of(dialogCtx).pop();
-                            store.showToast(
-                              'Report submitted ($selectedReason)',
-                            );
+                            store.showToast('Reporting is not supported yet');
                           },
                         ),
                       ),
@@ -320,8 +311,7 @@ Future<void> showDeleteMessageConfirmDialog(
   final admin = (store.chatAdmin?.peerId == message.peerId)
       ? store.chatAdmin
       : null;
-  final canAdminDelete = admin != null &&
-      (admin.canBanUsers || admin.canEditInfo || admin.canManageAdmins);
+  final canAdminDelete = admin != null && admin.canDeleteMessages;
   final canRevoke =
       !isSavedMessages && (message.isOut || isPrivateChat || canAdminDelete);
   final revokeLabel = isPrivateChat

@@ -117,6 +117,7 @@ class _PhysicalBankCardState extends State<_PhysicalBankCard>
           final fallback = (thumb != null && thumb.isNotEmpty)
               ? Image.memory(
                   thumb,
+                  cacheWidth: 256,
                   fit: BoxFit.cover,
                   gaplessPlayback: true,
                 )
@@ -139,6 +140,7 @@ class _PhysicalBankCardState extends State<_PhysicalBankCard>
     if (item.imageUrl.trim().isNotEmpty) {
       return Image.network(
         item.imageUrl.trim(),
+        cacheWidth: 256,
         fit: BoxFit.cover,
         errorBuilder: (_, __, ___) => const SizedBox.shrink(),
       );
@@ -192,6 +194,7 @@ class _PhysicalBankCardState extends State<_PhysicalBankCard>
                       thumb,
                       width: side,
                       height: side,
+                      cacheWidth: (side * 2).round(),
                       fit: BoxFit.contain,
                       gaplessPlayback: true,
                     )

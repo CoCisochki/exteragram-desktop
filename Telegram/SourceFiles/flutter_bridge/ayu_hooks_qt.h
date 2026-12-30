@@ -13,6 +13,7 @@ void AyuSnapshotPreEdit(
 	int64_t msgId,
 	int64_t editedAt,
 	const QString &prevText,
-	const QString &prevMediaLabel);
+	const QString &prevMediaLabel,
+	uint64_t accountUserId = 0);
 
 } // namespace FlutterBridge

@@ -689,7 +689,7 @@ class _AlbumBubble extends StatelessWidget {
                             Expanded(
                               child: Text(
                                 resolvedComment.repliesCount > 0
-                                    ? '${resolvedComment.repliesCount} Comments'
+                                    ? '${formatGroupedInt(resolvedComment.repliesCount)} ${resolvedComment.repliesCount == 1 ? 'Comment' : 'Comments'}'
                                     : 'Leave a comment',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,

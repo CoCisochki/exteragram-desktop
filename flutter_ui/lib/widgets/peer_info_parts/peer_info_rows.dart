@@ -216,7 +216,7 @@ extension _PeerInfoPanelInfoRows on _PeerInfoPanelState {
       if (hasVisibleId) {
         final dcLoc = info.dcLocation.trim();
         final baseIdSub = dcLoc.isNotEmpty
-            ? dcLoc
+            ? '$idTitlePrefix · $dcLoc'
             : '$idTitlePrefix · $peerKindLabel';
         final parsedRegId =
             int.tryParse(info.bareId.isNotEmpty ? info.bareId : rawDisplayId) ??

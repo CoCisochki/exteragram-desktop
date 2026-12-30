@@ -268,6 +268,20 @@ void CoreBridgeController::JumpToMessage(int64_t peerIdRaw, int64_t msgId) {
 		QJsonObject act;
 		act[u"peerId"_q] = QString::number(peerId.value);
 		PostJsonEvent("chat_activated", ToUtf8Json(act));
+	} else if (!_isCommentThread) {
+		if (msgId > 0 && _activeHistory && _activeHistory->peer->isForum()) {
+			if (auto *item = _session->data().message(peerId, MsgId(msgId))) {
+				const auto targetTopic = item->topicRootId();
+				if (_activeTopicRootId != targetTopic) {
+					_activeTopicRootId = targetTopic;
+					EmitPeerInfo();
+				}
+			}
+		} else if (_activeHistory && !_activeHistory->peer->isForum()
+				&& _activeTopicRootId != 0) {
+			_activeTopicRootId = 0;
+			EmitPeerInfo();
+		}
 	}
 	if (msgId <= 0) {
 		_historyAroundId = 0;
@@ -505,12 +519,15 @@ void CoreBridgeController::SendText(
 	Api::SendAction action(history);
 	action.clearDraft = true;
 	action.options.silent = Core::App().settings().sendSilentByDefault();
-	if (replyToMsgId > 0 || _activeTopicRootId > 0) {
+	const auto topicRoot = (peerId == _activePeerId)
+		? _activeTopicRootId
+		: MsgId(0);
+	if (replyToMsgId > 0 || topicRoot > 0) {
 		action.replyTo = FullReplyTo{
 			.messageId = FullMsgId(
 				peerId,
-				replyToMsgId > 0 ? MsgId(replyToMsgId) : _activeTopicRootId),
-			.topicRootId = _activeTopicRootId,
+				replyToMsgId > 0 ? MsgId(replyToMsgId) : topicRoot),
+			.topicRootId = topicRoot,
 		};
 	}
 	Api::MessageToSend message(action);
@@ -548,12 +565,15 @@ void CoreBridgeController::SendTextWithEntities(
 	Api::SendAction action(history);
 	action.clearDraft = true;
 	action.options.silent = Core::App().settings().sendSilentByDefault();
-	if (replyToMsgId > 0 || _activeTopicRootId > 0) {
+	const auto topicRoot = (peerId == _activePeerId)
+		? _activeTopicRootId
+		: MsgId(0);
+	if (replyToMsgId > 0 || topicRoot > 0) {
 		action.replyTo = FullReplyTo{
 			.messageId = FullMsgId(
 				peerId,
-				replyToMsgId > 0 ? MsgId(replyToMsgId) : _activeTopicRootId),
-			.topicRootId = _activeTopicRootId,
+				replyToMsgId > 0 ? MsgId(replyToMsgId) : topicRoot),
+			.topicRootId = topicRoot,
 		};
 	}
 	Api::MessageToSend message(action);
@@ -592,14 +612,6 @@ void CoreBridgeController::EditMessage(
 		return;
 	}
 	const auto text = QString::fromStdString(textUtf8);
-	if (text.trimmed().isEmpty()) {
-		QJsonObject err;
-		err[u"ok"_q] = false;
-		err[u"action"_q] = u"edit_message"_q;
-		err[u"error"_q] = u"EMPTY_MESSAGE"_q;
-		PostJsonEvent("wave4_action_result", ToUtf8Json(err));
-		return;
-	}
 	const auto fullId = FullMsgId(
 		PeerId(static_cast<uint64>(peerIdRaw)),
 		MsgId(msgId));
@@ -612,6 +624,16 @@ void CoreBridgeController::EditMessage(
 		PostJsonEvent("wave4_action_result", ToUtf8Json(err));
 		return;
 	}
+	const bool canEditCaption = item->media()
+		&& item->media()->allowsEditCaption();
+	if (text.trimmed().isEmpty() && !canEditCaption) {
+		QJsonObject err;
+		err[u"ok"_q] = false;
+		err[u"action"_q] = u"edit_message"_q;
+		err[u"error"_q] = u"EMPTY_MESSAGE"_q;
+		PostJsonEvent("wave4_action_result", ToUtf8Json(err));
+		return;
+	}
 	const auto alive = _aliveToken;
 	auto *capturedSession = _session;
 	const auto parsed = TextUtilities::ParseEntities(
@@ -621,18 +643,31 @@ void CoreBridgeController::EditMessage(
 			| TextParseHashtags
 			| TextParseBotCommands
 			| TextParseMultiline);
-	Api::EditTextMessage(
-		item,
-		parsed,
-		Data::WebPageDraft::FromItem(item),
-		Api::SendOptions{},
-		[this, alive, capturedSession](mtpRequestId) {
-			if (*alive && _session == capturedSession && _session) {
-				ScheduleHistoryEmit();
-			}
-		},
-		nullptr,
-		false);
+	if (canEditCaption) {
+		Api::EditCaption(
+			item,
+			parsed,
+			Api::SendOptions{},
+			[this, alive, capturedSession] {
+				if (*alive && _session == capturedSession && _session) {
+					ScheduleHistoryEmit();
+				}
+			},
+			nullptr);
+	} else {
+		Api::EditTextMessage(
+			item,
+			parsed,
+			Data::WebPageDraft::FromItem(item),
+			Api::SendOptions{},
+			[this, alive, capturedSession](mtpRequestId) {
+				if (*alive && _session == capturedSession && _session) {
+					ScheduleHistoryEmit();
+				}
+			},
+			nullptr,
+			false);
+	}
 }
 
 void CoreBridgeController::ForwardMessage(
@@ -659,14 +694,21 @@ void CoreBridgeController::ForwardMessage(
 		PostJsonEvent("wave4_action_result", ToUtf8Json(err));
 		return;
 	}
-	const auto targetHistory = _session->data().history(
-		PeerId(static_cast<uint64>(toPeerIdRaw)));
+	const auto toPeerId = PeerId(static_cast<uint64>(toPeerIdRaw));
+	const auto targetHistory = _session->data().history(toPeerId);
+	Api::SendAction fwdAction(targetHistory);
+	if (toPeerId == _activePeerId && _activeTopicRootId > 0) {
+		fwdAction.replyTo = FullReplyTo{
+			.messageId = FullMsgId(toPeerId, _activeTopicRootId),
+			.topicRootId = _activeTopicRootId,
+		};
+	}
 	_session->api().forwardMessages(
 		Data::ResolvedForwardDraft{
 			.items = HistoryItemsList{ item },
 			.options = Data::ForwardOptions::PreserveInfo,
 		},
-		Api::SendAction(targetHistory));
+		fwdAction);
 }
 
 void CoreBridgeController::ForwardMessagesBatch(
@@ -674,7 +716,8 @@ void CoreBridgeController::ForwardMessagesBatch(
 		const std::string &msgIdsCsv,
 		uint64_t toPeerIdRaw,
 		bool hideSender,
-		const std::string &comment) {
+		const std::string &comment,
+		int64_t topicRootId) {
 	if (!_session || fromPeerIdRaw == 0 || toPeerIdRaw == 0) {
 		QJsonObject err;
 		err[u"ok"_q] = false;
@@ -712,10 +755,21 @@ void CoreBridgeController::ForwardMessagesBatch(
 			return a->id < b->id;
 		});
 
+	const auto topicRoot = (topicRootId > 0)
+		? MsgId(topicRootId)
+		: ((toPeerId == _activePeerId && _activeTopicRootId > 0)
+			? _activeTopicRootId
+			: MsgId(0));
 	const auto commentText = QString::fromStdString(comment).trimmed();
 	if (!commentText.isEmpty()) {
 		Api::SendAction commentAction(targetHistory);
 		commentAction.options.silent = Core::App().settings().sendSilentByDefault();
+		if (topicRoot > 0) {
+			commentAction.replyTo = FullReplyTo{
+				.messageId = FullMsgId(toPeerId, topicRoot),
+				.topicRootId = topicRoot,
+			};
+		}
 		Api::MessageToSend msg(commentAction);
 		msg.textWithTags = { commentText, {} };
 		_session->api().sendMessage(std::move(msg));
@@ -723,6 +777,12 @@ void CoreBridgeController::ForwardMessagesBatch(
 
 	Api::SendAction fwdAction(targetHistory);
 	fwdAction.options.silent = Core::App().settings().sendSilentByDefault();
+	if (topicRoot > 0) {
+		fwdAction.replyTo = FullReplyTo{
+			.messageId = FullMsgId(toPeerId, topicRoot),
+			.topicRootId = topicRoot,
+		};
+	}
 	_session->api().forwardMessages(
 		Data::ResolvedForwardDraft{
 			.items = std::move(items),
@@ -2409,11 +2469,19 @@ void CoreBridgeController::EmitHistorySlice() {
 	payload[u"inboxReadTillId"_q] = QString::number(inboxReadTill.bare);
 	QJsonArray rkRows;
 	std::optional<QJsonObject> rkRich;
-	if (_session && _activeHistory && _activeHistory->lastKeyboardId > 0) {
+	if (_session
+			&& _activeHistory
+			&& !_isCommentThread
+			&& _activeHistory->lastKeyboardId > 0) {
 		if (auto *kbItem = _session->data().message(
 				_activeHistory->peer->id,
 				_activeHistory->lastKeyboardId)) {
-			if (const auto *kb = kbItem->Get<HistoryMessageReplyMarkup>()) {
+			// Prevent a different topic's keyboard from leaking into the active topic.
+			const auto matchesTopicScope = (_activeTopicRootId <= 0)
+				|| (kbItem->topicRootId() == _activeTopicRootId);
+			if (const auto *kb = matchesTopicScope
+					? kbItem->Get<HistoryMessageReplyMarkup>()
+					: nullptr) {
 				if (!(kb->data.flags & ReplyMarkupFlag::Inline)
 					&& !(kb->data.flags & ReplyMarkupFlag::None)) {
 					QJsonArray richRows;
@@ -2537,7 +2605,7 @@ void CoreBridgeController::EmitHistorySlice() {
 		const auto *draft = _activeHistory->localDraft(
 			_activeTopicRootId,
 			PeerId());
-		if (!draft) {
+		if (!draft || Data::DraftIsNull(draft)) {
 			draft = _activeHistory->cloudDraft(_activeTopicRootId, PeerId());
 		}
 		if (draft && !Data::DraftIsNull(draft)) {
@@ -2840,12 +2908,12 @@ void CoreBridgeController::SendMediaAdvanced(
 	}
 	const auto effectiveTopic = (topicRootId != 0)
 		? MsgId(topicRootId)
-		: _activeTopicRootId;
-	if (replyToMsgId != 0 || effectiveTopic != 0) {
+		: ((peerId == _activePeerId) ? _activeTopicRootId : MsgId(0));
+	if (replyToMsgId > 0 || effectiveTopic != 0) {
 		action.replyTo = FullReplyTo{
 			.messageId = FullMsgId(
 				peerId,
-				(replyToMsgId != 0) ? MsgId(replyToMsgId) : effectiveTopic),
+				(replyToMsgId > 0) ? MsgId(replyToMsgId) : effectiveTopic),
 			.topicRootId = effectiveTopic,
 		};
 	}
@@ -2888,13 +2956,13 @@ void CoreBridgeController::SendMessageEx(
 	action.options.invertCaption = invertMedia;
 	const auto effectiveTopic = (topicRootId != 0)
 		? MsgId(topicRootId)
-		: _activeTopicRootId;
+		: ((peerId == _activePeerId) ? _activeTopicRootId : MsgId(0));
 	const auto quoteQ = QString::fromStdString(quoteText);
-	if (replyToMsgId != 0 || effectiveTopic != 0 || !quoteQ.isEmpty()) {
+	if (replyToMsgId > 0 || effectiveTopic != 0 || !quoteQ.isEmpty()) {
 		action.replyTo = FullReplyTo{
 			.messageId = FullMsgId(
 				peerId,
-				(replyToMsgId != 0) ? MsgId(replyToMsgId) : effectiveTopic),
+				(replyToMsgId > 0) ? MsgId(replyToMsgId) : effectiveTopic),
 			.quote = TextWithEntities{ quoteQ, {} },
 			.topicRootId = effectiveTopic,
 			.quoteOffset = std::max<int>(0, quoteOffset),
@@ -2936,6 +3004,17 @@ void CoreBridgeController::LoadPollVoters(
 	}
 	const auto optionBytes = QByteArray::fromHex(
 		QByteArray::fromStdString(optionHex));
+	if (!optionHex.empty() && optionBytes.isEmpty()) {
+		QJsonObject out;
+		out[u"peerId"_q] = QString::number(static_cast<qulonglong>(peerIdRaw));
+		out[u"msgId"_q] = QString::number(msgId);
+		out[u"optionHex"_q] = QString::fromStdString(optionHex);
+		out[u"count"_q] = 0;
+		out[u"voters"_q] = QJsonArray();
+		out[u"error"_q] = u"INVALID_OPTION"_q;
+		PostJsonEvent("poll_voters", ToUtf8Json(out));
+		return;
+	}
 	using Flag = MTPmessages_GetPollVotes::Flag;
 	const auto flags = optionBytes.isEmpty()
 		? Flag(0)
@@ -2982,6 +3061,18 @@ void CoreBridgeController::LoadPollVoters(
 		out[u"optionHex"_q] = QString::fromStdString(optionHex);
 		out[u"count"_q] = count;
 		out[u"voters"_q] = votersArr;
+		PostJsonEvent("poll_voters", ToUtf8Json(out));
+	}).fail([alive, peerIdRaw, msgId, optionHex](const MTP::Error &error) {
+		if (!*alive) {
+			return;
+		}
+		QJsonObject out;
+		out[u"peerId"_q] = QString::number(static_cast<qulonglong>(peerIdRaw));
+		out[u"msgId"_q] = QString::number(msgId);
+		out[u"optionHex"_q] = QString::fromStdString(optionHex);
+		out[u"count"_q] = 0;
+		out[u"voters"_q] = QJsonArray();
+		out[u"error"_q] = error.type();
 		PostJsonEvent("poll_voters", ToUtf8Json(out));
 	}).send();
 }
@@ -3076,13 +3167,16 @@ void CoreBridgeController::SearchChatMessagesEx(
 		return;
 	}
 	auto *peer = _session->data().peerLoaded(PeerId(peerIdRaw));
-	if (!peer) {
+	if (!HasValidPeerInput(peer)) {
 		return;
 	}
 	const auto q = QString::fromStdString(query).trimmed();
 	PeerData *fromPeer = (fromPeerIdRaw != 0)
 		? _session->data().peerLoaded(PeerId(fromPeerIdRaw))
 		: nullptr;
+	if (fromPeer && !HasValidPeerInput(fromPeer)) {
+		fromPeer = nullptr;
+	}
 	if (q.isEmpty() && !fromPeer && minDate <= 0 && maxDate <= 0) {
 		return;
 	}
@@ -3203,6 +3297,9 @@ void CoreBridgeController::TranslateChat(
 		return;
 	}
 
+	if (!HasValidPeerInput(peer)) {
+		return;
+	}
 	const auto alive = _aliveToken;
 	auto *capturedSession = _session;
 	using Flag = MTPmessages_TranslateText::Flag;
@@ -3433,7 +3530,9 @@ void CoreBridgeController::LoadPremiumGiftOptions(int64_t peerIdRaw) {
 		? ResolvePeerForBridge(_session, static_cast<uint64_t>(peerIdRaw))
 		: nullptr;
 	using Flag = MTPpayments_GetPremiumGiftCodeOptions::Flag;
-	const bool hasBoostPeer = (peer != nullptr && peer->isChannel());
+	const bool hasBoostPeer = (peer != nullptr
+		&& peer->isChannel()
+		&& HasValidPeerInput(peer));
 	const auto alive = _aliveToken;
 	auto *capturedSession = _session;
 	_session->api().request(MTPpayments_GetPremiumGiftCodeOptions(
@@ -3484,11 +3583,11 @@ void CoreBridgeController::GiftPremiumStars(
 		return;
 	}
 	auto *user = ResolveUserForBridge(_session, userIdRaw);
-	if (!user) {
+	if (!HasValidPeerInput(user)) {
 		EmitEconomyActionResult(
 			u"gift_premium_stars"_q,
 			false,
-			u"USER_NOT_FOUND"_q);
+			user ? u"PEER_ID_INVALID"_q : u"USER_NOT_FOUND"_q);
 		return;
 	}
 	const auto msgQ = QString::fromStdString(messageUtf8).trimmed();
@@ -3674,7 +3773,7 @@ void CoreBridgeController::LoadGiveawayInfo(int64_t peerIdRaw, int64_t msgId) {
 	auto *peer = ResolvePeerForBridge(
 		_session,
 		static_cast<uint64_t>(peerIdRaw));
-	if (!peer) {
+	if (!HasValidPeerInput(peer)) {
 		return;
 	}
 	int monthsFromMsg = 0;
@@ -3822,6 +3921,9 @@ void CoreBridgeController::LoadStarsOptions(int64_t userIdRaw) {
 	}).send();
 
 	auto *user = ResolveUserForBridge(_session, userIdRaw);
+	if (user && !HasValidPeerInput(user)) {
+		user = nullptr;
+	}
 	using Flag = MTPpayments_GetStarsGiftOptions::Flag;
 	_session->api().request(MTPpayments_GetStarsGiftOptions(
 		MTP_flags(user ? Flag::f_user_id : Flag(0)),
@@ -3856,7 +3958,7 @@ void CoreBridgeController::LoadStarsRevenue(int64_t peerIdRaw, bool isTon) {
 	auto *peer = (peerIdRaw == 0)
 		? static_cast<PeerData*>(_session->user())
 		: ResolvePeerForBridge(_session, static_cast<uint64_t>(peerIdRaw));
-	if (!peer) {
+	if (!HasValidPeerInput(peer)) {
 		return;
 	}
 	using Flag = MTPpayments_GetStarsRevenueStats::Flag;
@@ -3937,22 +4039,34 @@ void CoreBridgeController::WithdrawStarsRevenue(
 	auto *peer = (peerIdRaw == 0)
 		? static_cast<PeerData*>(_session->user())
 		: ResolvePeerForBridge(_session, static_cast<uint64_t>(peerIdRaw));
-	if (!peer) {
-		emitWithdrawal(false, QString(), u"PEER_NOT_FOUND"_q);
+	if (!HasValidPeerInput(peer)) {
+		emitWithdrawal(
+			false,
+			QString(),
+			peer ? u"PEER_ID_INVALID"_q : u"PEER_NOT_FOUND"_q);
 		return;
 	}
+	const auto peerId = peer->id;
 	const auto alive = _aliveToken;
 	auto *capturedSession = _session;
 	_session->api().cloudPassword().reload([
 			this,
 			alive,
 			capturedSession,
-			peer,
+			peerId,
 			isTon,
 			amount,
 			cloudPasswordUtf8,
 			emitWithdrawal](std::optional<Core::CloudPasswordState> passOpt) {
 		if (!*alive || _session != capturedSession || !_session) {
+			return;
+		}
+		auto *loadedPeer = _session->data().peerLoaded(peerId);
+		if (!HasValidPeerInput(loadedPeer)) {
+			emitWithdrawal(
+				false,
+				QString(),
+				loadedPeer ? u"PEER_ID_INVALID"_q : u"PEER_NOT_FOUND"_q);
 			return;
 		}
 		if (!passOpt) {
@@ -3995,7 +4109,7 @@ void CoreBridgeController::WithdrawStarsRevenue(
 		capturedSession->api().request(
 			MTPpayments_GetStarsRevenueWithdrawalUrl(
 				MTP_flags(flags),
-				peer->isSelf() ? MTP_inputPeerSelf() : peer->input(),
+				loadedPeer->isSelf() ? MTP_inputPeerSelf() : loadedPeer->input(),
 				MTP_long(amount),
 				srp)
 		).done([alive, emitWithdrawal](
@@ -4029,15 +4143,16 @@ void CoreBridgeController::StarsSubscriptionsAction(
 	auto *peer = (peerIdRaw == 0)
 		? static_cast<PeerData*>(_session->user())
 		: ResolvePeerForBridge(_session, peerIdRaw);
-	if (!peer) {
+	if (!HasValidPeerInput(peer)) {
+		const auto err = peer ? u"PEER_ID_INVALID"_q : u"PEER_NOT_FOUND"_q;
 		if (action == u"load"_q) {
 			QJsonObject out;
 			out[u"peerId"_q] = QString::number(static_cast<qulonglong>(peerIdRaw));
 			out[u"subscriptions"_q] = QJsonArray();
-			out[u"error"_q] = u"PEER_NOT_FOUND"_q;
+			out[u"error"_q] = err;
 			PostJsonEvent("stars_subscriptions", ToUtf8Json(out));
 		} else {
-			EmitEconomyActionResult(action, false, u"PEER_NOT_FOUND"_q);
+			EmitEconomyActionResult(action, false, err);
 		}
 		return;
 	}
@@ -4090,11 +4205,17 @@ void CoreBridgeController::StarsSubscriptionsAction(
 						s.vchat_invite_hash().value_or_empty());
 					QString photoDocId = u"0"_q;
 					if (const auto photo = s.vphoto()) {
+						const auto sessionUniqueId = capturedSession->uniqueId();
+						static uint64_t kSubPhotoDocSessionId = 0;
 						static std::map<
-							std::pair<Main::Session*, QString>,
+							std::pair<uint64_t, QString>,
 							DocumentId> kSubPhotoDocCache;
+						if (kSubPhotoDocSessionId != sessionUniqueId) {
+							kSubPhotoDocSessionId = sessionUniqueId;
+							kSubPhotoDocCache.clear();
+						}
 						const auto cacheKey = std::make_pair(
-							capturedSession,
+							sessionUniqueId,
 							qs(s.vid()));
 						DocumentData *webDoc = nullptr;
 						if (const auto it = kSubPhotoDocCache.find(cacheKey);
@@ -4209,7 +4330,7 @@ void CoreBridgeController::PaymentAction(const std::string &jsonUtf8) {
 				MTP_string(chatInviteHash));
 			return true;
 		}
-		if (peer && msgId != 0) {
+		if (HasValidPeerInput(peer) && msgId != 0) {
 			outInv = MTP_inputInvoiceMessage(
 				peer->input(),
 				MTP_int(static_cast<int32_t>(msgId)));
@@ -4488,7 +4609,7 @@ void CoreBridgeController::PaymentAction(const std::string &jsonUtf8) {
 	}
 
 	if (action == u"load_receipt"_q) {
-		if (!peer || msgId == 0) {
+		if (!HasValidPeerInput(peer) || msgId == 0) {
 			QJsonObject out;
 			out[u"peerId"_q] = QString::number(static_cast<qulonglong>(peerIdRaw));
 			out[u"msgId"_q] = QString::number(msgId);
@@ -4567,11 +4688,11 @@ void CoreBridgeController::PaidReactionAction(const std::string &jsonUtf8) {
 	const auto shownPeerIdRaw = ParseJsonU64(obj, u"shownPeerId"_q);
 
 	auto *peer = ResolvePeerForBridge(_session, peerIdRaw);
-	if (!peer || msgId == 0) {
+	if (!HasValidPeerInput(peer) || msgId == 0) {
 		EmitEconomyActionResult(
 			action.isEmpty() ? u"paid_reaction"_q : action,
 			false,
-			u"INVALID_TARGET"_q);
+			peer ? u"PEER_ID_INVALID"_q : u"INVALID_TARGET"_q);
 		return;
 	}
 
@@ -4588,7 +4709,8 @@ void CoreBridgeController::PaidReactionAction(const std::string &jsonUtf8) {
 	if (isAnon) {
 		privacyTL = MTP_paidReactionPrivacyAnonymous();
 	} else if (privacyStr == u"peer"_q || shownPeerIdRaw != 0) {
-		if (auto *shownPeer = ResolvePeerForBridge(_session, shownPeerIdRaw)) {
+		if (auto *shownPeer = ResolvePeerForBridge(_session, shownPeerIdRaw);
+				HasValidPeerInput(shownPeer)) {
 			privacyTL = MTP_paidReactionPrivacyPeer(shownPeer->input());
 		}
 	}
@@ -4665,7 +4787,7 @@ void CoreBridgeController::LoadMessageReactionsList(
 	}
 	const auto peerId = PeerId(peerIdRaw);
 	auto *peer = _session->data().peerLoaded(peerId);
-	if (!peer) {
+	if (!HasValidPeerInput(peer)) {
 		return;
 	}
 	Data::ReactionId reactionId;
@@ -4832,12 +4954,15 @@ void CoreBridgeController::SendMessageWithEffect(
 	action.clearDraft = true;
 	action.options.silent = Core::App().settings().sendSilentByDefault();
 	action.options.effectId = static_cast<EffectId>(effectId);
-	if (replyToMsgId > 0 || _activeTopicRootId > 0) {
+	const auto topicRoot = (peerId == _activePeerId)
+		? _activeTopicRootId
+		: MsgId(0);
+	if (replyToMsgId > 0 || topicRoot > 0) {
 		action.replyTo = FullReplyTo{
 			.messageId = FullMsgId(
 				peerId,
-				replyToMsgId > 0 ? MsgId(replyToMsgId) : _activeTopicRootId),
-			.topicRootId = _activeTopicRootId,
+				replyToMsgId > 0 ? MsgId(replyToMsgId) : topicRoot),
+			.topicRootId = topicRoot,
 		};
 	}
 	Api::MessageToSend message(action);
@@ -4949,8 +5074,10 @@ void CoreBridgeController::SearchSavedByTag(
 	PeerData *savedPeer = nullptr;
 	if (sublistPeerIdRaw != 0) {
 		savedPeer = _session->data().peerLoaded(PeerId(sublistPeerIdRaw));
-		if (savedPeer) {
+		if (HasValidPeerInput(savedPeer)) {
 			flags |= Flag::f_saved_peer_id;
+		} else {
+			savedPeer = nullptr;
 		}
 	}
 	Data::ReactionId reactionId;
@@ -5178,14 +5305,18 @@ void CoreBridgeController::MessageExtraAction(const std::string &jsonUtf8) {
 		return;
 	}
 
-	auto makeSendAction = [&](not_null<PeerData*> targetPeer, int64_t topicRaw) {
+	auto makeSendAction = [&](
+			not_null<PeerData*> targetPeer,
+			int64_t topicRaw) -> std::optional<Api::SendAction> {
 		History *history = _session->data().history(targetPeer->id);
 		Data::Thread *thread = history;
 		if (topicRaw > 0) {
-			if (auto *topic = targetPeer->forumTopicFor(
-					MsgId(static_cast<int32>(topicRaw)))) {
-				thread = topic;
+			auto *topic = targetPeer->forumTopicFor(
+				MsgId(static_cast<int32>(topicRaw)));
+			if (!topic) {
+				return std::nullopt;
 			}
+			thread = topic;
 		}
 		auto sendAction = Api::SendAction(thread);
 		sendAction.clearDraft = false;
@@ -5248,9 +5379,14 @@ void CoreBridgeController::MessageExtraAction(const std::string &jsonUtf8) {
 			emitRes(false, u"ITEMS_EMPTY"_q);
 			return;
 		}
+		auto sendAction = makeSendAction(peer, topicRootIdRaw);
+		if (!sendAction) {
+			emitRes(false, u"TOPIC_NOT_FOUND"_q);
+			return;
+		}
 		_session->api().todoLists().create(
 			todoData,
-			makeSendAction(peer, topicRootIdRaw),
+			std::move(*sendAction),
 			[this, alive, capturedSession, emitRes] {
 				if (!*alive || _session != capturedSession || !_session) {
 					return;
@@ -5296,7 +5432,12 @@ void CoreBridgeController::MessageExtraAction(const std::string &jsonUtf8) {
 			emitRes(false, u"INVALID_COORDINATES"_q);
 			return;
 		}
-		Api::SendLocation(makeSendAction(peer, topicRootIdRaw), lat, lon);
+		auto sendAction = makeSendAction(peer, topicRootIdRaw);
+		if (!sendAction) {
+			emitRes(false, u"TOPIC_NOT_FOUND"_q);
+			return;
+		}
+		Api::SendLocation(std::move(*sendAction), lat, lon);
 		emitRes(true, QString());
 		ScheduleHistoryEmit();
 		return;
@@ -5335,9 +5476,14 @@ void CoreBridgeController::MessageExtraAction(const std::string &jsonUtf8) {
 			emitRes(false, u"USER_NOT_FOUND"_q);
 			return;
 		}
+		auto sendAction = makeSendAction(peer, topicRootIdRaw);
+		if (!sendAction) {
+			emitRes(false, u"TOPIC_NOT_FOUND"_q);
+			return;
+		}
 		_session->api().shareContact(
 			targetUser,
-			makeSendAction(peer, topicRootIdRaw),
+			std::move(*sendAction),
 			[this, alive, capturedSession, emitRes](bool ok) {
 				if (!*alive || _session != capturedSession || !_session) {
 					return;
@@ -5620,8 +5766,28 @@ void CoreBridgeController::MessageExtraAction(const std::string &jsonUtf8) {
 		if (!topic) {
 			return;
 		}
+		const auto replies = topic->replies();
+		const auto tillBefore = replies
+			? replies->computeInboxReadTillFull()
+			: MsgId(0);
+		const auto lastKnown = topic->lastKnownServerMessageId();
+		const auto lastItem = IsServerMsgId(lastKnown)
+			? _session->data().message(peer->id, lastKnown)
+			: nullptr;
+		const auto hadUnknownUnread = replies && !replies->unreadCountKnown();
 		FlutterBridge::AyuGrantOneShotRead(peer->id.value);
 		topic->readTillEnd();
+		const auto tillAfter = replies
+			? replies->computeInboxReadTillFull()
+			: MsgId(0);
+		const auto armedRead = replies
+			&& IsServerMsgId(lastKnown)
+			&& (tillAfter > tillBefore
+				|| (lastKnown == tillBefore
+					&& (hadUnknownUnread || (lastItem && lastItem->out()))));
+		if (!armedRead) {
+			FlutterBridge::AyuConsumeOneShotRead(peer->id.value);
+		}
 		EmitForumTopics(peer->id);
 		return;
 	}
@@ -6137,11 +6303,14 @@ void CoreBridgeController::MessageExtraAction(const std::string &jsonUtf8) {
 			_session->api().request(MTPaccount_UpdateEmojiStatus(
 				status
 			)).done(onDone).fail(onFail).send();
-		} else if (auto *channel = targetPeer->asChannel()) {
+		} else if (auto *channel = targetPeer->asChannel();
+				channel && HasValidPeerInput(channel)) {
 			_session->api().request(MTPchannels_UpdateEmojiStatus(
 				channel->inputChannel(),
 				status
 			)).done(onDone).fail(onFail).send();
+		} else {
+			emitResult(false, u"PEER_ID_INVALID"_q);
 		}
 		return;
 	}
@@ -6203,7 +6372,7 @@ void CoreBridgeController::MessageExtraAction(const std::string &jsonUtf8) {
 	if (action == u"delete_own_messages"_q) {
 		const auto peerIdRaw = ParseJsonU64(obj, u"peerId"_q);
 		auto *peer = ResolvePeerForBridge(_session, peerIdRaw);
-		if (!peer) {
+		if (!HasValidPeerInput(peer)) {
 			return;
 		}
 		const auto targetPeerId = peer->id;
@@ -6219,11 +6388,30 @@ void CoreBridgeController::MessageExtraAction(const std::string &jsonUtf8) {
 		const auto collected = std::make_shared<std::vector<MsgId>>();
 		const auto removeNext = std::make_shared<Fn<void(int)>>();
 		const auto requestNext = std::make_shared<Fn<void(MsgId)>>();
-		const auto finish = [this, removeNext, requestNext, alive](int deletedTotal) {
-			crl::on_main([this, removeNext, requestNext, alive, deletedTotal] {
-				*removeNext = nullptr;
-				*requestNext = nullptr;
-				if (!*alive) {
+		const auto removeNextWeak = std::weak_ptr<Fn<void(int)>>(removeNext);
+		const auto requestNextWeak = std::weak_ptr<Fn<void(MsgId)>>(requestNext);
+		const auto finish = [
+			this,
+			alive,
+			capturedSession,
+			removeNextWeak,
+			requestNextWeak
+		](int deletedTotal) {
+			crl::on_main([
+				this,
+				alive,
+				capturedSession,
+				removeNextWeak,
+				requestNextWeak,
+				deletedTotal
+			] {
+				if (auto rn = removeNextWeak.lock()) {
+					*rn = nullptr;
+				}
+				if (auto req = requestNextWeak.lock()) {
+					*req = nullptr;
+				}
+				if (!*alive || _session != capturedSession || !_session) {
 					return;
 				}
 				ScheduleDialogsEmit();
@@ -6234,14 +6422,29 @@ void CoreBridgeController::MessageExtraAction(const std::string &jsonUtf8) {
 				PostJsonEvent("wave5_action_result", ToUtf8Json(res));
 			});
 		};
-		*removeNext = [this, alive, capturedSession, targetPeerId, collected, removeNext, requestNext, finish](int index) {
+		*removeNext = [
+			this,
+			alive,
+			capturedSession,
+			targetPeerId,
+			collected,
+			removeNextWeak,
+			requestNextWeak,
+			finish
+		](int index) {
+			auto rn = removeNextWeak.lock();
+			auto req = requestNextWeak.lock();
 			if (!*alive || _session != capturedSession || !_session) {
-				*removeNext = nullptr;
-				*requestNext = nullptr;
+				if (rn) {
+					*rn = nullptr;
+				}
+				if (req) {
+					*req = nullptr;
+				}
 				return;
 			}
 			auto *loadedPeer = _session->data().peerLoaded(targetPeerId);
-			if (!loadedPeer || index >= int(collected->size())) {
+			if (!HasValidPeerInput(loadedPeer) || index >= int(collected->size())) {
 				finish(index);
 				return;
 			}
@@ -6251,11 +6454,25 @@ void CoreBridgeController::MessageExtraAction(const std::string &jsonUtf8) {
 			for (int i = 0; i < count; ++i) {
 				ids.push_back(MTP_int((*collected)[index + i].bare));
 			}
-			const auto onBatchDone = [this, alive, capturedSession, targetPeerId, ids, index, count, removeNext, requestNext, finish](
-					const MTPmessages_AffectedMessages &result) {
+			const auto onBatchDone = [
+				this,
+				alive,
+				capturedSession,
+				targetPeerId,
+				ids,
+				index,
+				count,
+				rn,
+				req,
+				finish
+			](const MTPmessages_AffectedMessages &result) {
 				if (!*alive || _session != capturedSession || !_session) {
-					*removeNext = nullptr;
-					*requestNext = nullptr;
+					if (rn) {
+						*rn = nullptr;
+					}
+					if (req) {
+						*req = nullptr;
+					}
 					return;
 				}
 				auto *p = _session->data().peerLoaded(targetPeerId);
@@ -6281,20 +6498,40 @@ void CoreBridgeController::MessageExtraAction(const std::string &jsonUtf8) {
 					}
 				}
 				const int nextIdx = index + count;
-				base::call_delayed(350, capturedSession, [this, alive, capturedSession, removeNext, requestNext, nextIdx] {
+				base::call_delayed(350, capturedSession, [
+					this,
+					alive,
+					capturedSession,
+					rn,
+					req,
+					nextIdx
+				] {
 					if (!*alive || _session != capturedSession || !_session) {
-						*removeNext = nullptr;
-						*requestNext = nullptr;
+						if (rn) {
+							*rn = nullptr;
+						}
+						if (req) {
+							*req = nullptr;
+						}
 						return;
 					}
-					if (*removeNext) {
-						(*removeNext)(nextIdx);
-					} else {
-						*requestNext = nullptr;
+					if (rn && *rn) {
+						(*rn)(nextIdx);
+					} else if (req) {
+						*req = nullptr;
 					}
 				});
 			};
-			const auto onBatchFail = [finish, index](const MTP::Error &) {
+			const auto onBatchFail = [
+				this,
+				alive,
+				capturedSession,
+				finish,
+				index
+			](const MTP::Error &) {
+				if (!*alive || _session != capturedSession || !_session) {
+					return;
+				}
 				finish(index);
 			};
 			if (auto *ch = loadedPeer->asChannel()) {
@@ -6310,16 +6547,34 @@ void CoreBridgeController::MessageExtraAction(const std::string &jsonUtf8) {
 				)).done(onBatchDone).fail(onBatchFail).send();
 			}
 		};
-		*requestNext = [this, alive, capturedSession, targetPeerId, collected, requestNext, removeNext](MsgId from) {
+		*requestNext = [
+			this,
+			alive,
+			capturedSession,
+			targetPeerId,
+			collected,
+			requestNextWeak,
+			removeNextWeak
+		](MsgId from) {
+			auto req = requestNextWeak.lock();
+			auto rn = removeNextWeak.lock();
 			if (!*alive || _session != capturedSession || !_session) {
-				*requestNext = nullptr;
-				*removeNext = nullptr;
+				if (req) {
+					*req = nullptr;
+				}
+				if (rn) {
+					*rn = nullptr;
+				}
 				return;
 			}
 			auto *loadedPeer = _session->data().peerLoaded(targetPeerId);
-			if (!loadedPeer) {
-				*requestNext = nullptr;
-				*removeNext = nullptr;
+			if (!HasValidPeerInput(loadedPeer)) {
+				if (req) {
+					*req = nullptr;
+				}
+				if (rn) {
+					*rn = nullptr;
+				}
 				return;
 			}
 			using SFlag = MTPmessages_Search::Flag;
@@ -6340,11 +6595,22 @@ void CoreBridgeController::MessageExtraAction(const std::string &jsonUtf8) {
 				MTP_int(0),
 				MTP_int(0),
 				MTP_long(0)
-			)).done([this, alive, capturedSession, targetPeerId, collected, requestNext, removeNext](
-					const MTPmessages_Messages &result) {
+			)).done([
+				this,
+				alive,
+				capturedSession,
+				targetPeerId,
+				collected,
+				req,
+				rn
+			](const MTPmessages_Messages &result) {
 				if (!*alive || _session != capturedSession || !_session) {
-					*requestNext = nullptr;
-					*removeNext = nullptr;
+					if (req) {
+						*req = nullptr;
+					}
+					if (rn) {
+						*rn = nullptr;
+					}
 					return;
 				}
 				const QVector<MTPMessage> *msgs = nullptr;
@@ -6375,15 +6641,32 @@ void CoreBridgeController::MessageExtraAction(const std::string &jsonUtf8) {
 					}
 				}
 				if (batchCount >= 100 && minId.bare > 1) {
-					(*requestNext)(MsgId(minId.bare - 1));
-				} else {
-					(*removeNext)(0);
+					if (req && *req) {
+						(*req)(MsgId(minId.bare - 1));
+					}
+				} else if (rn && *rn) {
+					(*rn)(0);
 				}
-			}).fail([requestNext, removeNext](const MTP::Error &) {
-				if (*removeNext) {
-					(*removeNext)(0);
-				} else {
-					*requestNext = nullptr;
+			}).fail([
+				this,
+				alive,
+				capturedSession,
+				req,
+				rn
+			](const MTP::Error &) {
+				if (!*alive || _session != capturedSession || !_session) {
+					if (req) {
+						*req = nullptr;
+					}
+					if (rn) {
+						*rn = nullptr;
+					}
+					return;
+				}
+				if (rn && *rn) {
+					(*rn)(0);
+				} else if (req) {
+					*req = nullptr;
 				}
 			}).send();
 		};
@@ -6495,7 +6778,7 @@ void CoreBridgeController::MessageExtraAction(const std::string &jsonUtf8) {
 		}
 		const auto effectiveTopic = (topicRootIdRaw > 0)
 			? MsgId(static_cast<int32>(topicRootIdRaw))
-			: _activeTopicRootId;
+			: ((peerId == _activePeerId) ? _activeTopicRootId : MsgId(0));
 		if (replyToMsgId > 0 || effectiveTopic > 0 || !quoteQ.isEmpty()) {
 			sendAction.replyTo = FullReplyTo{
 				.messageId = FullMsgId(
@@ -6591,7 +6874,7 @@ void CoreBridgeController::MessageExtraAction(const std::string &jsonUtf8) {
 		const auto kindStr = obj.value(u"kind"_q).toString(u"photos"_q);
 		const auto offsetIdRaw = ParseJsonI64(obj, u"offsetId"_q);
 		auto *peer = ResolvePeerForBridge(_session, peerIdRaw);
-		if (!peer || topicRootIdRaw <= 0) {
+		if (!HasValidPeerInput(peer) || topicRootIdRaw <= 0) {
 			return;
 		}
 		const auto kindUtf8 = kindStr.toStdString();
@@ -7168,7 +7451,7 @@ void CoreBridgeController::LoadPeerPhotos(uint64_t peerIdRaw) {
 	auto *peer = (peerIdRaw == 0)
 		? _session->user().get()
 		: ResolvePeerForBridge(_session, peerIdRaw);
-	if (!peer) {
+	if (!HasValidPeerInput(peer)) {
 		return;
 	}
 	const auto peerId = peer->id;
@@ -7517,24 +7800,43 @@ void DispatchLoadAvailableReactions(uint64_t peerIdRaw) {
 	});
 }
 
+void DispatchPortRegistered() {
+	DispatchOnQtMain([] {
+		if (Core::IsAppLaunched()) {
+			Core::App().checkStartUrls();
+		}
+	});
+}
+
+void DispatchMarkFolderRead(int32_t folderKind, int32_t filterId) {
+	DispatchOnQtMain([folderKind, filterId] {
+		if (auto *c = TryController()) {
+			c->MarkFolderRead(folderKind, filterId);
+		}
+	});
+}
+
 void DispatchForwardMessagesBatch(
 		uint64_t fromPeerIdRaw,
 		std::string msgIdsCsvUtf8,
 		uint64_t toPeerIdRaw,
 		bool hideSender,
-		std::string commentUtf8) {
+		std::string commentUtf8,
+		int64_t topicRootId) {
 	DispatchOnQtMain([fromPeerIdRaw,
 			msgIdsCsvUtf8 = std::move(msgIdsCsvUtf8),
 			toPeerIdRaw,
 			hideSender,
-			commentUtf8 = std::move(commentUtf8)] {
+			commentUtf8 = std::move(commentUtf8),
+			topicRootId] {
 		if (auto *c = TryController()) {
 			c->ForwardMessagesBatch(
 				fromPeerIdRaw,
 				msgIdsCsvUtf8,
 				toPeerIdRaw,
 				hideSender,
-				commentUtf8);
+				commentUtf8,
+				topicRootId);
 		}
 	});
 }

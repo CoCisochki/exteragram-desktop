@@ -841,13 +841,31 @@ void HostOpenWebAppWindow(
 	st->ucm = ucm;
 	st->ucmHandlerId = g_signal_connect(ucm, "script-message-received::tgWebviewProxy", G_CALLBACK(OnProxyScriptMessage), st);
 
+	const auto cleanupPartial = [&] {
+		gtk_widget_destroy(win);
+		if (st->ucm) {
+			if (st->ucmHandlerId != 0) {
+				g_signal_handler_disconnect(st->ucm, st->ucmHandlerId);
+				st->ucmHandlerId = 0;
+			}
+			g_object_unref(st->ucm);
+			st->ucm = nullptr;
+		}
+		if (st->headerCss) { g_object_unref(st->headerCss); st->headerCss = nullptr; }
+		if (st->bgCss) { g_object_unref(st->bgCss); st->bgCss = nullptr; }
+		if (st->bottomCss) { g_object_unref(st->bottomCss); st->bottomCss = nullptr; }
+		if (st->mainBtnCss) { g_object_unref(st->mainBtnCss); st->mainBtnCss = nullptr; }
+		if (st->secondaryBtnCss) { g_object_unref(st->secondaryBtnCss); st->secondaryBtnCss = nullptr; }
+		delete st;
+	};
+
 	WebKitWebContext *ephemeralCtx = webkit_web_context_new_ephemeral();
 	if (!ephemeralCtx) {
 		std::fprintf(stderr, "WebKit Mini App init failed: null ephemeral context\n");
 		PostJsonEvent(
 			"wave5_action_result",
 			"{\"ok\":false,\"action\":\"open_webapp\",\"error\":\"WEBVIEW_INIT_FAILED\"}");
-		gtk_widget_destroy(win);
+		cleanupPartial();
 		return;
 	}
 	GtkWidget *webView = GTK_WIDGET(g_object_new(
@@ -858,8 +876,13 @@ void HostOpenWebAppWindow(
 		PostJsonEvent(
 			"wave5_action_result",
 			"{\"ok\":false,\"action\":\"open_webapp\",\"error\":\"WEBVIEW_INIT_FAILED\"}");
-		if (webView) g_object_unref(webView);
-		gtk_widget_destroy(win);
+		if (webView && G_IS_OBJECT(webView)) {
+			if (g_object_is_floating(webView)) {
+				g_object_ref_sink(webView);
+			}
+			g_object_unref(webView);
+		}
+		cleanupPartial();
 		return;
 	}
 	st->webView = webView;

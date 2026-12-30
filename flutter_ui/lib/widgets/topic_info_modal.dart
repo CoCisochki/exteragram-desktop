@@ -199,6 +199,7 @@ class _TopicInfoModalState extends State<_TopicInfoModal> {
   String? _copiedField;
   Timer? _copyTimer;
   Timer? _mediaLoadTimer;
+  StreamSubscription<dynamic>? _bridgeSub;
 
   ChatStore get store => widget.store;
   int get peerId => widget.peerId;
@@ -207,6 +208,44 @@ class _TopicInfoModalState extends State<_TopicInfoModal> {
   @override
   void initState() {
     super.initState();
+    _bridgeSub = store.bridge.jsonStream.listen((event) {
+      if (!mounted) {
+        return;
+      }
+      if (event.kind == 'forum_topics') {
+        if (parseUint64Id(event.payload['peerId']) == peerId &&
+            (_mutedOverride != null ||
+                _closedOverride != null ||
+                _pinnedOverride != null)) {
+          setState(() {
+            _mutedOverride = null;
+            _closedOverride = null;
+            _pinnedOverride = null;
+          });
+        }
+      } else if (event.kind == 'topic_info') {
+        final evPeerId = parseUint64Id(event.payload['peerId']);
+        final evRootId = parseUint64Id(event.payload['topicRootId']);
+        if (evPeerId == peerId &&
+            evRootId == topicRootId &&
+            (_mutedOverride != null || _closedOverride != null)) {
+          setState(() {
+            _mutedOverride = null;
+            _closedOverride = null;
+          });
+        }
+      } else if (event.kind == 'wave4_action_result' &&
+          !(event.payload['ok'] as bool? ?? false)) {
+        final action = event.payload['action'] as String? ?? '';
+        if (action == 'edit_topic' && _closedOverride != null) {
+          setState(() => _closedOverride = null);
+        } else if (action == 'pin_topic' && _pinnedOverride != null) {
+          setState(() => _pinnedOverride = null);
+        } else if (action == 'topic_mute' && _mutedOverride != null) {
+          setState(() => _mutedOverride = null);
+        }
+      }
+    });
     store.loadTopicInfo(peerId, topicRootId);
     if (store.chatAdmin?.peerId != peerId) {
       store.loadChatAdmin(peerId);
@@ -215,6 +254,7 @@ class _TopicInfoModalState extends State<_TopicInfoModal> {
 
   @override
   void dispose() {
+    _bridgeSub?.cancel();
     _copyTimer?.cancel();
     _mediaLoadTimer?.cancel();
     _mainScrollCtrl.dispose();

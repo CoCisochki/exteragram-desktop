@@ -32,7 +32,7 @@ class NotificationsPage extends StatefulWidget {
 }
 
 class _NotificationsPageState extends State<NotificationsPage> {
-  static int _ringtonePickSeq = 920000;
+  static int _ringtonePickSeq = 940000;
   StreamSubscription<BridgeJsonEvent>? _ringtonePickSub;
 
   @override

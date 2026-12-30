@@ -503,5 +503,9 @@ mixin _NativeBridgeBindOptional on _NativeBridgeBase {
       (n) => lib.lookupFunction<_SetSearchNative, _SetSearchDart>(n),
       'tg_bridge_resolve_username_info',
     );
+    _markFolderRead = tryLookup(
+      (n) => lib.lookupFunction<_SelectFolderNative, _SelectFolderDart>(n),
+      'tg_bridge_mark_folder_read',
+    );
   }
 }

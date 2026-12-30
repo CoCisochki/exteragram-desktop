@@ -351,6 +351,17 @@ extension _PeerProfileModalActionsBuilder on _PeerProfileModalState {
           ),
         ),
         (
+          icon: 'privacy',
+          label: 'Start Secret Chat',
+          destructive: false,
+          trailingChevron: false,
+          onTap: () => showSecretChatsModal(
+            context,
+            store,
+            initialStartUserId: pid,
+          ),
+        ),
+        (
           icon: 'stop_hand',
           label: 'Report',
           destructive: true,
@@ -370,18 +381,19 @@ extension _PeerProfileModalActionsBuilder on _PeerProfileModalState {
         bool trailingChevron,
         VoidCallback onTap,
       })>[
-        (
-          icon: 'autodelete',
-          label: 'Auto-Delete',
-          destructive: false,
-          trailingChevron: true,
-          onTap: () => showAutoDeleteTtlDialog(
-            context,
-            store,
-            peerId: pid,
-            currentTtl: admin?.historyTtl ?? 0,
+        if (canEditChat)
+          (
+            icon: 'autodelete',
+            label: 'Auto-Delete',
+            destructive: false,
+            trailingChevron: true,
+            onTap: () => showAutoDeleteTtlDialog(
+              context,
+              store,
+              peerId: pid,
+              currentTtl: admin?.historyTtl ?? 0,
+            ),
           ),
-        ),
         (
           icon: 'search',
           label: 'Search Members',
@@ -501,18 +513,6 @@ extension _PeerProfileModalActionsBuilder on _PeerProfileModalState {
               Navigator.of(context).pop();
               store.openChat(data.info!.linkedChatId);
             },
-          ),
-        if (!data.isSelf && data.peerKind == 'user')
-          (
-            icon: 'privacy',
-            label: 'Start Secret Chat',
-            destructive: false,
-            trailingChevron: false,
-            onTap: () => showSecretChatsModal(
-              context,
-              store,
-              initialStartUserId: pid,
-            ),
           ),
         (
           icon: 'gift',

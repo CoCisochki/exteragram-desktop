@@ -62,6 +62,7 @@ class _GroupCallModalState extends State<_GroupCallModal>
   int _lastGroupPeerId = 0;
   int _selectedJoinAsPeerId = 0;
   int _expandedPeerId = 0;
+  bool _depsReady = false;
 
   void _setState(VoidCallback fn) => setState(fn);
 
@@ -82,13 +83,13 @@ class _GroupCallModalState extends State<_GroupCallModal>
     widget.store.loadMediaDevices();
     widget.store.addListener(_onStoreChanged);
     widget.store.groupCallInviteNotifier.addListener(_onInviteLinkReady);
-    _syncRecordingTicker(widget.store.groupCallState.isRecording);
-    _syncSpeakingPulse(widget.store.groupCallState);
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _depsReady = true;
+    _syncRecordingTicker(widget.store.groupCallState.isRecording);
     _syncSpeakingPulse(widget.store.groupCallState);
   }
 
@@ -172,9 +173,17 @@ class _GroupCallModalState extends State<_GroupCallModal>
   }
 
   void _syncRecordingTicker(bool recording) {
+    final animationsEnabled = mounted && _depsReady
+        ? (ExteraMotion.animationsEnabled(context) && TickerMode.of(context))
+        : false;
     if (recording) {
-      if (!_recordPulseCtrl.isAnimating) {
-        _recordPulseCtrl.repeat(reverse: true);
+      if (animationsEnabled) {
+        if (!_recordPulseCtrl.isAnimating) {
+          _recordPulseCtrl.repeat(reverse: true);
+        }
+      } else if (_recordPulseCtrl.isAnimating) {
+        _recordPulseCtrl.stop();
+        _recordPulseCtrl.value = 0.0;
       }
       _recordTicker ??= Timer.periodic(const Duration(seconds: 1), (_) {
         if (mounted) {
@@ -192,8 +201,9 @@ class _GroupCallModalState extends State<_GroupCallModal>
   }
 
   void _syncSpeakingPulse(GroupCallStateInfo gc) {
-    final animationsEnabled =
-        mounted ? ExteraMotion.animationsEnabled(context) : true;
+    final animationsEnabled = mounted && _depsReady
+        ? (ExteraMotion.animationsEnabled(context) && TickerMode.of(context))
+        : false;
     final anySpeaking =
         gc.participants.any((part) => part.speaking && !part.mutedByMe);
     if (animationsEnabled && anySpeaking) {
@@ -253,7 +263,7 @@ class _GroupCallModalState extends State<_GroupCallModal>
         ? gc.participantsCount
         : gc.participants.length;
     final countText =
-        count == 1 ? '1 participant' : '$count participants';
+        count == 1 ? '1 participant' : '${formatGroupedInt(count)} participants';
     switch (gc.state) {
       case 'creating':
         return 'Starting voice chat...';

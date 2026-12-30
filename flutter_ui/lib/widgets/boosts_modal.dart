@@ -189,15 +189,15 @@ class _BoostsDialogState extends State<_BoostsDialog> {
     final progress = _computeProgress(bs);
     final isMaxLevel = bs.nextLevelBoosts <= 0 && bs.level > 0;
     final progressText = isMaxLevel
-        ? '${bs.boosts} boosts · Max level reached'
+        ? '${formatGroupedInt(bs.boosts)} boosts · Max level reached'
         : (bs.nextLevelBoosts > 0
-            ? '${bs.boosts} / ${bs.nextLevelBoosts} boosts'
-            : '${bs.boosts} boosts');
+            ? '${formatGroupedInt(bs.boosts)} / ${formatGroupedInt(bs.nextLevelBoosts)} boosts'
+            : '${formatGroupedInt(bs.boosts)} boosts');
     final remaining = bs.nextLevelBoosts - bs.boosts;
     final nextHint = isMaxLevel
         ? 'All level perks unlocked'
         : (remaining > 0
-            ? '$remaining more to Level ${bs.level + 1}'
+            ? '${formatGroupedInt(remaining)} more to Level ${bs.level + 1}'
             : 'Level ${bs.level}');
 
     return ExteraSectionCard(
@@ -261,7 +261,7 @@ class _BoostsDialogState extends State<_BoostsDialog> {
                             child: Text(
                               bs.myBoostsHere == 1
                                   ? '1 boost from you'
-                                  : '${bs.myBoostsHere} boosts from you',
+                                  : '${formatGroupedInt(bs.myBoostsHere)} boosts from you',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(

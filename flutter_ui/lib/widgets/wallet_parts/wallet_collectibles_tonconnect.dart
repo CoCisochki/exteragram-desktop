@@ -19,6 +19,30 @@ class _TonConnectPendingCard extends StatelessWidget {
   final VoidCallback onApprove;
   final VoidCallback onReject;
 
+  String _formatEmulationAmount(dynamic raw) {
+    if (raw == null) {
+      return '';
+    }
+    int? nano;
+    if (raw is int ||
+        (raw is num && raw.isFinite && raw == raw.truncateToDouble())) {
+      nano = parseUint64Id(raw);
+    } else if (raw is String) {
+      final trimmed = raw.trim();
+      if (RegExp(r'^-?\d+$').hasMatch(trimmed)) {
+        nano = parseUint64Id(trimmed);
+        if (!trimmed.startsWith('-') && nano < 0) {
+          nano = null;
+        }
+      }
+    }
+    if (nano != null) {
+      return ' (${_WalletModalState._formatTon(nano, maxDecimals: 9)} TON)';
+    }
+    final text = raw.toString().trim();
+    return text.isEmpty ? '' : ' ($text)';
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = palette;
@@ -87,7 +111,7 @@ class _TonConnectPendingCard extends StatelessWidget {
                 padding: const EdgeInsets.only(bottom: 3),
                 child: Text(
                   '• ${(em['title'] ?? em['type'] ?? em['action'] ?? 'Action').toString()}'
-                  '${em['amount'] != null ? ' (${em['amount']})' : ''}',
+                  '${_formatEmulationAmount(em['amountNano'] ?? em['amount'])}',
                   style: TextStyle(
                     color: p.textPrimary,
                     fontSize: 11.5,
@@ -165,6 +189,8 @@ class _CollectiblePreview extends StatelessWidget {
                   cacheHeight: (size * 2).round(),
                   fit: BoxFit.contain,
                   gaplessPlayback: true,
+                  errorBuilder: (_, __, ___) =>
+                      SolarIcon('gift', size: size * 0.45, color: _kActionBlue),
                 )
               : SolarIcon('gift', size: size * 0.45, color: _kActionBlue);
           if (!animate) {
@@ -191,6 +217,7 @@ class _CollectiblePreview extends StatelessWidget {
           item.imageUrl,
           width: size,
           height: size,
+          cacheWidth: (size * 2).round(),
           fit: BoxFit.cover,
           errorBuilder: (_, __, ___) =>
               SolarIcon('gift', size: size * 0.45, color: _kActionBlue),

@@ -527,8 +527,8 @@ void CoreBridgeController::CreateForumTopic(
 		out[u"ok"_q] = true;
 		out[u"action"_q] = u"create_topic"_q;
 		PostJsonEvent("wave4_action_result", ToUtf8Json(out));
-	}).fail([this, alive](const MTP::Error &error) {
-		if (!*alive) return;
+	}).fail([this, alive, capturedSession](const MTP::Error &error) {
+		if (!*alive || _session != capturedSession || !_session) return;
 		QJsonObject out;
 		out[u"ok"_q] = false;
 		out[u"action"_q] = u"create_topic"_q;
@@ -598,7 +598,7 @@ void CoreBridgeController::EditForumTopic(
 		_session->api().applyUpdates(result);
 		LoadForumTopics(peerIdRaw);
 	}).fail([this, alive, capturedSession, peerIdRaw](const MTP::Error &error) {
-		if (!*alive || _session != capturedSession) return;
+		if (!*alive || _session != capturedSession || !_session) return;
 		if (error.type() == u"TOPIC_NOT_MODIFIED"_q) {
 			LoadForumTopics(peerIdRaw);
 			return;
@@ -634,7 +634,7 @@ void CoreBridgeController::PinForumTopic(
 		_session->api().applyUpdates(result);
 		LoadForumTopics(peerIdRaw);
 	}).fail([this, alive, capturedSession](const MTP::Error &error) {
-		if (!*alive || _session != capturedSession) return;
+		if (!*alive || _session != capturedSession || !_session) return;
 		QJsonObject out;
 		out[u"ok"_q] = false;
 		out[u"action"_q] = u"pin_topic"_q;
@@ -661,7 +661,7 @@ void CoreBridgeController::DeleteForumTopic(int64_t peerIdRaw, int64_t rootId) {
 		peer,
 		MsgId(rootId),
 		[this, alive, capturedSession, peerIdRaw](bool ok, const QString &err) {
-			if (!*alive || _session != capturedSession) return;
+			if (!*alive || _session != capturedSession || !_session) return;
 			LoadForumTopics(peerIdRaw);
 			QJsonObject out;
 			out[u"ok"_q] = ok;
@@ -717,6 +717,9 @@ void CoreBridgeController::LoadChatAdmin(int64_t peerIdRaw) {
 		out[u"membersCount"_q] = channel
 			? channel->membersCount()
 			: (chat ? chat->count : 0);
+		out[u"isCreator"_q] = channel
+			? channel->amCreator()
+			: (chat ? chat->amCreator() : false);
 		out[u"canEditInfo"_q] = channel
 			? channel->canEditInformation()
 			: (chat ? chat->canEditInformation() : false);
@@ -726,6 +729,9 @@ void CoreBridgeController::LoadChatAdmin(int64_t peerIdRaw) {
 		out[u"canBanUsers"_q] = channel
 			? channel->canBanMembers()
 			: (chat ? chat->amCreator() : false);
+		out[u"canDeleteMessages"_q] = channel
+			? channel->canDeleteMessages()
+			: (chat ? chat->canDeleteMessages() : false);
 		out[u"canInvite"_q] = channel
 			? channel->canAddMembers()
 			: (chat ? chat->canAddMembers() : false);
@@ -947,7 +953,7 @@ void CoreBridgeController::UpdateChatAdmin(const std::string &jsonUtf8) {
 	const auto report = [this, alive, capturedSession, action, peerIdRaw](
 			bool ok,
 			const QString &err = {}) {
-		if (!*alive || _session != capturedSession) return;
+		if (!*alive || _session != capturedSession || !_session) return;
 		QJsonObject out;
 		out[u"ok"_q] = ok;
 		out[u"action"_q] = action;
@@ -1065,77 +1071,147 @@ void CoreBridgeController::UpdateChatAdmin(const std::string &jsonUtf8) {
 		}).send();
 	} else if (action == u"ban_member"_q && channel) {
 		const auto userIdRaw = o.value(u"userPeerId"_q).toString().toULongLong();
-		if (auto *target = _session->data().peerLoaded(PeerId(userIdRaw));
-				target && PeerInputValid(target)) {
-			_session->api().chatParticipants().kick(
-				channel,
-				target,
-				ChatRestrictionsInfo());
-			report(true);
+		auto *target = _session->data().peerLoaded(PeerId(userIdRaw));
+		if (!target || !PeerInputValid(target)) {
+			report(false, target ? u"INVALID_PEER_INPUT"_q : u"PEER_NOT_FOUND"_q);
+			return;
 		}
+		const auto chPeerId = channel->id;
+		const auto targetPeerId = target->id;
+		const auto rights = ChannelData::KickedRestrictedRights(target);
+		_session->api().request(MTPchannels_EditBanned(
+			channel->inputChannel(),
+			target->input(),
+			RestrictionsToMTP(rights)
+		)).done([this, alive, capturedSession, chPeerId, targetPeerId, rights, report](
+				const MTPUpdates &r) {
+			if (!*alive || _session != capturedSession || !_session) {
+				return;
+			}
+			capturedSession->api().applyUpdates(r);
+			if (auto *chPeer = _session->data().peerLoaded(chPeerId)) {
+				if (auto *ch = chPeer->asChannel()) {
+					if (auto *tPeer = _session->data().peerLoaded(targetPeerId)) {
+						ch->applyEditBanned(tPeer, ChatRestrictionsInfo(), rights);
+					}
+					ch->updateFullForced();
+				}
+			}
+			report(true);
+		}).fail([report](const MTP::Error &e) {
+			report(false, e.type());
+		}).send();
 	} else if (action == u"kick_member"_q) {
 		auto targetIdStr = o.value(u"userPeerId"_q).toString();
 		if (targetIdStr.isEmpty()) targetIdStr = o.value(u"targetPeerId"_q).toString();
 		if (targetIdStr.isEmpty()) targetIdStr = o.value(u"userId"_q).toString();
 		const auto userIdRaw = targetIdStr.toULongLong();
-		if (auto *target = _session->data().peerLoaded(PeerId(userIdRaw));
-				target && PeerInputValid(target)) {
-			if (channel) {
-				const auto chPeerId = channel->id;
-				const auto targetPeerId = target->id;
-				const auto rights = ChannelData::KickedRestrictedRights(target);
+		auto *target = _session->data().peerLoaded(PeerId(userIdRaw));
+		if (!target || !PeerInputValid(target)) {
+			report(false, target ? u"INVALID_PEER_INPUT"_q : u"PEER_NOT_FOUND"_q);
+			return;
+		}
+		if (channel) {
+			const auto chPeerId = channel->id;
+			const auto targetPeerId = target->id;
+			const auto rights = ChannelData::KickedRestrictedRights(target);
+			_session->api().request(MTPchannels_EditBanned(
+				channel->inputChannel(),
+				target->input(),
+				RestrictionsToMTP(rights)
+			)).done([this, alive, capturedSession, chPeerId, targetPeerId, rights, report](
+					const MTPUpdates &r) {
+				if (!*alive || _session != capturedSession || !_session) {
+					return;
+				}
+				capturedSession->api().applyUpdates(r);
+				auto *chPeer = _session->data().peerLoaded(chPeerId);
+				auto *ch = chPeer ? chPeer->asChannel() : nullptr;
+				auto *tPeer = _session->data().peerLoaded(targetPeerId);
+				if (!ch || !tPeer) {
+					report(true);
+					return;
+				}
+				ch->applyEditBanned(tPeer, ChatRestrictionsInfo(), rights);
 				_session->api().request(MTPchannels_EditBanned(
-					channel->inputChannel(),
-					target->input(),
-					RestrictionsToMTP(rights)
-				)).done([this, alive, capturedSession, chPeerId, targetPeerId, rights, report](
-						const MTPUpdates &r) {
+					ch->inputChannel(),
+					tPeer->input(),
+					MTP_chatBannedRights(MTP_flags(0), MTP_int(0))
+				)).done([this, alive, capturedSession, chPeerId, report](
+						const MTPUpdates &r2) {
 					if (!*alive || _session != capturedSession || !_session) {
 						return;
 					}
-					capturedSession->api().applyUpdates(r);
-					auto *chPeer = _session->data().peerLoaded(chPeerId);
-					auto *ch = chPeer ? chPeer->asChannel() : nullptr;
-					auto *tPeer = _session->data().peerLoaded(targetPeerId);
-					if (!ch || !tPeer) {
-						report(true);
+					capturedSession->api().applyUpdates(r2);
+					if (auto *p = _session->data().peerLoaded(chPeerId)) {
+						if (auto *c = p->asChannel()) {
+							c->updateFullForced();
+						}
+					}
+					report(true);
+				}).fail([this, alive, capturedSession, chPeerId, report](
+						const MTP::Error &e2) {
+					if (!*alive || _session != capturedSession || !_session) {
 						return;
 					}
-					ch->applyEditBanned(tPeer, ChatRestrictionsInfo(), rights);
-					_session->api().request(MTPchannels_EditBanned(
-						ch->inputChannel(),
-						tPeer->input(),
-						MTP_chatBannedRights(MTP_flags(0), MTP_int(0))
-					)).done([this, alive, capturedSession, chPeerId, report](
-							const MTPUpdates &r2) {
-						if (!*alive || _session != capturedSession || !_session) {
-							return;
+					if (auto *p = _session->data().peerLoaded(chPeerId)) {
+						if (auto *c = p->asChannel()) {
+							c->updateFullForced();
 						}
-						capturedSession->api().applyUpdates(r2);
-						if (auto *p = _session->data().peerLoaded(chPeerId)) {
-							if (auto *c = p->asChannel()) {
-								c->updateFullForced();
-							}
-						}
-						report(true);
-					}).fail([report](const MTP::Error &) {
-						report(true);
-					}).send();
-				}).fail([report](const MTP::Error &e) {
-					report(false, e.type());
+					}
+					report(
+						false,
+						u"User was banned, but unban failed: "_q + e2.type());
 				}).send();
-			} else if (chat) {
-				_session->api().chatParticipants().kick(chat, target);
-				report(true);
+			}).fail([report](const MTP::Error &e) {
+				report(false, e.type());
+			}).send();
+		} else if (chat) {
+			auto *user = target->asUser();
+			if (!user) {
+				report(false, u"INVALID_PEER_INPUT"_q);
+				return;
 			}
+			_session->api().request(MTPmessages_DeleteChatUser(
+				MTP_flags(0),
+				chat->inputChat(),
+				user->inputUser()
+			)).done([this, alive, capturedSession, report](const MTPUpdates &r) {
+				if (!*alive || _session != capturedSession || !_session) {
+					return;
+				}
+				capturedSession->api().applyUpdates(r);
+				report(true);
+			}).fail([report](const MTP::Error &e) {
+				report(false, e.type());
+			}).send();
 		}
 	} else if (action == u"unban_member"_q && channel) {
 		const auto userIdRaw = o.value(u"userPeerId"_q).toString().toULongLong();
-		if (auto *target = _session->data().peerLoaded(PeerId(userIdRaw));
-				target && PeerInputValid(target)) {
-			_session->api().chatParticipants().unblock(channel, target);
-			report(true);
+		auto *target = _session->data().peerLoaded(PeerId(userIdRaw));
+		if (!target || !PeerInputValid(target)) {
+			report(false, target ? u"INVALID_PEER_INPUT"_q : u"PEER_NOT_FOUND"_q);
+			return;
 		}
+		const auto chPeerId = channel->id;
+		_session->api().request(MTPchannels_EditBanned(
+			channel->inputChannel(),
+			target->input(),
+			MTP_chatBannedRights(MTP_flags(0), MTP_int(0))
+		)).done([this, alive, capturedSession, chPeerId, report](const MTPUpdates &r) {
+			if (!*alive || _session != capturedSession || !_session) {
+				return;
+			}
+			capturedSession->api().applyUpdates(r);
+			if (auto *p = _session->data().peerLoaded(chPeerId)) {
+				if (auto *c = p->asChannel()) {
+					c->updateFullForced();
+				}
+			}
+			report(true);
+		}).fail([report](const MTP::Error &e) {
+			report(false, e.type());
+		}).send();
 	} else if (action == u"set_admin"_q) {
 		const auto userIdRaw = o.value(u"userPeerId"_q).toString().toULongLong();
 		const bool isAdmin = o.value(u"isAdmin"_q).toBool(true);
@@ -1233,7 +1309,10 @@ void CoreBridgeController::UpdateChatAdmin(const std::string &jsonUtf8) {
 		auto *target = userIdRaw
 			? _session->data().peerLoaded(PeerId(userIdRaw))
 			: nullptr;
-		if (!target) return;
+		if (!target || !PeerInputValid(target)) {
+			report(false, target ? u"INVALID_PEER_INPUT"_q : u"PEER_NOT_FOUND"_q);
+			return;
+		}
 		const auto mask = static_cast<int64_t>(
 			o.value(u"rightsMask"_q).toDouble(0));
 		const auto untilDate = static_cast<TimeId>(
@@ -1625,8 +1704,8 @@ void CoreBridgeController::UpdateChatAdmin(const std::string &jsonUtf8) {
 			out[u"query"_q] = query;
 			out[u"groups"_q] = arr;
 			PostJsonEvent("linked_dialog_candidates", ToUtf8Json(out));
-		}).fail([alive, selfPeerId, query](const MTP::Error &e) {
-			if (!*alive) return;
+		}).fail([this, alive, capturedSession, selfPeerId, query](const MTP::Error &e) {
+			if (!*alive || _session != capturedSession || !_session) return;
 			QJsonObject out;
 			out[u"peerId"_q] = QString::number(selfPeerId.value);
 			out[u"query"_q] = query;
@@ -1739,9 +1818,9 @@ void CoreBridgeController::UpdateChatAdmin(const std::string &jsonUtf8) {
 					if (--(*remaining) <= 0) {
 						report(*succeeded > 0, *succeeded > 0 ? QString() : *lastErr);
 					}
-				}).fail([alive, remaining, succeeded, lastErr, report](
+				}).fail([this, alive, capturedSession, remaining, succeeded, lastErr, report](
 						const MTP::Error &e) {
-					if (!*alive) return;
+					if (!*alive || _session != capturedSession || !_session) return;
 					*lastErr = e.type();
 					if (--(*remaining) <= 0) {
 						report(*succeeded > 0, *succeeded > 0 ? QString() : *lastErr);
@@ -1807,20 +1886,21 @@ void CoreBridgeController::CreatePoll(const std::string &jsonUtf8) {
 		action.replyTo.topicRootId = MsgId(topicRootId);
 	}
 	const auto alive = _aliveToken;
+	auto *capturedSession = _session;
 	// Api::Polls::create invokes done/fail unconditionally without null checks.
 	_session->api().polls().create(
 		data,
 		TextWithEntities(),
 		action,
-		[this, alive] {
-			if (!*alive) return;
+		[this, alive, capturedSession] {
+			if (!*alive || _session != capturedSession || !_session) return;
 			QJsonObject out;
 			out[u"ok"_q] = true;
 			out[u"action"_q] = u"create_poll"_q;
 			PostJsonEvent("wave4_action_result", ToUtf8Json(out));
 		},
-		[this, alive](bool) {
-			if (!*alive) return;
+		[this, alive, capturedSession](bool) {
+			if (!*alive || _session != capturedSession || !_session) return;
 			QJsonObject out;
 			out[u"ok"_q] = false;
 			out[u"action"_q] = u"create_poll"_q;
@@ -1943,7 +2023,7 @@ void CoreBridgeController::SendScheduledNow(
 		peer->input(),
 		MTP_vector<MTPint>(1, MTP_int(remoteMsgId))
 	)).done([this, alive, capturedSession, peer](const MTPUpdates &r) {
-		if (!*alive || _session != capturedSession) return;
+		if (!*alive || _session != capturedSession || !_session) return;
 		capturedSession->api().applyUpdates(r);
 		EmitScheduled(peer->id);
 	}).send();
@@ -1966,7 +2046,7 @@ void CoreBridgeController::DeleteScheduled(
 		peer->input(),
 		MTP_vector<MTPint>(1, MTP_int(remoteMsgId))
 	)).done([this, alive, capturedSession, peer](const MTPUpdates &r) {
-		if (!*alive || _session != capturedSession) return;
+		if (!*alive || _session != capturedSession || !_session) return;
 		capturedSession->api().applyUpdates(r);
 		EmitScheduled(peer->id);
 	}).send();
@@ -2243,7 +2323,7 @@ void CoreBridgeController::OpenPeerStories(int64_t peerIdRaw) {
 		const auto alive = _aliveToken;
 		auto *capturedSession = _session;
 		stories.requestPeerStories(peer, [this, alive, capturedSession, peerId] {
-			if (!*alive || _session != capturedSession) return;
+			if (!*alive || _session != capturedSession || !_session) return;
 			EmitPeerStories(peerId);
 		});
 		return;
@@ -2275,7 +2355,7 @@ void CoreBridgeController::EmitPeerStories(PeerId peerId) {
 			if (looked.error() == Data::NoStory::Unknown && !resolving) {
 				resolving = true;
 				stories.resolve(fullId, [this, alive, capturedSession, peerId] {
-					if (!*alive || _session != capturedSession) return;
+					if (!*alive || _session != capturedSession || !_session) return;
 					EmitPeerStories(peerId);
 				});
 			}
@@ -3004,7 +3084,7 @@ void CoreBridgeController::GroupCallAction(const std::string &jsonUtf8) {
 					MTPStarsSubscriptionPricing()
 				)).done([this, alive, capturedSession, emitInvite](
 						const MTPExportedChatInvite &res) {
-					if (!*alive || _session != capturedSession) return;
+					if (!*alive || _session != capturedSession || !_session) return;
 					res.match([&](const MTPDchatInviteExported &d) {
 						emitInvite(qs(d.vlink()), QString());
 					}, [&](const MTPDchatInvitePublicJoinRequests &) {
@@ -3012,7 +3092,7 @@ void CoreBridgeController::GroupCallAction(const std::string &jsonUtf8) {
 					});
 				}).fail([this, alive, capturedSession, emitInvite, origErr = error.type()](
 						const MTP::Error &) {
-					if (!*alive || _session != capturedSession) return;
+					if (!*alive || _session != capturedSession || !_session) return;
 					emitInvite(QString(), origErr);
 				}).send();
 			} else {
@@ -3738,6 +3818,13 @@ void CoreBridgeController::OpenWebAppInvoice(const std::string &slugUtf8) {
 		out[u"event"_q] = u"invoice_form"_q;
 		out[u"ok"_q] = true;
 		out[u"slug"_q] = slug;
+		const auto sumPrices = [](const QVector<MTPLabeledPrice> &prices) {
+			qint64 total = 0;
+			for (const auto &p : prices) {
+				total += static_cast<qint64>(p.data().vamount().v);
+			}
+			return total;
+		};
 		result.match([&](const MTPDpayments_paymentForm &d) {
 			out[u"isStars"_q] = false;
 			out[u"formId"_q] = QString::number(d.vform_id().v);
@@ -3747,10 +3834,7 @@ void CoreBridgeController::OpenWebAppInvoice(const std::string &slugUtf8) {
 			out[u"url"_q] = qs(d.vurl());
 			const auto &inv = d.vinvoice().data();
 			out[u"currency"_q] = qs(inv.vcurrency());
-			const auto &prices = inv.vprices().v;
-			out[u"amount"_q] = prices.isEmpty()
-				? 0LL
-				: static_cast<qint64>(prices.front().data().vamount().v);
+			out[u"amount"_q] = sumPrices(inv.vprices().v);
 		}, [&](const MTPDpayments_paymentFormStars &d) {
 			out[u"isStars"_q] = true;
 			out[u"formId"_q] = QString::number(d.vform_id().v);
@@ -3759,19 +3843,13 @@ void CoreBridgeController::OpenWebAppInvoice(const std::string &slugUtf8) {
 			out[u"description"_q] = qs(d.vdescription());
 			const auto &inv = d.vinvoice().data();
 			out[u"currency"_q] = qs(inv.vcurrency());
-			const auto &prices = inv.vprices().v;
-			out[u"amount"_q] = prices.isEmpty()
-				? 0LL
-				: static_cast<qint64>(prices.front().data().vamount().v);
+			out[u"amount"_q] = sumPrices(inv.vprices().v);
 		}, [&](const MTPDpayments_paymentFormStarGift &d) {
 			out[u"isStars"_q] = true;
 			out[u"formId"_q] = QString::number(d.vform_id().v);
 			const auto &inv = d.vinvoice().data();
 			out[u"currency"_q] = qs(inv.vcurrency());
-			const auto &prices = inv.vprices().v;
-			out[u"amount"_q] = prices.isEmpty()
-				? 0LL
-				: static_cast<qint64>(prices.front().data().vamount().v);
+			out[u"amount"_q] = sumPrices(inv.vprices().v);
 		});
 		PostJsonEvent("webapp_event", ToUtf8Json(out));
 	}).fail([this, alive, capturedSession, slug](const MTP::Error &e) {

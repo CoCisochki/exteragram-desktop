@@ -380,7 +380,7 @@ extension ChatStoreMessages on ChatStore {
     List<Map<String, dynamic>> rawEntities = const <Map<String, dynamic>>[],
   }) {
     final trimmed = text.trim();
-    if (peerId == 0 || trimmed.isEmpty) {
+    if (peerId == 0 || trimmed.isEmpty || _hasMoreNewer) {
       return;
     }
     final state = _optimisticStateFor(this);
@@ -443,6 +443,9 @@ extension ChatStoreMessages on ChatStore {
     }
     if (_editingMessage != null) {
       final editing = _editingMessage!;
+      if (editing.msgId <= 0) {
+        return;
+      }
       _editingMessage = null;
       bridge.editMessage(editing.peerId, editing.msgId, text);
       _notify();
@@ -472,6 +475,9 @@ extension ChatStoreMessages on ChatStore {
     }
     if (_editingMessage != null) {
       final editing = _editingMessage!;
+      if (editing.msgId <= 0) {
+        return;
+      }
       _editingMessage = null;
       editMessageWithEntities(editing.peerId, editing.msgId, text, entities);
       _notify();
@@ -616,7 +622,11 @@ extension ChatStoreMessages on ChatStore {
   }
 
   void translateMessage(ChatMessage msg) {
-    bridge.translateMessage(msg.peerId, msg.msgId, toLang: _currentLanguageId);
+    final configured = _config.targetLanguage.trim();
+    final toLang = (configured.isEmpty || configured == 'follow')
+        ? _currentLanguageId
+        : configured;
+    bridge.translateMessage(msg.peerId, msg.msgId, toLang: toLang);
   }
 
   void clearTranslation(int peerId, int msgId) {
@@ -1020,13 +1030,16 @@ extension ChatStoreMessages on ChatStore {
     int peerId,
     String text, {
     int replyToMsgId = 0,
+    int topicRootId = 0,
     required int effectId,
   }) {
     if (peerId == 0 || text.trim().isEmpty) {
       return;
     }
-    final resolvedReply =
-        replyToMsgId != 0 ? replyToMsgId : (_replyingTo?.msgId ?? 0);
+    final resolvedTopic = topicRootId != 0 ? topicRootId : _activeTopicRootId;
+    final resolvedReply = replyToMsgId != 0
+        ? replyToMsgId
+        : (_replyingTo?.msgId ?? resolvedTopic);
     bridge.sendMessageWithEffect(
       peerId,
       text,
@@ -1084,7 +1097,10 @@ extension ChatStoreMessages on ChatStore {
     _notifyMessages();
   }
 
-  void handleReplyKeyboardButton(ReplyKeyboardButtonModel btn) {
+  void handleReplyKeyboardButton(
+    ReplyKeyboardButtonModel btn, {
+    int msgId = 0,
+  }) {
     switch (btn.type) {
       case 'url':
         if (btn.url.isNotEmpty) {
@@ -1127,13 +1143,10 @@ extension ChatStoreMessages on ChatStore {
         break;
       case 'switch_inline':
       case 'switch_inline_same':
-        if (btn.switchInline.isNotEmpty) {
-          sendText(btn.switchInline);
-        }
         break;
       case 'callback':
-        if (btn.text.isNotEmpty) {
-          sendText(btn.text);
+        if (_activePeerId != 0 && msgId > 0 && btn.callbackData.isNotEmpty) {
+          bridge.pressCallbackButton(_activePeerId, msgId, btn.callbackData);
         }
         break;
       default:

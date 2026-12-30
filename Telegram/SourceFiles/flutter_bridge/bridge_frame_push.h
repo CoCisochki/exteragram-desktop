@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -48,7 +49,7 @@ struct TextureSlotEntry {
 	uint64_t lastTouch = 0;
 };
 
-inline constexpr size_t kMaxActiveGpuTextures = 48;
+inline constexpr size_t kMaxActiveGpuTextures = 24;
 
 inline std::mutex &TextureSlotsMutex() {
 	static std::mutex m;
@@ -218,6 +219,11 @@ inline void EmitRgbaFrameUnified(
 
 	QByteArray payload;
 	const size_t rowBytes = static_cast<size_t>(w) * 4;
+	const size_t maxBytes = static_cast<size_t>(
+		std::numeric_limits<int>::max() - 8);
+	if (rowBytes > maxBytes / h) {
+		return;
+	}
 	payload.resize(8 + static_cast<int>(rowBytes * h));
 	auto *hdr = reinterpret_cast<uint32_t*>(payload.data());
 	hdr[0] = w;

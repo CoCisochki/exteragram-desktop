@@ -47,6 +47,7 @@ namespace {
 namespace fs = std::filesystem;
 
 constexpr int kPhotoPreScaleDim = 360;
+constexpr int kPhotoFullMaxDim = 1280;
 constexpr int kPhotoThumbJpegQuality = 60;
 
 fs::path PathFromUtf8(std::string_view utf8) {
@@ -148,12 +149,13 @@ bool WriteMediaFile0600(const fs::path &target, const uint8_t *data, size_t len)
 #endif // !_WIN32
 }
 
-fs::path BuildCacheFilePath(int32_t chatId, int64_t rid, const std::string &name,
-		const std::string &mime, bool isPhoto) {
+fs::path BuildCacheFilePath(uint64_t accountUserId, int32_t chatId, int64_t rid,
+		const std::string &name, const std::string &mime, bool isPhoto) {
 	const std::string dirUtf8 = StoreMediaDirUtf8();
 	if (dirUtf8.empty()) return {};
 	const std::string ext = SafeMediaExtension(name, mime, isPhoto);
-	const std::string fname = std::to_string(chatId) + "_"
+	const std::string fname = std::to_string(accountUserId) + "_"
+		+ std::to_string(chatId) + "_"
 		+ std::to_string(static_cast<uint64_t>(rid)) + "." + ext;
 	return PathFromUtf8(dirUtf8) / fname;
 }
@@ -188,6 +190,7 @@ QByteArray EncodePhotoThumbnail(const QImage &src, int32_t &outW, int32_t &outH)
 }
 
 struct MediaDownloadCtx {
+	uint64_t accountUserId = 0;
 	int32_t chatId = 0;
 	int64_t randomId = 0;
 	int32_t date = 0;
@@ -213,8 +216,8 @@ struct MediaDownloadCtx {
 
 void FailMediaDownload(Main::Session *s, const std::shared_ptr<MediaDownloadCtx> &ctx) {
 	const std::string text = UnavailableText(ctx->caption);
-	UpdateMessageMedia(ctx->chatId, ctx->randomId, {}, {}, {}, {}, 0, text);
-	if (const auto chat = GetChat(ctx->chatId)) {
+	UpdateMessageMedia(ctx->chatId, ctx->randomId, {}, {}, {}, {}, 0, text, ctx->accountUserId);
+	if (const auto chat = GetChat(ctx->chatId, ctx->accountUserId)) {
 		EmitChatUpdated(s, *chat, u"message_media"_q);
 	}
 }
@@ -263,14 +266,17 @@ void DownloadNextChunk(Main::Session *s, uint64_t gen, std::shared_ptr<MediaDown
 			? static_cast<size_t>(ctx->plainSize)
 			: (ctx->plainSize == 0 ? 0 : encLen);
 		const fs::path cachePath = BuildCacheFilePath(
-			ctx->chatId, ctx->randomId, ctx->name, ctx->mime, ctx->mediaKind == "photo");
+			ctx->accountUserId, ctx->chatId, ctx->randomId, ctx->name, ctx->mime, ctx->mediaKind == "photo");
 		const bool saved = !cachePath.empty() && WriteMediaFile0600(cachePath, plain.data(), outLen);
 		OPENSSL_cleanse(plain.data(), plain.size());
 		if (!saved) { FailMediaDownload(s, ctx); return; }
 		const std::string savedUtf8 = PathToUtf8(cachePath);
-		UpdateMessageMedia(ctx->chatId, ctx->randomId, ctx->mediaKind, savedUtf8,
-			ctx->mime, ctx->name, static_cast<int64_t>(outLen), ctx->caption);
-		if (const auto chat = GetChat(ctx->chatId)) {
+		if (!UpdateMessageMedia(ctx->chatId, ctx->randomId, ctx->mediaKind, savedUtf8,
+				ctx->mime, ctx->name, static_cast<int64_t>(outLen), ctx->caption, ctx->accountUserId)) {
+			RemoveCacheBestEffort(savedUtf8);
+			return;
+		}
+		if (const auto chat = GetChat(ctx->chatId, ctx->accountUserId)) {
 			EmitChatUpdated(s, *chat, u"message_media"_q);
 		}
 	}).fail([s, gen, ctx](const MTP::Error &error) {
@@ -315,28 +321,38 @@ struct MediaUploadCtx {
 	std::string name;
 	std::string caption;
 	std::string cachePathUtf8;
+	bool committed = false;
 	std::vector<uint8_t> cipher;
 
 	~MediaUploadCtx() {
 		OPENSSL_cleanse(key.data(), key.size());
 		OPENSSL_cleanse(iv.data(), iv.size());
+		if (!committed && !cachePathUtf8.empty()) {
+			RemoveCacheBestEffort(cachePathUtf8);
+		}
 	}
 };
 
 void FinalizeMediaUpload(Main::Session *s, uint64_t gen, const std::shared_ptr<MediaUploadCtx> &ctx) {
-	if (!IsAlive(s, gen)) return;
-	const auto chatOpt = GetChat(ctx->chatId);
+	if (!IsAlive(s, gen)) {
+		RemoveCacheBestEffort(ctx->cachePathUtf8);
+		return;
+	}
+	const uint64_t acctId = s->userId().bare;
+	const auto chatOpt = GetChat(ctx->chatId, acctId);
 	if (!chatOpt || !chatOpt->hasAuthKey || chatOpt->state != "ready") {
 		RemoveCacheBestEffort(ctx->cachePathUtf8);
 		EmitResult(ctx->action, ctx->chatId, false, u"CHAT_NOT_READY"_q, ctx->randomId);
 		return;
 	}
-	const auto chat = *chatOpt;
+	auto chat = *chatOpt;
+	chat.accountUserId = acctId;
 	const bytes::const_span keySpan(reinterpret_cast<const gsl::byte*>(ctx->key.data()), ctx->key.size());
 	const bytes::const_span ivSpan(reinterpret_cast<const gsl::byte*>(ctx->iv.data()), ctx->iv.size());
 	const bytes::const_span thumbSpan = ctx->thumbBytes.empty()
 		? bytes::const_span()
 		: bytes::const_span(reinterpret_cast<const gsl::byte*>(ctx->thumbBytes.data()), ctx->thumbBytes.size());
+	// Encrypt before reserving out_seq_no so local encryption failure leaves no gap.
 	const bytes::vector plainTl = ctx->isPhoto
 		? BuildDecryptedPhotoLayer73(SeqIn(chat), SeqOut(chat), ctx->randomId, chat.ttlSeconds,
 			ctx->w, ctx->h, ctx->plainSize, keySpan, ivSpan, ctx->caption, ctx->replyTo,
@@ -349,6 +365,11 @@ void FinalizeMediaUpload(Main::Session *s, uint64_t gen, const std::shared_ptr<M
 		EmitResult(ctx->action, ctx->chatId, false, u"ENCRYPT_FAILED"_q, ctx->randomId);
 		return;
 	}
+	if (!ReserveOutSeqNo(ctx->chatId, acctId)) {
+		RemoveCacheBestEffort(ctx->cachePathUtf8);
+		EmitResult(ctx->action, ctx->chatId, false, u"SEQ_RESERVE_FAILED"_q, ctx->randomId);
+		return;
+	}
 	const MTPInputEncryptedFile inputFile = ctx->useBig
 		? MTP_inputEncryptedFileBigUploaded(MTP_long(ctx->fileId), MTP_int(ctx->partsCount), MTP_int(ctx->keyFingerprint))
 		: MTP_inputEncryptedFileUploaded(MTP_long(ctx->fileId), MTP_int(ctx->partsCount),
@@ -358,11 +379,13 @@ void FinalizeMediaUpload(Main::Session *s, uint64_t gen, const std::shared_ptr<M
 		MTP_flags(ctx->silent ? Flag::f_silent : Flag(0)),
 		MTP_inputEncryptedChat(MTP_int(chat.chatId), MTP_long(chat.accessHash)),
 		MTP_long(ctx->randomId), MTP_bytes(wire), inputFile)
-	).done([s, gen, ctx, chat](const MTPmessages_SentEncryptedMessage &res) {
-		if (!IsAlive(s, gen)) return;
+	).done([s, gen, ctx, chat, acctId](const MTPmessages_SentEncryptedMessage &res) {
+		if (!IsAlive(s, gen)) {
+			RemoveCacheBestEffort(ctx->cachePathUtf8);
+			return;
+		}
 		const int32_t date = SentDate(res);
-		auto cur = GetChat(ctx->chatId).value_or(chat);
-		cur.outSeqNo += 1;
+		auto cur = GetChat(ctx->chatId, acctId).value_or(chat);
 		cur.updatedAt = std::max<int64_t>(cur.updatedAt, date);
 		UpsertChat(cur);
 		SecretMessageRecord m;
@@ -371,18 +394,21 @@ void FinalizeMediaUpload(Main::Session *s, uint64_t gen, const std::shared_ptr<M
 		m.ttlSeconds = cur.ttlSeconds; m.mediaKind = ctx->isPhoto ? "photo" : "file";
 		m.mediaPath = ctx->cachePathUtf8; m.mediaMime = ctx->mime;
 		m.mediaName = ctx->name; m.mediaSize = ctx->plainSize;
-		InsertMessage(m);
+		ctx->committed = InsertMessage(m);
 		EmitChatUpdated(s, cur, u"message"_q, &m);
 		EmitResult(ctx->action, ctx->chatId, true, QString(), ctx->randomId);
 	}).fail([s, gen, ctx](const MTP::Error &error) {
-		if (!IsAlive(s, gen)) return;
 		RemoveCacheBestEffort(ctx->cachePathUtf8);
+		if (!IsAlive(s, gen)) return;
 		EmitResult(ctx->action, ctx->chatId, false, error.type(), ctx->randomId);
 	}).send();
 }
 
 void UploadNextMediaPart(Main::Session *s, uint64_t gen, std::shared_ptr<MediaUploadCtx> ctx) {
-	if (!IsAlive(s, gen)) return;
+	if (!IsAlive(s, gen)) {
+		RemoveCacheBestEffort(ctx->cachePathUtf8);
+		return;
+	}
 	if (ctx->nextPart >= ctx->partsCount) {
 		FinalizeMediaUpload(s, gen, ctx);
 		return;
@@ -393,7 +419,10 @@ void UploadNextMediaPart(Main::Session *s, uint64_t gen, std::shared_ptr<MediaUp
 	bytes::vector chunk(chunkLen);
 	std::memcpy(chunk.data(), ctx->cipher.data() + offset, chunkLen);
 	auto onDone = [s, gen, ctx](const MTPBool &ok) {
-		if (!IsAlive(s, gen)) return;
+		if (!IsAlive(s, gen)) {
+			RemoveCacheBestEffort(ctx->cachePathUtf8);
+			return;
+		}
 		if (!mtpIsTrue(ok)) {
 			RemoveCacheBestEffort(ctx->cachePathUtf8);
 			EmitResult(ctx->action, ctx->chatId, false, u"UPLOAD_PART_REJECTED"_q, ctx->randomId);
@@ -403,8 +432,8 @@ void UploadNextMediaPart(Main::Session *s, uint64_t gen, std::shared_ptr<MediaUp
 		UploadNextMediaPart(s, gen, ctx);
 	};
 	auto onFail = [s, gen, ctx](const MTP::Error &error) {
-		if (!IsAlive(s, gen)) return;
 		RemoveCacheBestEffort(ctx->cachePathUtf8);
+		if (!IsAlive(s, gen)) return;
 		EmitResult(ctx->action, ctx->chatId, false, error.type(), ctx->randomId);
 	};
 	if (ctx->useBig) {
@@ -471,6 +500,7 @@ void StartEncryptedMediaDownload(
 		return;
 	}
 	auto ctx = std::make_shared<MediaDownloadCtx>();
+	ctx->accountUserId = chat.accountUserId ? chat.accountUserId : s->userId().bare;
 	ctx->chatId = chat.chatId; ctx->randomId = rid; ctx->date = date;
 	ctx->fileId = encFile.id; ctx->accessHash = encFile.accessHash;
 	ctx->expectedEncSize = encFile.size; ctx->plainSize = media.size;
@@ -493,7 +523,7 @@ void HandleSendMedia(Main::Session *s, uint64_t gen, const QString &action, cons
 	const std::string caption = obj.value(u"caption"_q).toString().toStdString();
 	const int64_t replyTo = ParseI64(obj, u"replyToRandomId"_q);
 	const bool silent = obj.value(u"silent"_q).toBool(false);
-	const auto chatOpt = GetChat(chatId);
+	const auto chatOpt = GetChat(chatId, s ? s->userId().bare : 0ULL);
 	if (!chatOpt || !chatOpt->hasAuthKey || chatOpt->state != "ready") {
 		EmitResult(action, chatId, false, u"CHAT_NOT_READY"_q);
 		return;
@@ -515,8 +545,8 @@ void HandleSendMedia(Main::Session *s, uint64_t gen, const QString &action, cons
 		EmitResult(action, chatId, false, u"FILE_OPEN_FAILED"_q);
 		return;
 	}
-	const size_t plainSize = static_cast<size_t>(rawSize);
-	const size_t pad = (kAesBlock - (plainSize % kAesBlock)) % kAesBlock;
+	size_t plainSize = static_cast<size_t>(rawSize);
+	size_t pad = (kAesBlock - (plainSize % kAesBlock)) % kAesBlock;
 	std::vector<uint8_t> padded(plainSize + pad);
 	const qint64 nRead = f.read(reinterpret_cast<char*>(padded.data()), rawSize);
 	f.close();
@@ -525,15 +555,13 @@ void HandleSendMedia(Main::Session *s, uint64_t gen, const QString &action, cons
 		EmitResult(action, chatId, false, u"FILE_READ_FAILED"_q);
 		return;
 	}
-	if (pad > 0) {
-		RandomBytes(bytes::make_span(reinterpret_cast<gsl::byte*>(padded.data() + plainSize), pad));
-	}
 
 	const QString mimeQ = QMimeDatabase().mimeTypeForFile(fi).name();
-	const std::string mime = mimeQ.isEmpty() ? std::string("application/octet-stream") : mimeQ.toStdString();
-	const std::string name = SanitizeFileName(fi.fileName().toStdString(), "file");
+	std::string mime = mimeQ.isEmpty() ? std::string("application/octet-stream") : mimeQ.toStdString();
+	std::string name = SanitizeFileName(fi.fileName().toStdString(), "file");
 	const QString extLower = fi.suffix().toLower();
-	const bool rasterExt = (extLower == u"jpg"_q || extLower == u"jpeg"_q
+	const bool isJpeg = (extLower == u"jpg"_q || extLower == u"jpeg"_q || mimeQ == u"image/jpeg"_q);
+	const bool rasterExt = (isJpeg
 		|| extLower == u"png"_q || extLower == u"webp"_q || extLower == u"bmp"_q);
 	bool isPhoto = obj.contains(u"asPhoto"_q) ? obj.value(u"asPhoto"_q).toBool(false) : rasterExt;
 	int32_t w = 0, h = 0;
@@ -549,20 +577,52 @@ void HandleSendMedia(Main::Session *s, uint64_t gen, const QString &action, cons
 			if (reader.transformation() & QImageIOHandler::TransformationRotate90) {
 				std::swap(w, h);
 			}
-			// Pre-scale oversized sources before decoding to avoid huge RAM spikes.
-			if (sz.width() > kPhotoPreScaleDim || sz.height() > kPhotoPreScaleDim) {
-				const QSize preScale = sz.scaled(kPhotoPreScaleDim, kPhotoPreScaleDim, Qt::KeepAspectRatio);
+			// Pre-scale thumbnail separately so non-JPEG photos stay capped at 1280px instead of 360px.
+			const int maxDim = isJpeg ? kPhotoPreScaleDim : kPhotoFullMaxDim;
+			if (sz.width() > maxDim || sz.height() > maxDim) {
+				const QSize preScale = sz.scaled(maxDim, maxDim, Qt::KeepAspectRatio);
 				if (preScale.width() > 0 && preScale.height() > 0) {
 					reader.setScaledSize(preScale);
 				}
 			}
 			const QImage decoded = reader.read();
-			if (!decoded.isNull()) {
-				thumbJpeg = EncodePhotoThumbnail(decoded, thumbW, thumbH);
+			if (decoded.isNull()) {
+				isPhoto = false;
+			} else {
+				const QImage thumbSrc = (decoded.width() > kPhotoPreScaleDim || decoded.height() > kPhotoPreScaleDim)
+					? decoded.scaled(kPhotoPreScaleDim, kPhotoPreScaleDim, Qt::KeepAspectRatio, Qt::SmoothTransformation)
+					: decoded;
+				thumbJpeg = EncodePhotoThumbnail(thumbSrc, thumbW, thumbH);
+				if (!isJpeg) {
+					QByteArray jpegBytes;
+					QBuffer buf(&jpegBytes);
+					if (buf.open(QIODevice::WriteOnly)
+							&& decoded.save(&buf, "JPEG", 88)
+							&& !jpegBytes.isEmpty()
+							&& jpegBytes.size() <= kMaxUploadMediaBytes) {
+						OPENSSL_cleanse(padded.data(), padded.size());
+						plainSize = static_cast<size_t>(jpegBytes.size());
+						pad = (kAesBlock - (plainSize % kAesBlock)) % kAesBlock;
+						padded.assign(plainSize + pad, 0);
+						std::memcpy(padded.data(), jpegBytes.constData(), plainSize);
+						w = static_cast<int32_t>(decoded.width());
+						h = static_cast<int32_t>(decoded.height());
+						mime = "image/jpeg";
+						const QString baseName = fi.completeBaseName().isEmpty()
+							? u"photo"_q
+							: fi.completeBaseName();
+						name = SanitizeFileName((baseName + u".jpg"_q).toStdString(), "photo.jpg");
+					} else {
+						isPhoto = false;
+					}
+				}
 			}
 		} else {
 			isPhoto = false;
 		}
+	}
+	if (pad > 0) {
+		RandomBytes(bytes::make_span(reinterpret_cast<gsl::byte*>(padded.data() + plainSize), pad));
 	}
 
 	auto ctx = std::make_shared<MediaUploadCtx>();
@@ -576,10 +636,14 @@ void HandleSendMedia(Main::Session *s, uint64_t gen, const QString &action, cons
 			reinterpret_cast<const uint8_t*>(thumbJpeg.constData()) + thumbJpeg.size());
 	}
 	ctx->plainSize = static_cast<int32_t>(plainSize);
-	ctx->mime = mime; ctx->name = isPhoto ? SanitizeFileName(fi.fileName().toStdString(), "photo.jpg") : name;
+	ctx->mime = mime; ctx->name = isPhoto ? SanitizeFileName(name, "photo.jpg") : name;
 	ctx->caption = caption;
 
-	const fs::path cachePath = BuildCacheFilePath(chatId, ctx->randomId, ctx->name, ctx->mime, isPhoto);
+	const uint64_t acctId = chatOpt->accountUserId
+		? chatOpt->accountUserId
+		: (s ? s->userId().bare : 0ULL);
+	const fs::path cachePath = BuildCacheFilePath(
+		acctId, chatId, ctx->randomId, ctx->name, ctx->mime, isPhoto);
 	if (cachePath.empty() || !WriteMediaFile0600(cachePath, padded.data(), plainSize)) {
 		OPENSSL_cleanse(padded.data(), padded.size());
 		EmitResult(action, chatId, false, u"CACHE_WRITE_FAILED"_q);

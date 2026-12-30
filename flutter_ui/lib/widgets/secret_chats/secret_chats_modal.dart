@@ -166,6 +166,7 @@ class _SecretChatsModalState extends State<_SecretChatsModal> {
                 borderRadius: BorderRadius.circular(12),
                 child: Image.file(
                   File(msg.mediaPath), fit: BoxFit.contain,
+                  cacheWidth: 1376,
                   errorBuilder: (_, __, ___) => Padding(
                     padding: const EdgeInsets.all(24),
                     child: Text('Image file unavailable', style: _ts(p.textMuted, 13)),
@@ -669,6 +670,7 @@ class _SecretMessageRowState extends State<_SecretMessageRow> {
               constraints: const BoxConstraints(maxWidth: 280, maxHeight: 280, minWidth: 120, minHeight: 80),
               child: Image.file(
                 File(m.mediaPath), fit: BoxFit.cover,
+                cacheWidth: 560,
                 errorBuilder: (_, __, ___) => _mediaPill(p, m, meta, icon: 'photo', title: m.mediaName.isNotEmpty ? m.mediaName : 'Photo', subtitle: 'Unavailable', canOpen: false),
               ),
             ),

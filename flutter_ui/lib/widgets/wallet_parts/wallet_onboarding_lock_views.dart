@@ -73,10 +73,15 @@ extension _WalletModalOnboardingLockViews on _WalletModalState {
             (value: _OnboardingMode.importSeed, label: '24-Word Seed'),
             (value: _OnboardingMode.restoreBackup, label: 'Cloud Backup'),
           ],
-          onChanged: (next) => _setState(() {
-            _onboardingMode = next;
-            _formError = '';
-          }),
+          onChanged: (next) {
+            if (_onboardingMode != next) {
+              _cloudPwdCtrl.clear();
+            }
+            _setState(() {
+              _onboardingMode = next;
+              _formError = '';
+            });
+          },
         ),
         const SizedBox(height: 14),
         if (_onboardingMode == _OnboardingMode.create) ...<Widget>[
@@ -393,10 +398,15 @@ extension _WalletModalOnboardingLockViews on _WalletModalState {
           obscureText: true,
           autofocus: true,
           prefixIcon: 'privacy',
-          onSubmitted: (_) => _dispatchAction(<String, dynamic>{
-            'action': 'unlock_vault',
-            'passcode': _unlockPasscodeCtrl.text,
-          }),
+          onSubmitted: (_) {
+            if (_actionBusy) {
+              return;
+            }
+            _dispatchAction(<String, dynamic>{
+              'action': 'unlock_vault',
+              'passcode': _unlockPasscodeCtrl.text,
+            });
+          },
         ),
         if (_formError.isNotEmpty) ...<Widget>[
           const SizedBox(height: 10),

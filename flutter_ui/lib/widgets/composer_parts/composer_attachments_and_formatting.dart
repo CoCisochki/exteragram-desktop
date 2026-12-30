@@ -138,9 +138,10 @@ class _PendingAttachmentTile extends StatelessWidget {
             borderRadius: BorderRadius.circular(12),
           ),
           clipBehavior: Clip.antiAlias,
-          child: isImage && file.existsSync()
+          child: isImage
               ? Image.file(
                   file,
+                  cacheWidth: 104,
                   fit: BoxFit.cover,
                   width: 52,
                   height: 52,

@@ -416,6 +416,13 @@ extension ChatStoreEventsSettings on ChatStore {
         }
         _emitListeners();
         break;
+      case 'session_settings_result':
+        final ok = event.payload['ok'] as bool? ?? false;
+        final err = (event.payload['error'] as String? ?? '').trim();
+        if (!ok) {
+          showToast(err.isNotEmpty ? err : 'Failed to update session settings');
+        }
+        break;
       default:
         return false;
     }
@@ -679,6 +686,12 @@ extension ChatStoreEventsSettings on ChatStore {
     _activeTopicTitle = '';
     _activeTopicColorId = 0;
     _activeSavedSublistPeerId = sublistPeerId;
+    _replyingTo = null;
+    _editingMessage = null;
+    _activeDraftText = '';
+    _activeDraftReplyId = 0;
+    _draftPendingForActiveThread = false;
+    clearPendingAttachments();
     _messages = const <ChatMessage>[];
     _readInboxMaxId = 0;
     _inboxReadTillId = 0;
@@ -687,7 +700,7 @@ extension ChatStoreEventsSettings on ChatStore {
     _hasMoreNewer = false;
     bridge.messageExtraAction(<String, dynamic>{
       'action': 'load_saved_sublist_messages',
-      'sublistPeerId': '$sublistPeerId',
+      'sublistPeerId': formatUint64Id(sublistPeerId),
     });
     messagesTick.value++;
     _emitListeners();

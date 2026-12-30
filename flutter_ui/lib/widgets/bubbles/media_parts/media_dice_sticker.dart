@@ -135,6 +135,7 @@ class _BubbleDiceStickerState extends State<BubbleDiceSticker>
           bytes,
           width: 156,
           height: 156,
+          cacheWidth: 312,
           fit: BoxFit.contain,
           gaplessPlayback: true,
         );
@@ -253,7 +254,7 @@ class _BubbleDiceStickerState extends State<BubbleDiceSticker>
           'dice_res:${msg.peerId}:${msg.msgId}:$resKey:$_replayCount',
         ),
         store: widget.store,
-        streamKey: 'dice_res:$resKey:r$_replayCount',
+        streamKey: 'dice_res:${msg.peerId}:${msg.msgId}:$resKey:r$_replayCount',
         docId: 0,
         targetSize: 156,
         loop: isRolling,

@@ -29,7 +29,7 @@ extension _ComposerBarPopups on _ComposerBarState {
           (
             value: 'effects',
             label: _selectedEffect != null
-                ? 'Message Effect (${_selectedEffect!.emoticon})'
+                ? 'Message Effect Selected'
                 : 'Send with Effect…',
             selected: _selectedEffect != null,
             icon: 'star',
@@ -339,15 +339,25 @@ extension _ComposerBarPopups on _ComposerBarState {
                                             Navigator.of(dialogCtx).pop();
                                             return;
                                           }
-                                          if (hasText && peerId != 0) {
+                                          if (hasText &&
+                                              widget.pendingAttachments.isEmpty &&
+                                              peerId != 0) {
+                                            final topicRootId =
+                                                store.activeTopicRootId;
                                             store.sendMessageWithEffect(
                                               peerId,
                                               widget.controller.text,
                                               replyToMsgId:
                                                   widget.replyingTo?.msgId ?? 0,
+                                              topicRootId: topicRootId,
                                               effectId: eff.effectId,
                                             );
                                             widget.controller.clear();
+                                            store.saveDraft(
+                                              peerId,
+                                              '',
+                                              topicRootId: topicRootId,
+                                            );
                                             _setState(
                                                 () => _selectedEffect = null);
                                             final sm = widget

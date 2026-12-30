@@ -40,6 +40,7 @@ extension _EmojiStickerPickerStickersTab on _EmojiStickerPickerState {
                       : (bytes != null
                           ? Image.memory(
                               bytes,
+                              cacheWidth: 312,
                               fit: BoxFit.contain,
                               filterQuality: FilterQuality.high,
                               gaplessPlayback: true,

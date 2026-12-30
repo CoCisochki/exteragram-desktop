@@ -18,6 +18,8 @@
 #include <QSet>
 #include <QTimeZone>
 
+#include <cmath>
+
 namespace FlutterBridge::detail {
 
 namespace {
@@ -572,9 +574,9 @@ void CoreBridgeController::MarkChatRead(
 			if (auto *topic = peer->forumTopicFor(effectiveTopicRootId)) {
 				topic->readTillEnd();
 				ScheduleForumTopicsEmit();
-				return;
 			}
 		}
+		return;
 	}
 	if (auto *history = _session->data().historyLoaded(peerId)) {
 		_session->data().histories().readInbox(history);
@@ -683,6 +685,54 @@ void CoreBridgeController::MarkPeerReadExplicit(int64_t peerIdRaw) {
 				maxId);
 		}
 		_session->data().histories().sendPendingReadInbox(history);
+	}
+}
+
+void CoreBridgeController::MarkFolderRead(
+		int32_t folderKind,
+		int32_t filterId) {
+	if (!_session) {
+		return;
+	}
+	Dialogs::MainList *list = nullptr;
+	if (folderKind == 0) {
+		list = _session->data().chatsList(nullptr);
+	} else if (folderKind == 1) {
+		if (auto *archive = _session->data().folderLoaded(Data::Folder::kId)) {
+			list = _session->data().chatsList(archive);
+		}
+	} else if (folderKind == 2) {
+		const auto &filters = _session->data().chatsFilters().list();
+		const auto exists = ranges::contains(
+			filters,
+			FilterId(filterId),
+			&Data::ChatFilter::id);
+		if (exists) {
+			list = _session->data().chatsFilters().chatsList(
+				FilterId(filterId)).get();
+		}
+	}
+	if (!list) {
+		return;
+	}
+	std::vector<int64_t> unreadPeerIds;
+	for (const auto &row : list->indexed()->all()) {
+		auto *h = row->history();
+		if (!h) {
+			continue;
+		}
+		if (folderKind == 0 && h->folderKnown() && h->folder() != nullptr) {
+			continue;
+		}
+		if (h->unreadCount() > 0 || h->unreadMark()) {
+			unreadPeerIds.push_back(static_cast<int64_t>(h->peer->id.value));
+		}
+	}
+	for (const auto peerIdRaw : unreadPeerIds) {
+		MarkPeerReadExplicit(peerIdRaw);
+	}
+	if (!unreadPeerIds.empty()) {
+		ScheduleDialogsEmit();
 	}
 }
 
@@ -940,8 +990,8 @@ void CoreBridgeController::CreateGroup(const std::string &jsonUtf8) {
 			act[u"peerId"_q] = QString::number(createdId.value);
 			PostJsonEvent("chat_activated", ToUtf8Json(act));
 		}
-	}).fail([this, alive](const MTP::Error &error) {
-		if (!*alive) {
+	}).fail([this, alive, capturedSession](const MTP::Error &error) {
+		if (!*alive || _session != capturedSession || !_session) {
 			return;
 		}
 		QJsonObject err;
@@ -1010,8 +1060,8 @@ void CoreBridgeController::CreateChannel(const std::string &jsonUtf8) {
 			act[u"peerId"_q] = QString::number(createdId.value);
 			PostJsonEvent("chat_activated", ToUtf8Json(act));
 		}
-	}).fail([this, alive](const MTP::Error &error) {
-		if (!*alive) {
+	}).fail([this, alive, capturedSession](const MTP::Error &error) {
+		if (!*alive || _session != capturedSession || !_session) {
 			return;
 		}
 		QJsonObject err;
@@ -1845,7 +1895,7 @@ QJsonObject CoreBridgeController::BuildPeerInfoObject(
 		const auto menuUrl = user->botInfo
 			? user->botInfo->botMenuButtonUrl
 			: QString();
-		if (!user->botInfo || menuUrl.isEmpty()) {
+		if (!user->botInfo || !user->isFullLoaded()) {
 			user->updateFull();
 		}
 		obj[u"hasMainApp"_q] = hasMainApp;
@@ -2000,7 +2050,7 @@ void CoreBridgeController::LoadPeerInfo(uint64_t peerIdRaw) {
 		if (update.peer->id == targetPeerId && _profilePeerId == targetPeerId) {
 			PostJsonEvent(
 				"profile_info",
-				ToUtf8Json(BuildPeerInfoObject(update.peer)));
+				ToUtf8Json(BuildPeerInfoObject(update.peer, _profileTopicRootId)));
 		}
 	}, _profilePeerLifetime);
 	peer->updateFull();
@@ -2228,7 +2278,8 @@ void CoreBridgeController::EmitForumTopics(PeerId peerId) {
 		return;
 	}
 	QJsonArray arr;
-	int customEmojiWarmBudget = 128;
+	// Keep warm budget below kMaxCustomEmojiCache (72) to avoid LRU churn.
+	int customEmojiWarmBudget = 48;
 	for (const auto &row : forum->topicsList()->indexed()->all()) {
 		Data::ForumTopic *topic = row->topic();
 		if (!topic || topic->dying()) {
@@ -2962,6 +3013,9 @@ void CoreBridgeController::LoadSavedSublists() {
 void ResetDialogsFoldersBridgeStateImpl() {
 	gPendingFolderLinks.clear();
 	gSavedSublistsSubToken.reset();
+	gTopicMsgCountSession = nullptr;
+	gTopicMsgCountCache.clear();
+	gTopicMsgCountInflight.clear();
 }
 
 void CoreBridgeController::EmitSendAsPeers(PeerData *peer) {
@@ -3020,11 +3074,18 @@ void CoreBridgeController::SendAsAction(const std::string &jsonUtf8) {
 		const auto v = obj.value(k);
 		if (v.isString()) {
 			bool ok = false;
-			const auto n = v.toString().toULongLong(&ok);
+			const auto n = v.toString().trimmed().toULongLong(&ok);
 			return ok ? uint64(n) : uint64(0);
 		}
 		if (v.isDouble()) {
-			return static_cast<uint64>(v.toDouble());
+			const double d = v.toDouble();
+			constexpr double kMaxExact = 9007199254740991.0; // 2^53 - 1
+			if (std::isfinite(d)
+				&& d > 0.0
+				&& d <= kMaxExact
+				&& std::floor(d) == d) {
+				return static_cast<uint64>(d);
+			}
 		}
 		return uint64(0);
 	};

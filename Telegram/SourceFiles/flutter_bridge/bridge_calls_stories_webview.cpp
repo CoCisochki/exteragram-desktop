@@ -457,7 +457,7 @@ void CoreBridgeController::LoadCallHistory(int32_t offsetId, int32_t limit) {
 		out[u"calls"_q] = arr;
 		PostJsonEvent("call_history", ToUtf8Json(out));
 	}).fail([this, alive, capturedSession](const MTP::Error &error) {
-		if (!*alive || _session != capturedSession) {
+		if (!*alive || _session != capturedSession || !_session) {
 			return;
 		}
 		_callHistoryReqId = 0;
@@ -666,7 +666,7 @@ void CoreBridgeController::StoryVideoControl(
 				EmitStoryVideoState(true);
 			});
 		}, [this, alive, capturedSession](Media::Streaming::Error err) {
-			if (!*alive || _session != capturedSession) {
+			if (!*alive || _session != capturedSession || !_session) {
 				return;
 			}
 			QString errMsg = u"Streaming error"_q;
@@ -969,7 +969,12 @@ void CoreBridgeController::SendStory(const std::string &jsonUtf8) {
 		return;
 	}
 	const auto obj = doc.object();
-	const auto peerRaw = obj.value(u"peerId"_q).toString().toULongLong();
+	const auto peerVal = obj.value(u"peerId"_q);
+	const auto peerRaw = peerVal.isString()
+		? peerVal.toString().trimmed().toULongLong()
+		: (peerVal.toInteger(0) > 0
+			? static_cast<uint64_t>(peerVal.toInteger(0))
+			: 0ULL);
 	const auto peerId = (peerRaw != 0) ? PeerId(peerRaw) : _session->userPeerId();
 	auto *peer = _session->data().peerLoaded(peerId);
 	if (!peer) {
@@ -1046,7 +1051,7 @@ void CoreBridgeController::SendStory(const std::string &jsonUtf8) {
 		},
 		.failed = [this, alive, capturedSession, targetPeerId, emitResult](
 				const QString &error) {
-			if (!*alive || _session != capturedSession) {
+			if (!*alive || _session != capturedSession || !_session) {
 				return;
 			}
 			emitResult(false, targetPeerId, 0, 0, error);
@@ -1058,7 +1063,7 @@ void CoreBridgeController::StoryAction(
 		int64_t peerIdRaw,
 		int32_t storyId,
 		const std::string &actionUtf8) {
-	if (!_session || peerIdRaw == 0) {
+	if (!_session) {
 		return;
 	}
 	if (!actionUtf8.empty() && actionUtf8[0] == '{') {
@@ -1152,7 +1157,7 @@ void CoreBridgeController::StoryAction(
 		}
 		return;
 	}
-	if (storyId <= 0) {
+	if (peerIdRaw == 0 || storyId <= 0) {
 		return;
 	}
 	const auto peerId = PeerId(static_cast<uint64>(peerIdRaw));
@@ -1186,19 +1191,22 @@ void CoreBridgeController::RepostStory(
 		const std::string &privacyJsonUtf8,
 		int32_t periodSec,
 		bool pinned) {
-	const auto emitResult = [](
+	const uint64_t targetPeerId = _session ? _session->userPeerId().value : 0ULL;
+	const auto emitResult = [targetPeerId](
 			bool ok,
 			const QString &error,
 			StoryId newId = 0,
 			TimeId expiresAt = 0) {
 		QJsonObject out;
 		out[u"ok"_q] = ok;
+		out[u"kind"_q] = u"repost"_q;
+		out[u"peerId"_q] = QString::number(static_cast<qulonglong>(targetPeerId));
 		out[u"error"_q] = error;
 		if (newId > 0) {
 			out[u"storyId"_q] = static_cast<int>(newId);
 			out[u"expiresAt"_q] = static_cast<qint64>(expiresAt);
 		}
-		PostJsonEvent("story_post_result", ToUtf8Json(out));
+		PostJsonEvent("story_send_result", ToUtf8Json(out));
 	};
 	if (!_session || fromPeerIdRaw == 0 || storyId <= 0) {
 		emitResult(false, u"Invalid session or story id"_q);
@@ -1272,7 +1280,7 @@ void CoreBridgeController::RepostStory(
 		},
 		.failed = [this, alive, capturedSession, emitResult](
 				const QString &error) {
-			if (!*alive || _session != capturedSession) {
+			if (!*alive || _session != capturedSession || !_session) {
 				return;
 			}
 			emitResult(false, error);

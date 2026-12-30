@@ -195,9 +195,7 @@ extension ChatStoreMedia on ChatStore {
     final curr = _streamRefCounts[streamKey] ?? 0;
     if (curr <= 1) {
       _streamRefCounts.remove(streamKey);
-      _decodingStreamFrames.remove(streamKey);
-      final old = _streamFrames.remove(streamKey);
-      _deferImageDispose(old);
+      _clearStreamFrame(streamKey);
       bridge.stopMediaStream(streamKey);
     } else {
       _streamRefCounts[streamKey] = curr - 1;

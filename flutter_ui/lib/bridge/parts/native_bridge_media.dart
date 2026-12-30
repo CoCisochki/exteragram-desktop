@@ -259,9 +259,11 @@ mixin _NativeBridgeMedia on _NativeBridgeBase {
     if (!_connected || fn == null || peerId == 0 || pathsCsv.isEmpty) {
       return;
     }
-    final pathsPtr = pathsCsv.toNativeUtf8();
-    final capPtr = caption.toNativeUtf8();
+    Pointer<Utf8>? pathsPtr;
+    Pointer<Utf8>? capPtr;
     try {
+      pathsPtr = pathsCsv.toNativeUtf8();
+      capPtr = caption.toNativeUtf8();
       fn(
         peerId,
         pathsPtr,
@@ -276,8 +278,12 @@ mixin _NativeBridgeMedia on _NativeBridgeBase {
         topicRootId,
       );
     } finally {
-      calloc.free(pathsPtr);
-      calloc.free(capPtr);
+      if (pathsPtr != null) {
+        calloc.free(pathsPtr);
+      }
+      if (capPtr != null) {
+        calloc.free(capPtr);
+      }
     }
   }
 

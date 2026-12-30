@@ -85,7 +85,10 @@ class _WalletModalState extends State<_WalletModal> {
   // Staking, TON Connect, NFT controllers
   final TextEditingController _stakeAmountCtrl = TextEditingController();
   final TextEditingController _tcLinkCtrl = TextEditingController();
-  final TextEditingController _tcPasscodeCtrl = TextEditingController();
+  final Map<String, TextEditingController> _tcPasscodeCtrls =
+      <String, TextEditingController>{};
+  final List<TextEditingController> _pendingDisposeTcCtrls =
+      <TextEditingController>[];
   final TextEditingController _nftDestCtrl = TextEditingController();
   final TextEditingController _nftCommentCtrl = TextEditingController();
   final TextEditingController _nftMaxFeeCtrl = TextEditingController();
@@ -142,7 +145,10 @@ class _WalletModalState extends State<_WalletModal> {
   bool _stakingLoading = false;
   bool _stakingFailed = false;
   String _stakingError = '';
+  int _stakingReqSeq = 0;
+  int _stakingStartActionSeq = 0;
   Timer? _stakingTimeoutTimer;
+  Timer? _actionTimeoutTimer;
   int _lastSeenFeeSeq = 0;
   int _lastSeenSendSeq = 0;
   int _lastActionSeq = 0;
@@ -168,6 +174,7 @@ class _WalletModalState extends State<_WalletModal> {
   @override
   void dispose() {
     _stakingTimeoutTimer?.cancel();
+    _actionTimeoutTimer?.cancel();
     widget.store.removeListener(_onStoreChanged);
     widget.store.walletActionResultNotifier
         .removeListener(_onWalletActionResult);
@@ -181,7 +188,14 @@ class _WalletModalState extends State<_WalletModal> {
     _newPasscodeCtrl.dispose();
     _stakeAmountCtrl.dispose();
     _tcLinkCtrl.dispose();
-    _tcPasscodeCtrl.dispose();
+    for (final ctrl in _tcPasscodeCtrls.values) {
+      ctrl.dispose();
+    }
+    _tcPasscodeCtrls.clear();
+    for (final ctrl in _pendingDisposeTcCtrls) {
+      ctrl.dispose();
+    }
+    _pendingDisposeTcCtrls.clear();
     _nftDestCtrl.dispose();
     _nftCommentCtrl.dispose();
     _nftMaxFeeCtrl.dispose();
@@ -189,16 +203,68 @@ class _WalletModalState extends State<_WalletModal> {
     super.dispose();
   }
 
+  TextEditingController _tcPasscodeCtrlFor(String id) {
+    return _tcPasscodeCtrls.putIfAbsent(id, TextEditingController.new);
+  }
+
+  void _pruneTcPasscodeCtrls(Iterable<String> activeIds) {
+    final active = activeIds.toSet();
+    final stale = _tcPasscodeCtrls.keys
+        .where((id) => !active.contains(id))
+        .toList(growable: false);
+    if (stale.isEmpty) {
+      return;
+    }
+    final toDispose = <TextEditingController>[];
+    for (final id in stale) {
+      final ctrl = _tcPasscodeCtrls.remove(id);
+      if (ctrl != null) {
+        toDispose.add(ctrl);
+      }
+    }
+    if (toDispose.isEmpty) {
+      return;
+    }
+    _pendingDisposeTcCtrls.addAll(toDispose);
+    // Defer disposal until after the removed pending card unmounts this frame.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      for (final ctrl in toDispose) {
+        if (_pendingDisposeTcCtrls.remove(ctrl)) {
+          ctrl.dispose();
+        }
+      }
+    });
+  }
+
   static int? _parseTonToNano(String raw) {
     final normalized = raw.trim().replaceAll(',', '.');
-    if (normalized.isEmpty) {
+    if (normalized.isEmpty ||
+        !RegExp(r'^(?:\d+(?:\.\d*)?|\.\d+)$').hasMatch(normalized)) {
       return null;
     }
-    final val = double.tryParse(normalized);
-    if (val == null || val <= 0 || val.isNaN || val.isInfinite) {
+    final dot = normalized.indexOf('.');
+    final wholeStr = dot < 0 ? normalized : normalized.substring(0, dot);
+    final fracStr = dot < 0 ? '' : normalized.substring(dot + 1);
+    if (fracStr.length > 9) {
       return null;
     }
-    return (val * 1000000000.0).round();
+    const nanoPerTon = 1000000000;
+    const maxInt64 = 0x7FFFFFFFFFFFFFFF;
+    const maxWhole = maxInt64 ~/ nanoPerTon;
+    const maxFrac = maxInt64 % nanoPerTon;
+    final whole = wholeStr.isEmpty ? 0 : int.tryParse(wholeStr);
+    if (whole == null || whole < 0 || whole > maxWhole) {
+      return null;
+    }
+    final frac = fracStr.isEmpty ? 0 : int.tryParse(fracStr.padRight(9, '0'));
+    if (frac == null || frac < 0) {
+      return null;
+    }
+    if (whole == maxWhole && frac > maxFrac) {
+      return null;
+    }
+    final nano = whole * nanoPerTon + frac;
+    return nano > 0 ? nano : null;
   }
 
   static String _formatTon(int nano, {int maxDecimals = 4}) {
@@ -220,38 +286,7 @@ class _WalletModalState extends State<_WalletModal> {
     return '${neg ? '-' : ''}$whole.$fracStr';
   }
 
-  static String _toFriendlyTonAddress(String addr, {bool bounceable = false}) {
-    final trimmed = addr.trim();
-    if (trimmed.isEmpty) {
-      return '';
-    }
-    // Already user-friendly 48-char TON address
-    if (trimmed.length == 48 &&
-        (trimmed.startsWith('UQ') ||
-            trimmed.startsWith('EQ') ||
-            trimmed.startsWith('kQ') ||
-            trimmed.startsWith('0Q'))) {
-      return trimmed;
-    }
-    final colon = trimmed.indexOf(':');
-    if (colon <= 0) {
-      return trimmed;
-    }
-    final wc = int.tryParse(trimmed.substring(0, colon));
-    final hex = trimmed.substring(colon + 1);
-    if (wc == null || hex.length != 64) {
-      return trimmed;
-    }
-    final bytes = Uint8List(36);
-    bytes[0] = bounceable ? 0x11 : 0x51;
-    bytes[1] = wc & 0xFF;
-    for (var i = 0; i < 32; i++) {
-      final parsed = int.tryParse(hex.substring(i * 2, i * 2 + 2), radix: 16);
-      if (parsed == null) {
-        return trimmed;
-      }
-      bytes[2 + i] = parsed;
-    }
+  static int _crc16Ccitt(Uint8List bytes) {
     var crc = 0;
     for (var i = 0; i < 34; i++) {
       crc ^= bytes[i] << 8;
@@ -263,6 +298,71 @@ class _WalletModalState extends State<_WalletModal> {
         }
       }
     }
+    return crc;
+  }
+
+  static String _toFriendlyTonAddress(String addr, {bool bounceable = false}) {
+    final trimmed = addr.trim();
+    if (trimmed.isEmpty) {
+      return '';
+    }
+    if (trimmed.length == 48 &&
+        (trimmed.startsWith('UQ') ||
+            trimmed.startsWith('EQ') ||
+            trimmed.startsWith('kQ') ||
+            trimmed.startsWith('0Q'))) {
+      try {
+        final decoded = base64Url.decode(trimmed);
+        if (decoded.length != 36) {
+          return trimmed;
+        }
+        final bytes = Uint8List.fromList(decoded);
+        final crc = _crc16Ccitt(bytes);
+        if (bytes[34] != ((crc >> 8) & 0xFF) || bytes[35] != (crc & 0xFF)) {
+          return trimmed;
+        }
+        if (bytes[1] != 0x00 && bytes[1] != 0xFF) {
+          return trimmed;
+        }
+        final tag = bytes[0];
+        final baseTag = tag & 0x7F;
+        if (baseTag != 0x11 && baseTag != 0x51) {
+          return trimmed;
+        }
+        final isTestnet = (tag & 0x80) != 0;
+        final desiredTag = (isTestnet ? 0x80 : 0) | (bounceable ? 0x11 : 0x51);
+        if (tag == desiredTag) {
+          return trimmed;
+        }
+        bytes[0] = desiredTag;
+        final nextCrc = _crc16Ccitt(bytes);
+        bytes[34] = (nextCrc >> 8) & 0xFF;
+        bytes[35] = nextCrc & 0xFF;
+        return base64Url.encode(bytes);
+      } catch (_) {
+        return trimmed;
+      }
+    }
+    final colon = trimmed.indexOf(':');
+    if (colon <= 0) {
+      return trimmed;
+    }
+    final wc = int.tryParse(trimmed.substring(0, colon));
+    final hex = trimmed.substring(colon + 1);
+    if (wc == null || (wc != 0 && wc != -1) || hex.length != 64) {
+      return trimmed;
+    }
+    final bytes = Uint8List(36);
+    bytes[0] = bounceable ? 0x11 : 0x51;
+    bytes[1] = wc == -1 ? 0xFF : 0x00;
+    for (var i = 0; i < 32; i++) {
+      final parsed = int.tryParse(hex.substring(i * 2, i * 2 + 2), radix: 16);
+      if (parsed == null) {
+        return trimmed;
+      }
+      bytes[2 + i] = parsed;
+    }
+    final crc = _crc16Ccitt(bytes);
     bytes[34] = (crc >> 8) & 0xFF;
     bytes[35] = crc & 0xFF;
     return base64Url.encode(bytes);

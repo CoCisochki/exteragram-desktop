@@ -17,6 +17,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/crash_report_window.h"
 #include "core/core_syntax_highlighting.h"
 #include "core/application.h"
+#include "settings.h"
 #include "core/external_control.h"
 #include "core/launcher.h"
 #include "core/local_url_handlers.h"
@@ -891,7 +892,10 @@ void Sandbox::closeApplication() {
 uint64 Sandbox::execExternal(const QString &cmd) {
 	DEBUG_LOG(("Sandbox Info: executing external command '%1'").arg(cmd));
 	if (cmd == "show") {
-		if (Core::IsAppLaunched() && Core::App().activePrimaryWindow()) {
+		if (Core::IsAppLaunched() && cNewUiMode()) {
+			Core::App().activate();
+			return 1;
+		} else if (Core::IsAppLaunched() && Core::App().activePrimaryWindow()) {
 			const auto window = Core::App().activePrimaryWindow();
 			window->activate();
 			return Platform::ActivationWindowId(window->widget());

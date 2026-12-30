@@ -63,8 +63,23 @@ class SettingsRootPage extends StatelessWidget {
     if (store.languages.isEmpty) {
       return null;
     }
+    final id = store.currentLanguageId.trim();
+    if (id.isNotEmpty) {
+      for (final lang in store.languages) {
+        if (lang.id == id) {
+          if (lang.name.isNotEmpty) {
+            return lang.name;
+          }
+          if (lang.nativeName.isNotEmpty) {
+            return lang.nativeName;
+          }
+          break;
+        }
+      }
+      return id.toUpperCase();
+    }
     for (final lang in store.languages) {
-      if (lang.isCurrent || lang.id == store.currentLanguageId) {
+      if (lang.isCurrent) {
         if (lang.name.isNotEmpty) {
           return lang.name;
         }
@@ -73,8 +88,7 @@ class SettingsRootPage extends StatelessWidget {
         }
       }
     }
-    final id = store.currentLanguageId.trim();
-    return id.isEmpty ? null : id.toUpperCase();
+    return null;
   }
 
   Future<void> _openPhotoMenu(BuildContext anchorContext) async {
@@ -640,6 +654,15 @@ class _InterfaceScaleSliderRowState extends State<_InterfaceScaleSliderRow> {
   @override
   void dispose() {
     _commitTimer?.cancel();
+    final pending = _pending;
+    if (pending != null) {
+      _pending = null;
+      final store = widget.store;
+      // Avoid notifying shell listeners synchronously during widget teardown.
+      scheduleMicrotask(() {
+        store.updateConfig((c) => c.copyWith(interfaceScale: pending));
+      });
+    }
     super.dispose();
   }
 

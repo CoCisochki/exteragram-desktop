@@ -199,7 +199,8 @@ extension _StarGiftShopCatalog on _StarGiftShopModalState {
         if (_sendError.isNotEmpty) ...<Widget>[
           const SizedBox(height: 10),
           _ErrorBox(palette: p, fontFamily: fontFamily, text: _sendError),
-        ] else if (starsBalance > 0 && totalStars > starsBalance) ...<Widget>[
+        ] else if (widget.store.premiumStars.loaded &&
+            totalStars > starsBalance) ...<Widget>[
           const SizedBox(height: 10),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),

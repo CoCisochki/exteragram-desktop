@@ -48,8 +48,25 @@ extension _WalletModalTransferViews on _WalletModalState {
               if (state.balanceNano > 0) ...<Widget>[
                 const SizedBox(width: 8),
                 GestureDetector(
-                  onTap: () => _amountCtrl.text =
-                      _WalletModalState._formatTon(state.balanceNano, maxDecimals: 6),
+                  onTap: () {
+                    final reserve =
+                        (feeEst != null && feeEst.ok && feeEst.feeNano > 0)
+                            ? feeEst.feeNano
+                            : 0;
+                    final maxSend = state.balanceNano - reserve;
+                    if (maxSend <= 0) {
+                      _setState(
+                        () => _formError =
+                            'Insufficient balance to cover the estimated fee',
+                      );
+                      return;
+                    }
+                    _setState(() => _formError = '');
+                    _amountCtrl.text = _WalletModalState._formatTon(
+                      maxSend,
+                      maxDecimals: 9,
+                    );
+                  },
                   child: Text(
                     'Max',
                     style: TextStyle(
@@ -417,7 +434,7 @@ extension _WalletModalTransferViews on _WalletModalState {
                   onTap: () => _setState(() {
                     _stakingAll = true;
                     _stakeAmountCtrl.text =
-                        _WalletModalState._formatTon(maxNano, maxDecimals: 6);
+                        _WalletModalState._formatTon(maxNano, maxDecimals: 9);
                   }),
                   child: Container(
                     padding: const EdgeInsets.symmetric(
@@ -462,15 +479,34 @@ extension _WalletModalTransferViews on _WalletModalState {
                       (staking.halted || staking.depositsClosed))
               ? null
               : () {
-                  final nano = _WalletModalState._parseTonToNano(_stakeAmountCtrl.text);
-                  if ((nano == null || nano <= 0) && !_stakingAll) {
+                  if (_stakingAll) {
+                    if (maxNano <= 0) {
+                      _setState(() => _formError = 'Insufficient balance');
+                      return;
+                    }
+                    _dispatchAction(<String, dynamic>{
+                      'action': _stakingDeposit ? 'stake' : 'unstake',
+                      'amountNano': maxNano,
+                      'all': true,
+                    });
+                    return;
+                  }
+                  final nano =
+                      _WalletModalState._parseTonToNano(_stakeAmountCtrl.text);
+                  if (nano == null || nano <= 0) {
                     _setState(() => _formError = 'Enter a valid TON amount');
+                    return;
+                  }
+                  if (nano > maxNano) {
+                    _setState(
+                      () => _formError = 'Amount exceeds available balance',
+                    );
                     return;
                   }
                   _dispatchAction(<String, dynamic>{
                     'action': _stakingDeposit ? 'stake' : 'unstake',
-                    'amountNano': nano ?? maxNano,
-                    'all': _stakingAll,
+                    'amountNano': nano,
+                    'all': false,
                   });
                 },
         ),

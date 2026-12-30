@@ -215,6 +215,7 @@ mixin _NativeBridgeMessaging on _NativeBridgeBase {
     int toPeerId, {
     bool hideSender = false,
     String comment = '',
+    int topicRootId = 0,
   }) {
     final fn = _forwardMessagesBatch;
     if (!_connected ||
@@ -231,7 +232,7 @@ mixin _NativeBridgeMessaging on _NativeBridgeBase {
     final csvPtr = csv.toNativeUtf8();
     final commentPtr = comment.toNativeUtf8();
     try {
-      fn(fromPeerId, csvPtr, toPeerId, hideSender, commentPtr);
+      fn(fromPeerId, csvPtr, toPeerId, hideSender, commentPtr, topicRootId);
     } finally {
       calloc.free(csvPtr);
       calloc.free(commentPtr);
@@ -254,9 +255,11 @@ mixin _NativeBridgeMessaging on _NativeBridgeBase {
     if (!_connected || fn == null || peerId == 0) {
       return;
     }
-    final textPtr = text.toNativeUtf8();
-    final quotePtr = quoteText.toNativeUtf8();
+    Pointer<Utf8>? textPtr;
+    Pointer<Utf8>? quotePtr;
     try {
+      textPtr = text.toNativeUtf8();
+      quotePtr = quoteText.toNativeUtf8();
       fn(
         peerId,
         textPtr,
@@ -270,8 +273,12 @@ mixin _NativeBridgeMessaging on _NativeBridgeBase {
         invertMedia,
       );
     } finally {
-      calloc.free(textPtr);
-      calloc.free(quotePtr);
+      if (textPtr != null) {
+        calloc.free(textPtr);
+      }
+      if (quotePtr != null) {
+        calloc.free(quotePtr);
+      }
     }
   }
 

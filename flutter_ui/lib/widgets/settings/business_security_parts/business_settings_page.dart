@@ -19,9 +19,14 @@ class BusinessSettingsPage extends StatefulWidget {
 }
 
 class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
+  int _lastBusinessSeq = 0;
+  Map<String, dynamic>? _lastBusinessRes;
+
   @override
   void initState() {
     super.initState();
+    _lastBusinessRes = widget.store.businessActionNotifier.value;
+    _lastBusinessSeq = (_lastBusinessRes?['seq'] as num?)?.toInt() ?? 0;
     widget.store.businessActionNotifier.addListener(_onBusinessAction);
     widget.store.businessAction(const <String, dynamic>{'action': 'load'});
   }
@@ -31,6 +36,8 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.store != widget.store) {
       oldWidget.store.businessActionNotifier.removeListener(_onBusinessAction);
+      _lastBusinessRes = widget.store.businessActionNotifier.value;
+      _lastBusinessSeq = (_lastBusinessRes?['seq'] as num?)?.toInt() ?? 0;
       widget.store.businessActionNotifier.addListener(_onBusinessAction);
     }
   }
@@ -46,9 +53,24 @@ class _BusinessSettingsPageState extends State<BusinessSettingsPage> {
     if (!mounted || res == null) {
       return;
     }
+    final seq = (res['seq'] as num?)?.toInt() ?? 0;
+    if (seq > 0) {
+      if (seq <= _lastBusinessSeq) {
+        return;
+      }
+      _lastBusinessSeq = seq;
+    } else if (identical(res, _lastBusinessRes)) {
+      return;
+    }
+    _lastBusinessRes = res;
     if (res['ok'] as bool? ?? false) {
       widget.store.showToast('Business settings updated');
       widget.store.businessAction(const <String, dynamic>{'action': 'load'});
+    } else {
+      final err = (res['error'] as String? ?? '').trim();
+      widget.store.showToast(
+        err.isNotEmpty ? err : 'Failed to update business settings',
+      );
     }
   }
 
@@ -334,10 +356,14 @@ class _BusinessHoursDialog extends StatefulWidget {
 
 class _BusinessHoursDialogState extends State<_BusinessHoursDialog> {
   static const int _daySec = 86400;
+  static const int _weekSec = 7 * _daySec;
   late final TextEditingController _tzCtrl;
   final List<bool> _dayEnabled = List<bool>.filled(7, false);
-  final List<int> _openMin = List<int>.filled(7, 9 * 60);
-  final List<int> _closeMin = List<int>.filled(7, 18 * 60);
+  final List<List<({int open, int close})>> _shifts =
+      List<List<({int open, int close})>>.generate(
+    7,
+    (_) => <({int open, int close})>[],
+  );
 
   @override
   void initState() {
@@ -350,17 +376,29 @@ class _BusinessHoursDialogState extends State<_BusinessHoursDialog> {
       final start = (iv['start'] as num?)?.toInt() ?? 0;
       final end = (iv['end'] as num?)?.toInt() ?? 0;
       if (end <= start) continue;
-      for (var d = 0; d < 7; d++) {
-        final ds = d * _daySec;
-        final de = (d + 1) * _daySec;
-        final ovS = math.max(start, ds);
-        final ovE = math.min(end, de);
-        if (ovE > ovS) {
-          _dayEnabled[d] = true;
-          _openMin[d] = (ovS - ds) ~/ 60;
-          _closeMin[d] = ((ovE - ds) ~/ 60).clamp(30, 1440);
+      void addOverlap(int ivS, int ivE) {
+        for (var d = 0; d < 7; d++) {
+          final ds = d * _daySec;
+          final de = (d + 1) * _daySec;
+          final ovS = math.max(ivS, ds);
+          final ovE = math.min(ivE, de);
+          if (ovE > ovS) {
+            _dayEnabled[d] = true;
+            _shifts[d].add((
+              open: (ovS - ds) ~/ 60,
+              close: ((ovE - ds) ~/ 60).clamp(30, 1440),
+            ));
+          }
         }
       }
+
+      addOverlap(start, math.min(end, _weekSec));
+      if (end > _weekSec) {
+        addOverlap(0, math.min(end - _weekSec, _weekSec));
+      }
+    }
+    for (var d = 0; d < 7; d++) {
+      _shifts[d].sort((a, b) => a.open.compareTo(b.open));
     }
   }
 
@@ -437,8 +475,9 @@ class _BusinessHoursDialogState extends State<_BusinessHoursDialog> {
                         onTap: () => setState(() {
                           for (var d = 0; d < 7; d++) {
                             _dayEnabled[d] = d < 5;
-                            _openMin[d] = 9 * 60;
-                            _closeMin[d] = 18 * 60;
+                            _shifts[d]
+                              ..clear()
+                              ..add((open: 9 * 60, close: 18 * 60));
                           }
                         }),
                       ),
@@ -447,8 +486,9 @@ class _BusinessHoursDialogState extends State<_BusinessHoursDialog> {
                         onTap: () => setState(() {
                           for (var d = 0; d < 7; d++) {
                             _dayEnabled[d] = true;
-                            _openMin[d] = 0;
-                            _closeMin[d] = 1440;
+                            _shifts[d]
+                              ..clear()
+                              ..add((open: 0, close: 1440));
                           }
                         }),
                       ),
@@ -500,81 +540,134 @@ class _BusinessHoursDialogState extends State<_BusinessHoursDialog> {
                                     value: _dayEnabled[d],
                                     md3: cfg.md3Controls,
                                     transitionMode: cfg.transitionMode,
-                                    onChanged: (v) =>
-                                        setState(() => _dayEnabled[d] = v),
+                                    onChanged: (v) => setState(() {
+                                      _dayEnabled[d] = v;
+                                      if (v && _shifts[d].isEmpty) {
+                                        _shifts[d].add(
+                                          (open: 9 * 60, close: 18 * 60),
+                                        );
+                                      }
+                                    }),
                                   ),
                                 ],
                               ),
                               if (_dayEnabled[d]) ...<Widget>[
-                                const SizedBox(height: 8),
-                                Row(
-                                  children: <Widget>[
-                                    _timeChip(
-                                      label: _BusinessSettingsPageState._fmtMin(
-                                        _openMin[d],
-                                      ),
-                                      onTap: () async {
-                                        final picked =
-                                            await widget.pickMinuteOfDay(
-                                          title:
-                                              '${_BusinessSettingsPageState._kWeekdays[d]} Open',
-                                          currentMin: _openMin[d],
-                                          allow24hEnd: false,
-                                        );
-                                        if (picked != null && mounted) {
-                                          setState(() {
-                                            _openMin[d] = picked;
-                                            if (_closeMin[d] <= picked) {
-                                              _closeMin[d] =
-                                                  math.min(1440, picked + 60);
+                                for (var si = 0; si < _shifts[d].length; si++)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 8),
+                                    child: Row(
+                                      children: <Widget>[
+                                        _timeChip(
+                                          label: _BusinessSettingsPageState
+                                              ._fmtMin(_shifts[d][si].open),
+                                          onTap: () async {
+                                            final cur = _shifts[d][si];
+                                            final picked =
+                                                await widget.pickMinuteOfDay(
+                                              title:
+                                                  '${_BusinessSettingsPageState._kWeekdays[d]} Open',
+                                              currentMin: cur.open,
+                                              allow24hEnd: false,
+                                            );
+                                            if (picked != null && mounted) {
+                                              setState(() {
+                                                final nextClose =
+                                                    cur.close <= picked
+                                                        ? math.min(
+                                                            1440,
+                                                            picked + 60,
+                                                          )
+                                                        : cur.close;
+                                                _shifts[d][si] = (
+                                                  open: picked,
+                                                  close: nextClose,
+                                                );
+                                              });
                                             }
-                                          });
-                                        }
-                                      },
-                                    ),
-                                    Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 8,
-                                      ),
-                                      child: Text(
-                                        'to',
-                                        style: TextStyle(
-                                          color: p.textSecondary,
-                                          fontSize: 12.2,
-                                          fontFamily: widget.fontFamily,
+                                          },
                                         ),
-                                      ),
-                                    ),
-                                    _timeChip(
-                                      label: _closeMin[d] == 1440
-                                          ? '24:00'
-                                          : _BusinessSettingsPageState._fmtMin(
-                                              _closeMin[d],
+                                        Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                          ),
+                                          child: Text(
+                                            'to',
+                                            style: TextStyle(
+                                              color: p.textSecondary,
+                                              fontSize: 12.2,
+                                              fontFamily: widget.fontFamily,
                                             ),
-                                      onTap: () async {
-                                        final picked =
-                                            await widget.pickMinuteOfDay(
-                                          title:
-                                              '${_BusinessSettingsPageState._kWeekdays[d]} Close',
-                                          currentMin: _closeMin[d],
-                                          allow24hEnd: true,
-                                        );
-                                        if (picked != null && mounted) {
-                                          setState(
-                                            () => _closeMin[d] = picked,
-                                          );
-                                        }
-                                      },
+                                          ),
+                                        ),
+                                        _timeChip(
+                                          label: _shifts[d][si].close == 1440
+                                              ? '24:00'
+                                              : _BusinessSettingsPageState
+                                                  ._fmtMin(
+                                                  _shifts[d][si].close,
+                                                ),
+                                          onTap: () async {
+                                            final cur = _shifts[d][si];
+                                            final picked =
+                                                await widget.pickMinuteOfDay(
+                                              title:
+                                                  '${_BusinessSettingsPageState._kWeekdays[d]} Close',
+                                              currentMin: cur.close,
+                                              allow24hEnd: true,
+                                            );
+                                            if (picked != null && mounted) {
+                                              setState(() {
+                                                _shifts[d][si] = (
+                                                  open: cur.open,
+                                                  close: picked,
+                                                );
+                                              });
+                                            }
+                                          },
+                                        ),
+                                        const Spacer(),
+                                        if (_shifts[d].length > 1)
+                                          MouseRegion(
+                                            cursor: SystemMouseCursors.click,
+                                            child: GestureDetector(
+                                              onTap: () => setState(
+                                                () => _shifts[d].removeAt(si),
+                                              ),
+                                              child: Padding(
+                                                padding:
+                                                    const EdgeInsets.all(4),
+                                                child: SolarIcon(
+                                                  'close',
+                                                  size: 14,
+                                                  color: p.danger,
+                                                ),
+                                              ),
+                                            ),
+                                          )
+                                        else
+                                          _timeChip(
+                                            label: '24h',
+                                            onTap: () => setState(() {
+                                              _shifts[d][0] = (
+                                                open: 0,
+                                                close: 1440,
+                                              );
+                                            }),
+                                          ),
+                                      ],
                                     ),
-                                    const Spacer(),
-                                    _timeChip(
-                                      label: '24h',
-                                      onTap: () => setState(() {
-                                        _openMin[d] = 0;
-                                        _closeMin[d] = 1440;
-                                      }),
-                                    ),
-                                  ],
+                                  ),
+                                const SizedBox(height: 6),
+                                Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: _timeChip(
+                                    label: 'Add shift',
+                                    onTap: () => setState(() {
+                                      _shifts[d].add(
+                                        (open: 14 * 60, close: 18 * 60),
+                                      );
+                                    }),
+                                  ),
                                 ),
                               ],
                             ],
@@ -616,12 +709,29 @@ class _BusinessHoursDialogState extends State<_BusinessHoursDialog> {
                       final intervals = <Map<String, dynamic>>[];
                       for (var d = 0; d < 7; d++) {
                         if (!_dayEnabled[d]) continue;
-                        final s = d * _daySec + _openMin[d] * 60;
-                        var e = d * _daySec + _closeMin[d] * 60;
-                        if (e <= s) {
-                          e += _daySec;
+                        for (final shift in _shifts[d]) {
+                          final s = d * _daySec + shift.open * 60;
+                          var e = d * _daySec + shift.close * 60;
+                          if (e <= s) {
+                            e += _daySec;
+                          }
+                          if (e > _weekSec) {
+                            intervals.add(
+                              <String, dynamic>{'start': s, 'end': _weekSec},
+                            );
+                            final wrappedEnd = e % _weekSec;
+                            if (wrappedEnd > 0) {
+                              intervals.add(<String, dynamic>{
+                                'start': 0,
+                                'end': wrappedEnd,
+                              });
+                            }
+                          } else {
+                            intervals.add(
+                              <String, dynamic>{'start': s, 'end': e},
+                            );
+                          }
                         }
-                        intervals.add(<String, dynamic>{'start': s, 'end': e});
                       }
                       widget.store.businessAction(<String, dynamic>{
                         'action': 'save_hours',

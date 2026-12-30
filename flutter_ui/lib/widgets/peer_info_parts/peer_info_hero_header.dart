@@ -147,6 +147,7 @@ class _ProfileHeroHeader extends StatelessWidget {
                           if (bytes != null) {
                             return Image.memory(
                               bytes,
+                              cacheWidth: 720,
                               fit: BoxFit.cover,
                               filterQuality: FilterQuality.high,
                               gaplessPlayback: true,
@@ -429,6 +430,7 @@ class _ProfileHeroHeader extends StatelessWidget {
                             scale: 1.24,
                             child: Image.memory(
                               avatarBytes,
+                              cacheWidth: 256,
                               fit: BoxFit.cover,
                               filterQuality: FilterQuality.low,
                               gaplessPlayback: true,
@@ -715,6 +717,7 @@ class _ProfileHeroHeader extends StatelessWidget {
                 edgeColor: collectibleEdge ?? p.settingsCanvas,
                 scrollProgress: 0.0,
                 animate: animateGifts,
+                hasBadgePill: badgeGift != null,
                 surfaceKey: 'panel_orbit:${info.peerId}',
                 onTapGift: (g) => StarGiftDetailModal.show(
                   context,

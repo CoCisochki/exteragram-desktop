@@ -55,6 +55,7 @@ class _AttachmentPreviewDialogState extends State<AttachmentPreviewDialog> {
   bool _silent = false;
   int _scheduleDate = 0;
   bool _submitting = false;
+  bool _canceled = false;
 
   late List<String> _orderedPaths;
   final Map<String, PhotoEditorDocument> _edits = <String, PhotoEditorDocument>{};
@@ -121,8 +122,14 @@ class _AttachmentPreviewDialogState extends State<AttachmentPreviewDialog> {
     }
   }
 
+  void _handleCancel() {
+    _canceled = true;
+    widget.onCancel();
+  }
+
   @override
   void dispose() {
+    _canceled = true;
     _captionCtrl.removeListener(_onCaptionChanged);
     _captionCtrl.dispose();
     _focusNode.dispose();
@@ -267,16 +274,17 @@ class _AttachmentPreviewDialogState extends State<AttachmentPreviewDialog> {
     final resolvedPaths = <String>[];
     for (final p in pathsSnapshot) {
       if (_isImageFile(p)) {
-        resolvedPaths.add(await _renderEditedPngIfNeeded(p));
+        final rendered = await _renderEditedPngIfNeeded(p);
+        if (!mounted || _canceled) return;
+        resolvedPaths.add(rendered);
       } else if (_isVideoFile(p)) {
         final trim = _videoTrims[p];
         if (trim != null && !trim.isIdentity) {
           final rendered = await renderTrimmedVideo(p, trim);
+          if (!mounted || _canceled) return;
           if (rendered == null) {
-            if (mounted) {
-              setState(() => _submitting = false);
-              store.showToast('Failed to process video (check ffmpeg)');
-            }
+            setState(() => _submitting = false);
+            store.showToast('Failed to process video (check ffmpeg)');
             return;
           }
           resolvedPaths.add(rendered);
@@ -287,6 +295,7 @@ class _AttachmentPreviewDialogState extends State<AttachmentPreviewDialog> {
         resolvedPaths.add(p);
       }
     }
+    if (!mounted || _canceled) return;
 
     final photoPaths = <String>[];
     final docPaths = <String>[];
@@ -383,7 +392,7 @@ class _AttachmentPreviewDialogState extends State<AttachmentPreviewDialog> {
 
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
-        const SingleActivator(LogicalKeyboardKey.escape): widget.onCancel,
+        const SingleActivator(LogicalKeyboardKey.escape): _handleCancel,
       },
       child: Focus(
         autofocus: true,
@@ -394,7 +403,7 @@ class _AttachmentPreviewDialogState extends State<AttachmentPreviewDialog> {
               Positioned.fill(
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
-                  onTap: widget.onCancel,
+                  onTap: _handleCancel,
                   child: Container(color: const Color(0x88000000)),
                 ),
               ),
@@ -440,7 +449,7 @@ class _AttachmentPreviewDialogState extends State<AttachmentPreviewDialog> {
                                 palette: p,
                                 icon: 'close',
                                 tooltip: 'Cancel',
-                                onTap: widget.onCancel,
+                                onTap: _handleCancel,
                               ),
                             ],
                           ),
@@ -813,7 +822,7 @@ class _AttachmentPreviewDialogState extends State<AttachmentPreviewDialog> {
                                 fg: p.textSecondary,
                                 bg: p.searchBg.withValues(alpha: 0.65),
                                 fontFamily: fontFamily,
-                                onTap: widget.onCancel,
+                                onTap: _handleCancel,
                               ),
                               const SizedBox(width: 8),
                               _DialogButton(

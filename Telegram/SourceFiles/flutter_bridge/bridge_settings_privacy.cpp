@@ -8,6 +8,7 @@
 #include "api/api_user_names.h"
 #include "chat_helpers/spellchecker_common.h"
 #include "core/shortcuts.h"
+#include "crl/crl_on_main.h"
 #include "data/business/data_business_chatbots.h"
 #include "data/business/data_business_common.h"
 #include "data/business/data_business_info.h"
@@ -51,6 +52,7 @@ rpl::lifetime gPasskeysLifetime;
 rpl::lifetime gBusinessLifetime;
 rpl::lifetime gSpellcheckLifetime;
 base::unique_qptr<Spellchecker::DictLoader> gDictLoader;
+uint64_t gDictLoaderGen = 0;
 
 bool PeerInputValid(PeerData *peer) {
 	if (!peer) {
@@ -508,8 +510,8 @@ void CoreBridgeController::UpdateProfile(const std::string &jsonUtf8) {
 			QJsonObject ok;
 			ok[u"ok"_q] = true;
 			PostJsonEvent("profile_updated", ToUtf8Json(ok));
-		}).fail([this, alive](const MTP::Error &error) {
-			if (!*alive) {
+		}).fail([this, alive, capturedSession](const MTP::Error &error) {
+			if (!*alive || _session != capturedSession || !_session) {
 				return;
 			}
 			QJsonObject err;
@@ -1326,6 +1328,7 @@ void CoreBridgeController::ProxyAction(const std::string &jsonUtf8) {
 		gProxyChecks[index] = entry;
 		const auto weak = std::weak_ptr<ProxyCheckEntry>(entry);
 		const auto alive = _aliveToken;
+		auto *capturedSession = _session;
 		const auto account = _session
 			? &_session->account()
 			: &Core::App().activeAccount();
@@ -1336,11 +1339,11 @@ void CoreBridgeController::ProxyAction(const std::string &jsonUtf8) {
 			proxyCfg.tryIPv6(),
 			entry->v4,
 			entry->v6,
-			[alive, weak, index, emitPing](
+			[this, alive, capturedSession, weak, index, emitPing](
 					MTP::details::AbstractConnection *raw,
 					int ping) {
 				const auto st = weak.lock();
-				if (!*alive || !st || st->finished) {
+				if (!*alive || _session != capturedSession || !st || st->finished) {
 					return;
 				}
 				MTP::DropProxyChecker(st->v4, st->v6, raw);
@@ -1348,10 +1351,10 @@ void CoreBridgeController::ProxyAction(const std::string &jsonUtf8) {
 				MTP::ResetProxyCheckers(st->v4, st->v6);
 				emitPing(index, u"available"_q, ping);
 			},
-			[alive, weak, index, emitPing](
+			[this, alive, capturedSession, weak, index, emitPing](
 					MTP::details::AbstractConnection *raw) {
 				const auto st = weak.lock();
-				if (!*alive || !st || st->finished) {
+				if (!*alive || _session != capturedSession || !st || st->finished) {
 					return;
 				}
 				MTP::DropProxyChecker(st->v4, st->v6, raw);
@@ -1607,8 +1610,8 @@ void CoreBridgeController::PasskeysAction(const std::string &jsonUtf8) {
 				res[u"id"_q] = id;
 				PostJsonEvent("security_action_result", ToUtf8Json(res));
 			},
-			[this, alive, id](QString err) {
-				if (!*alive) {
+			[this, alive, capturedSession, id](QString err) {
+				if (!*alive || _session != capturedSession || !_session) {
 					return;
 				}
 				QJsonObject res;
@@ -1687,16 +1690,52 @@ void CoreBridgeController::BusinessAction(const std::string &jsonUtf8) {
 				hours.intervals.list.push_back(iv);
 			}
 		}
-		binfo.saveWorkingHours(std::move(hours), makeFail);
-		EmitBusinessActionResult(action, true);
-		EmitBusinessState(_session);
+		auto details = _session->user()->businessDetails();
+		if (details.hours == hours) {
+			EmitBusinessActionResult(action, true);
+			EmitBusinessState(_session);
+			return;
+		}
+		const auto list = hours.intervals.normalized().list;
+		const auto proj = [](const Data::WorkingInterval &iv) {
+			return MTPBusinessWeeklyOpen(MTP_businessWeeklyOpen(
+				MTP_int(iv.start / 60),
+				MTP_int(iv.end / 60)));
+		};
+		using Flag = MTPaccount_UpdateBusinessWorkHours::Flag;
+		_session->api().request(MTPaccount_UpdateBusinessWorkHours(
+			MTP_flags(hours ? Flag::f_business_work_hours : Flag()),
+			MTP_businessWorkHours(
+				MTP_flags(0),
+				MTP_string(hours.timezoneId),
+				MTP_vector_from_range(list | ranges::views::transform(proj)))
+		)).done([this, alive, capturedSession, action, hours = std::move(hours)](
+				const MTPBool &) mutable {
+			if (!*alive || _session != capturedSession || !_session) {
+				return;
+			}
+			auto next = _session->user()->businessDetails();
+			next.hours = std::move(hours);
+			_session->user()->setBusinessDetails(std::move(next));
+			EmitBusinessActionResult(action, true);
+			EmitBusinessState(_session);
+		}).fail([makeFail](const MTP::Error &error) {
+			makeFail(error.type());
+		}).send();
 	} else if (action == u"toggle_folder_tags"_q) {
 		const bool enabled = o.value(u"enabled"_q).toBool(false);
-		_session->data().chatsFilters().requestToggleTags(
-			enabled,
-			[makeFail] { makeFail(u"TOGGLE_TAGS_FAILED"_q); });
-		EmitBusinessActionResult(action, true);
-		EmitBusinessState(_session);
+		_session->api().request(MTPmessages_ToggleDialogFilterTags(
+			MTP_bool(enabled)
+		)).done([this, alive, capturedSession, action](const MTPBool &) {
+			if (!*alive || _session != capturedSession || !_session) {
+				return;
+			}
+			_session->data().chatsFilters().reload();
+			EmitBusinessActionResult(action, true);
+			EmitBusinessState(_session);
+		}).fail([makeFail](const MTP::Error &error) {
+			makeFail(error.type());
+		}).send();
 	} else if (action == u"save_location"_q) {
 		Data::BusinessLocation loc;
 		loc.address = o.value(u"address"_q).toString().trimmed();
@@ -1708,9 +1747,37 @@ void CoreBridgeController::BusinessAction(const std::string &jsonUtf8) {
 				loc.point = Data::LocationPoint::FromCoordinates(lat, lon);
 			}
 		}
-		binfo.saveLocation(std::move(loc), makeFail);
-		EmitBusinessActionResult(action, true);
-		EmitBusinessState(_session);
+		auto details = _session->user()->businessDetails();
+		if (details.location == loc) {
+			EmitBusinessActionResult(action, true);
+			EmitBusinessState(_session);
+			return;
+		}
+		using Flag = MTPaccount_UpdateBusinessLocation::Flag;
+		_session->api().request(MTPaccount_UpdateBusinessLocation(
+			MTP_flags((loc.point ? Flag::f_geo_point : Flag())
+				| (loc.address.isEmpty() ? Flag() : Flag::f_address)),
+			(loc.point
+				? MTP_inputGeoPoint(
+					MTP_flags(0),
+					MTP_double(loc.point->lat()),
+					MTP_double(loc.point->lon()),
+					MTPint())
+				: MTP_inputGeoPointEmpty()),
+			MTP_string(loc.address)
+		)).done([this, alive, capturedSession, action, loc = std::move(loc)](
+				const MTPBool &) mutable {
+			if (!*alive || _session != capturedSession || !_session) {
+				return;
+			}
+			auto next = _session->user()->businessDetails();
+			next.location = std::move(loc);
+			_session->user()->setBusinessDetails(std::move(next));
+			EmitBusinessActionResult(action, true);
+			EmitBusinessState(_session);
+		}).fail([makeFail](const MTP::Error &error) {
+			makeFail(error.type());
+		}).send();
 	} else if (action == u"save_intro"_q) {
 		Data::ChatIntro intro;
 		intro.title = o.value(u"title"_q).toString();
@@ -1723,9 +1790,37 @@ void CoreBridgeController::BusinessAction(const std::string &jsonUtf8) {
 				intro.sticker = LookupDocById(docId);
 			}
 		}
-		binfo.saveChatIntro(std::move(intro), makeFail);
-		EmitBusinessActionResult(action, true);
-		EmitBusinessState(_session);
+		auto details = _session->user()->businessDetails();
+		if (details.intro == intro) {
+			EmitBusinessActionResult(action, true);
+			EmitBusinessState(_session);
+			return;
+		}
+		using Flag = MTPaccount_UpdateBusinessIntro::Flag;
+		_session->api().request(MTPaccount_UpdateBusinessIntro(
+			MTP_flags(intro ? Flag::f_intro : Flag()),
+			MTP_inputBusinessIntro(
+				MTP_flags(intro.sticker
+					? MTPDinputBusinessIntro::Flag::f_sticker
+					: MTPDinputBusinessIntro::Flag()),
+				MTP_string(intro.title),
+				MTP_string(intro.description),
+				(intro.sticker
+					? intro.sticker->mtpInput()
+					: MTP_inputDocumentEmpty()))
+		)).done([this, alive, capturedSession, action, intro = std::move(intro)](
+				const MTPBool &) mutable {
+			if (!*alive || _session != capturedSession || !_session) {
+				return;
+			}
+			auto next = _session->user()->businessDetails();
+			next.intro = std::move(intro);
+			_session->user()->setBusinessDetails(std::move(next));
+			EmitBusinessActionResult(action, true);
+			EmitBusinessState(_session);
+		}).fail([makeFail](const MTP::Error &error) {
+			makeFail(error.type());
+		}).send();
 	} else if (action == u"save_greeting"_q) {
 		Data::GreetingSettings gs;
 		const bool enabled = o.value(u"enabled"_q).toBool(true);
@@ -1737,9 +1832,35 @@ void CoreBridgeController::BusinessAction(const std::string &jsonUtf8) {
 		gs.recipients = ParseBusinessRecipients(
 			_session,
 			o.value(u"recipients"_q).toObject());
-		binfo.saveGreetingSettings(std::move(gs), makeFail);
-		EmitBusinessActionResult(action, true);
-		EmitBusinessState(_session);
+		if (binfo.greetingSettings() == gs) {
+			EmitBusinessActionResult(action, true);
+			EmitBusinessState(_session);
+			return;
+		}
+		if (gs && !gs.shortcutId) {
+			makeFail(u"MISSING_SHORTCUT"_q);
+			return;
+		}
+		using Flag = MTPaccount_UpdateBusinessGreetingMessage::Flag;
+		_session->api().request(MTPaccount_UpdateBusinessGreetingMessage(
+			MTP_flags(gs ? Flag::f_message : Flag()),
+			gs
+				? MTP_inputBusinessGreetingMessage(
+					MTP_int(gs.shortcutId),
+					Data::ForMessagesToMTP(gs.recipients),
+					MTP_int(gs.noActivityDays))
+				: MTPInputBusinessGreetingMessage()
+		)).done([this, alive, capturedSession, action, gs = std::move(gs)](
+				const MTPBool &) mutable {
+			if (!*alive || _session != capturedSession || !_session) {
+				return;
+			}
+			_session->data().businessInfo().applyGreetingSettings(std::move(gs));
+			EmitBusinessActionResult(action, true);
+			EmitBusinessState(_session);
+		}).fail([makeFail](const MTP::Error &error) {
+			makeFail(error.type());
+		}).send();
 	} else if (action == u"save_away"_q) {
 		Data::AwaySettings as;
 		const bool enabled = o.value(u"enabled"_q).toBool(true);
@@ -1757,9 +1878,46 @@ void CoreBridgeController::BusinessAction(const std::string &jsonUtf8) {
 		as.recipients = ParseBusinessRecipients(
 			_session,
 			o.value(u"recipients"_q).toObject());
-		binfo.saveAwaySettings(std::move(as), makeFail);
-		EmitBusinessActionResult(action, true);
-		EmitBusinessState(_session);
+		if (binfo.awaySettings() == as) {
+			EmitBusinessActionResult(action, true);
+			EmitBusinessState(_session);
+			return;
+		}
+		if (as && !as.shortcutId) {
+			makeFail(u"MISSING_SHORTCUT"_q);
+			return;
+		}
+		const auto scheduleToMtp = [](const Data::AwaySchedule &schedData) {
+			return (schedData.type == Data::AwayScheduleType::Always)
+				? MTP_businessAwayMessageScheduleAlways()
+				: (schedData.type == Data::AwayScheduleType::OutsideWorkingHours)
+				? MTP_businessAwayMessageScheduleOutsideWorkHours()
+				: MTP_businessAwayMessageScheduleCustom(
+					MTP_int(schedData.customInterval.start),
+					MTP_int(schedData.customInterval.end));
+		};
+		using Flag = MTPaccount_UpdateBusinessAwayMessage::Flag;
+		using MsgFlag = MTPDinputBusinessAwayMessage::Flag;
+		_session->api().request(MTPaccount_UpdateBusinessAwayMessage(
+			MTP_flags(as ? Flag::f_message : Flag()),
+			as
+				? MTP_inputBusinessAwayMessage(
+					MTP_flags(as.offlineOnly ? MsgFlag::f_offline_only : MsgFlag()),
+					MTP_int(as.shortcutId),
+					scheduleToMtp(as.schedule),
+					Data::ForMessagesToMTP(as.recipients))
+				: MTPInputBusinessAwayMessage()
+		)).done([this, alive, capturedSession, action, as = std::move(as)](
+				const MTPBool &) mutable {
+			if (!*alive || _session != capturedSession || !_session) {
+				return;
+			}
+			_session->data().businessInfo().applyAwaySettings(std::move(as));
+			EmitBusinessActionResult(action, true);
+			EmitBusinessState(_session);
+		}).fail([makeFail](const MTP::Error &error) {
+			makeFail(error.type());
+		}).send();
 	} else if (action == u"add_shortcut"_q) {
 		const auto name = o.value(u"name"_q).toString().trimmed();
 		const auto id = shortcuts.emplaceShortcut(name);
@@ -1927,12 +2085,13 @@ void CoreBridgeController::SpellcheckAction(const std::string &jsonUtf8) {
 	if (action == u"load"_q) {
 		gSpellcheckLifetime.destroy();
 		const auto alive = _aliveToken;
+		auto *capturedSession = _session;
 		rpl::merge(
 			Spellchecker::DictionariesChanged(),
 			Spellchecker::SystemDictionariesChanged(),
 			Spellchecker::GlobalLoaderChanged() | rpl::to_empty
-		) | rpl::on_next([alive] {
-			if (*alive) {
+		) | rpl::on_next([this, alive, capturedSession] {
+			if (*alive && _session == capturedSession) {
 				EmitSpellcheckState();
 			}
 		}, gSpellcheckLifetime);
@@ -1992,8 +2151,11 @@ void CoreBridgeController::SpellcheckAction(const std::string &jsonUtf8) {
 			EmitSpellcheckState();
 			return;
 		}
+		++gDictLoaderGen;
 		gDictLoader = nullptr;
+		const auto myGen = gDictLoaderGen;
 		const auto alive = _aliveToken;
+		auto *capturedSession = _session;
 		gDictLoader = base::make_unique_q<Spellchecker::DictLoader>(
 			QCoreApplication::instance(),
 			_session,
@@ -2001,9 +2163,8 @@ void CoreBridgeController::SpellcheckAction(const std::string &jsonUtf8) {
 			location,
 			Spellchecker::DictPathByLangId(langId),
 			Spellchecker::GetDownloadSize(langId),
-			[alive, langId] {
-				gDictLoader = nullptr;
-				if (!*alive) {
+			[this, alive, capturedSession, langId, myGen] {
+				if (!*alive || _session != capturedSession || !_session) {
 					return;
 				}
 				if (Spellchecker::DictionaryExists(langId)) {
@@ -2016,6 +2177,12 @@ void CoreBridgeController::SpellcheckAction(const std::string &jsonUtf8) {
 					}
 				}
 				EmitSpellcheckState();
+				// Defer reset so DictLoader does not destroy itself inside its own callback.
+				crl::on_main([myGen] {
+					if (gDictLoaderGen == myGen) {
+						gDictLoader = nullptr;
+					}
+				});
 			});
 		EmitSpellcheckState();
 	} else if (action == u"remove_dict"_q) {
@@ -2046,12 +2213,13 @@ void CoreBridgeController::SpellcheckAction(const std::string &jsonUtf8) {
 			return;
 		}
 		const auto alive = _aliveToken;
+		auto *capturedSession = _session;
 		Platform::Spellchecker::LookupWord(
 			word,
-			[this, alive, word](
+			[this, alive, capturedSession, word](
 					bool correct,
 					std::vector<QString> &&suggestions) {
-				if (!*alive) {
+				if (!*alive || _session != capturedSession) {
 					return;
 				}
 				QJsonArray arr;
@@ -2943,6 +3111,7 @@ void ResetSettingsBridgeStateImpl() {
 	gPasskeysLifetime.destroy();
 	gBusinessLifetime.destroy();
 	gSpellcheckLifetime.destroy();
+	++gDictLoaderGen;
 	gDictLoader = nullptr;
 }
 

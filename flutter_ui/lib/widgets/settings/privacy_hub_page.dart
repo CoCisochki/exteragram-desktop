@@ -156,7 +156,7 @@ class _PrivacyPageState extends State<PrivacyPage> {
                           hintText: '0',
                           confirmLabel: 'Save',
                         );
-                        if (res == null || !mounted) {
+                        if (res == null || !mounted || !ctx.mounted) {
                           return;
                         }
                         final parsed = int.tryParse(res.trim());
@@ -748,10 +748,12 @@ class _AutoDeleteTtlPageState extends State<AutoDeleteTtlPage> {
   ];
 
   int? _localAccountTtlDays;
+  int _lastBackendAccountTtlDays = -1;
 
   @override
   void initState() {
     super.initState();
+    _lastBackendAccountTtlDays = widget.store.privacyTtl.accountTtlDays;
     widget.store.loadPrivacy();
   }
 
@@ -772,8 +774,13 @@ class _AutoDeleteTtlPageState extends State<AutoDeleteTtlPage> {
   Widget build(BuildContext context) {
     final p = widget.palette;
     final historySec = widget.store.privacyTtl.historyTtlSec;
-    final accountDays = _localAccountTtlDays ??
-        _normalizeAccountDays(widget.store.privacyTtl.accountTtlDays);
+    final backendAccountDays = widget.store.privacyTtl.accountTtlDays;
+    if (backendAccountDays != _lastBackendAccountTtlDays) {
+      _lastBackendAccountTtlDays = backendAccountDays;
+      _localAccountTtlDays = null;
+    }
+    final accountDays =
+        _localAccountTtlDays ?? _normalizeAccountDays(backendAccountDays);
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(0, 76, 0, 24),

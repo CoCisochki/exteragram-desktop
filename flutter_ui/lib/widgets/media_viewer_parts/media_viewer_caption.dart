@@ -8,6 +8,7 @@ TextSpan _buildCaptionSpan(
   List<TapGestureRecognizer>? recognizersOut,
   ValueChanged<String>? onOpenUrl,
   ValueChanged<String>? onHashtagTap,
+  ValueChanged<String>? onMentionTap,
 }) {
   final text = msg.text;
   final baseStyle = TextStyle(
@@ -35,7 +36,7 @@ TextSpan _buildCaptionSpan(
     boundaries.add(s);
     boundaries.add(end);
     if (e.type == 'custom_emoji' && store != null) {
-      final docId = int.tryParse(e.data) ?? 0;
+      final docId = parseUint64Id(e.data);
       if (docId != 0) {
         customEmojiRanges.add((start: s, end: end, docId: docId));
       }
@@ -79,8 +80,10 @@ TextSpan _buildCaptionSpan(
     var strike = false;
     var code = false;
     var link = false;
+    var spoiler = false;
     String? urlTarget;
     String? hashtagTarget;
+    String? mentionHandle;
     for (final e in msg.entities) {
       if (e.offset <= a && (e.offset + e.length) >= b) {
         switch (e.type) {
@@ -95,6 +98,9 @@ TextSpan _buildCaptionSpan(
             break;
           case 'strike':
             strike = true;
+            break;
+          case 'spoiler':
+            spoiler = true;
             break;
           case 'code':
           case 'pre':
@@ -123,7 +129,7 @@ TextSpan _buildCaptionSpan(
             ).trim();
             final handle = raw.startsWith('@') ? raw.substring(1) : raw;
             if (handle.isNotEmpty) {
-              urlTarget = 'https://t.me/$handle';
+              mentionHandle = handle;
             }
             break;
           case 'hashtag':
@@ -148,21 +154,45 @@ TextSpan _buildCaptionSpan(
       decoration: decs.isEmpty ? null : TextDecoration.combine(decs),
     );
     final chunk = text.substring(a, b);
-    if (link && ((urlTarget != null && onOpenUrl != null) || (hashtagTarget != null && onHashtagTap != null))) {
-      final rec = TapGestureRecognizer()
+    TapGestureRecognizer? rec;
+    if (link &&
+        ((urlTarget != null && onOpenUrl != null) ||
+            (mentionHandle != null && onMentionTap != null) ||
+            (hashtagTarget != null && onHashtagTap != null))) {
+      rec = TapGestureRecognizer()
         ..onTap = () {
           if (urlTarget != null && onOpenUrl != null) {
             onOpenUrl(urlTarget);
+          } else if (mentionHandle != null && onMentionTap != null) {
+            onMentionTap(mentionHandle);
           } else if (hashtagTarget != null && onHashtagTap != null) {
             onHashtagTap(hashtagTarget);
           }
         };
       recognizersOut?.add(rec);
+    }
+    if (spoiler) {
       spans.add(
-        TextSpan(
-          text: chunk,
+        WidgetSpan(
+          alignment: PlaceholderAlignment.baseline,
+          baseline: TextBaseline.alphabetic,
+          child: _CaptionSpoilerSpan(
+            key: ValueKey<String>('cap_sp_${msg.peerId}_${msg.msgId}_${a}_$b'),
+            text: chunk,
+            style: segStyle,
+            maskColor: p.textSecondary.withValues(alpha: 0.36),
+            isCode: code,
+            recognizer: rec,
+          ),
+        ),
+      );
+    } else if (rec != null) {
+      spans.addAll(
+        buildAppleEmojiSpans(
+          chunk,
           style: segStyle,
           recognizer: rec,
+          mouseCursor: SystemMouseCursors.click,
         ),
       );
     } else if (code) {
@@ -172,4 +202,68 @@ TextSpan _buildCaptionSpan(
     }
   }
   return TextSpan(children: spans);
+}
+
+class _CaptionSpoilerSpan extends StatefulWidget {
+  const _CaptionSpoilerSpan({
+    super.key,
+    required this.text,
+    required this.style,
+    required this.maskColor,
+    this.isCode = false,
+    this.recognizer,
+  });
+
+  final String text;
+  final TextStyle style;
+  final Color maskColor;
+  final bool isCode;
+  final TapGestureRecognizer? recognizer;
+
+  @override
+  State<_CaptionSpoilerSpan> createState() => _CaptionSpoilerSpanState();
+}
+
+class _CaptionSpoilerSpanState extends State<_CaptionSpoilerSpan> {
+  bool _revealed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    if (_revealed) {
+      if (widget.isCode && widget.recognizer == null) {
+        return Text(widget.text, style: widget.style);
+      }
+      return Text.rich(
+        TextSpan(
+          children: buildAppleEmojiSpans(
+            widget.text,
+            style: widget.style,
+            recognizer: widget.recognizer,
+            mouseCursor:
+                widget.recognizer != null ? SystemMouseCursors.click : null,
+          ),
+        ),
+      );
+    }
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => setState(() => _revealed = true),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: widget.maskColor,
+            borderRadius: BorderRadius.circular(4),
+          ),
+          child: Text(
+            widget.text,
+            style: widget.style.copyWith(
+              color: Colors.transparent,
+              decoration: TextDecoration.none,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

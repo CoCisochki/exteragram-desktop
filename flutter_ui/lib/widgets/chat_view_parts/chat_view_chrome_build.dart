@@ -279,7 +279,10 @@ extension _ChatViewChromeBuild on _ChatViewState {
                         store.activePeerId,
                       )
                   : null,
-              onCreatePoll: store.activePeerId != 0
+              onCreatePoll: store.activePeerId != 0 &&
+                      peerInfo != null &&
+                      (peerInfo.peerKind == 'group' ||
+                          peerInfo.peerKind == 'channel')
                   ? () => showCreatePollModal(
                         context,
                         store,

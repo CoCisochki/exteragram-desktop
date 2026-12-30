@@ -49,6 +49,14 @@ mixin _NativeBridgeCore on _NativeBridgeBase {
     }
   }
 
+  bool get hasMarkFolderRead => _connected && _markFolderRead != null;
+
+  void markFolderRead(int folderKind, int filterId) {
+    if (_connected) {
+      _markFolderRead?.call(folderKind, filterId);
+    }
+  }
+
   void loadMoreDialogs() {
     if (_connected) {
       _loadMoreDialogs?.call();

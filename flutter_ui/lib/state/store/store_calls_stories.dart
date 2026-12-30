@@ -107,10 +107,22 @@ extension ChatStoreCallsStories on ChatStore {
   void deleteScheduled(int peerId, int remoteMsgId) =>
       bridge.deleteScheduled(peerId, remoteMsgId);
 
-  void sendScheduledText(int peerId, String text, int scheduleDate,
-          {int replyToMsgId = 0}) =>
-      bridge.sendScheduledText(peerId, text, scheduleDate,
-          replyToMsgId: replyToMsgId);
+  void sendScheduledText(
+    int peerId,
+    String text,
+    int scheduleDate, {
+    int replyToMsgId = 0,
+    int topicRootId = 0,
+  }) {
+    final resolvedReply =
+        replyToMsgId != 0 ? replyToMsgId : (topicRootId > 0 ? topicRootId : 0);
+    bridge.sendScheduledText(
+      peerId,
+      text,
+      scheduleDate,
+      replyToMsgId: resolvedReply,
+    );
+  }
 
   void saveDraft(int peerId, String text,
       {int replyToMsgId = 0, int topicRootId = 0}) {

@@ -121,6 +121,8 @@ class _StoragePageState extends State<StoragePage> {
 
   int? _pendingSizeIdx;
   int? _pendingTtlIdx;
+  int? _pendingCommitSizeIdx;
+  int? _pendingCommitTtlIdx;
   Timer? _limitsDebounce;
 
   @override
@@ -134,6 +136,17 @@ class _StoragePageState extends State<StoragePage> {
   @override
   void dispose() {
     _limitsDebounce?.cancel();
+    final sizeIdx = _pendingCommitSizeIdx;
+    final ttlIdx = _pendingCommitTtlIdx;
+    if (sizeIdx != null && ttlIdx != null) {
+      _pendingCommitSizeIdx = null;
+      _pendingCommitTtlIdx = null;
+      widget.store.storageAction(<String, dynamic>{
+        'action': 'set_limits',
+        'sizeLimitBytes': _kSizeSteps[sizeIdx].bytes,
+        'timeLimitSeconds': _kTtlSteps[ttlIdx].seconds,
+      });
+    }
     super.dispose();
   }
 
@@ -197,7 +210,11 @@ class _StoragePageState extends State<StoragePage> {
 
   void _scheduleCommitLimits(int sizeIdx, int ttlIdx) {
     _limitsDebounce?.cancel();
+    _pendingCommitSizeIdx = sizeIdx;
+    _pendingCommitTtlIdx = ttlIdx;
     _limitsDebounce = Timer(const Duration(milliseconds: 280), () {
+      _pendingCommitSizeIdx = null;
+      _pendingCommitTtlIdx = null;
       if (!mounted) {
         return;
       }
@@ -269,7 +286,6 @@ class _StoragePageState extends State<StoragePage> {
     if (!confirmed || !mounted) {
       return;
     }
-    widget.store.clearStorage();
     widget.store.storageAction(const <String, dynamic>{'action': 'clear_all'});
     widget.store.storageAction(const <String, dynamic>{'action': 'load'});
     widget.store.showToast('Local cache cleared');
@@ -410,7 +426,8 @@ class _StoragePageState extends State<StoragePage> {
                 style: cfg.settingsIconStyle,
               ),
               title: 'AyuGram Deleted Media Cache',
-              subtitle: '${ayu.deletedCount} deleted · ${ayu.editCount} edits',
+              subtitle:
+                  '${formatGroupedInt(ayu.deletedCount)} deleted · ${formatGroupedInt(ayu.editCount)} edits',
               trailingText: detailed.ayuCacheBytes > 0
                   ? _formatBytes(detailed.ayuCacheBytes)
                   : _formatMb(ayu.mediaCacheMb),
@@ -473,7 +490,7 @@ class _StoragePageState extends State<StoragePage> {
                       palette: p,
                       fontFamily: widget.fontFamily,
                       enabled:
-                          bytes > 0 || count > 0 || detailed.categories.isEmpty,
+                          detailed.categories.isNotEmpty && (bytes > 0 || count > 0),
                       onTap: () => _clearCategory(
                         tag: effectiveTag,
                         numericTag: _numericTagForCategory(

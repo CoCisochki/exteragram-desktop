@@ -114,7 +114,7 @@ class ForumRowTopicsStrip extends StatelessWidget {
       child: ShaderMask(
         shaderCallback: (b) => const LinearGradient(
           colors: <Color>[Colors.white, Colors.white, Colors.transparent],
-          stops: <double>[0.0, 0.85, 1.0],
+          stops: <double>[0.0, 0.72, 1.0],
         ).createShader(b),
         blendMode: BlendMode.dstIn,
         child: ClipRect(
