@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
@@ -58,7 +60,7 @@ class CsdWindowFrame extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final radius = isMaximized ? 0.0 : cornerRadius;
+    final radius = (isMaximized || Platform.isWindows) ? 0.0 : cornerRadius;
     final content = ColoredBox(
       color: palette.windowBg,
       child: Stack(

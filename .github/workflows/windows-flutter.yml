@@ -1,0 +1,192 @@
+name: Windows Flutter
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: CMake / Flutter build configuration
+        type: choice
+        default: Release
+        options:
+          - Release
+          - Debug
+
+jobs:
+  windows-flutter:
+    name: Windows Flutter (x64)
+    runs-on: windows-latest
+
+    env:
+      BUILD_TYPE: ${{ inputs.build_type || 'Release' }}
+      FLUTTER_VERSION: "3.50.4"
+      SQLITE_VERSION: "3490100"
+      SQLITE_YEAR: "2025"
+
+    defaults:
+      run:
+        shell: cmd
+
+    steps:
+      - name: Prepare build directories
+        run: |
+          mkdir %userprofile%\TBuild\Libraries
+          mklink /d %GITHUB_WORKSPACE%\TBuild %userprofile%\TBuild
+          echo TBUILD=%GITHUB_WORKSPACE%\TBuild>>%GITHUB_ENV%
+          echo LibrariesPath=%GITHUB_WORKSPACE%\TBuild\Libraries\win64>>%GITHUB_ENV%
+
+      - name: Get repository name
+        shell: bash
+        run: echo "REPO_NAME=${GITHUB_REPOSITORY##*/}" >> "$GITHUB_ENV"
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          path: ${{ env.TBUILD }}\${{ env.REPO_NAME }}
+
+      - name: Read Windows SDK version
+        shell: bash
+        run: |
+          DOCPATH="$TBUILD/$REPO_NAME/docs/building-win.md"
+          SDK="$(grep "SDK version" "$DOCPATH" | sed -r 's/.*\*\*(.*)\*\* SDK version.*/\1/')"
+          echo "SDK=$SDK" >> "$GITHUB_ENV"
+          PREPARE_HASH="$(sha256sum "$TBUILD/$REPO_NAME/Telegram/build/prepare/prepare.py" | awk '{ print $1 }')"
+          CACHE_KEY="$(printf '%s\n%s\n' "$PREPARE_HASH" "$SDK" | sha256sum | awk '{ print $1 }')"
+          echo "CACHE_KEY=$CACHE_KEY" >> "$GITHUB_ENV"
+
+      - name: Initialize MSVC 14.44 x64
+        uses: Eden-CI/msvc-dev-cmd@master
+        with:
+          arch: x64
+          sdk: ${{ env.SDK }}
+          toolset: "14.44"
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Build Flutter Windows bundle
+        shell: pwsh
+        run: |
+          $uiDir = Join-Path $env:TBUILD "$env:REPO_NAME\flutter_ui"
+          Push-Location $uiDir
+          if (-not (Test-Path "windows")) {
+            flutter create --platforms=windows .
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          flutter pub get
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $flag = if ($env:BUILD_TYPE -eq "Debug") { "--debug" } else { "--release" }
+          flutter build windows $flag
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+
+          $ephemeral = Join-Path $uiDir "windows\flutter\ephemeral"
+          $runnerOut = Join-Path $uiDir "build\windows\x64\runner\$env:BUILD_TYPE"
+          $dartInclude = Join-Path $env:FLUTTER_ROOT "bin\cache\dart-sdk\include"
+          if (-not (Test-Path (Join-Path $ephemeral "flutter_windows.dll")) -and (Test-Path (Join-Path $runnerOut "flutter_windows.dll"))) {
+            Copy-Item (Join-Path $runnerOut "flutter_windows.dll") (Join-Path $ephemeral "flutter_windows.dll") -Force
+          }
+          "FLUTTER_EPHEMERAL_DIR=$($ephemeral.Replace('\', '/'))" >> $env:GITHUB_ENV
+          "FLUTTER_DART_SDK_INCLUDE=$($dartInclude.Replace('\', '/'))" >> $env:GITHUB_ENV
+          "FLUTTER_RUNNER_OUT=$runnerOut" >> $env:GITHUB_ENV
+
+      - name: Build SQLite3 amalgamation
+        shell: pwsh
+        run: |
+          $sqliteDir = Join-Path $env:TBUILD "sqlite3"
+          New-Item -ItemType Directory -Force -Path $sqliteDir | Out-Null
+          $zip = Join-Path $sqliteDir "sqlite.zip"
+          $url = "https://www.sqlite.org/$env:SQLITE_YEAR/sqlite-amalgamation-$env:SQLITE_VERSION.zip"
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath $sqliteDir -Force
+          $srcDir = Join-Path $sqliteDir "sqlite-amalgamation-$env:SQLITE_VERSION"
+          $crtFlag = if ($env:BUILD_TYPE -eq "Debug") { "/MTd" } else { "/MT" }
+          $optFlag = if ($env:BUILD_TYPE -eq "Debug") { "/Od" } else { "/O2" }
+          Push-Location $srcDir
+          cl /nologo /c $optFlag $crtFlag /DSQLITE_THREADSAFE=1 /DSQLITE_ENABLE_FTS5 sqlite3.c
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          lib /nologo /OUT:sqlite3.lib sqlite3.obj
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+          "SQLITE3_INCLUDE_DIR=$($srcDir.Replace('\', '/'))" >> $env:GITHUB_ENV
+          "SQLITE3_LIBRARY=$((Join-Path $srcDir 'sqlite3.lib').Replace('\', '/'))" >> $env:GITHUB_ENV
+
+      - name: Cache ThirdParty
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.TBUILD }}\ThirdParty
+          key: ${{ runner.OS }}-${{ runner.arch }}-third-party-${{ env.CACHE_KEY }}
+          restore-keys: ${{ runner.OS }}-${{ runner.arch }}-third-party-
+
+      - name: Cache Libraries
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.LibrariesPath }}
+          key: ${{ runner.OS }}-${{ runner.arch }}-x64-libs-${{ env.CACHE_KEY }}
+          restore-keys: ${{ runner.OS }}-${{ runner.arch }}-x64-libs-
+
+      - name: Prepare tdesktop libraries
+        run: |
+          cd /d %TBUILD%
+          set CARGO_INCREMENTAL=0
+          %TBUILD%\%REPO_NAME%\Telegram\build\prepare\win.bat skip-release silent
+
+      - name: Configure and build Telegram
+        env:
+          TDESKTOP_API_ID: ${{ secrets.TDESKTOP_API_ID }}
+          TDESKTOP_API_HASH: ${{ secrets.TDESKTOP_API_HASH }}
+        run: |
+          cd /d %TBUILD%\%REPO_NAME%\Telegram
+          set "API_FLAGS=-D TDESKTOP_API_TEST=ON"
+          if not "%TDESKTOP_API_ID%"=="" if not "%TDESKTOP_API_HASH%"=="" (
+            set "API_FLAGS=-D TDESKTOP_API_ID=%TDESKTOP_API_ID% -D TDESKTOP_API_HASH=%TDESKTOP_API_HASH%"
+          )
+          call configure.bat x64 ^
+            %API_FLAGS% ^
+            -D CMAKE_CONFIGURATION_TYPES=%BUILD_TYPE% ^
+            -D DESKTOP_APP_DISABLE_AUTOUPDATE=OFF ^
+            -D DESKTOP_APP_DISABLE_CRASH_REPORTS=OFF ^
+            -D TDESKTOP_ENABLE_FLUTTER=ON ^
+            -D "FLUTTER_EPHEMERAL_DIR=%FLUTTER_EPHEMERAL_DIR%" ^
+            -D "FLUTTER_DART_SDK_INCLUDE=%FLUTTER_DART_SDK_INCLUDE%" ^
+            -D "SQLITE3_INCLUDE_DIR=%SQLITE3_INCLUDE_DIR%" ^
+            -D "SQLITE3_LIBRARY=%SQLITE3_LIBRARY%"
+          if errorlevel 1 exit /b 1
+          cmake --build ..\out --config %BUILD_TYPE% --target Telegram --parallel
+          if errorlevel 1 exit /b 1
+
+      - name: Stage artifact
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:TBUILD "$env:REPO_NAME\out\$env:BUILD_TYPE"
+          $art = Join-Path $env:TBUILD "$env:REPO_NAME\Telegram\Resources\art"
+          $stage = Join-Path $env:GITHUB_WORKSPACE "artifact"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item (Join-Path $out "Telegram.exe") $stage -Force
+          if (Test-Path (Join-Path $out "flutter_windows.dll")) {
+            Copy-Item (Join-Path $out "flutter_windows.dll") $stage -Force
+          } else {
+            Copy-Item (Join-Path $env:FLUTTER_EPHEMERAL_DIR "flutter_windows.dll") $stage -Force
+          }
+          if (Test-Path (Join-Path $env:FLUTTER_RUNNER_OUT "data")) {
+            Copy-Item (Join-Path $env:FLUTTER_RUNNER_OUT "data") (Join-Path $stage "data") -Recurse -Force
+          } else {
+            throw "Missing Flutter data/ directory at $(Join-Path $env:FLUTTER_RUNNER_OUT 'data')"
+          }
+          $ico = if (Test-Path (Join-Path $out "icon.ico")) { Join-Path $out "icon.ico" } else { Join-Path $art "icon256.ico" }
+          $png = if (Test-Path (Join-Path $out "icon.png")) { Join-Path $out "icon.png" } else { Join-Path $art "icon512.png" }
+          $svg = if (Test-Path (Join-Path $out "icon.svg")) { Join-Path $out "icon.svg" } else { Join-Path $art "exteragram_icon.svg" }
+          Copy-Item $ico (Join-Path $stage "icon.ico") -Force
+          Copy-Item $png (Join-Path $stage "icon.png") -Force
+          Copy-Item $svg (Join-Path $stage "icon.svg") -Force
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: exteragram-desktop-win-x64-${{ env.BUILD_TYPE }}
+          path: artifact\
+          retention-days: 7

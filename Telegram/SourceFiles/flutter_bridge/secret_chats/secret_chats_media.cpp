@@ -141,7 +141,10 @@ bool WriteMediaFile0600(const fs::path &target, const uint8_t *data, size_t len)
 	}
 	(void)::FlushFileBuffers(h);
 	::CloseHandle(h);
-	if (!::MoveFileExW(tmp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+	if (!::MoveFileExW(
+			tmp.c_str(),
+			target.c_str(),
+			MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
 		::DeleteFileW(tmp.c_str());
 		return false;
 	}
@@ -165,8 +168,29 @@ void RemoveCacheBestEffort(const std::string &pathUtf8) {
 	const std::string dirUtf8 = StoreMediaDirUtf8();
 	if (dirUtf8.empty()) return;
 	const fs::path p = PathFromUtf8(pathUtf8).lexically_normal();
-	if (p.parent_path() != PathFromUtf8(dirUtf8).lexically_normal()) return;
+	const fs::path dir = PathFromUtf8(dirUtf8).lexically_normal();
 	std::error_code ec;
+#ifdef _WIN32
+	const fs::path parent = p.parent_path().lexically_normal();
+	const bool sameDir = fs::equivalent(parent, dir, ec);
+	if (ec) {
+		const std::wstring parentStr = parent.wstring();
+		const std::wstring dirStr = dir.wstring();
+		if (::CompareStringOrdinal(
+				parentStr.c_str(),
+				static_cast<int>(parentStr.size()),
+				dirStr.c_str(),
+				static_cast<int>(dirStr.size()),
+				TRUE) != CSTR_EQUAL) {
+			return;
+		}
+		ec.clear();
+	} else if (!sameDir) {
+		return;
+	}
+#else
+	if (p.parent_path() != dir) return;
+#endif // _WIN32
 	(void)fs::remove(p, ec);
 }
 

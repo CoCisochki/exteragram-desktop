@@ -183,7 +183,27 @@ void RemoveCachedMediaFileLocked(const std::string &pathUtf8) {
 	std::error_code ec;
 	const fs::path p = PathFromUtf8(pathUtf8).lexically_normal();
 	const fs::path dir = gMediaDir.lexically_normal();
+#ifdef _WIN32
+	const fs::path parent = p.parent_path().lexically_normal();
+	const bool sameDir = fs::equivalent(parent, dir, ec);
+	if (ec) {
+		const std::wstring parentStr = parent.wstring();
+		const std::wstring dirStr = dir.wstring();
+		if (::CompareStringOrdinal(
+				parentStr.c_str(),
+				static_cast<int>(parentStr.size()),
+				dirStr.c_str(),
+				static_cast<int>(dirStr.size()),
+				TRUE) != CSTR_EQUAL) {
+			return;
+		}
+		ec.clear();
+	} else if (!sameDir) {
+		return;
+	}
+#else
 	if (p.parent_path() != dir) return;
+#endif // _WIN32
 	(void)fs::remove(p, ec);
 }
 

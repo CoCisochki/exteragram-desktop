@@ -166,6 +166,32 @@ Future<void> _copyMessageImage(ChatStore store, ChatMessage message) async {
     } on Object {
       // Fallback to path copy.
     }
+  } else if (Platform.isWindows && path.isNotEmpty) {
+    try {
+      final res = await Process.run(
+        'powershell',
+        const <String>[
+          '-NoProfile',
+          '-NonInteractive',
+          '-STA',
+          '-WindowStyle',
+          'Hidden',
+          '-Command',
+          r'Add-Type -AssemblyName System.Windows.Forms; '
+              r'Add-Type -AssemblyName System.Drawing; '
+              r'$img = [System.Drawing.Image]::FromFile($env:EXTERA_CLIP_PATH); '
+              r'try { [System.Windows.Forms.Clipboard]::SetImage($img) } '
+              r'finally { $img.Dispose() }',
+        ],
+        environment: <String, String>{'EXTERA_CLIP_PATH': path},
+      );
+      if (res.exitCode == 0) {
+        store.showToast('Image copied to clipboard');
+        return;
+      }
+    } on Object {
+      // Fallback to path copy.
+    }
   }
   if (path.isNotEmpty) {
     await Clipboard.setData(ClipboardData(text: path));

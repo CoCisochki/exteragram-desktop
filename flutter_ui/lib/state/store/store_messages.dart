@@ -39,7 +39,8 @@ _OptimisticMessageState _optimisticStateFor(ChatStore store) =>
 
 final Expando<Set<String>> _trackedClipTempPaths =
     Expando<Set<String>>('clipTempPaths');
-final RegExp _kClipTempNameRe = RegExp(r'^exteragram_clip_\d+\.png$');
+final RegExp _kClipTempNameRe =
+    RegExp(r'^exteragram_clip_\d+(?:_\d+){0,2}\.png$');
 
 Set<String> _clipTempSetFor(ChatStore store) =>
     _trackedClipTempPaths[store] ??= <String>{};

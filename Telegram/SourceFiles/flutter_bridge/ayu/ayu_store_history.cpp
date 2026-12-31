@@ -194,9 +194,7 @@ std::string AyuArchiveMediaFile(
 			pathsToRemove = TouchOrInsertBlobLocked(hash, docOrPhotoId, existing, fileSize);
 			resultPath = existing;
 		} else {
-			ec.clear();
-			fs::rename(tmp, dst, ec);
-			if (ec) {
+			if (!AtomicReplaceFile(tmp, dst, nullptr)) {
 				std::error_code rmEc;
 				fs::remove(tmp, rmEc);
 				return "";

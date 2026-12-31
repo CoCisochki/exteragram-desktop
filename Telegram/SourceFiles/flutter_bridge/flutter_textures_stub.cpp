@@ -25,4 +25,8 @@ std::string HostGetGpuHint() {
 	return {};
 }
 
+uint64_t HostGetTotalRamMb() {
+	return 0;
+}
+
 } // namespace FlutterBridge

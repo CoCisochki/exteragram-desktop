@@ -260,17 +260,21 @@ class PerformanceController extends ValueNotifier<PerformancePolicy> {
     PerformanceTier? tier,
     String? glRenderer,
     bool? softwareGl,
+    int? totalRamMb,
   }) {
     final current = value;
     final next = PerformancePolicy.forTier(
       tier ?? current.requestedTier,
       cpuCores: current.cpuCores,
-      totalRamMb: current.totalRamMb,
+      totalRamMb: (totalRamMb != null && totalRamMb > 0)
+          ? totalRamMb
+          : current.totalRamMb,
       softwareGl: softwareGl ?? current.softwareGl,
       glRenderer: glRenderer ?? current.glRenderer,
     );
     if (next.requestedTier != current.requestedTier ||
         next.effectiveTier != current.effectiveTier ||
+        next.totalRamMb != current.totalRamMb ||
         next.glRenderer != current.glRenderer ||
         next.softwareGl != current.softwareGl) {
       value = next;

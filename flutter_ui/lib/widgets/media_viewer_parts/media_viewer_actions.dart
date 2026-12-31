@@ -323,14 +323,23 @@ extension _MediaViewerActions on _MediaViewerDialogState {
         );
         await tmp.writeAsBytes(bytesToCopy, flush: true);
         if (Platform.isWindows) {
-          final escaped = tmp.path.replaceAll("'", "''");
-          final res = await Process.run('powershell', <String>[
-            '-NoProfile',
-            '-Command',
-            "Add-Type -AssemblyName System.Windows.Forms; "
-                "[System.Windows.Forms.Clipboard]::SetImage("
-                "[System.Drawing.Image]::FromFile('$escaped'))",
-          ]);
+          final res = await Process.run(
+            'powershell',
+            const <String>[
+              '-NoProfile',
+              '-NonInteractive',
+              '-STA',
+              '-WindowStyle',
+              'Hidden',
+              '-Command',
+              r'Add-Type -AssemblyName System.Windows.Forms; '
+                  r'Add-Type -AssemblyName System.Drawing; '
+                  r'$img = [System.Drawing.Image]::FromFile($env:EXTERA_CLIP_PATH); '
+                  r'try { [System.Windows.Forms.Clipboard]::SetImage($img) } '
+                  r'finally { $img.Dispose() }',
+            ],
+            environment: <String, String>{'EXTERA_CLIP_PATH': tmp.path},
+          );
           ok = res.exitCode == 0;
         } else {
           final escaped = tmp.path.replaceAll('"', '\\"');

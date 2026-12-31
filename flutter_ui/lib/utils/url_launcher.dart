@@ -1,5 +1,8 @@
 import 'dart:async';
+import 'dart:ffi';
 import 'dart:io';
+
+import 'package:ffi/ffi.dart';
 
 typedef TelegramUrlInterceptor = Future<bool> Function(String rawUrl);
 
@@ -32,6 +35,55 @@ const Set<String> _kAllowedExternalSchemes = <String>{
 };
 final RegExp _kControlCharsRe = RegExp(r'[\x00-\x1F\x7F]');
 final RegExp _kSchemePrefixRe = RegExp(r'^[a-zA-Z][a-zA-Z0-9+.-]*:');
+
+typedef _ShellExecuteWNative = IntPtr Function(
+  Pointer<Void> hwnd,
+  Pointer<Utf16> lpOperation,
+  Pointer<Utf16> lpFile,
+  Pointer<Utf16> lpParameters,
+  Pointer<Utf16> lpDirectory,
+  Int32 nShowCmd,
+);
+typedef _ShellExecuteWDart = int Function(
+  Pointer<Void> hwnd,
+  Pointer<Utf16> lpOperation,
+  Pointer<Utf16> lpFile,
+  Pointer<Utf16> lpParameters,
+  Pointer<Utf16> lpDirectory,
+  int nShowCmd,
+);
+
+const int _kSwShowNormal = 1;
+_ShellExecuteWDart? _shellExecuteW;
+
+bool _shellExecuteOpenUrl(String url) {
+  final fn = _shellExecuteW ??= DynamicLibrary.open('shell32.dll')
+      .lookupFunction<_ShellExecuteWNative, _ShellExecuteWDart>(
+    'ShellExecuteW',
+  );
+  Pointer<Utf16> opPtr = nullptr;
+  Pointer<Utf16> urlPtr = nullptr;
+  try {
+    opPtr = 'open'.toNativeUtf16();
+    urlPtr = url.toNativeUtf16();
+    final res = fn(
+      nullptr,
+      opPtr,
+      urlPtr,
+      nullptr,
+      nullptr,
+      _kSwShowNormal,
+    );
+    return res > 32;
+  } finally {
+    if (opPtr != nullptr) {
+      calloc.free(opPtr);
+    }
+    if (urlPtr != nullptr) {
+      calloc.free(urlPtr);
+    }
+  }
+}
 
 Future<bool> launchOsExternalUrl(String rawUrl) async {
   var url = rawUrl.trim();
@@ -70,11 +122,7 @@ Future<bool> launchOsExternalUrl(String rawUrl) async {
   }
   try {
     if (Platform.isWindows) {
-      await Process.start(
-        'explorer.exe',
-        <String>[safeUrl],
-        mode: ProcessStartMode.detached,
-      );
+      return _shellExecuteOpenUrl(safeUrl);
     } else if (Platform.isMacOS) {
       await Process.start(
         'open',

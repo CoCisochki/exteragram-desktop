@@ -19,8 +19,14 @@ extension ChatStoreEventsCore on ChatStore {
         TextureRegistry.instance.onTextureDestroy(event.payload);
         return true;
       case 'host_info':
+        final totalRamMb = event.payload['totalRamMb'] is num
+            ? (event.payload['totalRamMb'] as num).toInt()
+            : null;
         PerformanceController.instance.configure(
-          glRenderer: event.payload['gpuHint'] is String ? event.payload['gpuHint'] as String : '',
+          glRenderer: event.payload['gpuHint'] is String
+              ? event.payload['gpuHint'] as String
+              : '',
+          totalRamMb: totalRamMb,
         );
         return true;
       case 'session_state':

@@ -16,7 +16,48 @@
 #include <string_view>
 #include <unordered_set>
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace FlutterBridge {
+namespace AyuInternal {
+
+bool AtomicReplaceFile(
+		const fs::path &tmp,
+		const fs::path &dst,
+		std::string *errorOut) {
+#ifdef _WIN32
+	if (MoveFileExW(
+			tmp.c_str(),
+			dst.c_str(),
+			MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0) {
+		return true;
+	}
+	if (errorOut) {
+		*errorOut = "MoveFileExW failed (error " + std::to_string(GetLastError()) + ")";
+	}
+	return false;
+#else
+	std::error_code ec;
+	fs::rename(tmp, dst, ec);
+	if (ec) {
+		if (errorOut) {
+			*errorOut = ec.message();
+		}
+		return false;
+	}
+	return true;
+#endif
+}
+
+} // namespace AyuInternal
 using namespace AyuInternal;
 
 namespace {
@@ -523,12 +564,7 @@ bool AyuExportDb(const std::string &destPathUtf8, std::string *errorOut) {
 		fs::remove(tmpPath, ec);
 		return false;
 	}
-	ec.clear();
-	fs::rename(tmpPath, dstPath, ec);
-	if (ec) {
-		if (errorOut) {
-			*errorOut = ec.message();
-		}
+	if (!AtomicReplaceFile(tmpPath, dstPath, errorOut)) {
 		std::error_code rmEc;
 		fs::remove(tmpPath, rmEc);
 		return false;

@@ -21,4 +21,8 @@ void HostDestroyAllRgbaTextures();
 // Best-effort hardware hint for auto-selecting PerformanceTier (no GL context switch).
 std::string HostGetGpuHint();
 
+// Total physical RAM in MiB for PerformanceTier auto-detection.
+// Returns 0 when provided directly by Dart or the OS layer.
+uint64_t HostGetTotalRamMb();
+
 } // namespace FlutterBridge

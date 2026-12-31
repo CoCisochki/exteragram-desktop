@@ -234,6 +234,7 @@ bool Launcher::launchUpdater(UpdaterLaunch action) {
 		if (cRestartingToSettings()) {
 			pushArgument(u"-tosettings"_q);
 		}
+		pushArgument(cNewUiMode() ? u"-new-ui"_q : u"-legacy-ui"_q);
 	} else {
 		pushArgument(u"-update"_q);
 		auto created = FILETIME();

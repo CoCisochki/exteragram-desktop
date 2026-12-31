@@ -134,9 +134,12 @@ bool CoreBridgeController::EnsureStarted() {
 
 void CoreBridgeController::RequestInitialState() {
 	const auto freshlyStarted = EnsureStarted();
-	PostJsonEvent(
-		"host_info",
-		"{\"gpuHint\":\"" + EscapeTextureJsonKey(HostGetGpuHint()) + "\"}");
+	std::string hostInfo = "{\"gpuHint\":\"" + EscapeTextureJsonKey(HostGetGpuHint()) + "\"";
+	if (const auto totalRamMb = HostGetTotalRamMb(); totalRamMb > 0) {
+		hostInfo += ",\"totalRamMb\":" + std::to_string(totalRamMb);
+	}
+	hostInfo += '}';
+	PostJsonEvent("host_info", hostInfo);
 	if (!freshlyStarted) {
 		EmitSessionState();
 		EmitPasscodeState();

@@ -24,9 +24,18 @@ class StartupSnapshot {
     try {
       final env = Platform.environment;
       if (Platform.isWindows) {
+        final sep = Platform.pathSeparator;
         final appData = env['APPDATA'];
-        if (appData == null || appData.isEmpty) return null;
-        return File('$appData\\exteragram\\startup_snapshot.json');
+        final localAppData = env['LOCALAPPDATA'];
+        final userProfile = env['USERPROFILE'];
+        final base = (appData != null && appData.isNotEmpty)
+            ? appData
+            : (localAppData != null && localAppData.isNotEmpty)
+                ? localAppData
+                : (userProfile != null && userProfile.isNotEmpty)
+                    ? '$userProfile${sep}AppData${sep}Roaming'
+                    : null;
+        return base == null ? null : File('$base${sep}exteragram${sep}startup_snapshot.json');
       }
       final xdg = env['XDG_CONFIG_HOME'];
       final home = env['HOME'];

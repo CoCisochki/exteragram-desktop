@@ -3,7 +3,9 @@ part of '../native_bridge.dart';
 mixin _NativeBridgeBind on _NativeBridgeBase {
   void _bind() {
     try {
-      final lib = DynamicLibrary.process();
+      final lib = Platform.isWindows
+          ? DynamicLibrary.executable()
+          : DynamicLibrary.process();
       final initApi = lib.lookupFunction<_InitDartApiDLNative, _InitDartApiDLDart>(
         'tg_bridge_init_dart_api_dl',
       );

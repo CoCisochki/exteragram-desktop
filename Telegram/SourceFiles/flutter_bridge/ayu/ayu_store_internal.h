@@ -44,6 +44,10 @@ std::string PathToUtf8(const fs::path &p);
 int64_t NowUnixSeconds();
 bool ExecSql(sqlite3 *db, const char *sql);
 void RemovePathsUnlocked(const std::vector<std::string> &paths);
+bool AtomicReplaceFile(
+	const fs::path &tmp,
+	const fs::path &dst,
+	std::string *errorOut = nullptr);
 std::vector<std::string> EnforceMediaQuotaLocked(
 	int64_t maxBytes,
 	const std::string &excludeHash = {});
