@@ -1,6 +1,9 @@
 name: Windows Flutter
 
 on:
+  push:
+    branches:
+      - win-port
   workflow_dispatch:
     inputs:
       build_type:
