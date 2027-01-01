@@ -20,7 +20,7 @@ jobs:
     runs-on: windows-latest
 
     env:
-      BUILD_TYPE: ${{ inputs.build_type || 'Release' }}
+      BUILD_TYPE: ${{ inputs.build_type || 'Debug' }}
       FLUTTER_VERSION: "3.50.4"
       SQLITE_VERSION: "3490100"
       SQLITE_YEAR: "2025"
@@ -30,6 +30,19 @@ jobs:
         shell: cmd
 
     steps:
+      - name: Clean up preinstalled software
+        shell: pwsh
+        run: |
+          $before = (Get-PSDrive C).Free / 1GB
+          Get-Service docker -ErrorAction SilentlyContinue | Stop-Service -ErrorAction SilentlyContinue
+          wsl --shutdown 2> $null
+          Remove-Item "C:\Android\android-sdk", "C:\Program Files\dotnet", "C:\Miniconda", "C:\msys64", "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup", "$env:LOCALAPPDATA\Docker", "C:\ProgramData\DockerDesktop", "C:\Program Files\PostgreSQL", "C:\PostgreSQL", "C:\Program Files\MongoDB", "C:\Program Files\MySQL" -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item "C:\ghcup", "C:\cabal", "C:\Program Files\LLVM", "C:\vcpkg", "C:\tools\kotlinc", "C:\tools\php", "C:\tools\Apache24", "C:\tools\nginx-*", "C:\selenium", "C:\SeleniumWebDrivers", "C:\Program Files\R", "C:\Program Files (x86)\R", "C:\rtools*", "C:\Program Files\Google\Chrome*", "C:\Program Files (x86)\Google\Chrome*", "C:\Program Files\Mozilla Firefox*", "C:\ProgramData\Package Cache" -Recurse -Force -ErrorAction SilentlyContinue
+          Get-ChildItem "C:\ProgramData\Microsoft\VisualStudio\Packages" -Exclude _Instances -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item C:\hostedtoolcache\windows\Go*, C:\hostedtoolcache\windows\Ruby*, C:\hostedtoolcache\windows\PyPy*, C:\hostedtoolcache\windows\Java_*, C:\hostedtoolcache\windows\NuGet* -Recurse -Force -ErrorAction SilentlyContinue
+          Write-Host ('{0:N1} GB -> {1:N1} GB free' -f $before, ((Get-PSDrive C).Free / 1GB))
+          exit 0
+
       - name: Prepare build directories
         run: |
           mkdir %userprofile%\TBuild\Libraries
@@ -82,13 +95,12 @@ jobs:
           }
           flutter pub get
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $flag = if ($env:BUILD_TYPE -eq "Debug") { "--debug" } else { "--release" }
-          flutter build windows $flag
+          flutter build windows --release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Pop-Location
 
           $ephemeral = Join-Path $uiDir "windows\flutter\ephemeral"
-          $runnerOut = Join-Path $uiDir "build\windows\x64\runner\$env:BUILD_TYPE"
+          $runnerOut = Join-Path $uiDir "build\windows\x64\runner\Release"
           $dartInclude = Join-Path $env:FLUTTER_ROOT "bin\cache\dart-sdk\include"
           if (-not (Test-Path (Join-Path $ephemeral "flutter_windows.dll")) -and (Test-Path (Join-Path $runnerOut "flutter_windows.dll"))) {
             Copy-Item (Join-Path $runnerOut "flutter_windows.dll") (Join-Path $ephemeral "flutter_windows.dll") -Force
@@ -129,14 +141,24 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ env.LibrariesPath }}
-          key: ${{ runner.OS }}-${{ runner.arch }}-x64-libs-${{ env.CACHE_KEY }}
-          restore-keys: ${{ runner.OS }}-${{ runner.arch }}-x64-libs-
+          key: ${{ runner.OS }}-${{ runner.arch }}-x64-libs-${{ env.BUILD_TYPE }}-${{ env.CACHE_KEY }}
+          restore-keys: ${{ runner.OS }}-${{ runner.arch }}-x64-libs-${{ env.BUILD_TYPE }}-
 
       - name: Prepare tdesktop libraries
         run: |
           cd /d %TBUILD%
           set CARGO_INCREMENTAL=0
-          %TBUILD%\%REPO_NAME%\Telegram\build\prepare\win.bat skip-release silent
+          if /I "%BUILD_TYPE%"=="Debug" (
+            %TBUILD%\%REPO_NAME%\Telegram\build\prepare\win.bat skip-release silent
+          ) else (
+            %TBUILD%\%REPO_NAME%\Telegram\build\prepare\win.bat silent
+          )
+
+      - name: Prune prepared libraries
+        shell: bash
+        run: |
+          bash "$TBUILD/$REPO_NAME/Telegram/build/libraries_prune.sh" "$LibrariesPath" tdesktop_rust/out -name '*.lib' -o -name '*.a' -o -name '*.exe' -o -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.cmake' -o -name '*.pc' -o -path '*/include/*' -o -path '*/objects-*' -o -path '*/cache_keys/*' -o -path '*/patches/*' -o -path '*/nv-codec-headers/*' -o -path '*/src/wallet_engine/*'
+          df -h /c || true
 
       - name: Configure and build Telegram
         env:
